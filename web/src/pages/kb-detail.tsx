@@ -2,7 +2,7 @@
  * 知识库详情页（F3/F4）：头部信息 + Tab（文档列表 / 成员管理[管理员或库管理者]）。
  * - 文档 tab：接入按钮（编辑者+）+ DocumentTable（3s 轮询自动启停）
  * - 成员 tab：成员列表、添加用户（user_id + role）、改角色、移除（二次确认）
- * - 非成员访问（后端 404 NOT_FOUND，R6 不可见原则）→ EmptyState「知识库不存在或无权访问」
+ * - 非成员访问（后端 404 NOT_FOUND，不可见原则）→ EmptyState「知识库不存在或无权访问」
  * 删库入口统一在列表页（输入库名确认），详情页不重复提供。
  */
 
@@ -74,7 +74,7 @@ type KBMemberItem = components['schemas']['service.KBMemberItem'];
 
 /* ------------------------------ 成员管理 Tab ------------------------------ */
 
-/** 成员角色下拉（R6：owner=管理者 editor=编辑者 member=成员）。 */
+/** 成员角色下拉（owner=管理者 editor=编辑者 member=成员）。 */
 function RoleSelect({
   value,
   disabled,
@@ -239,7 +239,7 @@ function MembersTab({ kbId }: { kbId: number }) {
             </TableHeader>
             <TableBody>
               {items.map((m) => {
-                // owner 不能变更/移除自己的角色（R6 扩展保护，后端同样拦截）
+                // owner 不能变更/移除自己的角色（扩展保护，后端同样拦截）
                 const isSelf = user?.user_id !== undefined && m.user_id === user.user_id;
                 return (
                 <TableRow key={m.user_id}>
@@ -289,7 +289,7 @@ function MembersTab({ kbId }: { kbId: number }) {
 
       <AddMemberDialog open={addOpen} onOpenChange={setAddOpen} kbId={kbId} />
 
-      {/* 组授权区块（FR-18） */}
+      {/* 组授权区块 */}
       <GroupGrantsSection kbId={kbId} />
 
       <ConfirmDialog
@@ -316,7 +316,7 @@ function MembersTab({ kbId }: { kbId: number }) {
   );
 }
 
-/* ------------------------------ 组授权区块（FR-18） ------------------------------ */
+/* ------------------------------ 组授权区块 ------------------------------ */
 
 /** 组授权：列表（组名/角色）+ 授权（组下拉 + 角色下拉）+ 变更/撤销。 */
 function GroupGrantsSection({ kbId }: { kbId: number }) {
@@ -454,7 +454,7 @@ function GroupGrantsSection({ kbId }: { kbId: number }) {
 
 /* ------------------------------ 文档列表 Tab ------------------------------ */
 
-/** 文档列表 Tab（复用 DocumentTable；接入入口按钮按 R6 控制）。 */
+/** 文档列表 Tab（复用 DocumentTable；接入入口按钮按权限控制）。 */
 function DocumentsTab({
   kbId,
   mayIngest,
@@ -533,13 +533,13 @@ export function KbDetailPage() {
   const kbIdNum = Number(kbId);
   const detail = useKbDetail(kbIdNum);
 
-  // R6 权限：my_role（库详情返回）+ is_admin（登录态）→ 按钮显隐唯一依据
+  // 权限：my_role（库详情返回）+ is_admin（登录态）→ 按钮显隐唯一依据
   const { mayIngest, mayManageContent, mayManageMembers } = useRole(detail.data?.my_role);
 
   const [tab, setTab] = useState<'documents' | 'members'>('documents');
   const [wizardOpen, setWizardOpen] = useState(false);
 
-  // R6 非成员 404（后端不泄露库名存在性）：统一 EmptyState
+  // 非成员 404（后端不泄露库名存在性）：统一 EmptyState
   const isNotFound =
     detail.isError && detail.error instanceof ApiError && detail.error.status === 404;
 

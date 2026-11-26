@@ -1,5 +1,5 @@
 /**
- * 路由表 + 守卫（架构 §3）。react-router v7 data router，不用 loader/action——
+ * 路由表 + 守卫。react-router v7 data router，不用 loader/action——
  * 数据获取全部归 TanStack Query；守卫用「路由包装组件 + <Navigate replace>」。
  *
  * 守卫流程：有 token? → 无 → /login?from=当前路径；must_change_password → /change-password
@@ -69,7 +69,7 @@ function AdminGuard({ children }: { children: ReactElement }) {
 }
 
 /**
- * M13（FR-19）：根路径 SSO 回跳中转——后端回调 302 到 `/?oidc=<code>`（或 `/?oidc_error=`），
+ * 根路径 SSO 回跳中转——后端回调 302 到 `/?oidc=<code>`（或 `/?oidc_error=`），
  * index 路由原样透传到 /login（登录页负责兑换/提示）；无参数时回 /kbs。
  */
 function RootRedirect() {
@@ -102,7 +102,7 @@ function AuthEventBridge() {
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginGuard><LoginPage /></LoginGuard> },
-  { path: '/register', element: <RegisterPage /> }, // FR-16 持邀注册（公开）
+  { path: '/register', element: <RegisterPage /> }, // 持邀注册（公开）
   { path: '/change-password', element: <ChangePasswordPage /> },
   {
     path: '/',

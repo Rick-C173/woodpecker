@@ -24,7 +24,7 @@ func mcSetupHandler(t *testing.T) *hEnv {
 	return h
 }
 
-// TestMCAdminFlows 模型服务配置全链路（FR-12）。
+// TestMCAdminFlows 模型服务配置全链路。
 func TestMCAdminFlows(t *testing.T) {
 	h := mcSetupHandler(t)
 	base := "/api/v1/admin"
@@ -109,7 +109,7 @@ func TestMCAdminFlows(t *testing.T) {
 	assert.Equal(t, "ok", body["embedding"])
 	assert.NotContains(t, body, "rerank")
 
-	// 停用持有默认条目的服务 → 422 MODEL_004（审计 P1-6）
+	// 停用持有默认条目的服务 → 422 MODEL_004
 	sc, body = patch(t, h.ts, base+"/model-services/"+i64(svcID), h.rootToken, map[string]any{"enabled": false})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "MODEL_004", jcode(t, body))

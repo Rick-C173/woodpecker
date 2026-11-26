@@ -14,10 +14,10 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// 业务错误 httpx.ServiceError（唯一定义在 internal/httpx）：Code 与 md/API设计.md §2
+// 业务错误 httpx.ServiceError（唯一定义在 internal/httpx）：Code 与 md/API设计.md
 // 一一对应，常量全局唯一定义于 httpx/errcode.go，service 与 handler 共用。
 
-// PasswordPolicy 密码与锁定策略（PRD FR-01）：默认值见 DefaultPasswordPolicy，
+// PasswordPolicy 密码与锁定策略：默认值见 DefaultPasswordPolicy，
 // 可通过 SetPolicy 由配置文件注入。
 type PasswordPolicy struct {
 	MinLen        int           // 密码最小长度
@@ -41,7 +41,7 @@ type UserRepo interface {
 	Save(ctx context.Context, u *model.User) error
 }
 
-// InviteLookup 持邀注册所需（repo.InviteRepo 满足，FR-16）。
+// InviteLookup 持邀注册所需（repo.InviteRepo 满足）。
 type InviteLookup interface {
 	GetByTokenHash(ctx context.Context, tokenHash string) (*model.Invite, error)
 	MarkAccepted(ctx context.Context, id, userID int64) error
@@ -53,7 +53,7 @@ type AuthService struct {
 	audit    *AuditService
 	issuer   *jwt.Issuer
 	policy   PasswordPolicy
-	invites  InviteLookup // FR-16 持邀注册（nil=未启用邀请功能）
+	invites  InviteLookup // 持邀注册（nil=未启用邀请功能）
 	now      func() time.Time
 }
 
@@ -61,7 +61,7 @@ func NewAuthService(users UserRepo, settings SettingRepo, audit *AuditService, i
 	return &AuthService{users: users, settings: settings, audit: audit, issuer: issuer, policy: DefaultPasswordPolicy(), now: time.Now}
 }
 
-// SetInvites 注入邀请存储（FR-16 持邀注册）。
+// SetInvites 注入邀请存储（持邀注册）。
 func (s *AuthService) SetInvites(invites InviteLookup) { s.invites = invites }
 
 // SetClock 注入时钟（测试用）。
@@ -95,7 +95,7 @@ func (s *AuthService) result(u *model.User) (*AuthResult, error) {
 func (s *AuthService) Login(ctx context.Context, username, password, ip string) (*AuthResult, error) {
 	u, err := s.users.GetByUsername(ctx, username)
 	if err != nil && strings.Contains(username, "@") {
-		// FR-16：登录支持用户名或邮箱（邮箱统一小写）
+		// 登录支持用户名或邮箱（邮箱统一小写）
 		u, err = s.users.GetByEmail(ctx, strings.ToLower(username))
 	}
 	if err != nil {
@@ -137,7 +137,7 @@ func (s *AuthService) Login(ctx context.Context, username, password, ip string) 
 	return s.result(u)
 }
 
-// Register 自助注册（PRD FR-01）：仅当系统无任何用户（首管理员引导）或管理员开启开关时放行。
+// Register 自助注册：仅当系统无任何用户（首管理员引导）或管理员开启开关时放行。
 func (s *AuthService) Register(ctx context.Context, username, password, ip string) (*AuthResult, error) {
 	total, err := s.users.Count(ctx)
 	if err != nil {
@@ -182,7 +182,7 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 	return s.result(u)
 }
 
-// RegisterInvited 持邀注册（FR-16）：校验邀请 token（一次性、未过期）→ 创建用户
+// RegisterInvited 持邀注册：校验邀请 token（一次性、未过期）→ 创建用户
 // （email 绑定邀请邮箱，非管理员）→ 标记邀请已接受。首管理员引导不走此路径
 // （创建邀请需要管理员登录，系统零用户时必然无邀请，走 /auth/register）。
 func (s *AuthService) RegisterInvited(ctx context.Context, token, username, password, ip string) (*AuthResult, error) {

@@ -1,5 +1,5 @@
 // Package jwt JWT 签发与解析（HS256）。
-// claims：sub=用户ID、adm=是否管理员、ver=users.token_version（禁用/改密即失效，见 API 设计 §1）。
+// claims：sub=用户ID、adm=是否管理员、ver=users.token_version（禁用/改密即失效，见 API设计.md）。
 package jwt
 
 import (

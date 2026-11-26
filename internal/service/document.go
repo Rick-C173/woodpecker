@@ -20,7 +20,7 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// 凭证类型（API设计.md §5 / 数据库设计.md §3.2：credential = {"kind","secret"}）。
+// 凭证类型（md/API设计.md / 数据库设计.md：credential = {"kind","secret"}）。
 const (
 	CredentialKindToken = "token" // HTTPS 访问令牌（放 BasicAuth 密码位）
 	CredentialKindSSH   = "ssh"   // SSH 私钥（PEM 明文），走 PublicKeys 认证
@@ -34,7 +34,7 @@ type GitCredential struct {
 }
 
 // validateGitCredential 凭证校验（422）：kind 必须为 token/ssh，secret 非空。
-// 兼容旧客户端：kind 缺省但 secret 非空时按 token 处理（审计 P1-12 向后兼容）。
+// 兼容旧客户端：kind 缺省但 secret 非空时按 token 处理（向后兼容）。
 func validateGitCredential(c GitCredential) (GitCredential, error) {
 	c.Kind = strings.ToLower(strings.TrimSpace(c.Kind))
 	c.Secret = strings.TrimSpace(c.Secret)
@@ -62,7 +62,7 @@ func validateGitCredential(c GitCredential) (GitCredential, error) {
 	return c, nil
 }
 
-// R2 限制与配额（PRD §6）。
+// 限制与配额。
 const (
 	maxUploadFiles     = 50
 	maxUploadFileBytes = 5 << 20
@@ -74,11 +74,11 @@ const (
 	maxSSHKeyLen       = 16384 // SSH 私钥（PEM）长度上限
 )
 
-// 导出给 handler 做上传前置限制复用（避免两处魔数漂移，审计 P2-28）。
+// 导出给 handler 做上传前置限制复用（避免两处魔数漂移）。
 const (
-	// MaxUploadFiles 单次上传文件数上限（R2）。
+	// MaxUploadFiles 单次上传文件数上限。
 	MaxUploadFiles = maxUploadFiles
-	// MaxUploadFileBytes 单文件字节上限（R2：5MB）。
+	// MaxUploadFileBytes 单文件字节上限（5MB）。
 	MaxUploadFileBytes = maxUploadFileBytes
 )
 
@@ -109,7 +109,7 @@ type DocRepo interface {
 	GetTaskByID(ctx context.Context, id int64) (*model.IngestTask, error)
 	HasRunningTask(ctx context.Context, documentID int64) (bool, error)
 	ListTaskHistory(ctx context.Context, documentID int64, limit int) ([]repo.TaskRow, error)
-	// ListAutoSyncDocs 待定时同步的 Git 文档（M14：auto_sync=true 且非 processing）
+	// ListAutoSyncDocs 待定时同步的 Git 文档（auto_sync=true 且非 processing）
 	ListAutoSyncDocs(ctx context.Context) ([]model.Document, error)
 }
 
@@ -151,9 +151,9 @@ type DocumentItem struct {
 	CanReindex bool `json:"can_reindex"` // 管理者以上
 	// 当前用户可否重试（失败态且编辑者+）
 	CanRetry bool `json:"can_retry"` // 失败态
-	// 定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync
+	// 定时同步开关（仅 git 类型）：true=worker 周期扫描并入队增量 sync
 	AutoSync bool `json:"auto_sync"`
-	// 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显）
+	// 是否已配置 webhook 验签 token（仅 git 类型；secret 本体永不回显）
 	HasWebhook bool `json:"has_webhook"`
 	// 创建人用户 ID
 	CreatedBy int64 `json:"created_by"`
@@ -206,7 +206,7 @@ type DocumentTaskItem struct {
 	FinishedAt string `json:"finished_at,omitempty"`
 }
 
-// DocumentService 文档接入与摄取编排（FR-03/04/05/06/11、R1/R1b/R2/R3）。
+// DocumentService 文档接入与摄取编排。
 type DocumentService struct {
 	docs      DocRepo
 	settings  SettingGetter
@@ -227,7 +227,7 @@ func (s *DocumentService) SetUploadDir(dir string) { s.uploadDir = dir }
 // SetClock 注入时钟（测试用）。
 func (s *DocumentService) SetClock(now func() time.Time) { s.now = now }
 
-// ExclusionRules 读取 R1b 排除清单（settings 可覆盖）。
+// ExclusionRules 读取 排除清单（settings 可覆盖）。
 func (s *DocumentService) ExclusionRules(ctx context.Context) rag.ExclusionRules {
 	raw, err := s.settings.GetString(ctx, "exclusion_rules", "")
 	if err != nil {
@@ -236,7 +236,7 @@ func (s *DocumentService) ExclusionRules(ctx context.Context) rag.ExclusionRules
 	return rag.ParseExclusionRules(raw)
 }
 
-// checkKBCapacity R2：每库文档数 ≤ 1000。
+// checkKBCapacity：每库文档数 ≤ 1000。
 func (s *DocumentService) checkKBCapacity(ctx context.Context, kbID int64) error {
 	n, err := s.docs.CountByKB(ctx, kbID)
 	if err != nil {
@@ -250,7 +250,7 @@ func (s *DocumentService) checkKBCapacity(ctx context.Context, kbID int64) error
 
 // newDocAndTask 创建文档 + 排队任务并入队；返回文档 ID。
 //
-// 顺序（审计 P1-9）：CreateDocument + CreateTask **同一事务** → beforeEnqueue（可选，上传场景
+// 顺序：CreateDocument + CreateTask **同一事务** → beforeEnqueue（可选，上传场景
 // 用它把已落盘的文件改名到 {docID} 目录）→ Enqueue。
 // 任一步失败**整条回滚**：删除刚建的文档（ingest_tasks 由外键 ON DELETE CASCADE 一并删除），
 // 不留下「status=待处理」的僵尸文档——Retry 只接受 failed 态，僵尸文档用户既看不到失败也重试不了。
@@ -291,8 +291,8 @@ func (s *DocumentService) rollbackNewDoc(ctx context.Context, docID int64) {
 	}
 }
 
-// CreateGit 接入 Git 仓库（编辑者+，FR-03）。凭证按 {kind,secret} JSON 序列化后 AES-GCM 加密落库，
-// 不回显（审计 P1-12：kind 必须持久化，否则 worker 无法区分 token/ssh）。
+// CreateGit 接入 Git 仓库（编辑者+）。凭证按 {kind,secret} JSON 序列化后 AES-GCM 加密落库，
+// 不回显（kind 必须持久化，否则 worker 无法区分 token/ssh）。
 func (s *DocumentService) CreateGit(ctx context.Context, actorID, kbID int64, repoURL, gitRef string, credential GitCredential, ignoreRules []string, ip string) (*DocumentItem, error) {
 	repoURL = strings.TrimSpace(repoURL)
 	if repoURL == "" || len(repoURL) > 1000 {
@@ -323,7 +323,7 @@ func (s *DocumentService) CreateGit(ctx context.Context, actorID, kbID int64, re
 		d.GitRef = &gitRef
 	}
 	if cred.Secret != "" {
-		plain, merr := json.Marshal(cred) // {"kind","secret"}（数据库设计 §3.2）
+		plain, merr := json.Marshal(cred) // {"kind","secret"}（数据库设计）
 		if merr != nil {
 			return nil, fmt.Errorf("序列化仓库凭证: %w", merr)
 		}
@@ -340,14 +340,14 @@ func (s *DocumentService) CreateGit(ctx context.Context, actorID, kbID int64, re
 	return s.itemOf(d, id), nil
 }
 
-// CreateUpload 上传文件（编辑者+，FR-04）：每文件一个文档；不支持格式逐个报 DOC_002。
+// CreateUpload 上传文件（编辑者+）：每文件一个文档；不支持格式逐个报 DOC_002。
 //
-// 单文件处理顺序（审计 P1-9：先落盘 → 后入库 → 再入队）：
-//  1. 校验（文件名/格式/大小/路径穿越）
-//  2. 内容落盘：写到 UPLOAD_DIR 下的临时目录（写完即完整落盘，不会出现半个文件）
-//  3. CreateDocument + CreateTask 同一事务
-//  4. 临时目录 os.Rename 到 {uploadDir}/{kbID}/{docID}（同盘改名，原子）
-//  5. Enqueue
+// 单文件处理顺序（先落盘 → 后入库 → 再入队）：
+// 1. 校验（文件名/格式/大小/路径穿越）
+// 2. 内容落盘：写到 UPLOAD_DIR 下的临时目录（写完即完整落盘，不会出现半个文件）
+// 3. CreateDocument + CreateTask 同一事务
+// 4. 临时目录 os.Rename 到 {uploadDir}/{kbID}/{docID}（同盘改名，原子）
+// 5. Enqueue
 //
 // 关键点：**入队在文件就位之后**——worker 并发 4，先入队会出现「任务已取到、文件还不存在」的拉取失败。
 // 任一步失败整条回滚（删文档 + 删已落盘文件），库中不留 status=待处理 的僵尸文档。
@@ -389,7 +389,7 @@ func (s *DocumentService) CreateUpload(ctx context.Context, actorID, kbID int64,
 // createOneUpload 单个上传文件的「先落盘 → 后入库 → 再入队」，失败整条回滚。
 func (s *DocumentService) createOneUpload(ctx context.Context, actorID, kbID int64, name string, content []byte, ip string) (*DocumentItem, error) {
 	// 1) 内容先落盘。用临时目录而非 {uploadDir}/{kbID}/{docID}：docID 尚未产生；
-	//    临时目录与目标同盘（同在 uploadDir 下），Rename 是原子的目录改名，不会留下半个文件。
+	// 临时目录与目标同盘（同在 uploadDir 下），Rename 是原子的目录改名，不会留下半个文件。
 	kbDir := filepath.Join(s.uploadDir, fmt.Sprint(kbID))
 	if err := os.MkdirAll(kbDir, 0o750); err != nil {
 		return nil, fmt.Errorf("创建上传目录: %w", err)
@@ -436,7 +436,7 @@ func (s *DocumentService) createOneUpload(ctx context.Context, actorID, kbID int
 	return s.itemOf(d, id), nil
 }
 
-// CreateURL 接入网页（编辑者+，FR-05）。
+// CreateURL 接入网页（编辑者+）。
 func (s *DocumentService) CreateURL(ctx context.Context, actorID, kbID int64, rawURL, ip string) (*DocumentItem, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" || len(rawURL) > 2000 {
@@ -456,7 +456,7 @@ func (s *DocumentService) CreateURL(ctx context.Context, actorID, kbID int64, ra
 	return s.itemOf(d, id), nil
 }
 
-// List 文档列表（成员，API设计.md §3.6）。
+// List 文档列表（成员，md/API设计.md）。
 func (s *DocumentService) List(ctx context.Context, kbID int64, typ, status int16, page, perPage int) ([]DocumentItem, int64, error) {
 	rows, total, err := s.docs.ListDocuments(ctx, repo.DocumentListQuery{KBID: kbID, Type: typ, Status: status, Page: page, PerPage: perPage})
 	if err != nil {
@@ -510,7 +510,7 @@ func (s *DocumentService) Get(ctx context.Context, kbID, docID int64) (*Document
 	return detail, nil
 }
 
-// Delete 删除文档（管理者+，R4：分块/文件清单/任务级联）。
+// Delete 删除文档（管理者+，：分块/文件清单/任务级联）。
 func (s *DocumentService) Delete(ctx context.Context, actorID, kbID, docID int64, ip string) error {
 	if _, err := s.getOwned(ctx, kbID, docID); err != nil {
 		return err
@@ -522,7 +522,7 @@ func (s *DocumentService) Delete(ctx context.Context, actorID, kbID, docID int64
 	return nil
 }
 
-// Retry 重试失败文档（编辑者+，R3：产生全新任务，不续用旧任务）。
+// Retry 重试失败文档（编辑者+，：产生全新任务，不续用旧任务）。
 func (s *DocumentService) Retry(ctx context.Context, actorID, kbID, docID int64, ip string) error {
 	d, err := s.getOwned(ctx, kbID, docID)
 	if err != nil {
@@ -546,7 +546,7 @@ func (s *DocumentService) Reindex(ctx context.Context, actorID, kbID, docID int6
 	return s.enqueueNewTask(ctx, &actorID, d, model.TaskTypeFull, ip)
 }
 
-// Sync 手动同步（编辑者+，FR-03）：仅 git 类型；增量摄取，比对 last_commit。
+// Sync 手动同步（编辑者+）：仅 git 类型；增量摄取，比对 last_commit。
 func (s *DocumentService) Sync(ctx context.Context, actorID, kbID, docID int64, ip string) error {
 	d, err := s.getOwned(ctx, kbID, docID)
 	if err != nil {
@@ -561,7 +561,7 @@ func (s *DocumentService) Sync(ctx context.Context, actorID, kbID, docID int64, 
 	return s.enqueueNewTask(ctx, &actorID, d, model.TaskTypeSync, ip)
 }
 
-// ---- M14 Git 自动同步（FR-03 增强）：定时拉取 + webhook 双通道 ----
+// ---- Git 自动同步：定时拉取 + webhook 双通道 ----
 
 // SetAutoSync 开关定时同步（编辑者+，仅 git 类型）：true=worker 按
 // GIT_AUTO_SYNC_MINUTES 周期扫描并入队增量 sync（文档内容以 last_commit diff 判定）。
@@ -671,9 +671,9 @@ func (s *DocumentService) AutoSyncAll(ctx context.Context) (enqueued, skipped in
 	return enqueued, skipped
 }
 
-// enqueueNewTask 幂等入队：存在运行中任务 → 409 DOC_TASK_RUNNING（API设计.md §7）。
+// enqueueNewTask 幂等入队：存在运行中任务 → 409 DOC_TASK_RUNNING（md/API设计.md）。
 // HasRunningTask 的「先查后写」只是快速失败路径；并发下由 DB 约束
-// uq_ingest_tasks_running（迁移 000006）兜底，冲突经 repo.ErrTaskRunning 映射为同一业务错误（审计 P1-10）。
+// uq_ingest_tasks_running（迁移 000006）兜底，冲突经 repo.ErrTaskRunning 映射为同一业务错误。
 func (s *DocumentService) enqueueNewTask(ctx context.Context, actorID *int64, d *model.Document, taskType int16, ip string) error {
 	running, err := s.docs.HasRunningTask(ctx, d.ID)
 	if err != nil {

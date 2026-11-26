@@ -1,6 +1,6 @@
 /**
- * SSE 解析器（架构 §1.3 / §4.2）：fetch + ReadableStream + 逐行解析。
- * 协议（API设计.md §4）：event: delta/citations/done/error/ping + data: JSON 帧；
+ * SSE 解析器：fetch + ReadableStream + 逐行解析。
+ * 协议（md/API设计.md）：event: delta/citations/done/error/ping + data: JSON 帧；
  * 心跳每 15s；多行 data 按 SSE 规范以 \n 拼接；注释行（: 开头）忽略；CRLF 兼容。
  *
  * 硬性约定：

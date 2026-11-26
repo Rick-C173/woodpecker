@@ -1,6 +1,6 @@
 package probe_test
 
-// P2-4 回归探针（审计 2026-11-24，原为 /tmp 下的缺陷复现用例，修复后固化为回归测试）：
+// 回归探针（原为 /tmp 下的缺陷复现用例，修复后固化为回归测试）：
 // 确认 FetchGit 把私有仓库 token 放在 Basic 认证的哪一侧。
 // 用一个假的 git-http 服务捕获 Authorization 头。
 //
@@ -26,7 +26,7 @@ func TestProbeGitCredentialPlacement(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	// 凭证按契约改为 {kind, secret} 对象（审计 P1-12）：token 走 HTTPS BasicAuth。
+	// 凭证按契约改为 {kind, secret} 对象：token 走 HTTPS BasicAuth。
 	// 断言内容未变——仍是「token 必须出现在密码位」。
 	_, err := rag.FetchGit(context.Background(), ts.URL+"/repo.git", "",
 		rag.Credential{Kind: rag.CredentialKindToken, Secret: "MYTOKEN123"},

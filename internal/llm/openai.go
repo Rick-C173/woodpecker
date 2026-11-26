@@ -61,9 +61,9 @@ type chatParams struct {
 }
 
 // embeddingDefaultDims 向量维度兜底值：与 chunks.embedding 的 vector(1024) 对齐
-// （数据库设计.md §3.2）。模型条目未配置 params.dimensions 时按此值校验，
+// （数据库设计.md）。模型条目未配置 params.dimensions 时按此值校验，
 // 使维度不符在 Provider 层就报出可读错误，而不是让 DB 抛
-// `expected 1024 dimensions, not 1536`（审计 P1-14）。
+// `expected 1024 dimensions, not 1536`。
 const embeddingDefaultDims = 1024
 
 // paramInt 从 params JSON 里读取整数字段（keys 按优先级排列；兼容数字与数字字符串）。
@@ -174,7 +174,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 
 // Embed 批量向量化（Provider 接口实现）。
 //
-// 维度处理（审计 P1-14）：模型条目 params 里配了 dimensions（或 dims）就随请求发送，
+// 维度处理：模型条目 params 里配了 dimensions（或 dims）就随请求发送，
 // 并对返回向量做维度校验；未配置则按 vector(1024) 校验。
 // 校验失败返回可读错误，避免脏数据一路走到 DB 才报 `expected 1024 dimensions`。
 func (p *OpenAIProvider) Embed(ctx context.Context, cfg ResolvedConfig, texts []string) ([][]float32, error) {
@@ -220,7 +220,7 @@ type rerankRequest struct {
 }
 
 // rerankTopN 重排请求的 top_n：默认取候选文档数（全量打分），
-// 模型条目 params.top_n 存在时透传该值（审计 P1-14 同一 params 契约）。
+// 模型条目 params.top_n 存在时透传该值（同一 params 契约）。
 func rerankTopN(params string, docs int) int {
 	if n, ok := paramInt(params, "top_n"); ok && n > 0 {
 		return n

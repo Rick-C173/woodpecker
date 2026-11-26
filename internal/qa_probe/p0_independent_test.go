@@ -146,7 +146,7 @@ func syncTask(t *testing.T, db *gorm.DB, docID int64) int64 {
 }
 
 // ---------------------------------------------------------------------------
-// P0-1 独立验证：增量同步按文件替换，未变更文件的分块必须原样保留
+// 独立验证：增量同步按文件替换，未变更文件的分块必须原样保留
 // ---------------------------------------------------------------------------
 func TestQA_P0_1_IncrementalSyncKeepsUnchangedFileChunks(t *testing.T) {
 	db := openDB(t)
@@ -211,8 +211,8 @@ func TestQA_P0_1_IncrementalSyncKeepsUnchangedFileChunks(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// P0-1 附加回归：文件被改成「切不出块」的内容后，旧分块必须被清理
-// （QA 独立发现于验收，验收回归 8-2；修复后转为回归用例）
+// 附加回归：文件被改成「切不出块」的内容后，旧分块必须被清理
+// （QA 独立发现于验收，修复后转为回归用例）
 // ---------------------------------------------------------------------------
 func TestQA_P0_1_ChangedFileToEmptyClearsChunks(t *testing.T) {
 	db := openDB(t)
@@ -250,7 +250,7 @@ func TestQA_P0_1_ChangedFileToEmptyClearsChunks(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// P0-2 独立验证：客户端断连（ctx 取消）后，已生成部分必须落库且 interrupted=true
+// 独立验证：客户端断连（ctx 取消）后，已生成部分必须落库且 interrupted=true
 // ---------------------------------------------------------------------------
 
 // fakeStreamer 忽略 ctx 持续吐 delta（模拟「模型侧还在推，客户端已断」）。
@@ -370,7 +370,7 @@ func TestQA_P0_2_ControlNormalCompletion(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// P0-3 独立验证：可用管理员保护（禁用管理员不计入可用管理员）
+// 独立验证：可用管理员保护（禁用管理员不计入可用管理员）
 // ---------------------------------------------------------------------------
 func TestQA_P0_3_LastAvailableAdminProtection(t *testing.T) {
 	db := openDB(t)
@@ -419,9 +419,9 @@ func TestQA_P0_3_LastAvailableAdminProtection(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// P1-8 跨重启回归：worker 标识跨重启变化（如 k8s Pod 重建 → 主机名变化）时，
+// 跨重启回归：worker 标识跨重启变化（如 k8s Pod 重建 → 主机名变化）时，
 // 上一实例遗留的 running 任务必须被「心跳时间兜底」回收，不能永久占住
-// uq_ingest_tasks_running 挡住 retry/sync/reindex（验收回归 8-1，修复后转为回归用例）。
+// uq_ingest_tasks_running 挡住 retry/sync/reindex（修复后转为回归用例）。
 // ---------------------------------------------------------------------------
 func TestQA_P1_8_WorkerIDChangedAcrossRestartReclaimsTask(t *testing.T) {
 	db := openDB(t)

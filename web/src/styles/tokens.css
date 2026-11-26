@@ -1,16 +1,16 @@
 /* ============================================================
    Woodpecker 定稿视觉 token（自 md/demos/demo-g-final.html 与
-   demo-h-palettes.html 迁移，M8 开发与 QA 走查基准）。
+   demo-h-palettes.html 迁移，开发与 QA 走查基准）。
    不在此文件写组件样式；组件装饰样式见 styles/app.css。
 
    分层：
-     ① 语义层   —— 对齐 shadcn/ui CSS 变量体系（零改造换装）
-     ② 装饰层   —— 极光视觉专属（渐变/光斑/玻璃/扫光/辉光/阴影）
+     ① 语义层 —— 对齐 shadcn/ui CSS 变量体系（零改造换装）
+     ② 装饰层 —— 极光视觉专属（渐变/光斑/玻璃/扫光/辉光/阴影）
      ③ 选择器结构 —— :root 明色基准 / dark 暗色 / palette p2..p5 明色增量 / dark+palette 暗色增量
      ④ @theme inline 桥接 —— Tailwind v4 工具类映射（必须 inline 才能运行时切换）
      ⑤ 兜底与降级 —— .theme-switching 切换过渡、prefers-reduced-motion 全局降级
 
-   性能硬规则（架构文档 §5.5）：
+   性能硬规则（架构文档）：
      动画属性白名单 transform/opacity/clip-path；光斑 ≤3 无 blur 仅 transform；
      backdrop-filter 白名单三容器（app.css 中 @supports 降级）；扫光伪元素仅 hover。
    ============================================================ */
@@ -311,7 +311,7 @@ html[data-theme='dark'][data-palette='p5'] {
 
 /* ---------- ⑤ 兜底与降级 ---------- */
 
-/* 动效 token（§5.6：0.2~0.5s 区间，克制、有意义） */
+/* 动效 token（0.2~0.5s 区间，克制、有意义） */
 :root {
   --motion-fast: 150ms; /* hover/focus 色彩、边框、阴影过渡 */
   --motion-normal: 300ms; /* 卡片 hover 抬升、消息入场、抽屉滑入、主题/配色切换 */

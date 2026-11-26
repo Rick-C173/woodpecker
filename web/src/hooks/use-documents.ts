@@ -1,5 +1,5 @@
 /**
- * 文档域 queries/mutations（架构 §1.2 / §4.4）：
+ * 文档域 queries/mutations：
  * 列表与详情 staleTime 5s + 函数式 refetchInterval（pending/processing 活跃 → 3s，全终态停）；
  * 一切写操作成功后按文档前缀 invalidate，让新文档立即进入轮询。
  */
@@ -14,7 +14,7 @@ import type { components } from '@/api/schema';
 type DocumentItem = components['schemas']['service.DocumentItem'];
 type DocumentDetail = components['schemas']['service.DocumentDetail'];
 
-/** 文档列表过滤条件（type/status 数字枚举见 API设计 §3.6）。 */
+/** 文档列表过滤条件（type/status 数字枚举见 API设计.md）。 */
 export interface DocumentFilters {
   type?: number;
   status?: number;
@@ -155,7 +155,7 @@ export function useSyncDocument(kbId: number) {
   });
 }
 
-/** 开关定时同步（M14，git 类型；成功后 invalidate 拿最新 auto_sync）。 */
+/** 开关定时同步（git 类型；成功后 invalidate 拿最新 auto_sync）。 */
 export function useSetAutoSync(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
@@ -170,7 +170,7 @@ export function useSetAutoSync(kbId: number) {
   });
 }
 
-/** 生成/轮换 webhook token（M14）：明文仅本次响应返回。 */
+/** 生成/轮换 webhook token：明文仅本次响应返回。 */
 export function useRotateWebhookSecret(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({

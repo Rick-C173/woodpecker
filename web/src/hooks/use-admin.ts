@@ -1,5 +1,5 @@
 /**
- * 管理端 queries/mutations（架构 §1.2 失效纪律；API设计 §3.2/§3.3/§3.4）。
+ * 管理端 queries/mutations（失效纪律；API设计.md.4）。
  * 管理端列表 staleTime 15s；写操作成功后按资源前缀 invalidate。
  * 请求体缺注解的端点走 api/manual-body.ts（createUser/patchUser/patchSettings）。
  */
@@ -29,7 +29,7 @@ type SettingsView = components['schemas']['service.SettingsView'];
 type AuditRow = components['schemas']['repo.AuditRow'];
 type FeedbackAdminRow = components['schemas']['repo.FeedbackAdminRow'];
 
-/* ---------------- 用户管理（FR-13） ---------------- */
+/* ---------------- 用户管理 ---------------- */
 
 export interface AdminUsersFilters {
   q: string;
@@ -112,7 +112,7 @@ export function useResetPassword() {
   });
 }
 
-/* ---------------- 模型服务与条目（FR-12） ---------------- */
+/* ---------------- 模型服务与条目 ---------------- */
 
 export function useModelServices(enabled = true) {
   return useQuery({
@@ -301,7 +301,7 @@ export function useDeleteModelEntry() {
   });
 }
 
-/* ---------------- 系统设置（FR-13） ---------------- */
+/* ---------------- 系统设置 ---------------- */
 
 export function useAdminSettings(enabled = true) {
   return useQuery({
@@ -332,7 +332,7 @@ export function usePatchSettings() {
   });
 }
 
-/* ---------------- 审计查询（FR-15） ---------------- */
+/* ---------------- 审计查询 ---------------- */
 
 export interface AuditLogsFilters {
   user_id: number | null;
@@ -382,7 +382,7 @@ export function useAuditLogs(filters: AuditLogsFilters, enabled = true) {
   });
 }
 
-/* ---------------- 反馈列表（FR-14 管理侧） ---------------- */
+/* ---------------- 反馈列表（管理侧） ---------------- */
 
 export interface FeedbacksFilters {
   kb_id: number | null;

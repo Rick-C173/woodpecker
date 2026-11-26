@@ -47,7 +47,7 @@ func (f *FakeUserRepo) Count(context.Context) (int64, error) {
 }
 
 // CountAdmins 「可用管理员」计数，与 repo.UserRepo 同口径（is_admin=true 且 status=1）。
-// 替身必须与真实现一致，否则「禁用 × 撤权」的组合态缺陷在单测里原理上不可测（P0-3 / 审计 §3.4）。
+// 替身必须与真实现一致，否则「禁用 × 撤权」的组合态缺陷在单测里原理上不可测。
 func (f *FakeUserRepo) CountAdmins(context.Context) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -73,7 +73,7 @@ func (f *FakeUserRepo) GetByUsername(_ context.Context, name string) (*model.Use
 	return nil, repo.ErrNotFound
 }
 
-// GetByEmail 按邮箱查找（FR-16）；邮箱统一小写比较。
+// GetByEmail 按邮箱查找；邮箱统一小写比较。
 func (f *FakeUserRepo) GetByEmail(_ context.Context, email string) (*model.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -86,7 +86,7 @@ func (f *FakeUserRepo) GetByEmail(_ context.Context, email string) (*model.User,
 	return nil, repo.ErrNotFound
 }
 
-// CountByEmail 邮箱占用计数（FR-16 邀请查重）。
+// CountByEmail 邮箱占用计数（邀请查重）。
 func (f *FakeUserRepo) CountByEmail(_ context.Context, email string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -226,7 +226,7 @@ func (f *FakeSettingRepo) GetBool(context.Context, string, bool) (bool, error) {
 	return f.Vals["self_register_enabled"], nil
 }
 
-// GetString 字符串设置（M4：exclusion_rules 用；返回 def，可按需扩展）。
+// GetString 字符串设置（exclusion_rules 用；返回 def，可按需扩展）。
 func (f *FakeSettingRepo) GetString(_ context.Context, key, def string) (string, error) {
 	if f.Err != nil {
 		return def, f.Err
@@ -237,7 +237,7 @@ func (f *FakeSettingRepo) GetString(_ context.Context, key, def string) (string,
 	return def, nil
 }
 
-// Set 记录写入（M7：settings 管理用）。
+// Set 记录写入（settings 管理用）。
 func (f *FakeSettingRepo) Set(_ context.Context, key string, value []byte, _ int64) error {
 	if f.Err != nil {
 		return f.Err
@@ -308,7 +308,7 @@ func (f *FakeAuditRepo) CountAction(action string) int {
 	return n
 }
 
-// List 审计查询（M7：筛选分页；from/to 语义为 [from, to)）。
+// List 审计查询（筛选分页；from/to 语义为 [from, to)）。
 func (f *FakeAuditRepo) List(_ context.Context, q repo.AuditQuery) ([]repo.AuditRow, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -361,7 +361,7 @@ func (f *FakeAuditRepo) List(_ context.Context, q repo.AuditQuery) ([]repo.Audit
 	return rev[lo:hi], total, nil
 }
 
-// FakeFeedbackRepo 反馈查询替身（M7：管理端筛选分页）。
+// FakeFeedbackRepo 反馈查询替身（管理端筛选分页）。
 type FakeFeedbackRepo struct {
 	Rows []repo.FeedbackAdminRow
 }
@@ -401,7 +401,7 @@ func (f *FakeFeedbackRepo) ListFeedbacks(_ context.Context, q repo.FeedbackQuery
 	return all[lo:hi], total, nil
 }
 
-// ---- API Token 替身（M15 / FR-20）----
+// ---- API Token 替身----
 
 type FakeAPITokenRepo struct {
 	mu     sync.Mutex

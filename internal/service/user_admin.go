@@ -10,7 +10,7 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// UserAdminService 管理员用户管理（PRD FR-13），含 USER_002/003 保护。
+// UserAdminService 管理员用户管理，含 USER_002/003 保护。
 type UserAdminService struct {
 	users  UserRepo
 	audit  *AuditService
@@ -60,7 +60,7 @@ func (s *UserAdminService) toItem(ctx context.Context, u *model.User) (*AdminUse
 	}, nil
 }
 
-// List 用户列表（FR-13）。
+// List 用户列表。
 func (s *UserAdminService) List(ctx context.Context, q repo.UserListQuery) ([]AdminUserItem, int64, error) {
 	users, total, err := s.users.List(ctx, q)
 	if err != nil {
@@ -77,7 +77,7 @@ func (s *UserAdminService) List(ctx context.Context, q repo.UserListQuery) ([]Ad
 	return items, total, nil
 }
 
-// Create 创建用户（FR-13）：初始密码随机生成或指定，首次登录强制修改。
+// Create 创建用户：初始密码随机生成或指定，首次登录强制修改。
 // 返回一次性展示的初始密码。
 func (s *UserAdminService) Create(ctx context.Context, actorID int64, username, password string, isAdmin bool, ip string) (string, *model.User, error) {
 	if password == "" {
@@ -114,7 +114,7 @@ func (s *UserAdminService) Create(ctx context.Context, actorID int64, username, 
 	return password, u, nil
 }
 
-// SetStatus 禁用/启用（FR-13）：禁用立即踢出（token_version+1），数据保留。
+// SetStatus 禁用/启用：禁用立即踢出（token_version+1），数据保留。
 func (s *UserAdminService) SetStatus(ctx context.Context, actorID, targetID int64, disable bool, ip string) error {
 	target, err := s.users.GetByID(ctx, targetID)
 	if err != nil {
@@ -126,7 +126,7 @@ func (s *UserAdminService) SetStatus(ctx context.Context, actorID, targetID int6
 		}
 		// 只对「当前可用」的管理员做最后一名保护；重复禁用已禁用用户是幂等操作。
 		if target.IsAdmin && target.Status == model.UserStatusActive {
-			admins, err := s.users.CountAdmins(ctx) // 已过滤 status=1（P0-3）
+			admins, err := s.users.CountAdmins(ctx) // 已过滤 status=1
 			if err != nil {
 				return err
 			}
@@ -156,16 +156,16 @@ func (s *UserAdminService) SetStatus(ctx context.Context, actorID, targetID int6
 	return nil
 }
 
-// SetAdmin 设/撤管理员（FR-13）：最后一个管理员不可被降级。
+// SetAdmin 设/撤管理员：最后一个管理员不可被降级。
 // 判断依据为「可用管理员」（is_admin=true 且 status=1）：已禁用管理员不构成可用管理员，
-// 撤销唯一可用管理员必须返回 USER_003，否则系统会变成 0 个可用管理员（P0-3）。
+// 撤销唯一可用管理员必须返回 USER_003，否则系统会变成 0 个可用管理员。
 func (s *UserAdminService) SetAdmin(ctx context.Context, actorID, targetID int64, makeAdmin bool, ip string) error {
 	target, err := s.users.GetByID(ctx, targetID)
 	if err != nil {
 		return NewServiceError(CodeNotFound, "用户不存在")
 	}
 	if !makeAdmin && target.IsAdmin {
-		admins, err := s.users.CountAdmins(ctx) // 已过滤 status=1（P0-3）
+		admins, err := s.users.CountAdmins(ctx) // 已过滤 status=1
 		if err != nil {
 			return err
 		}
@@ -174,8 +174,8 @@ func (s *UserAdminService) SetAdmin(ctx context.Context, actorID, targetID int64
 		}
 	}
 	target.IsAdmin = makeAdmin
-	// 权限变化即失效旧 token（审计 P1-2）：middleware 的 adm 取自 JWT claim，
-	// 不 bump 版本号会让「已撤权管理员」在 JWT 有效期内继续越权（PRD R6 要求立即生效）。
+	// 权限变化即失效旧 token：middleware 的 adm 取自 JWT claim，
+	// 不 bump 版本号会让「已撤权管理员」在 JWT 有效期内继续越权（要求立即生效）。
 	// 设/撤两个方向都 bump：与 SetStatus/ResetPassword 保持一致的失效模型。
 	target.TokenVersion++
 	target.UpdatedAt = s.now()
@@ -187,7 +187,7 @@ func (s *UserAdminService) SetAdmin(ctx context.Context, actorID, targetID int64
 	return nil
 }
 
-// ResetPassword 重置密码（FR-13）：生成新初始密码，下次登录强制修改，并踢出全部会话。
+// ResetPassword 重置密码：生成新初始密码，下次登录强制修改，并踢出全部会话。
 func (s *UserAdminService) ResetPassword(ctx context.Context, actorID, targetID int64, ip string) (string, error) {
 	target, err := s.users.GetByID(ctx, targetID)
 	if err != nil {

@@ -1,4 +1,4 @@
-// Package oidc 企业单点登录（FR-19）：OIDC 配置存取 + 一次性登录 code。
+// Package oidc 企业单点登录：OIDC 配置存取 + 一次性登录 code。
 //
 // 配置持久化在 settings 表（key=oidc_config，JSON），client_secret 经 AESGCM 加密落库。
 // 一次性 code 是 IdP 回调与前端换 JWT 之间的短时凭证（60s、一次性），避免把
@@ -30,7 +30,7 @@ type Config struct {
 	FrontendURI     string   `json:"frontend_uri"`      // 登录完成后的前端地址（302 目标 origin）
 	Scopes          []string `json:"scopes"`            // 默认 openid profile email
 	GroupsClaim     string   `json:"groups_claim"`      // 组名数组所在 claim，默认 groups
-	AdminClaim      string   `json:"admin_claim"`       // 可空=不映射管理员（FR-19 默认关闭）
+	AdminClaim      string   `json:"admin_claim"`       // 可空=不映射管理员（默认关闭）
 	AdminClaimValue string   `json:"admin_claim_value"` // 该 claim 含此值 → is_admin
 }
 

@@ -1,5 +1,5 @@
 /**
- * 认证信息存取（localStorage，架构 §4.1）。
+ * 认证信息存取（localStorage）。
  * - token 与用户信息分开两个 key；刷新页面直接读 localStorage 恢复登录态，
  *   不额外调 /me 类接口校验——首次 401 时由 client 全局兜底踢出。
  * - 全局事件总线：client 中间件在 401 / AUTH_007 时广播，路由层统一导航。

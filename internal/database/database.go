@@ -18,10 +18,10 @@ import (
 	"woodpecker/migrations"
 )
 
-// Open 建立 GORM 连接；连接池参数来自配置（数据库设计 §6，默认 20/5/30min）。
+// Open 建立 GORM 连接；连接池参数来自配置（数据库设计 ，默认 20/5/30min）。
 func Open(dsn string, maxOpen, maxIdle, maxLifetimeMinutes int) (*gorm.DB, error) {
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		PrepareStmt: false, // 数据库设计 §6：复杂手写 SQL 为主，关闭预编译缓存
+		PrepareStmt: false, // 数据库设计：复杂手写 SQL 为主，关闭预编译缓存
 	})
 	if err != nil {
 		return nil, err

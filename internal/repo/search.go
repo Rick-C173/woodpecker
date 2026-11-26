@@ -9,7 +9,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// SearchHit 混合检索单条命中（快照字段，API设计.md §5）。
+// SearchHit 混合检索单条命中（快照字段，md/API设计.md）。
 type SearchHit struct {
 	ChunkID     int64
 	DocumentID  int64
@@ -21,17 +21,17 @@ type SearchHit struct {
 	Score       float64 // RRF 融合分（k=60）
 }
 
-// SearchRepo 手写检索 SQL（数据库设计.md §4：不走 GORM 条件构造）。
+// SearchRepo 手写检索 SQL（数据库设计.md：不走 GORM 条件构造）。
 type SearchRepo struct{ db *gorm.DB }
 
 func NewSearchRepo(db *gorm.DB) *SearchRepo { return &SearchRepo{db: db} }
 
 // hybridSearchSQL 混合检索：向量 HNSW + trigram 模糊，RRF 融合（k=60），Top-50 送 rerank。
-// 两个候选侧均带阈值过滤（见 md/调参笔记.md §1）：
-//   - 向量侧余弦距离 > 0.85（相似度 < 0.15）的命中丢弃：HNSW top-N 语义下总会返回最近邻，
-//     无阈值则任何查询都有结果，空态（无命中）永远不会出现；
-//   - 关键词侧 similarity > 0.05 而非 % 运算符默认 0.3：中文短词（2 字）的 trigram
-//     similarity 上限低，默认阈值会导致关键词兜底几乎不命中。
+// 两个候选侧均带阈值过滤（见 md/调参笔记.md）：
+// - 向量侧余弦距离 > 0.85（相似度 < 0.15）的命中丢弃：HNSW top-N 语义下总会返回最近邻，
+// 无阈值则任何查询都有结果，空态（无命中）永远不会出现；
+// - 关键词侧 similarity > 0.05 而非 % 运算符默认 0.3：中文短词（2 字）的 trigram
+// similarity 上限低，默认阈值会导致关键词兜底几乎不命中。
 const hybridSearchSQL = `
 WITH vec AS (
     SELECT id, row_number() OVER (ORDER BY embedding <=> @vec) AS rank

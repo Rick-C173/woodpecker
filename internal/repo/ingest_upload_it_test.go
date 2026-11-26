@@ -1,6 +1,6 @@
 //go:build integration
 
-// 上传接入的事务与回滚真库集成测试（审计 P1-9）。
+// 上传接入的事务与回滚真库集成测试。
 package repo
 
 import (
@@ -14,7 +14,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// TestCreateDocumentWithTaskRollbackIT P1-9：建任务失败时文档必须整体回滚，
+// TestCreateDocumentWithTaskRollbackIT：建任务失败时文档必须整体回滚，
 // 不留「有文档没任务」的待处理僵尸文档（Retry 只接受 failed，用户重试不了）。
 func TestCreateDocumentWithTaskRollbackIT(t *testing.T) {
 	itTruncate(t)

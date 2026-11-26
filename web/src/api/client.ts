@@ -1,5 +1,5 @@
 /**
- * API client（架构 §1.9 / §4.1）：
+ * API client：
  * openapi-typescript 生成类型（src/api/schema.d.ts，勿手改）+ openapi-fetch 薄运行时。
  * 封装层职责：
  *   - 请求侧注入 Authorization: Bearer

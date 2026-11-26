@@ -21,7 +21,7 @@ type UserLookupRepo interface {
 // TODO(方向待办-2): MCP Server——把知识库检索/摄取能力以 MCP 协议（HTTP transport）暴露，
 // 供 AI 辅助开发工具直连；依赖 API Token 先行。见 md/形态扩展可行性-MCP-CLI-桌面.md。（2026-11-26 规划）
 //
-// Deps 组合根注入：main.go 构造 repos/services 后传入（技术选型 §5 分层）。
+// Deps 组合根注入：main.go 构造 repos/services 后传入。
 type Deps struct {
 	Cfg      *config.Config
 	DB       *gorm.DB
@@ -31,31 +31,31 @@ type Deps struct {
 	UserRepo UserLookupRepo
 	Issuer   *jwt.Issuer
 
-	// M3：模型服务配置（FR-12）
+	// 模型服务配置
 	ModelCfg *ModelCfgHandler
 
-	// M4：文档与摄取（FR-03/04/05/11）
+	// 文档与摄取
 	Document *DocumentHandler
 
-	// M5：混合检索（FR-10）
+	// 混合检索
 	Search *SearchHandler
 
-	// M6：会话与问答（FR-07/08/09/14）
+	// 会话与问答
 	Chat *ChatHandler
 
-	// M7：系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15）
+	// 系统设置与审计/反馈查询
 	AdminSettings *AdminSettingsHandler
 
-	// M10：邮箱邀请制注册（FR-16）
+	// 邮箱邀请制注册
 	Invite *InviteHandler
 
-	// M12：用户组与组授权（FR-18）
+	// 用户组与组授权
 	Groups *GroupHandler
 
-	// M13：企业单点登录 SSO / OIDC（FR-19）
+	// 企业单点登录 SSO / OIDC
 	OIDC *OIDCHandler
 
-	// M15：个人 API Token（FR-20）；nil=不注册路由（最小组装兼容）
+	// 个人 API Token；nil=不注册路由（最小组装兼容）
 	Tokens *APITokenHandler
 
 	KBLookup middleware.KBLookup
@@ -63,7 +63,7 @@ type Deps struct {
 	OnAdminKBAccess func(ctx context.Context, userID, kbID int64, method, path, ip string)
 
 	Pinger Pinger // 可选：测试注入探针；为空时由 DB 派生
-	// RedisPinger 可选：Redis（asynq 队列/默认配置缓存）探针；为空时探针视为未配置该依赖（P2-27）
+	// RedisPinger 可选：Redis（asynq 队列/默认配置缓存）探针；为空时探针视为未配置该依赖
 	RedisPinger Pinger
 
 	// NoRoute 可选：非 API 路径兜底处理器——单二进制部署时内嵌前端 SPA
@@ -72,7 +72,6 @@ type Deps struct {
 }
 
 // NewRouter 装配全局中间件与 /api/v1 路由。
-// 后续里程碑在此追加：kbs/documents(M2/M4) → search(M5) → conversations(M6) → admin-settings/audit(M7)。
 func NewRouter(d Deps) *gin.Engine {
 	cfg := d.Cfg
 	if cfg.LogLevel != "debug" {
@@ -104,13 +103,13 @@ func NewRouter(d Deps) *gin.Engine {
 	// auth（公开）
 	v1.POST("/auth/login", d.Auth.Login)
 	v1.POST("/auth/register", d.Auth.Register)
-	// M10：邮箱邀请制（FR-16）公开端点
+	// 邮箱邀请制公开端点
 	if d.Invite != nil {
 		v1.GET("/auth/invitations/:token", d.Invite.ValidateInvitation)
 		v1.POST("/auth/register/invited", d.Invite.RegisterInvited)
 	}
 
-	// M13：SSO / OIDC（FR-19，公开；未启用时 login 404、前端按钮隐藏）
+	// SSO / OIDC（公开；未启用时 login 404、前端按钮隐藏）
 	if d.OIDC != nil {
 		v1.GET("/auth/oidc/status", d.OIDC.Status)
 		v1.GET("/auth/oidc/login", d.OIDC.Login)
@@ -118,17 +117,17 @@ func NewRouter(d Deps) *gin.Engine {
 		v1.POST("/auth/oidc/token", d.OIDC.TokenExchange)
 	}
 
-	// auth（登录态）：全局限流（API 设计 §1，阈值可配 RATE_LIMIT_PER_MIN，<=0 关闭）
+	// auth（登录态）：全局限流（API设计.md，阈值可配 RATE_LIMIT_PER_MIN，<=0 关闭）
 	limiter := middleware.NewRateLimiter(cfg.RateLimitPerMin, time.Minute)
 	authed := v1.Group("", middleware.Auth(d.Issuer, userLookup(d.UserRepo), apiTokenLookup(d.Tokens)), limiter.Handler(middleware.UserKey))
 	// 改密接口本身（含首登强制改密）不受强制改密拦截；成功后 token_version+1 需重新登录。
 	authed.POST("/auth/password", d.Auth.ChangePassword)
 
-	// 首登强制改密（PRD FR-01 / 审计 P1-4）：除改密白名单外，带 must_change_password 的会话一律 403 AUTH_07。
+	// 首登强制改密：除改密白名单外，带 must_change_password 的会话一律 403 AUTH_07。
 	// mustChangeOK 与 authed 权限完全一致，只是多一层状态拦截。
 	mustChangeOK := authed.Group("", middleware.RequirePasswordChanged())
 
-	// 个人 API Token（M15 / FR-20）：仅本人管理；首登未改密的 JWT 会话不可创建
+	// 个人 API Token：仅本人管理；首登未改密的 JWT 会话不可创建
 	// （机器凭证路径 must_change_password 恒为 false，不受此拦截）。
 	if d.Tokens != nil {
 		mustChangeOK.GET("/tokens", d.Tokens.List)
@@ -136,7 +135,7 @@ func NewRouter(d Deps) *gin.Engine {
 		mustChangeOK.DELETE("/tokens/:id", d.Tokens.Revoke)
 	}
 
-	// 知识库（FR-02）：建/改/删与成员授权仅管理员；库内读取需成员资格（R6 不可见原则）
+	// 知识库：建/改/删与成员授权仅管理员；库内读取需成员资格（不可见原则）
 	var adminBypass func(*gin.Context, int64, int64)
 	if d.OnAdminKBAccess != nil {
 		adminBypass = func(c *gin.Context, userID, kbID int64) {
@@ -151,14 +150,14 @@ func NewRouter(d Deps) *gin.Engine {
 	kb.GET("", d.KB.Get)
 	kb.PATCH("", middleware.Admin(), d.KB.Update)
 	kb.DELETE("", middleware.Admin(), d.KB.Delete)
-	// 成员管理（R6）：管理员或库内管理者（owner 可授权，FR-02 扩展）
+	// 成员管理：管理员或库内管理者（owner 可授权，扩展）
 	members := kb.Group("/members", middleware.KBMemberManager())
 	members.GET("", d.KB.ListMembers)
 	members.POST("", d.KB.AddMember)
 	members.PATCH("/:user", d.KB.UpdateMemberRole)
 	members.DELETE("/:user", d.KB.RemoveMember)
 
-	// 组授权（FR-18）：管理员或库内管理者
+	// 组授权：管理员或库内管理者
 	if d.Groups != nil {
 		gr := kb.Group("/group-roles", middleware.KBMemberManager())
 		gr.GET("", d.Groups.ListGrants)
@@ -167,19 +166,19 @@ func NewRouter(d Deps) *gin.Engine {
 		gr.DELETE("/:group", d.Groups.RevokeGrant)
 	}
 
-	// 检索（FR-10，API设计.md §3.7）：成员可用（KBAccess 已拦截）
+	// 检索（md/API设计.md）：成员可用（KBAccess 已拦截）
 	if d.Search != nil {
 		kb.GET("/search", d.Search.Search)
 	}
 
-	// 会话（FR-09，API设计.md §3.7）：库内建/列（成员），详情/问答在顶层 /conversations 组
+	// 会话（md/API设计.md）：库内建/列（成员），详情/问答在顶层 /conversations 组
 	if d.Chat != nil {
 		kb.GET("/conversations", d.Chat.ListConversations)
 		kb.POST("/conversations", d.Chat.CreateConversation)
 	}
 
-	// 文档与摄取（FR-03/04/05/11，API设计.md §3.6）
-	// 读取=成员（KBAccess 已拦截）；接入/重试/同步=编辑者+；删除/重建索引=管理者+（R6）
+	// 文档与摄取（md/API设计.md）
+	// 读取=成员（KBAccess 已拦截）；接入/重试/同步=编辑者+；删除/重建索引=管理者+
 	if d.Document != nil {
 		docs := kb.Group("/documents")
 		docs.GET("", d.Document.List)
@@ -191,16 +190,16 @@ func NewRouter(d Deps) *gin.Engine {
 		docs.POST("/:doc/sync", middleware.RequireKBEditor(), d.Document.Sync)
 		docs.DELETE("/:doc", middleware.RequireKBOwner(), d.Document.Delete)
 		docs.POST("/:doc/reindex", middleware.RequireKBOwner(), d.Document.Reindex)
-		// M14 Git 自动同步：定时拉取开关 + webhook 验签 token（编辑者+）
+		// Git 自动同步：定时拉取开关 + webhook 验签 token（编辑者+）
 		docs.PATCH("/:doc/auto-sync", middleware.RequireKBEditor(), d.Document.SetAutoSync)
 		docs.POST("/:doc/webhook-secret", middleware.RequireKBEditor(), d.Document.RotateWebhookSecret)
-		// M14 webhook 回调：公开路由（Git 平台调用，X-Woodpecker-Token 校验替代用户认证）
+		// webhook 回调：公开路由（Git 平台调用，X-Woodpecker-Token 校验替代用户认证）
 		v1.POST("/kbs/:kb/documents/:doc/webhook", d.Document.Webhook)
 	}
 
-	// 会话与问答（FR-07/09，API设计.md §3.7）：
+	// 会话与问答（md/API设计.md）：
 	// 访问规则在 service 层（先校验库成员资格再校验所属用户，非成员/他人会话统一 404）；
-	// 提问挂问答限流 10 req/min（API 设计 §1）
+	// 提问挂问答限流 10 req/min（API设计.md）
 	if d.Chat != nil {
 		convs := mustChangeOK.Group("/conversations", chatAccess(d.Chat, d.KBLookup))
 		convs.GET("/:c", d.Chat.GetConversation)
@@ -213,7 +212,7 @@ func NewRouter(d Deps) *gin.Engine {
 	}
 
 	// admin（管理员）
-	// 顺序：Auth → 限流 → Admin → 强制改密（限流必须在 Auth 之后才能取到 user key，P2-30）。
+	// 顺序：Auth → 限流 → Admin → 强制改密（限流必须在 Auth 之后才能取到 user key）。
 	// 越权优先返回 FORBIDDEN（不向无权限者泄露账号改密状态），
 	// 管理员一旦被标记改密仍会被 AUTH_07 拦在业务接口之外。
 	admin := v1.Group("/admin",
@@ -228,7 +227,7 @@ func NewRouter(d Deps) *gin.Engine {
 		admin.POST("/users", au.Create)
 		admin.PATCH("/users/:id", au.Patch)
 		admin.POST("/users/:id/reset-password", au.ResetPassword)
-		// M10：邮箱邀请制（FR-16）
+		// 邮箱邀请制
 		if d.Invite != nil {
 			admin.POST("/invitations", d.Invite.CreateInvitations)
 			admin.GET("/invitations", d.Invite.ListInvitations)
@@ -239,7 +238,7 @@ func NewRouter(d Deps) *gin.Engine {
 			admin.POST("/email-settings/test", d.Invite.TestEmail)
 		}
 
-		// M12：用户组（FR-18，管理员）
+		// 用户组（管理员）
 		if d.Groups != nil {
 			gp := d.Groups
 			admin.GET("/groups", gp.List)
@@ -251,14 +250,14 @@ func NewRouter(d Deps) *gin.Engine {
 			admin.DELETE("/groups/:id/members/:user", gp.RemoveMember)
 		}
 
-		// M13：OIDC 配置（FR-19，管理员）
+		// OIDC 配置（管理员）
 		if d.OIDC != nil {
 			admin.GET("/oidc-settings", d.OIDC.GetOidcSettings)
 			admin.PATCH("/oidc-settings", d.OIDC.PatchOidcSettings)
 			admin.POST("/oidc-settings/test", d.OIDC.TestOidcSettings)
 		}
 
-		// 模型服务配置（FR-12）
+		// 模型服务配置
 		mc := d.ModelCfg
 		admin.GET("/model-services", mc.ListServices)
 		admin.POST("/model-services", mc.CreateService)
@@ -270,7 +269,7 @@ func NewRouter(d Deps) *gin.Engine {
 		admin.PATCH("/model-entries/:id", mc.UpdateEntry)
 		admin.DELETE("/model-entries/:id", mc.DeleteEntry)
 
-		// 系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15，API设计.md §3.4）
+		// 系统设置与审计/反馈查询（，md/API设计.md）
 		if d.AdminSettings != nil {
 			as := d.AdminSettings
 			admin.GET("/settings", as.Get)
@@ -291,7 +290,7 @@ func NewRouter(d Deps) *gin.Engine {
 }
 
 // userLookup Auth 中间件的用户状态查询：一次回查同时提供 token_version 比对、
-// 禁用校验与首登强制改密标记（审计 P1-4，避免每请求多一次查库）。
+// 禁用校验与首登强制改密标记（避免每请求多一次查库）。
 func userLookup(users UserLookupRepo) middleware.UserLookup {
 	return func(c *gin.Context, userID int64) (middleware.UserState, error) {
 		u, err := users.GetByID(c.Request.Context(), userID)
@@ -307,7 +306,7 @@ func userLookup(users UserLookupRepo) middleware.UserLookup {
 	}
 }
 
-// apiTokenLookup Auth 中间件的 API Token 校验闭包（M15 / FR-20）：
+// apiTokenLookup Auth 中间件的 API Token 校验闭包：
 // 明文 wpk_ 串 → service 校验（无效/吊销/过期统一 TOK_002）→ 返回所属用户 ID。
 // 用户状态（禁用即时失效 / CtxIsAdmin）由 Auth 内既有 lookup 回查覆盖。
 // handler 为 nil 时返回 nil（Auth 跳过 token 分流，最小组装兼容）。

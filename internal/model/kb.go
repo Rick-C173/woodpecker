@@ -2,14 +2,14 @@ package model
 
 import "time"
 
-// 库内角色（PRD R6）：层级 管理者 > 编辑者 > 成员，数值越小权限越高。
+// 库内角色：层级 管理者 > 编辑者 > 成员，数值越小权限越高。
 const (
 	KBRoleOwner  int16 = 1
 	KBRoleEditor int16 = 2
 	KBRoleMember int16 = 3
 )
 
-// 知识库可见性（PRD FR-17）：1=私有（默认，仅成员可见）；2=全员可见（登录用户只读）。
+// 知识库可见性：1=私有（默认，仅成员可见）；2=全员可见（登录用户只读）。
 const (
 	KBVisibilityPrivate int16 = 1
 	KBVisibilityOrg     int16 = 2
@@ -47,7 +47,7 @@ type KnowledgeBase struct {
 	ID          int64     `gorm:"primaryKey;column:id"`
 	Name        string    `gorm:"column:name;size:50"`
 	Description string    `gorm:"column:description;size:500"`
-	Visibility  int16     `gorm:"column:visibility"` // 1=私有 2=全员可见（FR-17）
+	Visibility  int16     `gorm:"column:visibility"` // 1=私有 2=全员可见
 	CreatedBy   int64     `gorm:"column:created_by"`
 	CreatedAt   time.Time `gorm:"column:created_at"`
 	UpdatedAt   time.Time `gorm:"column:updated_at"`

@@ -1,5 +1,5 @@
 /**
- * 错误态组件（三态规范 §4.5）：图标 + ERROR_MESSAGES 文案 + 重试按钮 + request_id 小字。
+ * 错误态组件（三态规范）：图标 + ERROR_MESSAGES 文案 + 重试按钮 + request_id 小字。
  */
 
 import { AlertTriangle, RotateCcw } from 'lucide-react';

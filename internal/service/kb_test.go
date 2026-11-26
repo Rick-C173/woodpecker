@@ -308,7 +308,7 @@ func TestKBMemberErrorPaths(t *testing.T) {
 	assert.Equal(t, 1, env.KBs.MemberCount(kb.ID)) // 仅剩创建者 owner 行
 }
 
-// TestKBVisibility FR-17 可见性：建库取值校验、切换审计、org 库列表/详情对非成员可见。
+// TestKBVisibility 可见性：建库取值校验、切换审计、org 库列表/详情对非成员可见。
 func TestKBVisibility(t *testing.T) {
 	env, root, dev := kbEnv(t)
 	ctx := context.Background()

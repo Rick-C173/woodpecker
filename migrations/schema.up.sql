@@ -1,15 +1,15 @@
--- Woodpecker 初始表结构（v1 合并基线，2026-11-26 终态 schema，含 M15 API Token）。
+-- Woodpecker 初始表结构（v1 合并基线，2026-11-26 终态 schema，含 API Token）。
 -- ⚠ 迁移纪律（migrations.go / 数据库设计.md 头部）：
---   1. 本文件为基线：功能开发期可临时新增 schema_patch_<feature>.up.sql（"." 字典序小于
---      "_"，保证基线先执行），功能验证完毕把 patch 内容合并回本文件并删除 patch 文件；
---   2. 再次合并的唯一条件：所有部署环境均可 DROP 重建（无生产数据窗口期），人工决策执行；
---      一旦出现生产数据，合并窗口永久关闭，转为只增不改；
---   3. chunks 引用 document_files、messages 引用 model_entries，建表顺序不可调换。
+-- 1. 本文件为基线：功能开发期可临时新增 schema_patch_<feature>.up.sql（"." 字典序小于
+-- "_"，保证基线先执行），功能验证完毕把 patch 内容合并回本文件并删除 patch 文件；
+-- 2. 再次合并的唯一条件：所有部署环境均可 DROP 重建（无生产数据窗口期），人工决策执行；
+-- 一旦出现生产数据，合并窗口永久关闭，转为只增不改；
+-- 3. chunks 引用 document_files、messages 引用 model_entries，建表顺序不可调换。
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
--- 用户与权限（PRD R6）：email 为登录身份之一（FR-16）与 OIDC 身份锚点（FR-19）；
+-- 用户与权限：email 为登录身份之一与 OIDC 身份锚点；
 -- auth_source 1=本地密码 2=OIDC（OIDC 建号账号无本地密码，密码位为随机不可登录哈希）
 CREATE TABLE users (
     id                   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -28,7 +28,7 @@ CREATE TABLE users (
 );
 CREATE UNIQUE INDEX uq_users_email ON users(email) WHERE email IS NOT NULL;
 
--- 模型服务配置（PRD FR-12），先于 messages 建表
+-- 模型服务配置，先于 messages 建表
 CREATE TABLE model_services (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name        VARCHAR(100) NOT NULL,
@@ -52,7 +52,7 @@ CREATE TABLE model_entries (
 
 CREATE UNIQUE INDEX uq_model_entries_default ON model_entries(purpose) WHERE is_default;
 
--- 知识库：visibility 1=私有（仅成员）2=全员可见（登录用户等效只读成员，FR-17）
+-- 知识库：visibility 1=私有（仅成员）2=全员可见（登录用户等效只读成员）
 CREATE TABLE knowledge_bases (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name        VARCHAR(50)  NOT NULL,
@@ -73,7 +73,7 @@ CREATE TABLE kb_members (
 );
 CREATE INDEX idx_kb_members_user ON kb_members(user_id);
 
--- 用户组（FR-18）：auto=true 的组由 OIDC groups claim 同步（FR-19）；
+-- 用户组：auto=true 的组由 OIDC groups claim 同步；
 -- created_by 无 users 外键（仅审计信息）：0=系统自动创建（OIDC 组同步）
 CREATE TABLE user_groups (
     id          BIGSERIAL PRIMARY KEY,
@@ -106,7 +106,7 @@ CREATE TABLE kb_group_roles (
 );
 CREATE INDEX idx_kb_group_roles_group ON kb_group_roles(group_id);
 
--- 邀请注册（FR-16）：每邮箱一条，重复邀请覆盖 token（重发）；
+-- 邀请注册：每邮箱一条，重复邀请覆盖 token（重发）；
 -- token 只存 sha256 哈希（URL 明文仅出现在邮件与创建响应中，库泄漏不泄露可用链接）
 CREATE TABLE invites (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -125,7 +125,7 @@ CREATE TABLE invites (
 );
 CREATE INDEX idx_invites_status ON invites(status, created_at DESC);
 
--- M14 Git 自动同步（FR-03 增强）：auto_sync=true 时 worker 周期扫描入队增量 sync
+-- Git 自动同步：auto_sync=true 时 worker 周期扫描入队增量 sync
 -- （间隔 GIT_AUTO_SYNC_MINUTES）；webhook_secret 为 AES-GCM 加密验签 token
 -- （Git 平台自定义 header X-Woodpecker-Token 比对，NULL=未启用）
 CREATE TABLE documents (
@@ -242,7 +242,7 @@ CREATE TABLE feedbacks (
     UNIQUE (message_id, user_id)
 );
 
--- 摄取任务（FR-06）：重启恢复依赖 worker_id 归属 + heartbeat_at 时间兜底，缺一不可——
+-- 摄取任务：重启恢复依赖 worker_id 归属 + heartbeat_at 时间兜底，缺一不可——
 -- 仅按 worker_id 判定时跨重启标识变化（k8s 主机名必变）会留下永久 running 的僵尸任务；
 -- 仅按时间判定时无法区分「正常长任务」与「重启残留」，归属列仍是启动恢复的第一依据。
 CREATE TABLE ingest_tasks (

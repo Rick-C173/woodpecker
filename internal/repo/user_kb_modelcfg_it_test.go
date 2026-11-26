@@ -1,6 +1,6 @@
 //go:build integration
 
-// UserRepo / KBRepo / ModelCfgRepo 真库集成测试（M1-M3 仓储方法分支）。
+// UserRepo / KBRepo / ModelCfgRepo 真库集成测试（仓储方法分支）。
 package repo
 
 import (
@@ -161,7 +161,7 @@ func TestModelCfgRepoIT(t *testing.T) {
 	assert.Equal(t, e1.ID, defEntry.ID)
 	assert.Equal(t, "deepseek", defSvc.Name)
 
-	// CountDefaultEntries 与真库同口径（审计 P1-6：停用服务前的守门条件）
+	// CountDefaultEntries 与真库同口径（停用服务前的守门条件）
 	n, err := r.CountDefaultEntries(ctx, svc.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n, "该服务下有 1 条默认条目")

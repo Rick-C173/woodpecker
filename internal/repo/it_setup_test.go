@@ -1,9 +1,9 @@
 //go:build integration
 
 // 仓储层真库集成测试环境（TestMain）：
-//   - 优先读 TEST_DSN（CI 用 service 容器注入）
-//   - 缺省连本机 127.0.0.1:5433（docker-compose.dev.yml 备用栈）
-//   - 不可达则整体退出（CI 的 backend job 会先跑普通单测，此处失败可见）
+// - 优先读 TEST_DSN（CI 用 service 容器注入）
+// - 缺省连本机 127.0.0.1:5433（docker-compose.dev.yml 备用栈）
+// - 不可达则整体退出（CI 的 backend job 会先跑普通单测，此处失败可见）
 package repo
 
 import (
@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 		err = sqlDB.PingContext(ctx)
 	}
 	if err != nil {
-		// CI 里库不可达必须显式失败：os.Exit(0) 会让 9 个仓储用例无声消失而 CI 全绿（审计 §3.4）。
+		// CI 里库不可达必须显式失败：os.Exit(0) 会让 9 个仓储用例无声消失而 CI 全绿。
 		if os.Getenv("CI") != "" {
 			log.Fatalf("集成测试需要 PostgreSQL，CI 环境不得跳过（设置 TEST_DSN）: %v", err)
 		}

@@ -137,7 +137,7 @@ func (r *GroupRepo) GetMemberByID(ctx context.Context, groupID, userID int64) (*
 	return &m, nil
 }
 
-// ListAutoGroupsByUser 用户当前所在且参与 OIDC 同步的组（FR-19 组同步对齐用）。
+// ListAutoGroupsByUser 用户当前所在且参与 OIDC 同步的组（组同步对齐用）。
 func (r *GroupRepo) ListAutoGroupsByUser(ctx context.Context, userID int64) ([]model.UserGroup, error) {
 	var rows []model.UserGroup
 	err := r.dbx(ctx).
@@ -198,7 +198,7 @@ func (r *GroupRepo) ListGrantsByGroup(ctx context.Context, groupID int64) ([]mod
 	return rows, err
 }
 
-// GetEffectiveRole 库内有效角色（FR-18）：
+// GetEffectiveRole 库内有效角色：
 // 直接授权(kb_members) 与组授权(kb_group_roles ∩ group_members) 的最高者（数值越小权限越高）。
 // 无任何角色 → ErrNotFound。每次实时查询（组员/授权变化即时生效）。
 func (r *GroupRepo) GetEffectiveRole(ctx context.Context, kbID, userID int64) (int16, error) {

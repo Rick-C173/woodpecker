@@ -1,5 +1,5 @@
 /**
- * SSO 登录配置（FR-19，/admin/oidc）：OIDC IdP 连接参数 + 连接测试。
+ * SSO 登录配置（/admin/oidc）：OIDC IdP 连接参数 + 连接测试。
  * client_secret 不回显（保存时留空=不修改）；groups_claim 默认 groups；
  * admin_claim 留空=不映射管理员（仅对 JIT 新用户生效）。保存记审计。
  */

@@ -27,7 +27,7 @@ export interface ChatWindowProps {
   onRetry: (content: string) => void;
 }
 
-/** 会话内错误卡（LLM_001/LLM_002/429 限流/超时均走此处，§4.2）。 */
+/** 会话内错误卡（LLM_001/LLM_002/429 限流/超时均走此处）。 */
 function InlineErrorCard({
   code,
   message,

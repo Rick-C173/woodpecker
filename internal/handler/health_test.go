@@ -22,7 +22,7 @@ func testRouter(db, redis Pinger) *gin.Engine {
 	return r
 }
 
-// /healthz 是 liveness 探针：仅进程存活即 200，不探测 DB/Redis（审查 #3：依赖抖动时
+// /healthz 是 liveness 探针：仅进程存活即 200，不探测 DB/Redis（：依赖抖动时
 // liveness 失败触发容器重启只会放大故障；依赖就绪判定归 /readyz）。
 func TestHealthzLivenessOnly(t *testing.T) {
 	for name, p := range map[string]Pinger{"ok": pingerOK, "err": pingerErr} {
@@ -38,7 +38,7 @@ func TestHealthzLivenessOnly(t *testing.T) {
 	}
 }
 
-// /readyz 是 readiness 探针：依赖全就绪 200（审查 #3 拆分后的依赖判定入口）。
+// /readyz 是 readiness 探针：依赖全就绪 200（拆分后的依赖判定入口）。
 func TestReadyzOK(t *testing.T) {
 	r := testRouter(pingerOK, pingerOK)
 
@@ -51,7 +51,7 @@ func TestReadyzOK(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `"redis":"up"`)
 }
 
-// DB 挂掉必须被就绪探针发现（P2-27）：503 + SYS_001 + 依赖明细。
+// DB 挂掉必须被就绪探针发现：503 + SYS_001 + 依赖明细。
 func TestReadyzDBDown(t *testing.T) {
 	r := testRouter(pingerErr, pingerOK)
 
@@ -66,7 +66,7 @@ func TestReadyzDBDown(t *testing.T) {
 }
 
 // Redis 挂掉（asynq 队列与默认配置缓存同时失效）必须被就绪探针发现，
-// 且错误码为 SYS_002（审查 #2：SYS_001 语义是「数据库不可用」，不能混用）。
+// 且错误码为 SYS_002（SYS_001 语义是「数据库不可用」，不能混用）。
 func TestReadyzRedisDown(t *testing.T) {
 	r := testRouter(pingerOK, pingerErr)
 

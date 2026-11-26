@@ -1,6 +1,6 @@
 package worker_test
 
-// 验收回归 8-2 单测版（不依赖 PostgreSQL，走 FakeDocRepo 真实内存分块实现）。
+// 单测版（不依赖 PostgreSQL，走 FakeDocRepo 真实内存分块实现）。
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// TestPipelineSyncClearsChunksOfEmptiedFile 验收回归 8-2（单测版，不依赖 PG）：
+// TestPipelineSyncClearsChunksOfEmptiedFile （单测版，不依赖 PG）：
 // 文件被清空（切不出块）后，增量同步必须删掉该文件的旧分块，未变更文件不受影响。
 func TestPipelineSyncClearsChunksOfEmptiedFile(t *testing.T) {
 	e := newPipeEnv(t)

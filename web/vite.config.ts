@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import path from 'node:path';
 
-// M8 性能修复（P2.1）：主 chunk 976kB 过大。把 markdown 渲染链（react-markdown
+// 性能修复：主 chunk 976kB 过大。把 markdown 渲染链（react-markdown
 // 的 unified/micromark/mdast/hast 生态）与 shiki 代码高亮链拆为独立 chunk，
 // 其余 node_modules 依赖拆入公共 vendor chunk，降低主入口体积。
 const markdownPkgs = [

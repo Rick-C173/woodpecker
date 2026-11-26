@@ -32,7 +32,7 @@ var (
 	ErrURLNotHTML      = errors.New("URL 内容不是 HTML 页面")
 )
 
-// 拉取过程限制（R2）。
+// 拉取过程限制。
 const (
 	maxSingleFileBytes = 5 << 20 // 单文件 5MB（超出跳过并标记）
 	gitTimeout         = 10 * time.Minute
@@ -47,24 +47,24 @@ var skipDirs = map[string]bool{
 
 // SourceFile 拉取到的源文件（仅受支持且未排除的文件带内容）。
 type SourceFile struct {
-	Path    string // 相对路径（/ 分隔）
+	Path    string // 相对路径（分隔）
 	Content []byte
 }
 
 // FetchResult 拉取结果。
 type FetchResult struct {
 	Files     []SourceFile
-	Excluded  []string // R1b / ignore_rules 命中的相对路径（文件清单标"已排除"）
+	Excluded  []string // / ignore_rules 命中的相对路径（文件清单标"已排除"）
 	Oversized []string // 超过单文件上限的路径（文件清单标"失败"）
 	Commit    string   // git HEAD hash；URL 为空
 	TotalSize int64    // 受支持文件总大小
-	RepoSize  int64    // 遍历到的全部文件大小（R2 上限判定）
-	FileSeen  int      // 遍历到的全部文件数（R2 上限判定）
+	RepoSize  int64    // 遍历到的全部文件大小（上限判定）
+	FileSeen  int      // 遍历到的全部文件数（上限判定）
 }
 
 // gitTokenUsername 私有仓库 token 认证的用户名位取值（可用 GIT_TOKEN_USERNAME 覆盖）。
 // GitLab PAT 要求 `oauth2:<token>`；GitHub / Bitbucket 同样接受该组合，
-// 故默认用它覆盖三类平台的 HTTPS 认证（审计 P2-36）。
+// 故默认用它覆盖三类平台的 HTTPS 认证。
 const defaultGitTokenUsername = "oauth2"
 
 // 凭证类型（与 service.CredentialKind* 保持一致，落库为 {"kind","secret"}）。
@@ -80,9 +80,9 @@ type Credential struct {
 	Secret string `json:"secret"`
 }
 
-// ParseCredential 解析解密后的凭证明文（审计 P1-11/P1-12）：
-//   - 新数据：{"kind":"token|ssh","secret":"..."}
-//   - 旧数据：裸 token 字符串（kind 信息在落库前即丢失）→ 按 kind=token 兼容处理
+// ParseCredential 解析解密后的凭证明文：
+// - 新数据：{"kind":"token|ssh","secret":"..."}
+// - 旧数据：裸 token 字符串（kind 信息在落库前即丢失）→ 按 kind=token 兼容处理
 func ParseCredential(plain []byte) Credential {
 	s := strings.TrimSpace(string(plain))
 	if s == "" {
@@ -135,7 +135,7 @@ func sshUserFromURL(repoURL string) string {
 }
 
 // knownHostsCallback 优先用 known_hosts 校验主机指纹；文件缺失时退化为不校验并告警一次
-// （审计 P1-11：生产应配置 ~/.ssh/known_hosts 或 SSH_KNOWN_HOSTS）。
+// （生产应配置 ~/.ssh/known_hosts 或 SSH_KNOWN_HOSTS）。
 func knownHostsCallback() xssh.HostKeyCallback {
 	cb, err := gitssh.NewKnownHostsCallback()
 	if err != nil {
@@ -146,7 +146,7 @@ func knownHostsCallback() xssh.HostKeyCallback {
 	return cb
 }
 
-// authFor 按凭证 kind 与地址前缀选择传输层认证（审计 P1-11/P1-12）。
+// authFor 按凭证 kind 与地址前缀选择传输层认证。
 // 返回 nil 表示匿名访问。
 func authFor(repoURL string, cred Credential) (transport.AuthMethod, error) {
 	kind := strings.ToLower(strings.TrimSpace(cred.Kind))
@@ -156,7 +156,7 @@ func authFor(repoURL string, cred Credential) (transport.AuthMethod, error) {
 	}
 	if secret == "" {
 		if IsSSHURL(repoURL) {
-			// SSH 必须提供私钥；否则问题会被误报成「仓库不可达」（PRD FR-03 要求凭证）
+			// SSH 必须提供私钥；否则问题会被误报成「仓库不可达」（要求凭证）
 			return nil, fmt.Errorf("%w: SSH 仓库必须提供 credential{kind:\"ssh\",secret:<PEM 私钥>}",
 				ErrRepoUnreachable)
 		}
@@ -164,7 +164,7 @@ func authFor(repoURL string, cred Credential) (transport.AuthMethod, error) {
 	}
 	switch kind {
 	case CredentialKindToken:
-		// token 必须放**密码位**：GitLab PAT 只认 oauth2:<token>（审计 P2-36）
+		// token 必须放**密码位**：GitLab PAT 只认 oauth2:<token>
 		return &githttp.BasicAuth{Username: gitTokenUsername(), Password: secret}, nil
 	case CredentialKindSSH:
 		pub, err := gitssh.NewPublicKeys(sshUserFromURL(repoURL), []byte(secret), "")
@@ -238,7 +238,7 @@ func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxR
 			return nil
 		}
 		if !IsSupportedExt(rel) {
-			return nil // R1 之外的格式静默跳过（不进清单）
+			return nil // 不支持的格式静默跳过（不进清单）
 		}
 		if info.Size() > maxSingleFileBytes {
 			res.Oversized = append(res.Oversized, rel)

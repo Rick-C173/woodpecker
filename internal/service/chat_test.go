@@ -18,7 +18,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// ---- M6 会话问答测试替身 ----
+// ---- 会话问答测试替身 ----
 
 type fakeConvStore struct {
 	mu           sync.Mutex
@@ -108,7 +108,7 @@ func (f *fakeConvStore) DeleteConversation(_ context.Context, id int64) error {
 }
 
 // CreateMessage 尊重 ctx：已取消/已超时立即返回错误，与真库 database/sql 行为一致
-// （否则「断连后落库」的缺陷在单测里永远不可见，见审计 §3.4）。
+// （否则「断连后落库」的缺陷在单测里永远不可见，见）。
 func (f *fakeConvStore) CreateMessage(ctx context.Context, m *model.Message) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -348,7 +348,7 @@ func drainEvents(t *testing.T, ch <-chan service.ChatEvent) []service.ChatEvent 
 	return out
 }
 
-// ---- 会话访问规则（R6 非成员 404 → 他人 404 → 管理员放行） ----
+// ---- 会话访问规则（非成员 404 → 他人 404 → 管理员放行） ----
 
 func TestChatAccessRules(t *testing.T) {
 	store := newFakeConvStore()
@@ -406,7 +406,7 @@ func TestAskEventSequenceWithCitations(t *testing.T) {
 	assert.Equal(t, "citations", got[2].Type)
 	assert.Equal(t, "done", got[3].Type)
 	assert.Equal(t, "该接口在 ", got[0].Content)
-	// 回答只引用了 [1] → 只发 1 条（审计 P1-16：不再无条件发全部命中）
+	// 回答只引用了 [1] → 只发 1 条（不再无条件发全部命中）
 	require.Len(t, got[2].Items, 1)
 	assert.Equal(t, 1, got[2].Items[0].Seq)
 	assert.Equal(t, "internal/handler/auth.go", *got[2].Items[0].FilePath)
@@ -428,7 +428,7 @@ func TestAskEventSequenceWithCitations(t *testing.T) {
 	require.Len(t, cites, 1)
 	assert.Equal(t, int64(11), cites[0].ChunkID)
 
-	// 标题缺省取首条提问摘要（FR-09）
+	// 标题缺省取首条提问摘要
 	cNow, _ := store.GetConversationByID(context.Background(), c.ID)
 	require.NotNil(t, cNow.Title)
 	assert.Equal(t, "登录怎么实现的", *cNow.Title)
@@ -450,7 +450,7 @@ func TestAskNoHitsNoCitations(t *testing.T) {
 	require.NoError(t, err)
 	got := drainEvents(t, events)
 
-	// 依据不足：正常输出说明文字，不发 citations（FR-07）
+	// 依据不足：正常输出说明文字，不发 citations
 	require.Len(t, got, 2)
 	assert.Equal(t, "delta", got[0].Type)
 	assert.Equal(t, "done", got[1].Type)
@@ -633,7 +633,7 @@ func TestConversationCRUD(t *testing.T) {
 	require.ErrorIs(t, err, repo.ErrNotFound)
 }
 
-// ---- 点踩反馈（FR-14） ----
+// ---- 点踩反馈 ----
 
 func TestFeedbackRules(t *testing.T) {
 	store := newFakeConvStore()
@@ -685,7 +685,7 @@ func TestFeedbackRules(t *testing.T) {
 	assert.Nil(t, fb)
 }
 
-// ---- 引用与回答脱钩（审计 P1-16）：只发回答里真正标注过的命中 ----
+// ---- 引用与回答脱钩：只发回答里真正标注过的命中 ----
 
 // 回答只引用 [2] → 只落 1 条引用、seq=1、内容对应 hits[1]。
 func TestAskCitationsOnlyReferencedHits(t *testing.T) {
@@ -796,7 +796,7 @@ func TestAskCarriesHistory(t *testing.T) {
 	assert.Contains(t, req.Prompt, "第二问")
 }
 
-// ---- 输出校验与重试（FR-07：引用编号越界 → 重新生成一次） ----
+// ---- 输出校验与重试（引用编号越界 → 重新生成一次） ----
 
 func TestAskRetriesOnOutOfBoundsCitation(t *testing.T) {
 	store := newFakeConvStore()

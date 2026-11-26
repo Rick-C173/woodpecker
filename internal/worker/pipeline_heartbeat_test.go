@@ -1,6 +1,6 @@
 package worker
 
-// 心跳机制单测（验收回归 8-1）：任务处理期间必须周期性刷新 heartbeat_at，
+// 心跳机制单测：任务处理期间必须周期性刷新 heartbeat_at，
 // 且心跳 goroutine 在 ctx 取消/Process 返回后必须退出（不得泄漏）。
 //
 // 放在 worker 包内（非 _test 包）是为了注入包级心跳间隔 heartbeatInterval：

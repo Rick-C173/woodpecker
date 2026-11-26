@@ -1,5 +1,5 @@
 /**
- * 会话域 queries/mutations + SSE 提问流（架构 §1.2 / §4.2 / API设计 §3.7、§4）。
+ * 会话域 queries/mutations + SSE 提问流（API设计.md）。
  * - 会话列表 / 消息历史入 Query cache（staleTime 30s / Infinity）；
  *   一切写操作后按资源前缀 invalidate，不做乐观更新。
  * - SSE 流式内容不入 cache：走 chatStore（权威瞬态），done/interrupted 后

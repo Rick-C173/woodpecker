@@ -1,5 +1,5 @@
 /**
- * ChatInput：提问输入（受控 textarea，非 RHF 表单——架构 §1.4）。
+ * ChatInput：提问输入（受控 textarea，非 RHF 表单——）。
  * Enter 发送、Shift+Enter 换行；流式期间禁用输入、发送按钮变「停止」（正方形图标）。
  */
 

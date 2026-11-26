@@ -12,7 +12,7 @@ import (
 	"woodpecker/internal/testutil"
 )
 
-// ---- M14 Git 自动同步：定时拉取开关 / webhook 验签 / 扫描入队 ----
+// ---- Git 自动同步：定时拉取开关 / webhook 验签 / 扫描入队 ----
 
 func newAutoSyncEnv(t *testing.T) (*service.DocumentService, *testutil.FakeDocRepo, *testutil.FakeQueue) {
 	t.Helper()

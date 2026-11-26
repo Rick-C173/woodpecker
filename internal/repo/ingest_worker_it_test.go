@@ -1,6 +1,6 @@
 //go:build integration
 
-// 摄取任务 worker 归属真库集成测试（审计 P1-8）。
+// 摄取任务 worker 归属真库集成测试。
 package repo
 
 import (
@@ -14,7 +14,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// TestIngestTaskWorkerScopeIT P1-8：重启恢复只清理本 worker 的残留，不得杀掉其它实例的任务。
+// TestIngestTaskWorkerScopeIT：重启恢复只清理本 worker 的残留，不得杀掉其它实例的任务。
 func TestIngestTaskWorkerScopeIT(t *testing.T) {
 	itTruncate(t)
 	ctx := context.Background()
@@ -55,7 +55,7 @@ func TestIngestTaskWorkerScopeIT(t *testing.T) {
 	assert.Equal(t, model.DocStatusProcessing, gotDocB.Status, "B 的文档仍在处理中")
 }
 
-// TestIngestTaskLegacyNullWorkerIT P1-8：无归属（worker_id IS NULL）时只清理**运行中**的僵尸；
+// TestIngestTaskLegacyNullWorkerIT：无归属（worker_id IS NULL）时只清理**运行中**的僵尸；
 // 排队中（status=1）的任务不动——asynq 队列持久化，重启后会重投，DB 先置失败会造成库/队列不一致。
 func TestIngestTaskLegacyNullWorkerIT(t *testing.T) {
 	itTruncate(t)
@@ -100,7 +100,7 @@ func TestIngestTaskLegacyNullWorkerIT(t *testing.T) {
 	assert.Equal(t, model.TaskStatusFailed, gotRunning.Status, "运行中僵尸应置失败")
 }
 
-// TestIngestTaskCrossWorkerStaleIT 验收回归 8-1（原本会永久卡死的场景）：
+// TestIngestTaskCrossWorkerStaleIT （原本会永久卡死的场景）：
 // 上一实例 pod-aaa 处理中崩溃，任务停在 running 且归属 pod-aaa；新实例 pod-bbb 启动时按归属
 // 两段都不命中（旧实现的缺陷），必须靠心跳时间兜底回收，并把文档从处理中转为失败。
 func TestIngestTaskCrossWorkerStaleIT(t *testing.T) {
@@ -291,7 +291,7 @@ func TestFailStaleTasksReclaimsStaleTaskIT(t *testing.T) {
 	assert.False(t, running, "回收后不应再有运行中任务挡住 retry")
 }
 
-// TestTransitionTaskIfRunningGuardIT 审查 #1 回归：任务被 sweeper 回收（failed）后，
+// TestTransitionTaskIfRunningGuardIT 回归：任务被 sweeper 回收（failed）后，
 // 原 worker 的迟到收尾（finishTask 的 CAS 流转）必须被守卫拦下，不得把 failed 覆写回
 // success/queued——否则窗口期用户 retry 会与原 worker 双跑同一文档。
 func TestTransitionTaskIfRunningGuardIT(t *testing.T) {

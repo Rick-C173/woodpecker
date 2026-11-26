@@ -11,7 +11,7 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// 检索参数（技术选型 §6.2；调参笔记 md/调参笔记.md 记录迭代）。
+// 检索参数（调参笔记 md/调参笔记.md 记录迭代）。
 const (
 	searchCandidates  = 50  // 混合检索候选数（送 rerank）
 	searchMaxQueryLen = 500 // 查询词最大长度
@@ -40,7 +40,7 @@ type SearchReranker interface {
 	Rerank(ctx context.Context, cfg llm.ResolvedConfig, query string, docs []string) ([]float64, error)
 }
 
-// SearchItem 检索结果条目（API设计.md §5 快照字段）。
+// SearchItem 检索结果条目（md/API设计.md 快照字段）。
 type SearchItem struct {
 	// 分块 ID
 	ChunkID int64 `json:"chunk_id"`
@@ -72,7 +72,7 @@ type SearchResult struct {
 	PageSize int `json:"page_size"`
 }
 
-// SearchService 混合检索（FR-10 检索页 + M6 问答引用复用）。
+// SearchService 混合检索（检索页 + 问答引用复用）。
 type SearchService struct {
 	store    SearchStore
 	resolver SearchConfigResolver
@@ -109,7 +109,7 @@ func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, 
 	return &SearchResult{Items: items[start:end], Total: total, Page: page, PageSize: perPage}, nil
 }
 
-// SearchTopN 问答引用（M6）：rerank 精排后取 Top-N（PRD R5 引用上限 5）。
+// SearchTopN 问答引用：rerank 精排后取 Top-N（引用上限 5）。
 func (s *SearchService) SearchTopN(ctx context.Context, kbID int64, q string, n int) ([]SearchItem, error) {
 	if n <= 0 {
 		n = 5
@@ -155,7 +155,7 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 		return []SearchItem{}, nil
 	}
 
-	// rerank 精排：无默认 rerank 条目或调用失败时降级为 RRF 排序（调参笔记 §2）
+	// rerank 精排：无默认 rerank 条目或调用失败时降级为 RRF 排序（调参笔记）
 	hits = s.tryRerank(ctx, q, hits)
 
 	items := make([]SearchItem, 0, len(hits))

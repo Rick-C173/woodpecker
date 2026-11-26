@@ -9,7 +9,7 @@ import {
   formatRequestId,
 } from './errors';
 
-/** API设计.md §2 错误码全表（27 码，含 response.go 的 INTERNAL 兜底码）。 */
+/** md/API设计.md 错误码全表（27 码，含 response.go 的 INTERNAL 兜底码）。 */
 const EXPECTED_CODES = [
   'AUTH_001',
   'AUTH_002',

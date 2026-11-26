@@ -10,7 +10,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// SearchHandler 检索页（FR-10，API设计.md §3.7）。
+// SearchHandler 检索页（md/API设计.md）。
 type SearchHandler struct{ svc *service.SearchService }
 
 func NewSearchHandler(svc *service.SearchService) *SearchHandler {
@@ -25,7 +25,7 @@ func NewSearchHandler(svc *service.SearchService) *SearchHandler {
 //	@Description	score 为融合得分，越小越相关。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
 //	@Description
 //	@Description	权限：库成员。
-//	@Tags		search
+//	@Tags search
 //	@Produce	json
 //	@Success	200	{object}	service.SearchResult
 //	@Param	kb	path	integer	true	"知识库 ID"
@@ -34,7 +34,7 @@ func NewSearchHandler(svc *service.SearchService) *SearchHandler {
 //	@Param	page_size	query	integer	false	"每页条数，默认 20"
 //	@Failure	422	{object}	httpx.ErrorBody	"缺少 q 参数（VALIDATION_FAILED）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/search [get]
+//	@Router /kbs/{kb}/search [get]
 func (h *SearchHandler) Search(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	perPage, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))

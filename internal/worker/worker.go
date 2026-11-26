@@ -50,7 +50,7 @@ func NewServer(cfg *config.Config, pipeline *Pipeline) *Server {
 		asynq.Config{
 			Concurrency: 4,
 			Queues:      map[string]int{"default": 1},
-			// 重试由 Pipeline 自管理（R3），此处关闭自动重试
+			// 重试由 Pipeline 自管理，此处关闭自动重试
 		},
 	)
 	return &Server{srv: srv, pipeline: pipeline}

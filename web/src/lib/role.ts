@@ -1,7 +1,7 @@
 /**
- * R6 角色权限判定（纯函数，供 use-role hook 与单测使用）。
- * PRD R6：owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）；
- * FR-17：org=全员可见库的只读访客（非成员，等效 member 读权限）；
+ *  角色权限判定（纯函数，供 use-role hook 与单测使用）。
+ * owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）；
+ * org=全员可见库的只读访客（非成员，等效 member 读权限）；
  * 管理员（系统级）在知识库内默认拥有全部能力，由调用方以 isAdmin 参数并入。
  */
 
@@ -49,7 +49,7 @@ export function canManageContent(role: string | null | undefined, isAdmin = fals
   return normalizeRole(role) === 'owner';
 }
 
-/** 成员管理入口可见性（R6 扩展：管理员或库内管理者；owner 不能变更/移除自己由后端拦截）。 */
+/** 成员管理入口可见性（扩展：管理员或库内管理者；owner 不能变更/移除自己由后端拦截）。 */
 export function canManageMembers(role: string | null | undefined, isAdmin: boolean): boolean {
   if (isAdmin) return true;
   return normalizeRole(role) === 'owner';

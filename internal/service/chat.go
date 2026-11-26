@@ -19,12 +19,12 @@ import (
 const (
 	chatMaxContentLen = 4000 // 提问长度上限（rune）
 	chatHistoryTurns  = 8    // 多轮上下文携带的最近消息数
-	chatTopN          = 5    // 引用上限（PRD R5）
-	titleMaxRunes     = 50   // 会话标题截断（FR-09 首条提问摘要）
+	chatTopN          = 5    // 引用上限
+	titleMaxRunes     = 50   // 会话标题截断（首条提问摘要）
 	chatMaxAttempts   = 2    // 回答生成次数上限（引用编号越界时重试一次）
 )
 
-// persistTimeout 落库超时：客户端断开后 ctx 已取消，落库必须脱离该取消信号（P0-2）。
+// persistTimeout 落库超时：客户端断开后 ctx 已取消，落库必须脱离该取消信号。
 const persistTimeout = 5 * time.Second
 
 // ChatEvent SSE 事件（handler 序列化为 event/data 帧）。
@@ -39,7 +39,7 @@ type ChatEvent struct {
 	Message          string         `json:"message,omitempty"`
 }
 
-// CitationItem 引用条目（API设计.md §4 citations 帧）。
+// CitationItem 引用条目（md/API设计.md citations 帧）。
 type CitationItem struct {
 	// 引用序号（按回答中 [n] 首次出现顺序，从 1 开始）
 	Seq int `json:"seq"`
@@ -129,7 +129,7 @@ type ConvStore interface {
 	GetFeedbackByUser(ctx context.Context, messageID, userID int64) (*repo.FeedbackRow, error)
 }
 
-// ChatMemberChecker 会话所属库的成员资格查询（repo.KBRepo 满足；R6 非成员 404）。
+// ChatMemberChecker 会话所属库的成员资格查询（repo.KBRepo 满足； 非成员 404）。
 type ChatMemberChecker interface {
 	GetMemberRole(ctx context.Context, kbID, userID int64) (int16, error)
 }
@@ -149,7 +149,7 @@ type ChatSearcher interface {
 	SearchTopN(ctx context.Context, kbID int64, q string, n int) ([]SearchItem, error)
 }
 
-// ChatService 会话与问答（FR-07/08/09/14）。
+// ChatService 会话与问答。
 type ChatService struct {
 	store    ConvStore
 	members  ChatMemberChecker
@@ -163,7 +163,7 @@ func NewChatService(store ConvStore, members ChatMemberChecker, resolver ChatCon
 	return &ChatService{store: store, members: members, resolver: resolver, streamer: streamer, search: search, now: time.Now}
 }
 
-// canAccess 会话访问规则（API设计.md §3.7）：非成员 404（不泄露库名）→ 他人会话 404 → 管理员放行。
+// canAccess 会话访问规则（md/API设计.md）：非成员 404（不泄露库名）→ 他人会话 404 → 管理员放行。
 func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdmin bool) (*model.Conversation, error) {
 	c, err := s.store.GetConversationByID(ctx, convID)
 	if err != nil {
@@ -188,7 +188,7 @@ func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdm
 	return c, nil
 }
 
-// CreateConversation 新建会话（FR-09）。
+// CreateConversation 新建会话。
 func (s *ChatService) CreateConversation(ctx context.Context, kbID, userID int64) (*ConversationItem, error) {
 	c := &model.Conversation{KBID: kbID, UserID: userID, CreatedAt: s.now(), UpdatedAt: s.now()}
 	if err := s.store.CreateConversation(ctx, c); err != nil {
@@ -197,7 +197,7 @@ func (s *ChatService) CreateConversation(ctx context.Context, kbID, userID int64
 	return &ConversationItem{ID: c.ID, KBID: kbID, Title: "", UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339)}, nil
 }
 
-// ListMine 我的会话列表（FR-09）。
+// ListMine 我的会话列表。
 func (s *ChatService) ListMine(ctx context.Context, kbID, userID int64) ([]ConversationItem, error) {
 	rows, err := s.store.ListMine(ctx, kbID, userID)
 	if err != nil {
@@ -284,7 +284,7 @@ func (s *ChatService) Delete(ctx context.Context, convID, userID int64, isAdmin 
 	return s.store.DeleteConversation(ctx, convID)
 }
 
-// Ask 提问（FR-07）：返回事件通道（delta* → citations? → done；异常 error；ctx 取消=停止生成）。
+// Ask 提问：返回事件通道（delta* → citations? → done；异常 error；ctx 取消=停止生成）。
 // 调用返回即完成校验与 user 消息落库；SSE 流式与 assistant 落库在后台进行。
 func (s *ChatService) Ask(ctx context.Context, convID, userID int64, isAdmin bool, content string) (<-chan ChatEvent, error) {
 	c, err := s.canAccess(ctx, convID, userID, isAdmin)
@@ -310,7 +310,7 @@ func (s *ChatService) Ask(ctx context.Context, convID, userID int64, isAdmin boo
 	if err := s.store.CreateMessage(ctx, msg); err != nil {
 		return nil, err
 	}
-	// 会话标题缺省取首条提问摘要（FR-09）
+	// 会话标题缺省取首条提问摘要
 	if c.Title == nil {
 		title := truncateRunes(content, titleMaxRunes)
 		c.Title = &title
@@ -322,7 +322,7 @@ func (s *ChatService) Ask(ctx context.Context, convID, userID int64, isAdmin boo
 	return s.askCore(ctx, c, content, 0), nil
 }
 
-// Regenerate 重新生成（FR-07 例外）：替换指定回答内容（保留原提问）。
+// Regenerate 重新生成：替换指定回答内容（保留原提问）。
 func (s *ChatService) Regenerate(ctx context.Context, messageID, userID int64, isAdmin bool) (<-chan ChatEvent, error) {
 	m, err := s.store.GetMessageByID(ctx, messageID)
 	if err != nil {
@@ -384,7 +384,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 			return
 		}
 
-		// 检索 Top-5 引用（PRD R5）；检索失败降级为无引用直答
+		// 检索 Top-5 引用；检索失败降级为无引用直答
 		var hits []SearchItem
 		if s.search != nil {
 			hits, _ = s.search.SearchTopN(ctx, c.KBID, question, chatTopN)
@@ -404,7 +404,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 			hist.WriteString(role + ": " + m.Content + "\n")
 		}
 
-		// 生成回答（引用编号越界时重试一次，FR-07 输出校验）
+		// 生成回答（引用编号越界时重试一次，输出校验）
 		var answer string
 		for attempt := 0; attempt < chatMaxAttempts; attempt++ {
 			stream, serr := s.streamer.ChatStream(ctx, cfg, llm.ChatRequest{
@@ -437,16 +437,16 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 			// 回答引用了超出资料范围的编号 → 重新生成一次
 		}
 
-		// 引用事件：只发回答里真正标注过的 [n]（审计 P1-16）。
+		// 引用事件：只发回答里真正标注过的 [n]。
 		// 回答未引用任何命中（含「未找到足够依据」自述）→ cites 为空 → 不发明细帧；
 		// 落库与 SSE 使用同一份 cites，避免「库里 5 条、前端 1 条」的不一致。
 		cites := citationsOf(answer, hits)
 		promptTokens := utf8.RuneCountInString(buildChatPrompt(hist.String(), question)) + utf8.RuneCountInString(buildChatSystem(hits))
 		completionTokens := utf8.RuneCountInString(answer)
 
-		// done 时才写库（API设计.md §4）；中断标记 interrupted。
+		// done 时才写库（md/API设计.md）；中断标记 interrupted。
 		// 客户端断开后入参 ctx 已被取消，若沿用同一个 ctx 落库，database/sql 会立即返回
-		// context canceled，「已生成部分保留 + interrupted=true」就永远不成立（P0-2）。
+		// context canceled，「已生成部分保留 + interrupted=true」就永远不成立。
 		// 故落库走脱离取消信号的 persistCtx（保留 ctx 的 value/trace，仅去掉取消与超时）。
 		interrupted := ctx.Err() != nil
 		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
@@ -497,7 +497,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 	return ch
 }
 
-// Feedback 点踩（FR-14）：仅回答消息；重复覆盖；reason=4（其他）comment 必填。
+// Feedback 点踩：仅回答消息；重复覆盖；reason=4（其他）comment 必填。
 func (s *ChatService) Feedback(ctx context.Context, messageID, userID int64, isAdmin bool, reason int16, comment string) error {
 	m, err := s.store.GetMessageByID(ctx, messageID)
 	if err != nil {
@@ -532,7 +532,7 @@ func (s *ChatService) Feedback(ctx context.Context, messageID, userID int64, isA
 	})
 }
 
-// DeleteFeedback 撤销点踩（FR-14）：无记录 → 404。
+// DeleteFeedback 撤销点踩：无记录 → 404。
 func (s *ChatService) DeleteFeedback(ctx context.Context, messageID, userID int64) error {
 	if err := s.store.DeleteFeedback(ctx, messageID, userID); err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
@@ -545,7 +545,7 @@ func (s *ChatService) DeleteFeedback(ctx context.Context, messageID, userID int6
 
 // ---- prompt 组装 ----
 
-// buildChatSystem 系统提示：仅依据资料回答 + 依据不足自述（FR-07 依据不足规则）。
+// buildChatSystem 系统提示：仅依据资料回答 + 依据不足自述（依据不足规则）。
 func buildChatSystem(hits []SearchItem) string {
 	var b strings.Builder
 	b.WriteString("你是企业知识库助手。仅依据下方【资料】回答用户问题；资料不足以回答时，明确说明\"知识库中未找到足够依据\"，不要编造。回答使用中文。引用资料时，必须在对应语句末尾标注该资料的编号：格式为方括号内纯数字，如 [1]、[2]（不要写成 [编号1] 或其他变体）。")
@@ -587,7 +587,7 @@ func citationLoc(h SearchItem) string {
 	return "未知来源"
 }
 
-// citationsOf 回答中被引用的检索命中 → 引用条目（审计 P1-16）。
+// citationsOf 回答中被引用的检索命中 → 引用条目。
 //
 // 旧实现无条件把全部命中（≤5 条）当作引用发送、Seq 按检索排名编号，
 // 与回答正文里的 [n] 完全脱钩：回答只用 [2] 时前端仍展示 5 条、且编号对不上。
@@ -677,7 +677,7 @@ func parseCitationRefs(answer string, maxRef int) []int {
 	return refs
 }
 
-// hasOutOfBoundsCitation 回答中的 [编号] 是否超出资料范围（输出校验，FR-07）。
+// hasOutOfBoundsCitation 回答中的 [编号] 是否超出资料范围（输出校验）。
 // 复用 parseCitationRefs 的过滤规则：正文里出现过的不同编号数与过滤后的有效编号数
 // 不一致，说明模型引用了不存在的资料 → 需要重新生成一次。
 func hasOutOfBoundsCitation(answer string, n int) bool {

@@ -1,6 +1,6 @@
 package handler_test
 
-// 管理员 token 失效回归（审计 P1-2）：设/撤管理员必须 bump token_version，
+// 管理员 token 失效回归：设/撤管理员必须 bump token_version，
 // 否则已撤销权限的管理员凭旧 token 仍可越权，最长持续 JWT_TTL_HOURS（默认 24h）。
 
 import (
@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestRevokeAdminInvalidatesToken 撤权立即生效（审计 P1-2 / PRD R6）：
+// TestRevokeAdminInvalidatesToken 撤权立即生效：
 // 设/撤管理员都会 bump token_version，旧 token（claims 里的 adm 已过期）必须 401 AUTH_004，
 // 而不是靠中间件每请求回查 DB。
 func TestRevokeAdminInvalidatesToken(t *testing.T) {

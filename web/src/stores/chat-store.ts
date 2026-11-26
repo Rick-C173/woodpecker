@@ -1,9 +1,9 @@
 /**
- * chatStore：当前流式回答的瞬态（架构 §1.7 / §4.2）。
+ * chatStore：当前流式回答的瞬态。
  * SSE 状态机 idle → streaming → done | interrupted | error。
  * 明确不放入：历史消息（Query cache）、会话列表（Query cache）、流式内容入缓存。
  *
- * 状态语义（§4.2 状态机）：
+ * 状态语义（状态机）：
  * - streaming：delta 追加 buffer；UI 禁输入、流式光标；question 为本次提问内容
  *   （提问期间消息未落库，须本地展示）；regenerateMessageId 非空 = 重演模式，
  *   该条 assistant 消息以 buffer 替换服务端内容。
@@ -43,11 +43,11 @@ export interface StartStreamOptions {
 
 interface ChatState {
   status: ChatStatus;
-  /** 流式回答增量缓冲（150ms 节流渲染，见架构 §1.5） */
+  /** 流式回答增量缓冲（150ms 节流渲染，见） */
   buffer: string;
   /** 引用列表（citations 帧 / done 落库后由 Query 层接管） */
   citations: Citation[];
-  /** error 状态的错误体（错误码文案映射 §4.3） */
+  /** error 状态的错误体（错误码文案映射） */
   error: ChatErrorBody | null;
   /** 当前流式请求持有的 AbortController（点停止 → abort → interrupted） */
   controller: AbortController | null;
@@ -126,7 +126,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 }));
 
-/* ---------------- 150ms 节流视图 hook（架构 §1.5 增量渲染） ---------------- */
+/* ---------------- 150ms 节流视图 hook（增量渲染） ---------------- */
 
 export interface ChatStreamView {
   status: ChatStatus;

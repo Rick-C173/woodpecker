@@ -1,6 +1,6 @@
 package worker_test
 
-// P0-1 回归探针（审计 2026-11-24，原为 /tmp 下的缺陷复现用例，修复后固化为回归测试）：
+// 回归探针（原为 /tmp 下的缺陷复现用例，修复后固化为回归测试）：
 // 验证「增量同步（sync）不会清空未变更文件的分块」。
 //
 // 断言写的是**正确行为**：sync 只替换变更文件的分块，未变更文件的分块原样保留。
@@ -93,7 +93,7 @@ func probeChunkCount(t *testing.T, db *gorm.DB, docID int64) int64 {
 	return n
 }
 
-// probeChunkCountsByFile 按文件统计分块数（验收回归 8-2 断言用）。
+// probeChunkCountsByFile 按文件统计分块数（断言用）。
 func probeChunkCountsByFile(t *testing.T, db *gorm.DB, docID int64) map[string]int64 {
 	t.Helper()
 	type row struct {
@@ -212,7 +212,7 @@ func TestProbeSyncPartialChange(t *testing.T) {
 	require.NotZero(t, byFile["a.md"], "变更文件 a.md 应有分块")
 }
 
-// TestProbeSyncClearsChunksWhenFileBecomesEmpty 验收回归 8-2：某文件被改成「切不出块」的内容
+// TestProbeSyncClearsChunksWhenFileBecomesEmpty：某文件被改成「切不出块」的内容
 // （典型：用户把文件清空）后，增量同步必须删掉该文件的旧分块，且不影响其它文件。
 //
 // 修复前全红：buildChunks 已更新该文件的 content_hash（后续 sync 会跳过它），

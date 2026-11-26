@@ -10,7 +10,7 @@ import (
 	"woodpecker/internal/jwt"
 )
 
-// M15（FR-20）双凭证：JWT 服务交互式会话；个人 API Token（wpk_ 前缀）服务机器客户端
+// 双凭证：JWT 服务交互式会话；个人 API Token（wpk_ 前缀）服务机器客户端
 // （脚本/CI/CLI，MCP Server 前置）。管理页随前端整体重构落地（方向待办-3）。
 const (
 	CtxUserID  = "user_id"
@@ -21,7 +21,7 @@ const (
 
 // UserState Auth 中间件所需的用户状态快照。
 // status/token_version/must_change_password/is_admin 由**一次**查库取全，
-// 避免每个请求额外多一次查询（审计 P1-4 要求复用 userLookup 的既有回查）。
+// 避免每个请求额外多一次查询（要求复用 userLookup 的既有回查）。
 type UserState struct {
 	Status             int16
 	TokenVersion       int
@@ -36,15 +36,15 @@ type UserLookup func(c *gin.Context, userID int64) (UserState, error)
 // 无效/吊销/过期由实现返回 *service.ServiceError（TOK_002）。
 type TokenLookup func(c *gin.Context, bearer string) (int64, error)
 
-// Auth 双凭证鉴权（API 设计 §1）：
-//   - Bearer 串带 wpk_ 前缀 → API Token 路径：token 校验（TOK_002）→ 用户状态回查
-//     （禁用即 AUTH_003）；跳过 token_version 比对——改密/权限变更不使机器凭证失效，
-//     用户禁用仍即时失效（每请求查 Status）；CtxMustChangePassword 固定 false（机器凭证
-//     不受首登改密约束）；CtxIsAdmin 取 DB 实时值
-//   - 否则走 JWT：解析失败/过期/版本号不符 → 401 AUTH_004
+// Auth 双凭证鉴权（API设计.md）：
+// - Bearer 串带 wpk_ 前缀 → API Token 路径：token 校验（TOK_002）→ 用户状态回查
+// （禁用即 AUTH_003）；跳过 token_version 比对——改密/权限变更不使机器凭证失效，
+// 用户禁用仍即时失效（每请求查 Status）；CtxMustChangePassword 固定 false（机器凭证
+// 不受首登改密约束）；CtxIsAdmin 取 DB 实时值
+// - 否则走 JWT：解析失败/过期/版本号不符 → 401 AUTH_004
 //
 // 注：JWT 路径不逐请求回查 is_admin——权限变更由 service 侧 bump token_version 生效
-// （审计 P1-2），一次查询即可同时覆盖「禁用/改密/权限变更」三种失效场景。
+// 一次查询即可同时覆盖「禁用/改密/权限变更」三种失效场景。
 func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tokenStr, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
@@ -100,8 +100,8 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 
 // passwordChangeAllowlist 强制改密期间仍可访问的端点（"METHOD 完整路径"）。
 //
-// 改密接口的正式路径是 POST /api/v1/auth/password（API 设计 §3.1）；
-// /auth/change-password、/auth/logout、/auth/me 为契约预留路径（当前路由未实现），
+// 改密接口的正式路径是 POST /api/v1/auth/password（API设计.md）；
+// /auth/change-password、auth/logout、auth/me 为契约预留路径（当前路由未实现），
 // 一并列入白名单，后续新增这些路由时无需再改中间件。
 var passwordChangeAllowlist = map[string]struct{}{
 	"POST /api/v1/auth/password":        {},
@@ -112,7 +112,7 @@ var passwordChangeAllowlist = map[string]struct{}{
 	"GET /healthz":                      {},
 }
 
-// RequirePasswordChanged 「首次登录强制修改初始密码」的服务端强制（PRD FR-01 / 审计 P1-4）。
+// RequirePasswordChanged 「首次登录强制修改初始密码」的服务端强制。
 // 必须挂在 Auth 之后；标记为 true 的会话只放行 passwordChangeAllowlist，其余一律 403 AUTH_07。
 // 改密成功后 service 把 must_change_password 置 false 并 bump token_version（service/auth.go
 // ChangePassword），下一次请求从 DB 读到的最新值即为 false，放行自然恢复。

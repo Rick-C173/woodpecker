@@ -23,9 +23,9 @@ func TestFetchLocalDir(t *testing.T) {
 	}
 	write("docs/readme.md", "# 指南")
 	write("main.go", "package main")
-	write("data.bin", "unsupported")      // R1 之外：静默跳过，不进清单
-	write(".env", "SECRET=1")             // R1b 默认排除
-	write("secrets/key.pem", "key")       // R1b 默认排除（目录规则）
+	write("data.bin", "unsupported")      // 之外：静默跳过，不进清单
+	write(".env", "SECRET=1")             // 默认排除
+	write("secrets/key.pem", "key")       // 默认排除（目录规则）
 	write("docs/drafts/wip.md", "草稿")     // 用户 ignore_rules 命中
 	write("node_modules/dep.js", "var x") // skipDirs 跳过
 

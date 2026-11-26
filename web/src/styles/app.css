@@ -388,7 +388,7 @@ html[data-theme='dark'] .badge.role-admin::after {
   border: 1px solid var(--border);
 }
 
-/* org=全员可见库的只读访客（FR-17）：弱化描边样式，与成员区分 */
+/* org=全员可见库的只读访客：弱化描边样式，与成员区分 */
 .badge.role-org {
   background: var(--primary-soft);
   color: var(--faint);
@@ -597,7 +597,7 @@ html[data-theme='dark'] .badge.role-admin::after {
 }
 
 /* ---------- shiki 双主题（github-light/dark，defaultColor=false 输出 CSS 变量） ----------
-   只随 html[data-theme] 切换，不随 5 套配色联动（架构 §5.4 第 6 条）。 */
+   只随 html[data-theme] 切换，不随 5 套配色联动（第 6 条）。 */
 html[data-theme='dark'] .shiki,
 html[data-theme='dark'] .shiki span {
   color: var(--shiki-dark) !important;

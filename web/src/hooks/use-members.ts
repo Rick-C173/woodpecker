@@ -1,5 +1,5 @@
 /**
- * 成员管理 queries/mutations（管理员专用端点，API设计 §3.5）。
+ * 成员管理 queries/mutations（管理员专用端点，API设计.md）。
  * 成员列表 staleTime 30s；增/改/移除成功后 invalidate 成员前缀。
  */
 

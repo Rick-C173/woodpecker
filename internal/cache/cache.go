@@ -1,5 +1,5 @@
 // Package cache KV 缓存抽象：Redis 实现 + 测试用内存实现。
-// M3 用于默认模型配置缓存（写时失效）；不可用时静默降级为直读。
+// 用于默认模型配置缓存（写时失效）；不可用时静默降级为直读。
 package cache
 
 import (
@@ -55,7 +55,7 @@ func (c *RedisCache) Del(ctx context.Context, key string) error {
 }
 
 // Ping 连通性探测（/healthz、/readyz 用）：Redis 不可用时 asynq 队列与默认配置缓存都会失效，
-// 必须能被探针发现（审计 P2-27）。
+// 必须能被探针发现。
 func (c *RedisCache) Ping(ctx context.Context) error {
 	return c.rdb.Ping(ctx).Err()
 }

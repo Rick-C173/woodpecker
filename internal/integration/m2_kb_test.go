@@ -1,6 +1,6 @@
 //go:build integration
 
-// M2 集成测试：知识库与成员权限（FR-02 / R6）。
+// 集成测试：知识库与成员权限。
 // 验收：四角色可见性与操作边界、非成员 404 不泄露库名、级联删除、审计落库。
 package integration_test
 
@@ -34,7 +34,7 @@ func TestM2KnowledgeBaseAndMembers(t *testing.T) {
 	sc, body = e.call(t, "POST", "/api/v1/auth/login", "", map[string]any{"username": "dev", "password": "dev-pass-123"})
 	require.Equal(t, 200, sc, body)
 	assert.Equal(t, true, body["must_change_password"], "管理员创建的账号首登必须改密")
-	// 首登未改密 → 业务接口 403 AUTH_07（审计 P1-4）
+	// 首登未改密 → 业务接口 403 AUTH_07
 	devInitialToken, _ := body["token"].(string)
 	sc, body = e.call(t, "GET", "/api/v1/kbs", devInitialToken, nil)
 	assert.Equal(t, http.StatusForbidden, sc)

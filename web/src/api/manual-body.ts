@@ -53,7 +53,7 @@ export interface PatchUserReq {
 export interface PatchSettingsReq {
   /** glob 数组覆盖自定义清单；空数组=清空自定义（回到内置默认清单） */
   exclusion_rules?: string[];
-  /** 自助注册开关（FR-01） */
+  /** 自助注册开关 */
   self_register?: boolean;
 }
 
@@ -222,7 +222,7 @@ export async function patchAdminSettings(
   return toTyped<{ message?: string }>(res);
 }
 
-/* ================= 邮箱邀请制（FR-16 / M10） ================= */
+/* ================= 邮箱邀请制 ================= */
 
 /** 邀请状态。 */
 export type InviteStatus = 'pending' | 'accepted' | 'revoked';
@@ -339,7 +339,7 @@ export async function postRegisterInvited(body: {
   return toTyped<Schemas['service.AuthResult']>(res);
 }
 
-/* ================= 企业单点登录 SSO / OIDC（FR-19 / M13） ================= */
+/* ================= 企业单点登录 SSO / OIDC ================= */
 
 /** GET /auth/oidc/status（公开）：登录页据此显隐「企业账号登录」。 */
 export async function getOidcStatus(): Promise<RawResult<{ enabled?: boolean }>> {

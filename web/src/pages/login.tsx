@@ -2,8 +2,8 @@
  * 登录页（F3）：RHF + zod 表单 + 真实 /auth/login 接口。
  * AUTH_001/002/003 错误文案走 errors.ts 映射表（登录页是公开端点，401 不会误触全局登出）；
  * 成功后按 must_change_password 分流（→ /change-password），否则回 from 或 /kbs。
- * 卡片顶部保留主题/配色切换入口（架构 §5.4 第 7 条）。
- * M13（FR-19）：SSO 回跳处理——`?oidc=<一次性code>` 兑换 JWT、`?oidc_error=` 展示原因；
+ * 卡片顶部保留主题/配色切换入口（第 7 条）。
+ * SSO 回跳处理——`?oidc=<一次性code>` 兑换 JWT、`?oidc_error=` 展示原因；
  * 后端开启 SSO 时显隐「企业账号登录」按钮（整页跳转 /auth/oidc/login 走 IdP）。
  */
 
@@ -68,7 +68,7 @@ export function LoginPage() {
     }
   });
 
-  // M13：SSO 回跳（一次性 code 兑换 / 错误提示）；先清 URL 参数防刷新重复兑换。
+  // SSO 回跳（一次性 code 兑换 / 错误提示）；先清 URL 参数防刷新重复兑换。
   // ref 兜住 React StrictMode 双执行 effect——code 一次性，重复兑换必然 AUTH_010。
   const oidcExchanged = useRef(false);
   useEffect(() => {
@@ -110,7 +110,7 @@ export function LoginPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // M13：SSO 可用性（公开 status 端点；未启用/未部署则不显示按钮）
+  // SSO 可用性（公开 status 端点；未启用/未部署则不显示按钮）
   useEffect(() => {
     void (async () => {
       try {

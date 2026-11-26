@@ -16,7 +16,7 @@ type rateBucket struct {
 	count int
 }
 
-// RateLimiter 固定窗口限流器（API 设计 §1）：全局 100 req/min/用户，问答 10 req/min/用户。
+// RateLimiter 固定窗口限流器（API设计.md）：全局 100 req/min/用户，问答 10 req/min/用户。
 // 进程内实现，单实例部署足够；水平扩容时替换为 Redis 实现（保持 Handler/Allow 语义）。
 type RateLimiter struct {
 	mu      sync.Mutex

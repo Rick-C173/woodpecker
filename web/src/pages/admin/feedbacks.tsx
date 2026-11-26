@@ -1,5 +1,5 @@
 /**
- * 反馈列表（FR-14 管理侧，/admin/feedbacks）：kb_id / reason / from / to 筛选 + 表格 + 分页。
+ * 反馈列表（管理侧，admin/feedbacks）：kb_id / reason / from / to 筛选 + 表格 + 分页。
  */
 
 import { useState } from 'react';

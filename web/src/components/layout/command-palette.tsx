@@ -88,7 +88,7 @@ function CommandPalette({
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // 当前库上下文：/kbs/:kbId(/search|/chat|/documents/:docId)
+  // 当前库上下文：kbs/:kbId(/search|/chat|/documents/:docId)
   const kbMatch = location.pathname.match(/^\/kbs\/(\d+)/);
   const currentKbId = kbMatch ? Number(kbMatch[1]) : null;
 

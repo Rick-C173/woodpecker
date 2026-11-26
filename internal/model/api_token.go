@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-// 个人 API Token（M15 / FR-20）：机器访问凭证（脚本/CI/CLI），MCP Server 前置依赖。
+// 个人 API Token：机器访问凭证（脚本/CI/CLI），MCP Server 前置依赖。
 // 库中仅存 SHA-256 哈希；明文 wpk_<64hex> 仅创建响应返回一次；
 // 权限=所属用户本人权限（禁用即时失效）；不受 users.token_version 影响（改密不使机器凭证失效）。
 type APIToken struct {

@@ -1,7 +1,7 @@
 /**
  * 登录后主布局（F3 填充）：玻璃拟态侧栏（白名单容器）+ 主内容区 Outlet。
  * 侧栏：知识库导航列表（紧凑，取 /kbs 前 N 个）+ 管理员专属「管理后台」入口；
- * 底部：主题/配色切换（架构 §5.4 第 7 条）+ 当前用户 + 退出登录。
+ * 底部：主题/配色切换（第 7 条）+ 当前用户 + 退出登录。
  */
 
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';

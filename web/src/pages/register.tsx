@@ -1,5 +1,5 @@
 /**
- * 持邀注册页（FR-16，公开路由 /register?invite=<token>）：
+ * 持邀注册页（公开路由 /register?invite=<token>）：
  * 加载时校验邀请（邮箱只读展示）→ 用户名/密码表单 → /auth/register/invited。
  * 无效/过期/已用分别给出明确提示并引导联系管理员。
  */

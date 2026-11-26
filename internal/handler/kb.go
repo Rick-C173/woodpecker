@@ -11,7 +11,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// KBHandler 知识库与成员管理端点（FR-02 / R6）。
+// KBHandler 知识库与成员管理端点。
 type KBHandler struct {
 	svc *service.KBService
 }
@@ -24,11 +24,11 @@ func NewKBHandler(svc *service.KBService) *KBHandler { return &KBHandler{svc: sv
 //	@Description	我可见的知识库列表（管理员=全部，普通用户=所在库），每条含 my_role（owner/editor/member）。返回 {items:[...]}，不分页。
 //	@Description
 //	@Description	权限：登录。
-//	@Tags		kbs
+//	@Tags kbs
 //	@Produce	json
 //	@Success	200	{object}	object{items=[]service.KBItem}
 //	@Failure	401	{object}	object{code=string,message=string,request_id=string}
-//	@Router		/kbs [get]
+//	@Router /kbs [get]
 //	@Security	BearerAuth
 func (h *KBHandler) List(c *gin.Context) {
 	items, err := h.svc.List(c.Request.Context(), middleware.UserID(c), middleware.IsAdmin(c))
@@ -42,7 +42,7 @@ func (h *KBHandler) List(c *gin.Context) {
 type createKBReq struct {
 	Name        string `json:"name" binding:"required"`
 	Description string `json:"description"`
-	Visibility  int16  `json:"visibility"` // 1=私有（缺省）2=全员可见（FR-17）
+	Visibility  int16  `json:"visibility"` // 1=私有（缺省）2=全员可见
 }
 
 // Create POST /kbs（管理员）：名称必填 ≤50 字符，重名 → KB_001。
@@ -53,15 +53,15 @@ type createKBReq struct {
 //	@Description	错误：409 KB_001 知识库名称重复；422 VALIDATION_FAILED。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		kbs
-//	@Accept		json
+//	@Tags kbs
+//	@Accept json
 //	@Produce	json
-//	@Param		body	body		object{name=string,description=string,visibility=int}	true	"名称/描述/可见性（1=私有 2=全员可见，缺省私有）"
-//	@Success	201		{object}	service.KBItem
-//	@Failure	403		{object}	object{code=string,message=string,request_id=string}
-//	@Failure	422		{object}	object{code=string,message=string,request_id=string}
+//	@Param body	body object{name=string,description=string,visibility=int}	true	"名称/描述/可见性（1=私有 2=全员可见，缺省私有）"
+//	@Success	201 {object}	service.KBItem
+//	@Failure	403 {object}	object{code=string,message=string,request_id=string}
+//	@Failure	422 {object}	object{code=string,message=string,request_id=string}
 //	@Failure	409	{object}	httpx.ErrorBody	"名称重复 KB_001"
-//	@Router		/kbs [post]
+//	@Router /kbs [post]
 //	@Security	BearerAuth
 func (h *KBHandler) Create(c *gin.Context) {
 	var req createKBReq
@@ -80,15 +80,15 @@ func (h *KBHandler) Create(c *gin.Context) {
 // Get GET /kbs/{kb}（成员可见；非成员 404，由 KBAccess 拦截）。
 //
 //	@Summary	知识库详情（成员）
-//	@Description	库详情。**R6 不可见原则：非成员按 404 返回（NOT_FOUND），不泄露库名存在性**；管理员以非成员身份访问会记审计（kb.access.denied_admin_bypass）。
+//	@Description	库详情。** 不可见原则：非成员按 404 返回（NOT_FOUND），不泄露库名存在性**；管理员以非成员身份访问会记审计（kb.access.denied_admin_bypass）。
 //	@Description
 //	@Description	权限：库成员（或管理员）。
-//	@Tags		kbs
+//	@Tags kbs
 //	@Produce	json
-//	@Param		kb	path		int	true	"知识库 ID"
+//	@Param kb	path int	true	"知识库 ID"
 //	@Success	200	{object}	service.KBItem
 //	@Failure	404	{object}	object{code=string,message=string,request_id=string}
-//	@Router		/kbs/{kb} [get]
+//	@Router /kbs/{kb} [get]
 //	@Security	BearerAuth
 func (h *KBHandler) Get(c *gin.Context) {
 	item, err := h.svc.Get(c.Request.Context(), middleware.KBID(c), middleware.UserID(c), middleware.IsAdmin(c))
@@ -102,7 +102,7 @@ func (h *KBHandler) Get(c *gin.Context) {
 type patchKBReq struct {
 	Name        *string `json:"name"`
 	Description *string `json:"description"`
-	Visibility  *int16  `json:"visibility"` // 1=私有 2=全员可见（FR-17）
+	Visibility  *int16  `json:"visibility"` // 1=私有 2=全员可见
 }
 
 // Update PATCH /kbs/{kb}（管理员）：字段缺省表示不修改。
@@ -113,16 +113,16 @@ type patchKBReq struct {
 //	@Description	错误：409 KB_001 名称重复。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		kbs
-//	@Accept		json
+//	@Tags kbs
+//	@Accept json
 //	@Produce	json
-//	@Param		kb		path		int											true	"知识库 ID"
-//	@Param		body	body		object{name=string,description=string,visibility=int}	true	"待修改字段（均可缺省）"
-//	@Success	200		{object}	service.KBItem
-//	@Failure	404		{object}	object{code=string,message=string,request_id=string}
+//	@Param kb path int true	"知识库 ID"
+//	@Param body	body object{name=string,description=string,visibility=int}	true	"待修改字段（均可缺省）"
+//	@Success	200 {object}	service.KBItem
+//	@Failure	404 {object}	object{code=string,message=string,request_id=string}
 //	@Failure	409	{object}	httpx.ErrorBody	"名称重复 KB_001"
 //	@Failure	422	{object}	httpx.ErrorBody	"VALIDATION_FAILED"
-//	@Router		/kbs/{kb} [patch]
+//	@Router /kbs/{kb} [patch]
 //	@Security	BearerAuth
 func (h *KBHandler) Update(c *gin.Context) {
 	var req patchKBReq
@@ -144,13 +144,13 @@ func (h *KBHandler) Update(c *gin.Context) {
 //	@Description	删库，**级联删除**库内文档、分块、文件清单、任务历史、会话与反馈。二次确认由前端承担。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		kbs
+//	@Tags kbs
 //	@Produce	json
-//	@Param		kb	path		int	true	"知识库 ID"
+//	@Param kb	path int	true	"知识库 ID"
 //	@Success	200	{object}	object{message=string}
 //	@Failure	403	{object}	object{code=string,message=string,request_id=string}
 //	@Failure	404	{object}	httpx.ErrorBody	"不存在 NOT_FOUND"
-//	@Router		/kbs/{kb} [delete]
+//	@Router /kbs/{kb} [delete]
 //	@Security	BearerAuth
 func (h *KBHandler) Delete(c *gin.Context) {
 	if err := h.svc.Delete(c.Request.Context(), middleware.UserID(c), middleware.KBID(c), c.ClientIP()); err != nil {
@@ -165,16 +165,16 @@ func (h *KBHandler) Delete(c *gin.Context) {
 //	@Summary	成员列表（管理员/管理者）
 //	@Description	成员列表（user_id/username/role/加入时间）。
 //	@Description
-//	@Description	角色定义（PRD R6）：owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）。
+//	@Description	角色定义：owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）。
 //	@Description
 //	@Description	权限：管理员或库内管理者。
-//	@Tags		kbs
+//	@Tags kbs
 //	@Produce	json
-//	@Param		kb	path		int	true	"知识库 ID"
+//	@Param kb	path int	true	"知识库 ID"
 //	@Success	200	{object}	object{items=[]service.KBMemberItem}
 //	@Failure	403	{object}	object{code=string,message=string,request_id=string}
 //	@Failure	404	{object}	httpx.ErrorBody	"非成员/不存在 NOT_FOUND"
-//	@Router		/kbs/{kb}/members [get]
+//	@Router /kbs/{kb}/members [get]
 //	@Security	BearerAuth
 func (h *KBHandler) ListMembers(c *gin.Context) {
 	items, err := h.svc.ListMembers(c.Request.Context(), middleware.KBID(c))
@@ -197,17 +197,17 @@ type addMemberReq struct {
 //	@Description
 //	@Description	错误：404 目标用户不存在；409 已是成员。
 //	@Description
-//	@Description	权限：管理员或库内管理者（R6）。
-//	@Tags		kbs
-//	@Accept		json
+//	@Description	权限：管理员或库内管理者。
+//	@Tags kbs
+//	@Accept json
 //	@Produce	json
-//	@Param		kb		path		int									true	"知识库 ID"
-//	@Param		body	body		object{user_id=int,role=string}	true	"用户与角色"
-//	@Success	201		{object}	service.KBMemberItem
-//	@Failure	404		{object}	object{code=string,message=string,request_id=string}
-//	@Failure	409		{object}	object{code=string,message=string,request_id=string}
+//	@Param kb path int true	"知识库 ID"
+//	@Param body	body object{user_id=int,role=string}	true	"用户与角色"
+//	@Success	201 {object}	service.KBMemberItem
+//	@Failure	404 {object}	object{code=string,message=string,request_id=string}
+//	@Failure	409 {object}	object{code=string,message=string,request_id=string}
 //	@Failure	422	{object}	httpx.ErrorBody	"role 非法 VALIDATION_FAILED"
-//	@Router		/kbs/{kb}/members [post]
+//	@Router /kbs/{kb}/members [post]
 //	@Security	BearerAuth
 func (h *KBHandler) AddMember(c *gin.Context) {
 	var req addMemberReq
@@ -232,18 +232,18 @@ type patchMemberReq struct {
 //	@Summary	修改成员角色（管理员/管理者）
 //	@Description	变更成员角色（owner|editor|member）；管理者不能变更自己的角色（403，需管理员处理）。
 //	@Description
-//	@Description	权限：管理员或库内管理者（R6）。
-//	@Tags		kbs
-//	@Accept		json
+//	@Description	权限：管理员或库内管理者。
+//	@Tags kbs
+//	@Accept json
 //	@Produce	json
-//	@Param		kb		path		int						true	"知识库 ID"
-//	@Param		user	path		int						true	"用户 ID"
-//	@Param		body	body		object{role=string}	true	"新角色"
-//	@Success	200		{object}	object{message=string}
-//	@Failure	403		{object}	object{code=string,message=string,request_id=string}
-//	@Failure	404		{object}	object{code=string,message=string,request_id=string}
-//	@Failure	422		{object}	object{code=string,message=string,request_id=string}
-//	@Router		/kbs/{kb}/members/{user} [patch]
+//	@Param kb path int true	"知识库 ID"
+//	@Param user	path int true	"用户 ID"
+//	@Param body	body object{role=string}	true	"新角色"
+//	@Success	200 {object}	object{message=string}
+//	@Failure	403 {object}	object{code=string,message=string,request_id=string}
+//	@Failure	404 {object}	object{code=string,message=string,request_id=string}
+//	@Failure	422 {object}	object{code=string,message=string,request_id=string}
+//	@Router /kbs/{kb}/members/{user} [patch]
 //	@Security	BearerAuth
 func (h *KBHandler) UpdateMemberRole(c *gin.Context) {
 	userID, err := strconv.ParseInt(c.Param("user"), 10, 64)
@@ -251,7 +251,7 @@ func (h *KBHandler) UpdateMemberRole(c *gin.Context) {
 		httpx.FailWith(c, http.StatusNotFound, httpx.CodeNotFound, "成员不存在")
 		return
 	}
-	// owner 不可变更自己的角色（防锁死，需管理员处理；FR-02）
+	// owner 不可变更自己的角色（防锁死，需管理员处理）
 	if !middleware.IsAdmin(c) && userID == middleware.UserID(c) {
 		httpx.Fail(c, httpx.CodeForbidden, "不能变更自己的角色，请联系管理员")
 		return
@@ -273,16 +273,16 @@ func (h *KBHandler) UpdateMemberRole(c *gin.Context) {
 //	@Summary	移除成员（管理员/管理者）
 //	@Description	移除成员，**其历史会话保留但立即失访**（后续访问会话 404）；管理者不能移除自己（403，需管理员处理）。
 //	@Description
-//	@Description	权限：管理员或库内管理者（R6）。
-//	@Tags		kbs
+//	@Description	权限：管理员或库内管理者。
+//	@Tags kbs
 //	@Produce	json
-//	@Param		kb		path		int	true	"知识库 ID"
-//	@Param		user	path		int	true	"用户 ID"
-//	@Success	200		{object}	object{message=string}
-//	@Failure	403		{object}	object{code=string,message=string,request_id=string}
-//	@Failure	404		{object}	object{code=string,message=string,request_id=string}
-//	@Failure	422		{object}	object{code=string,message=string,request_id=string}
-//	@Router		/kbs/{kb}/members/{user} [delete]
+//	@Param kb path int	true	"知识库 ID"
+//	@Param user	path int	true	"用户 ID"
+//	@Success	200 {object}	object{message=string}
+//	@Failure	403 {object}	object{code=string,message=string,request_id=string}
+//	@Failure	404 {object}	object{code=string,message=string,request_id=string}
+//	@Failure	422 {object}	object{code=string,message=string,request_id=string}
+//	@Router /kbs/{kb}/members/{user} [delete]
 //	@Security	BearerAuth
 func (h *KBHandler) RemoveMember(c *gin.Context) {
 	userID, err := strconv.ParseInt(c.Param("user"), 10, 64)
@@ -290,7 +290,7 @@ func (h *KBHandler) RemoveMember(c *gin.Context) {
 		httpx.FailWith(c, http.StatusNotFound, httpx.CodeNotFound, "成员不存在")
 		return
 	}
-	// owner 不可移除自己（防锁死，需管理员处理；FR-02）
+	// owner 不可移除自己（防锁死，需管理员处理）
 	if !middleware.IsAdmin(c) && userID == middleware.UserID(c) {
 		httpx.Fail(c, httpx.CodeForbidden, "不能移除自己，请联系管理员")
 		return

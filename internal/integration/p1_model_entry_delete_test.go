@@ -1,6 +1,6 @@
 //go:build integration
 
-// P1-7 真库回归：跑过问答的模型条目必须可删。
+// 真库回归：跑过问答的模型条目必须可删。
 //
 // 000001_init 的 messages.model_entry_id 外键未指定 ON DELETE（默认 NO ACTION），
 // 只要条目被任何 assistant 消息引用过，DELETE /admin/model-entries/{id} 就触发外键冲突，

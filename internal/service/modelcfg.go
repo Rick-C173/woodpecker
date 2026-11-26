@@ -18,7 +18,7 @@ import (
 
 // 错误码 MODEL_001~004 定义于 httpx/errcode.go（全局唯一事实源）。
 
-// 模型服务字段上限（FR-12）。
+// 模型服务字段上限。
 const (
 	maxModelServiceName = 100
 	maxModelServiceURL  = 500
@@ -42,7 +42,7 @@ type ModelCfgRepo interface {
 	ListServices(ctx context.Context) ([]repo.ModelServiceRow, error)
 	DeleteService(ctx context.Context, id int64) error
 	CountEntriesByService(ctx context.Context, serviceID int64) (int64, error)
-	// CountDefaultEntries 该服务下 is_default=true 的条目数（停用前的守门条件，审计 P1-6）。
+	// CountDefaultEntries 该服务下 is_default=true 的条目数（停用前的守门条件）。
 	CountDefaultEntries(ctx context.Context, serviceID int64) (int64, error)
 	CreateEntry(ctx context.Context, e *model.ModelEntry) error
 	SaveEntry(ctx context.Context, e *model.ModelEntry) error
@@ -53,7 +53,7 @@ type ModelCfgRepo interface {
 	SetDefaultEntry(ctx context.Context, purpose int16, entryID int64) error
 }
 
-// ModelConfigService 模型服务配置（PRD FR-12）。
+// ModelConfigService 模型服务配置。
 type ModelConfigService struct {
 	repo     ModelCfgRepo
 	cipher   ModelCipher
@@ -205,7 +205,7 @@ func (s *ModelConfigService) UpdateService(ctx context.Context, actorID, id int6
 		detail["api_key"] = "replaced"
 	}
 	if enabled != nil {
-		// 停用持有默认条目的服务 → 422 MODEL_004（审计 P1-6 / PRD FR-12「已停用的服务不允许
+		// 停用持有默认条目的服务 → 422 MODEL_004（「已停用的服务不允许
 		// 作为默认」）：GetDefaultEntry 带 `AND s.enabled = TRUE`，一旦停用，该用途就没有默认
 		// 配置，问答与检索/摄取同时抛 MODEL_001，管理员只是想「临时停用」却打死了整条 RAG 链路。
 		if !*enabled {
@@ -259,7 +259,7 @@ func (s *ModelConfigService) DeleteService(ctx context.Context, actorID, id int6
 	return nil
 }
 
-// TestConnection 逐项验证该服务下已有条目的用途连通性（FR-12）。
+// TestConnection 逐项验证该服务下已有条目的用途连通性。
 // 返回 purpose → "ok" 或 "err: 原因"；该服务未配置的用途不出现在结果中。
 func (s *ModelConfigService) TestConnection(ctx context.Context, actorID, serviceID int64, ip string) (map[string]string, error) {
 	svc, err := s.repo.GetServiceByID(ctx, serviceID)

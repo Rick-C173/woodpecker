@@ -180,7 +180,7 @@ func TestAuthMiddleware(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "AUTH_004")
 }
 
-// TestRequirePasswordChanged 首登强制改密拦截（审计 P1-4）：
+// TestRequirePasswordChanged 首登强制改密拦截：
 // 标记为 true 的会话只能访问改密白名单，其余一律 403 AUTH_07。
 func TestRequirePasswordChanged(t *testing.T) {
 	gin.SetMode(gin.TestMode)

@@ -8,7 +8,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// AuthHandler 认证端点（FR-01）。
+// AuthHandler 认证端点。
 type AuthHandler struct {
 	svc *service.AuthService
 }
@@ -28,12 +28,12 @@ type loginReq struct {
 //	@Description	连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /healthz 外所有接口返回 403 AUTH_07。
 //	@Description
 //	@Description	权限：公开。
-//	@Tags		auth
-//	@Accept		json
+//	@Tags auth
+//	@Accept json
 //	@Produce	json
 //	@Success	200	{object}	service.AuthResult
 //	@Failure	401	{object}	object{code=string,message=string,request_id=string}
-//	@Router		/auth/login [post]
+//	@Router /auth/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req loginReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -55,20 +55,20 @@ type registerReq struct {
 
 // Register POST /auth/register
 //
-//	@Summary	自助注册（首个用户自动成为管理员；默认关闭，见 FR-01）
-//	@Description	自助注册（FR-01，默认关闭，系统设置 self_register 控制）。首个注册用户自动成为管理员。
+//	@Summary	自助注册（首个用户自动成为管理员；默认关闭，见）
+//	@Description	自助注册（默认关闭，系统设置 self_register 控制）。首个注册用户自动成为管理员。
 //	@Description
 //	@Description	错误：403 AUTH_005 自助注册未开放；409 USER_001 用户名已存在；422 AUTH_006 密码不符合规则（至少 8 位）。
 //	@Description
 //	@Description	权限：公开（设置开启时）。
-//	@Tags		auth
-//	@Accept		json
+//	@Tags auth
+//	@Accept json
 //	@Produce	json
 //	@Success	201	{object}	service.AuthResult	"注册成功，直接返回登录态"
 //	@Failure	403	{object}	httpx.ErrorBody	"注册未开放 AUTH_005"
 //	@Failure	409	{object}	httpx.ErrorBody	"用户名已存在 USER_001"
 //	@Failure	422	{object}	httpx.ErrorBody	"密码过短 AUTH_006"
-//	@Router		/auth/register [post]
+//	@Router /auth/register [post]
 func (h *AuthHandler) Register(c *gin.Context) {
 	var req registerReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -98,14 +98,14 @@ type changePasswordReq struct {
 //	@Description	错误：401 原密码错误（AUTH_001）；422 AUTH_006 新密码不符合规则（至少 8 位）。
 //	@Description
 //	@Description	权限：登录。
-//	@Tags		auth
-//	@Accept		json
+//	@Tags auth
+//	@Accept json
 //	@Produce	json
 //	@Security	ApiKeyAuth
 //	@Success	200	{object}	service.AuthResult
 //	@Failure	401	{object}	httpx.ErrorBody	"原密码错误 AUTH_001"
 //	@Failure	422	{object}	httpx.ErrorBody	"新密码过短 AUTH_006"
-//	@Router		/auth/password [post]
+//	@Router /auth/password [post]
 func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	var req changePasswordReq
 	if err := c.ShouldBindJSON(&req); err != nil {

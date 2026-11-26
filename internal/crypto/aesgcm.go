@@ -1,4 +1,4 @@
-// AES-256-GCM 加解密（PRD FR-12）：模型 API Key 加密落库，密钥来自环境变量。
+// AES-256-GCM 加解密：模型 API Key 加密落库，密钥来自环境变量。
 package crypto
 
 import (

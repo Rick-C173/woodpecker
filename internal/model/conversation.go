@@ -8,7 +8,7 @@ const (
 	MsgRoleAssistant int16 = 2
 )
 
-// 反馈原因（feedbacks.reason，PRD FR-14）。
+// 反馈原因（feedbacks.reason）。
 const (
 	FBReasonIrrelevant int16 = 1 // 引用不相关
 	FBReasonWrong      int16 = 2 // 内容错误
@@ -16,7 +16,7 @@ const (
 	FBReasonOther      int16 = 4 // 其他（comment 必填）
 )
 
-// Conversation 会话（按知识库组织，FR-09）。
+// Conversation 会话（按知识库组织）。
 type Conversation struct {
 	ID        int64     `gorm:"primaryKey;column:id"`
 	KBID      int64     `gorm:"column:kb_id"`
@@ -43,7 +43,7 @@ type Message struct {
 
 func (Message) TableName() string { return "messages" }
 
-// MessageCitation 回答引用（快照字段，M5 检索结果固化）。
+// MessageCitation 回答引用（快照字段，检索结果固化）。
 type MessageCitation struct {
 	ID          int64   `gorm:"primaryKey;column:id"`
 	MessageID   int64   `gorm:"column:message_id"`

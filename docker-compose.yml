@@ -1,13 +1,13 @@
 # Woodpecker 生产编排：postgres(pgvector) + redis + api + worker + nginx
 # 用法：
-#   cp deploy/.env.production.example .env && vim .env   # 必改全部 CHANGE_ME
-#   docker compose up -d
-#   浏览器打开 http://<host>/ → 注册首个账号（自动成为管理员）
+# cp deploy/.env.production.example .env && vim .env # 必改全部 CHANGE_ME
+# docker compose up -d
+# 浏览器打开 http://<host>/ → 注册首个账号（自动成为管理员）
 #
 # 依赖说明：
-#   - 迁移由 api/worker 启动时自动执行（自研 runner：幂等 + advisory lock 并发安全）
-#   - api 与 worker 挂同一 uploads 卷（上传暂存 + 摄取读取必须共享）
-#   - WORKER_ID 多 worker 必须唯一（缺省主机名，k8s 重建 Pod 场景见运行手册）
+# - 迁移由 api/worker 启动时自动执行（自研 runner：幂等 + advisory lock 并发安全）
+# - api 与 worker 挂同一 uploads 卷（上传暂存 + 摄取读取必须共享）
+# - WORKER_ID 多 worker 必须唯一（缺省主机名，k8s 重建 Pod 场景见运行手册）
 
 name: woodpecker
 

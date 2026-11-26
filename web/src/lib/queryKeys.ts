@@ -1,5 +1,5 @@
 /**
- * TanStack Query key 工厂（架构 §1.2）：前缀分段，与后端资源树对齐。
+ * TanStack Query key 工厂：前缀分段，与后端资源树对齐。
  * 失效纪律：mutation 成功后按资源前缀 invalidate（如 qk.kbs.documents(kbId, {})）。
  */
 

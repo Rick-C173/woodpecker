@@ -24,8 +24,8 @@ type DocumentRow struct {
 	SourceURL    *string
 	RepoURL      *string
 	GitRef       *string
-	AutoSync     bool // M14：定时同步开关（git 类型）
-	HasWebhook   bool // M14：webhook secret 已配置（不暴露本体）
+	AutoSync     bool // 定时同步开关（git 类型）
+	HasWebhook   bool // webhook secret 已配置（不暴露本体）
 	FileCount    *int
 	TotalSize    *int64
 	LastSyncedAt *time.Time
@@ -65,7 +65,7 @@ var ErrTaskRunning = errors.New("该文档已有运行中的摄取任务")
 // ingestTaskRunningIndex 「同文档运行中任务唯一」索引名（迁移 000006）。
 const ingestTaskRunningIndex = "uq_ingest_tasks_running"
 
-// zombieTaskError 重启恢复写入任务的错误摘要（FR-06：中断任务按失败处理）。
+// zombieTaskError 重启恢复写入任务的错误摘要（中断任务按失败处理）。
 const zombieTaskError = "服务重启导致任务中断"
 
 // defaultZombieTimeoutMinutes 心跳超时阈值兜底（与 config.DefaultWorkerZombieTimeoutMinutes 同值）。
@@ -87,7 +87,7 @@ func (r *DocumentRepo) CreateDocument(ctx context.Context, d *model.Document) er
 	return r.dbx(ctx).Create(d).Error
 }
 
-// CreateDocumentWithTask 同一事务内创建文档与其首个摄取任务（审计 P1-9）。
+// CreateDocumentWithTask 同一事务内创建文档与其首个摄取任务。
 // 任一步失败整体回滚，不会留下「有文档没任务」的待处理僵尸文档。
 func (r *DocumentRepo) CreateDocumentWithTask(ctx context.Context, d *model.Document, t *model.IngestTask) error {
 	return r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
@@ -111,7 +111,7 @@ func (r *DocumentRepo) GetDocumentByID(ctx context.Context, id int64) (*model.Do
 	return &d, nil
 }
 
-// CountByKB 知识库文档数（R2 配额）。
+// CountByKB 知识库文档数（配额）。
 func (r *DocumentRepo) CountByKB(ctx context.Context, kbID int64) (int64, error) {
 	var n int64
 	err := r.dbx(ctx).Model(&model.Document{}).Where("kb_id = ?", kbID).Count(&n).Error
@@ -196,7 +196,7 @@ func (r *DocumentRepo) DeleteFilesByPath(ctx context.Context, documentID int64, 
 
 // ReplaceDocumentChunks 整体替换文档全部分块（事务）：先删后插。
 // 仅用于**全量摄取 / 重建索引**；增量同步必须按文件替换
-// （DeleteChunksByFile + InsertChunks），否则未变更文件的分块会被整篇 DELETE 掉（P0-1）。
+// （DeleteChunksByFile + InsertChunks），否则未变更文件的分块会被整篇 DELETE 掉。
 // embedding 为 pgvector 列，GORM 对 []float32 会写成 record 类型，故手写 INSERT 显式 ::vector 转换。
 func (r *DocumentRepo) ReplaceDocumentChunks(ctx context.Context, documentID int64, chunks []model.Chunk) error {
 	return r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
@@ -250,7 +250,7 @@ func (r *DocumentRepo) DeleteChunksByFile(ctx context.Context, documentID int64,
 
 // CreateTask 创建摄取任务。
 // 同一文档最多一个排队/运行中任务由部分唯一索引 uq_ingest_tasks_running（迁移 000006）保证，
-// 冲突时返回 ErrTaskRunning（审计 P1-10：应用层 HasRunningTask 的「先查后写」非原子，正确性靠 DB 兜底）。
+// 冲突时返回 ErrTaskRunning（应用层 HasRunningTask 的「先查后写」非原子，正确性靠 DB 兜底）。
 func (r *DocumentRepo) CreateTask(ctx context.Context, t *model.IngestTask) error {
 	err := r.dbx(ctx).Create(t).Error
 	if err != nil && isTaskRunningConflict(err) {
@@ -260,7 +260,7 @@ func (r *DocumentRepo) CreateTask(ctx context.Context, t *model.IngestTask) erro
 }
 
 // isTaskRunningConflict 判定「同文档运行中任务唯一」冲突。
-// 用 pgconn.PgError 的结构化 ConstraintName 字段精确匹配索引名（审查 #4）：不依赖驱动
+// 用 pgconn.PgError 的结构化 ConstraintName 字段精确匹配索引名：不依赖驱动
 // 错误消息文本——换驱动/升级 pgx 都不会失配；唯一性判定仍校验 SQLSTATE 23505 双保险。
 // gorm postgres driver 底层即 pgx，错误链上的 *pgconn.PgError 可被 errors.As 捕获。
 func isTaskRunningConflict(err error) bool {
@@ -273,7 +273,7 @@ func isTaskRunningConflict(err error) bool {
 
 // SaveTask 全字段落库，但**不覆盖 heartbeat_at**：该列只由 HeartbeatTask 维护。
 // 否则 Process/fail/finishTask 里的 SaveTask 会用「从库里读出来的旧值（nil）」把它写回 NULL，
-// 心跳刚建立的租约信息立刻丢失（验收回归 8-1）。
+// 心跳刚建立的租约信息立刻丢失。
 func (r *DocumentRepo) SaveTask(ctx context.Context, t *model.IngestTask) error {
 	return r.dbx(ctx).Omit("heartbeat_at").Save(t).Error
 }
@@ -286,7 +286,7 @@ func (r *DocumentRepo) GetTaskByID(ctx context.Context, id int64) (*model.Ingest
 	return &t, nil
 }
 
-// HasRunningTask 该文档是否存在运行中任务（R3 幂等：排队/运行均算）。
+// HasRunningTask 该文档是否存在运行中任务（幂等：排队/运行均算）。
 func (r *DocumentRepo) HasRunningTask(ctx context.Context, documentID int64) (bool, error) {
 	var n int64
 	err := r.dbx(ctx).Model(&model.IngestTask{}).
@@ -295,7 +295,7 @@ func (r *DocumentRepo) HasRunningTask(ctx context.Context, documentID int64) (bo
 	return n > 0, err
 }
 
-// ListAutoSyncDocs 待定时同步的 Git 文档（M14）：auto_sync=true 且非处理中——
+// ListAutoSyncDocs 待定时同步的 Git 文档：auto_sync=true 且非处理中——
 // 已就绪（周期增量）、失败（重试恢复）、待处理（首次入库后）均可被扫描入队 sync；
 // status=processing（有运行中任务）的由 service 层 HasRunningTask 兜底跳过。
 func (r *DocumentRepo) ListAutoSyncDocs(ctx context.Context) ([]model.Document, error) {
@@ -327,19 +327,19 @@ func (r *DocumentRepo) ListTaskHistory(ctx context.Context, documentID int64, li
 	return rows, nil
 }
 
-// FailZombieTasks 重启恢复：把**本实例遗留或心跳超时**的任务置失败（FR-06）。
+// FailZombieTasks 重启恢复：把**本实例遗留或心跳超时**的任务置失败。
 //
-// 多实例部署下不得全库 UPDATE——否则任一 worker 启动都会把其它实例正在处理的任务置失败（审计 P1-8）。
+// 多实例部署下不得全库 UPDATE——否则任一 worker 启动都会把其它实例正在处理的任务置失败。
 // 判定分两段（外层 OR，故显式分组）：
-//   - worker_id = workerID 且 status = 2：本实例上次运行留下的运行中残留，可立即回收；
-//   - status = 2 且心跳超时：心跳（缺失时回落 started_at / created_at）早于 cutoff 的运行中任务，
-//     即跨实例僵尸——这是对「WORKER_ID 跨重启变化导致按归属匹配不到」的兜底
-//     （验收回归 8-1：k8s 每次重建 Pod 主机名必变，旧实现会让任务永久卡在 running）。
+// - worker_id = workerID 且 status = 2：本实例上次运行留下的运行中残留，可立即回收；
+// - status = 2 且心跳超时：心跳（缺失时回落 started_at / created_at）早于 cutoff 的运行中任务，
+// 即跨实例僵尸——这是对「WORKER_ID 跨重启变化导致按归属匹配不到」的兜底
+// （k8s 每次重建 Pod 主机名必变，旧实现会让任务永久卡在 running）。
 //
 // 为什么不清理排队态（status = 1）：CreateTask 入队时 worker_id 为空，只有 Process 开始处理才写归属；
 // 而 asynq 队列是 Redis 持久化的，重启后这些排队任务仍会被重新投递执行——在 DB 里先把它们置失败，
 // 会造成「用户看到失败、任务其实还在跑」的库/队列状态不一致，比原缺陷更隐蔽。故**无论归属如何**，
-// 排队态一律交给 asynq 重投，DB 不动它（P1-8 收窄时定下的红线）。
+// 排队态一律交给 asynq 重投，DB 不动它（收窄时定下的红线）。
 //
 // 返回受影响任务数，以及被波及的文档 ID（供 FailProcessingDocs 精确限定，不做全库 UPDATE）。
 func (r *DocumentRepo) FailZombieTasks(ctx context.Context, workerID string, timeoutMinutes int) (tasks int64, docIDs []int64, err error) {
@@ -373,14 +373,14 @@ func (r *DocumentRepo) FailZombieTasks(ctx context.Context, workerID string, tim
 	return tasks, docIDs, nil
 }
 
-// FailStaleTasks 周期性僵尸回收：只看**心跳时间**，不看归属（验收回归 8-1 补强）。
+// FailStaleTasks 周期性僵尸回收：只看**心跳时间**，不看归属。
 //
 // 与 FailZombieTasks 的分工（重要）：
-//   - FailZombieTasks 只在**启动恢复**时跑，含「worker_id = 本实例 AND status = 2」段——启动瞬间
-//     本实例还没有在跑的任务，这段是安全的；
-//   - 本方法会被**周期性**调用（默认每 2 分钟），此时本实例可能正在处理任务，若带上归属段就会
-//     把自己正在跑的任务杀掉，故条件里**绝不含 worker_id**，只按心跳（缺失时回落
-//     started_at / created_at）判定。
+// - FailZombieTasks 只在**启动恢复**时跑，含「worker_id = 本实例 AND status = 2」段——启动瞬间
+// 本实例还没有在跑的任务，这段是安全的；
+// - 本方法会被**周期性**调用（默认每 2 分钟），此时本实例可能正在处理任务，若带上归属段就会
+// 把自己正在跑的任务杀掉，故条件里**绝不含 worker_id**，只按心跳（缺失时回落
+// started_at / created_at）判定。
 //
 // 覆盖场景：Pod 秒级重建——崩溃后新 Pod 立刻起来时心跳尚未过期，启动恢复看不到陈旧任务；
 // 等心跳真正过期后由本方法回收，不必等到下一次重启。
@@ -414,7 +414,7 @@ func (r *DocumentRepo) FailStaleTasks(ctx context.Context, timeoutMinutes int) (
 	return tasks, docIDs, nil
 }
 
-// HeartbeatTask 刷新运行中任务的心跳时刻（验收回归 8-1）。
+// HeartbeatTask 刷新运行中任务的心跳时刻。
 //
 // 只在 status = 2 时更新：任务已终结（成功/失败/被清理）时心跳不得把状态"续命"，
 // 返回 nil 即可——更新 0 行不是错误（任务行可能已随文档级联删除）。
@@ -424,7 +424,7 @@ func (r *DocumentRepo) HeartbeatTask(ctx context.Context, taskID int64) error {
 		Update("heartbeat_at", time.Now()).Error
 }
 
-// TransitionTaskIfRunning 带守卫的任务状态流转（审查 #1）：
+// TransitionTaskIfRunning 带守卫的任务状态流转：
 // 仅当任务仍处于 running 时应用 updates，返回是否落库成功。
 //
 // 为什么需要：sweeper（FailStaleTasks）可能已把心跳超时的 running 任务置 failed，
@@ -442,7 +442,7 @@ func (r *DocumentRepo) TransitionTaskIfRunning(ctx context.Context, taskID int64
 	return res.RowsAffected > 0, nil
 }
 
-// ---- 带 fencing 的写入（审查 #1 补强）----
+// ---- 带 fencing 的写入----
 //
 // 背景：sweeper 可能把心跳超时的 running 任务置 failed，但原 worker 未必已死（心跳写失败、
 // 长 GC、DB 抖动）。只守卫「任务状态收尾」不够——content_hash 若先落库，新任务会因 hash
@@ -568,7 +568,7 @@ func (r *DocumentRepo) ReplaceDocumentChunksIfTaskRunning(ctx context.Context, t
 	return applied, err
 }
 
-// UpdateDocumentIfTaskRunning 带 fencing 的文档状态写入（审查 #5）：
+// UpdateDocumentIfTaskRunning 带 fencing 的文档状态写入：
 // 事务内锁任务行校验 running 后才更新文档。返回 applied=false 表示任务已被回收/删除，
 // 调用方必须放弃处理——否则僵尸 worker 会把 sweeper 已置 failed 的文档覆盖回 processing，
 // 而 Retry 只接受 failed、Sync 拒绝 processing，文档将永久卡死且无用户侧恢复入口。
@@ -592,7 +592,7 @@ func (r *DocumentRepo) UpdateDocumentIfTaskRunning(ctx context.Context, taskID, 
 	return applied, err
 }
 
-// MaintainFilesIfTaskRunning 带 fencing 的清单维护（审查 #5）：事务内锁任务行校验 running 后，
+// MaintainFilesIfTaskRunning 带 fencing 的清单维护：事务内锁任务行校验 running 后，
 // 删除远端已不存在的文件记录及其分块、写入排除/超大文件标记。
 // 这些操作原先在 fencing 事务之外，僵尸 worker 被回收后仍能删掉新任务刚写入的文件与分块。
 func (r *DocumentRepo) MaintainFilesIfTaskRunning(ctx context.Context, taskID, documentID int64, removePaths []string, files []*model.DocumentFile) (bool, error) {
@@ -627,7 +627,7 @@ func (r *DocumentRepo) MaintainFilesIfTaskRunning(ctx context.Context, taskID, d
 	return applied, err
 }
 
-// FinishTaskIfRunning 带 fencing 的收尾（审查 #5）：事务内锁任务行校验 running 后，
+// FinishTaskIfRunning 带 fencing 的收尾：事务内锁任务行校验 running 后，
 // 原子更新「任务终态 + 文档终态」。applied=false 时两者都不落库，避免出现
 // 「任务 failed / 文档 ready」或旧 worker 覆盖新任务文档状态的矛盾终态。
 func (r *DocumentRepo) FinishTaskIfRunning(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error) {
@@ -656,7 +656,7 @@ func (r *DocumentRepo) FinishTaskIfRunning(ctx context.Context, taskID, document
 
 // FailProcessingDocs 重启恢复：只把「本 worker 刚置失败的任务」对应的处理中文档置失败
 // （配合 FailZombieTasks）。docIDs 为其返回值——绝不做 `WHERE status = 2` 的全库 UPDATE，
-// 否则会误伤其它实例正在处理的文档（审计 P1-8）。
+// 否则会误伤其它实例正在处理的文档。
 func (r *DocumentRepo) FailProcessingDocs(ctx context.Context, docIDs []int64) (int64, error) {
 	if len(docIDs) == 0 {
 		return 0, nil

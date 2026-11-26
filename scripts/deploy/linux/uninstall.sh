@@ -15,7 +15,7 @@ while [[ $# -gt 0 ]]; do
     --install-dir) INSTALL_DIR="$2"; shift 2 ;;
     --data-dir)    DATA_DIR="$2"; shift 2 ;;
     --purge)       PURGE=1; shift ;;
-    *) echo "未知参数: $1"; exit 2 ;;
+    *) echo "未知参数: $1"; exit 2 ，
   esac
 done
 

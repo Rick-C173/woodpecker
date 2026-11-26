@@ -1,4 +1,4 @@
-// Package model GORM 数据模型，与 md/数据库设计.md §3 一一对应。
+// Package model GORM 数据模型，与 md/数据库设计.md 一一对应。
 package model
 
 import "time"
@@ -18,13 +18,13 @@ type User struct {
 	TokenVersion       int        `gorm:"column:token_version"`
 	FailedAttempts     int        `gorm:"column:failed_attempts"`
 	LockedUntil        *time.Time `gorm:"column:locked_until"`
-	Email              *string    `gorm:"column:email;size:255"` // FR-16：登录可用户名或邮箱；存量账号为空
-	AuthSource         int16      `gorm:"column:auth_source"`    // FR-19：1=本地密码（默认）2=OIDC
+	Email              *string    `gorm:"column:email;size:255"` // 登录可用户名或邮箱；存量账号为空
+	AuthSource         int16      `gorm:"column:auth_source"`    // 1=本地密码（默认）2=OIDC
 	CreatedAt          time.Time  `gorm:"column:created_at"`
 	UpdatedAt          time.Time  `gorm:"column:updated_at"`
 }
 
-// 账号来源（FR-19）。
+// 账号来源。
 const (
 	AuthSourceLocal int16 = 1
 	AuthSourceOIDC  int16 = 2
@@ -32,7 +32,7 @@ const (
 
 func (User) TableName() string { return "users" }
 
-// Invite 邀请（FR-16）：每邮箱一条记录，重复邀请覆盖 token（重发）。
+// Invite 邀请：每邮箱一条记录，重复邀请覆盖 token（重发）。
 // token 只存 sha256 hex（URL 明文仅出现在邮件与创建响应）。
 type Invite struct {
 	ID         int64      `gorm:"primaryKey;column:id"`
@@ -52,7 +52,7 @@ type Invite struct {
 
 func (Invite) TableName() string { return "invites" }
 
-// 邀请状态与发送状态（FR-16）。
+// 邀请状态与发送状态。
 const (
 	InviteStatusPending  int16 = 1
 	InviteStatusAccepted int16 = 2

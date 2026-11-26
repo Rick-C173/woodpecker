@@ -43,20 +43,20 @@ func setup(t *testing.T) *hEnv {
 	mcRepo := testutil.NewFakeModelCfgRepo()
 	mcTester := &testutil.FakeTester{}
 	mcSvc := service.NewModelConfigService(mcRepo, &testutil.FakeCipher{}, testutil.NewFakeCache(), mcTester, env.AuditSvc)
-	// M4：文档 handler（fake 存储与队列）
+	// 文档 handler（fake 存储与队列）
 	docDocs := testutil.NewFakeDocs()
 	docQueue := &testutil.FakeQueue{}
 	docSvc := service.NewDocumentService(docDocs, env.Settings, &testutil.FakeCipher{}, docQueue, env.AuditSvc)
 	docSvc.SetUploadDir(t.TempDir())
-	// M5：检索 handler（fake 存储与配置/向量化）
+	// 检索 handler（fake 存储与配置/向量化）
 	searchStore := &fakeSearchHandlerStore{}
 	searchSvc := service.NewSearchService(searchStore, &fakeSearchResolverHandler{}, &fakeSearchEmbedderHandler{}, nil)
-	// M6：会话问答 handler（fake 存储与流式器）
+	// 会话问答 handler（fake 存储与流式器）
 	chatStore := newFakeChatStore()
-	chatStream := &fakeChatStreamH{deltas: []string{"回答内容 [1]"}} // 带 [1] 才会产生引用（审计 P1-16）
+	chatStream := &fakeChatStreamH{deltas: []string{"回答内容 [1]"}} // 带 [1] 才会产生引用
 	chatSearch := &fakeChatSearchH{}
 	chatSvc := service.NewChatService(chatStore, env.KBs, &fakeChatResolverH{}, chatStream, chatSearch)
-	// M7：系统设置与审计/反馈查询 handler（fake 查询仓储）
+	// 系统设置与审计/反馈查询 handler（fake 查询仓储）
 	feedbackRepo := &testutil.FakeFeedbackRepo{}
 	settingsSvc := service.NewSettingsService(env.Settings, env.AuditSvc)
 	adminQuerySvc := service.NewAdminQueryService(env.Audit, feedbackRepo)
@@ -153,7 +153,7 @@ func jcode(t *testing.T, body map[string]any) string {
 
 func TestHealthEndpoints(t *testing.T) {
 	h := setup(t)
-	// /healthz 是 liveness 探针（审查 #3 拆分）：仅进程存活，不带依赖明细
+	// /healthz 是 liveness 探针：仅进程存活，不带依赖明细
 	sc, body := get(t, h.ts, "/healthz", "")
 	assert.Equal(t, 200, sc)
 	assert.Equal(t, "ok", body["status"])
@@ -161,7 +161,7 @@ func TestHealthEndpoints(t *testing.T) {
 	assert.Nil(t, body["redis"])
 	sc, _ = get(t, h.ts, "/api/v1/healthz", "")
 	assert.Equal(t, 200, sc)
-	// /readyz 是 readiness 探针（P2-27）：依赖就绪判定，带 db/redis 明细
+	// /readyz 是 readiness 探针：依赖就绪判定，带 db/redis 明细
 	sc, body = get(t, h.ts, "/readyz", "")
 	assert.Equal(t, 200, sc)
 	assert.Equal(t, "ok", body["status"])
@@ -171,7 +171,7 @@ func TestHealthEndpoints(t *testing.T) {
 	assert.Equal(t, 200, sc)
 }
 
-// 上传前置限制：文件数超 50 在读文件之前就拒掉（P2-28）。
+// 上传前置限制：文件数超 50 在读文件之前就拒掉。
 func TestUploadRejectsTooManyFiles(t *testing.T) {
 	h := setup(t)
 	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
@@ -181,7 +181,7 @@ func TestUploadRejectsTooManyFiles(t *testing.T) {
 	require.Equal(t, 201, sc, body)
 	kbID := int64(body["id"].(float64))
 
-	names := make([]string, 51) // 超 R2 的 50 个上限
+	names := make([]string, 51) // 超过 50 个上限
 	contents := make([][]byte, 51)
 	for i := range names {
 		names[i] = "f.md"
@@ -233,7 +233,7 @@ func TestAuthHandlerFlows(t *testing.T) {
 	assert.Equal(t, true, body["must_change_password"], "管理员创建的账号首登必须改密")
 	devToken, _ := body["token"].(string)
 
-	// P1-4：首登未改密 → 业务接口 403 AUTH_07（服务端强制，不依赖前端）
+	// 首登未改密 → 业务接口 403 AUTH_07（服务端强制，不依赖前端）
 	sc, body = get(t, h.ts, "/api/v1/kbs", devToken)
 	assert.Equal(t, 403, sc)
 	assert.Equal(t, "AUTH_07", jcode(t, body))
@@ -252,7 +252,7 @@ func TestAuthHandlerFlows(t *testing.T) {
 	assert.Equal(t, 200, sc, body)
 	newToken, _ := body["token"].(string)
 
-	// P1-4：改密后标记清除，业务接口恢复可用
+	// 改密后标记清除，业务接口恢复可用
 	sc, body = get(t, h.ts, "/api/v1/kbs", newToken)
 	assert.Equal(t, 200, sc, body)
 

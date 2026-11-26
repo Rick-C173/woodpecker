@@ -7,7 +7,7 @@ import { PaletteProvider } from './components/theme/palette-provider';
 import { Toaster } from './components/ui/sonner';
 import './index.css';
 
-// TanStack Query：唯一服务端状态层（staleTime 分策略写在各 hook，见架构 §1.2）
+// TanStack Query：唯一服务端状态层（staleTime 分策略写在各 hook，见）
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

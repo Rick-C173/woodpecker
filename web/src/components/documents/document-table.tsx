@@ -1,7 +1,7 @@
 /**
  * DocumentTable：文档列表（列表页与知识库详情复用同一组件）。
  * 状态徽标四态色 + 处理中 stage + 失败原因摘要 + 类型徽标；
- * 操作按钮按后端 can_* 字段渲染（R6 不可见原则），删除按钮按前端 mayManageContent 控制；
+ * 操作按钮按后端 can_* 字段渲染（不可见原则），删除按钮按前端 mayManageContent 控制；
  * 409 DOC_TASK_RUNNING → toast 提示已有任务。
  */
 
@@ -34,9 +34,9 @@ type DocumentItem = components['schemas']['service.DocumentItem'];
 interface DocumentTableProps {
   kbId: number;
   documents: DocumentItem[];
-  /** 接入权限（R6 编辑者+）：同步/重试按钮 = mayIngest && can_sync/can_retry */
+  /** 接入权限（编辑者+）：同步/重试按钮 = mayIngest && can_sync/can_retry */
   mayIngest: boolean;
-  /** 管理权限（R6 管理者+）：删除/重建索引按钮 = mayManageContent && can_reindex */
+  /** 管理权限（管理者+）：删除/重建索引按钮 = mayManageContent && can_reindex */
   mayManageContent: boolean;
   /** 删除成功回调（详情页删除后导航回列表用） */
   onDeleted?: (docId: number) => void;

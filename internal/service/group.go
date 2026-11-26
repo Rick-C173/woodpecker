@@ -11,7 +11,7 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// 组参数（FR-18）。
+// 组参数。
 const (
 	groupNameMax = 50
 	groupDescMax = 500
@@ -68,7 +68,7 @@ type KBGroupRoleItem struct {
 	CreatedAt string `json:"created_at"`
 }
 
-// GroupService 用户组与组授权（FR-18）：组管理（管理员）+ 库组授权（管理员/owner）。
+// GroupService 用户组与组授权：组管理（管理员）+ 库组授权（管理员/owner）。
 // 生效判定在 repo.GetEffectiveRole（实时查询，无缓存）。
 type GroupService struct {
 	groups GroupStore

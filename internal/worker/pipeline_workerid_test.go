@@ -15,7 +15,7 @@ import (
 	"woodpecker/internal/worker"
 )
 
-// ---- P1-8：重启恢复只清理本 worker 的残留（多实例不得互杀）----
+// ----：重启恢复只清理本 worker 的残留（多实例不得互杀）----
 
 // TestPipelineRecoverStartupScopedToSelf A 启动恢复只清理 A 的残留，B 运行中的任务与文档原样保留。
 func TestPipelineRecoverStartupScopedToSelf(t *testing.T) {
@@ -121,7 +121,7 @@ func TestPipelineSetWorkerIDKeepsInterface(_ *testing.T) {
 	var _ worker.FailZombieStore = (*storeSpy)(nil)
 }
 
-// TestPipelineRecoverStartupReclaimsCrossInstanceStale 验收回归 8-1：
+// TestPipelineRecoverStartupReclaimsCrossInstanceStale：
 // 上一实例 pod-aaa 崩溃留下的 running 任务（心跳 10 分钟未更新），新实例 pod-bbb 启动时必须被回收。
 // 旧实现只按 worker_id 匹配（pod-bbb ≠ pod-aaa）→ 两段条件都不命中 → 任务永久 running、文档永久处理中。
 func TestPipelineRecoverStartupReclaimsCrossInstanceStale(t *testing.T) {
@@ -158,7 +158,7 @@ func TestPipelineRecoverStartupKeepsLiveHeartbeat(t *testing.T) {
 	assert.Equal(t, model.DocStatusProcessing, e.docs.DocByID(doc.ID).Status)
 }
 
-// storeSpy 编译期校验 FailZombieStore 签名（含心跳超时阈值参数，验收回归 8-1）。
+// storeSpy 编译期校验 FailZombieStore 签名（含心跳超时阈值参数）。
 type storeSpy struct{}
 
 func (s *storeSpy) FailZombieTasks(context.Context, string, int) (int64, []int64, error) {

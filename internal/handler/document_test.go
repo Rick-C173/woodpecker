@@ -138,7 +138,7 @@ func TestDocUploadMultipartValidation(t *testing.T) {
 	assert.Equal(t, 422, sc)
 }
 
-// TestDocGitCredentialContract credential 契约（审计 P1-12）：
+// TestDocGitCredentialContract credential 契约：
 // 新契约为 {"kind","secret"} 对象并保留 kind 落库；裸字符串按 kind=token 向后兼容；
 // 非法 kind / 空 secret / 非 PEM 的 ssh 私钥 → 422 VALIDATION_FAILED。
 func TestDocGitCredentialContract(t *testing.T) {

@@ -36,7 +36,7 @@ type APITokenRepo interface {
 	Revoke(ctx context.Context, id, userID int64) error
 }
 
-// APITokenService 个人 API Token（M15 / FR-20）：创建/列表/吊销/校验。
+// APITokenService 个人 API Token：创建/列表/吊销/校验。
 type APITokenService struct {
 	tokens APITokenRepo
 	audit  *AuditService

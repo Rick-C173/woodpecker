@@ -1,5 +1,5 @@
 /**
- * 知识库域 queries/mutations（架构 §1.2 失效纪律）：
+ * 知识库域 queries/mutations（失效纪律）：
  * 列表/详情 staleTime 30s；写操作成功后按资源前缀 invalidate，不做乐观更新。
  */
 
@@ -48,7 +48,7 @@ export function useCreateKb() {
     mutationFn: async (body: {
       name: string;
       description?: string;
-      /** 1=私有（缺省）2=全员可见（FR-17） */
+      /** 1=私有（缺省）2=全员可见 */
       visibility?: number;
     }): Promise<KBItem> => {
       const { data, response } = await api.POST('/kbs', { body });
@@ -61,7 +61,7 @@ export function useCreateKb() {
   });
 }
 
-/** 改名/描述/可见性（管理员，FR-17）。 */
+/** 改名/描述/可见性（管理员）。 */
 export function useUpdateKb(kbId: number) {
   const qc = useQueryClient();
   return useMutation({

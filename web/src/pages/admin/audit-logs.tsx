@@ -1,5 +1,5 @@
 /**
- * 审计查询（FR-15，/admin/audit）：user_id / action / object_type / from / to 筛选 + 分页。
+ * 审计查询（/admin/audit）：user_id / action / object_type / from / to 筛选 + 分页。
  * from/to 用 datetime-local 输入，提交前转 RFC3339 UTC（to 为排他边界，由后端语义保证）。
  */
 

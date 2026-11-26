@@ -1,5 +1,5 @@
 /**
- * 系统设置（FR-13，/admin/settings）：排除规则编辑（glob 每行一条，支持恢复默认清单）
+ * 系统设置（/admin/settings）：排除规则编辑（glob 每行一条，支持恢复默认清单）
  * + 自助注册开关 toggle。保存走 PATCH（记审计 setting.update），成功后 invalidate。
  */
 

@@ -1,5 +1,5 @@
 /**
- * 聊天页（F5 核心，/kbs/:kbId/chat 与 /kbs/:kbId/chat/:cId 复用）：
+ * 聊天页（F5 核心，kbs/:kbId/chat 与 /kbs/:kbId/chat/:cId 复用）：
  * - 左侧：会话列表侧栏（标题 + 相对时间、新建、重命名 inline 编辑、删除二次确认）；
  * - 右侧：消息历史 + SSE 流式问答（chatStore 状态机驱动，use-chat 消费 lib/sse.ts）；
  * - 引用抽屉（uiStore 开关 + 聚焦 seq）；点踩 dialog（4 原因单选可撤销）；

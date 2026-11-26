@@ -8,10 +8,10 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// 系统设置键（数据库设计 §3.6）。
+// 系统设置键（数据库设计）。
 const (
-	SettingExclusionRules = "exclusion_rules"       // {"patterns":[...]}，R1b 敏感文件排除
-	SettingSelfRegister   = "self_register_enabled" // 自助注册开关（FR-01）
+	SettingExclusionRules = "exclusion_rules"       // {"patterns":[...]}，敏感文件排除
+	SettingSelfRegister   = "self_register_enabled" // 自助注册开关
 )
 
 // SettingStore 设置存储（repo.SettingRepo 满足）。
@@ -25,13 +25,13 @@ type SettingStore interface {
 type SettingsView struct {
 	// 自定义排除规则（glob 数组）；null=未自定义，用内置默认清单
 	ExclusionRules []string `json:"exclusion_rules"` // null=未自定义（用默认清单）
-	// 自助注册开关（POST /auth/register 是否可用，默认关闭，FR-01）
+	// 自助注册开关（POST /auth/register 是否可用，默认关闭）
 	SelfRegister bool `json:"self_register"` // 自助注册开关（默认关闭）
 	// 排除规则是否已自定义
 	ExclusionCustom bool `json:"exclusion_rules_customized"` // 是否已自定义
 }
 
-// SettingsService 系统设置管理（FR-13 / FR-01 / R1b）。
+// SettingsService 系统设置管理。
 type SettingsService struct {
 	settings SettingStore
 	audit    *AuditService
@@ -121,7 +121,7 @@ func (s *SettingsService) setExclusionRules(ctx context.Context, actorID int64, 
 	return nil
 }
 
-// DefaultExclusionPatterns R1b 默认排除清单（与 rag 包默认一致，便于展示）。
+// DefaultExclusionPatterns 默认排除清单（与 rag 包默认一致，便于展示）。
 func DefaultExclusionPatterns() []string {
 	return []string{".env*", "*.pem", "*.key", "id_rsa*", "credentials*", "*secret*", "*.p12", "secrets/"}
 }
@@ -134,7 +134,7 @@ type AdminAuditQuery = repo.AuditQuery
 // AdminFeedbackQuery 反馈查询参数。
 type AdminFeedbackQuery = repo.FeedbackQuery
 
-// AdminQueryService 管理端查询（FR-15 / FR-14 查询侧）。
+// AdminQueryService 管理端查询（查询侧）。
 type AdminQueryService struct {
 	audit    AuditRepoAlias
 	feedback FeedbackLookup

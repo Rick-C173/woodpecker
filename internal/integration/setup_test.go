@@ -1,12 +1,12 @@
 //go:build integration
 
 // 集成测试环境准备：
-//   - 优先读 TEST_DSN（CI 用 service 容器注入）
-//   - 缺省连 docker-compose.dev.yml 备用栈（127.0.0.1:5433）
-//   - 都不可达则跳过（不阻塞单元测试）
+// - 优先读 TEST_DSN（CI 用 service 容器注入）
+// - 缺省连 docker-compose.dev.yml 备用栈（127.0.0.1:5433）
+// - 都不可达则跳过（不阻塞单元测试）
 //
 // 说明：原计划用 testcontainers，但其 provider 在本机 Windows+Docker Desktop 存在兼容问题
-// （见 开发计划.md §3 风险对策），验证强度不变，改为外部容器 + 环境变量注入。
+// （见 开发计划.md 风险对策），验证强度不变，改为外部容器 + 环境变量注入。
 package integration_test
 
 import (
@@ -53,6 +53,6 @@ func truncateAll(db *gorm.DB) {
 	_ = db.Exec("CREATE EXTENSION IF NOT EXISTS vector").Error
 	_ = db.Exec("CREATE EXTENSION IF NOT EXISTS pg_trgm").Error
 	// 清单须与 internal/repo/it_setup_test.go 的 itTruncate 保持一致（共 20 张），
-	// 否则文档/分块用例的脏数据会跨用例累积（审计 §3.4）。
+	// 否则文档/分块用例的脏数据会跨用例累积。
 	_ = db.Exec("TRUNCATE users, audit_logs, settings, model_services, model_entries, knowledge_bases, kb_members, documents, document_files, ingest_tasks, chunks, conversations, messages, message_citations, feedbacks, invites, user_groups, group_members, kb_group_roles, api_tokens RESTART IDENTITY CASCADE").Error
 }

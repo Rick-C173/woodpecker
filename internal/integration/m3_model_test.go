@@ -1,6 +1,6 @@
 //go:build integration
 
-// M3 集成测试：模型服务配置（FR-12）。
+// 集成测试：模型服务配置。
 // 验收：服务/条目 CRUD、API Key AES-GCM 加密落库、默认唯一与切换（部分唯一索引）、
 // MODEL_002/003 拦截、GetDefault 解密回读、审计落库。
 package integration_test

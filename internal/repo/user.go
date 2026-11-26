@@ -29,7 +29,7 @@ func (r *UserRepo) Count(ctx context.Context) (int64, error) {
 
 // CountAdmins 「可用管理员」计数：只数 is_admin=true 且 status=1（启用）。
 // 禁用会保留 is_admin=true（数据保留），故必须过滤 status，否则「最后一个管理员」保护
-// 会把已禁用管理员也算作有效管理员，导致系统可用管理员降到 0、后台永久锁死（P0-3）。
+// 会把已禁用管理员也算作有效管理员，导致系统可用管理员降到 0、后台永久锁死。
 func (r *UserRepo) CountAdmins(ctx context.Context) (int64, error) {
 	var n int64
 	err := r.dbx(ctx).Model(&model.User{}).
@@ -49,7 +49,7 @@ func (r *UserRepo) GetByUsername(ctx context.Context, username string) (*model.U
 	return &u, nil
 }
 
-// GetByEmail 按邮箱取用户（FR-16 登录支持邮箱）；不存在返回 ErrNotFound。
+// GetByEmail 按邮箱取用户（登录支持邮箱）；不存在返回 ErrNotFound。
 func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*model.User, error) {
 	var u model.User
 	if err := r.dbx(ctx).Where("email = ?", email).First(&u).Error; err != nil {
@@ -61,7 +61,7 @@ func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*model.User, e
 	return &u, nil
 }
 
-// CountByEmail 邮箱是否已被占用（FR-16 邀请查重）。
+// CountByEmail 邮箱是否已被占用（邀请查重）。
 func (r *UserRepo) CountByEmail(ctx context.Context, email string) (int64, error) {
 	var n int64
 	err := r.dbx(ctx).Model(&model.User{}).Where("email = ?", email).
@@ -69,7 +69,7 @@ func (r *UserRepo) CountByEmail(ctx context.Context, email string) (int64, error
 	return n, err
 }
 
-// UserExists 用户存在性（FR-18 组员添加前置校验）。
+// UserExists 用户存在性（组员添加前置校验）。
 func (r *UserRepo) UserExists(ctx context.Context, userID int64) (bool, error) {
 	var n int64
 	if err := r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Count(&n).Error; err != nil {
@@ -123,7 +123,7 @@ func (r *UserRepo) Save(ctx context.Context, u *model.User) error {
 	return r.dbx(ctx).Save(u).Error
 }
 
-// CountKBMemberships 用户可访问的知识库数（FR-13 用户列表展示）。
+// CountKBMemberships 用户可访问的知识库数（用户列表展示）。
 func (r *UserRepo) CountKBMemberships(ctx context.Context, userID int64) (int64, error) {
 	var n int64
 	err := r.dbx(ctx).Table("kb_members").Where("user_id = ?", userID).Count(&n).Error

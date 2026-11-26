@@ -1,15 +1,15 @@
 // Woodpecker 服务入口。
-// 三种运行模式：--mode=api（HTTP）、worker（摄取管道，M4 接入 asynq）、all（默认，同进程两者皆跑）。
+// 三种运行模式：--mode=api（HTTP）、worker（摄取管道，接入 asynq）、all（默认，同进程两者皆跑）。
 //
-//	@Title			Woodpecker API
-//	@Version		1.0
-//	@Description	AI 驱动的代码/技术文档知识库（RAG）。统一响应信封 {code,message,data,request_id}；错误码见 md/API设计.md §2。
-//	@BasePath		/api/v1
+//	@Title Woodpecker API
+//	@Version 1.0
+//	@Description	AI 驱动的代码/技术文档知识库（RAG）。统一响应信封 {code,message,data,request_id}；错误码见 md/API设计.md。
+//	@BasePath /api/v1
 //
 //	@securityDefinitions.apikey	BearerAuth
-//	@in							header
-//	@name						Authorization
-//	@description				登录后获取的 JWT：`Authorization: Bearer <token>`
+//	@in header
+//	@name Authorization
+//	@description 登录后获取的 JWT：`Authorization: Bearer <token>`
 package main
 
 import (
@@ -59,7 +59,7 @@ func main() {
 	}
 
 	cfg := config.Load()
-	// 生产环境缺密钥/弱密钥直接拒绝启动（审计 P1-5），不做「Warn 后继续」。
+	// 生产环境缺密钥/弱密钥直接拒绝启动，不做「Warn 后继续」。
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "配置校验失败，拒绝启动: %v\n", err)
 		os.Exit(1)
@@ -192,7 +192,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("执行迁移: %w", err)
 	}
 
-	// 组合根：repo → service → handler（技术选型 §5 分层）
+	// 组合根：repo → service → handler
 	users := repo.NewUserRepo(db)
 	auditSvc := service.NewAuditService(repo.NewAuditRepo(db))
 	settings := repo.NewSettingRepo(db)
@@ -201,7 +201,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	adminSvc := service.NewUserAdminService(users, auditSvc)
 	kbs := repo.NewKBRepo(db)
 	kbSvc := service.NewKBService(kbs, auditSvc)
-	// 密码策略来自配置文件（PRD FR-01）
+	// 密码策略来自配置文件
 	policy := service.PasswordPolicy{
 		MinLen:        cfg.PasswordMinLen,
 		LockThreshold: cfg.PasswordLockThreshold,
@@ -211,7 +211,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	authSvc.SetPolicy(policy)
 	adminSvc.SetPolicy(policy)
 
-	// M3：模型服务配置（FR-12）—— AES-GCM 加密 + Redis 默认配置缓存 + OpenAI 兼容 Provider
+	// 模型服务配置—— AES-GCM 加密 + Redis 默认配置缓存 + OpenAI 兼容 Provider
 	cipher, err := crypto.NewAESGCM(cfg.EncryptionKey)
 	if err != nil {
 		return fmt.Errorf("初始化加密组件: %w", err)
@@ -222,23 +222,23 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	defer func() { _ = kvCache.Close() }()
 	modelCfgSvc := service.NewModelConfigService(modelCfgRepo, cipher, kvCache, provider, auditSvc)
 
-	// M4：文档与摄取（FR-03/04/05/11）—— asynq 入队 + Document API
+	// 文档与摄取—— asynq 入队 + Document API
 	docQueue := worker.NewClient(cfg.RedisAddr)
 	defer func() { _ = docQueue.Close() }()
 	docSvc := service.NewDocumentService(repo.NewDocumentRepo(db), settings, cipher, docQueue, auditSvc)
 	docSvc.SetUploadDir(cfg.UploadDir)
 
-	// M5：混合检索（FR-10）—— 查询向量化 + RRF 融合 + rerank 精排
+	// 混合检索—— 查询向量化 + RRF 融合 + rerank 精排
 	searchSvc := service.NewSearchService(repo.NewSearchRepo(db), modelCfgSvc, provider, provider)
 
-	// M6：对话问答（FR-07/08/09/14）—— SSE 流式问答 + 会话管理 + 引用落库 + 点踩反馈
+	// 对话问答—— SSE 流式问答 + 会话管理 + 引用落库 + 点踩反馈
 	chatSvc := service.NewChatService(repo.NewConversationRepo(db), kbs, modelCfgSvc, provider, searchSvc)
 
-	// M7：系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15）
+	// 系统设置与审计/反馈查询
 	settingsSvc := service.NewSettingsService(repo.NewSettingRepo(db), auditSvc)
 	adminQuerySvc := service.NewAdminQueryService(repo.NewAuditRepo(db), repo.NewConversationRepo(db))
 
-	// M10：邮箱邀请制注册（FR-16）—— SMTP 配置（密码加密落 settings）+ 邀请生命周期
+	// 邮箱邀请制注册—— SMTP 配置（密码加密落 settings）+ 邀请生命周期
 	inviteRepo := repo.NewInviteRepo(db)
 	groupRepo := repo.NewGroupRepo(db)
 	groupSvc := service.NewGroupService(groupRepo, users, kbs, auditSvc)
@@ -253,7 +253,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	inviteSvc := service.NewInviteService(inviteRepo, users, smtpSender, smtpStore, cfg.InviteBaseURL, auditSvc)
 	authSvc.SetInvites(inviteRepo)
 
-	// M15：个人 API Token（FR-20）——机器访问凭证（脚本/CI/CLI，MCP 前置依赖）
+	// 个人 API Token——机器访问凭证（脚本/CI/CLI，MCP 前置依赖）
 	tokenSvc := service.NewAPITokenService(repo.NewAPITokenRepo(db), auditSvc)
 
 	router := handler.NewRouter(handler.Deps{
@@ -274,7 +274,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		UserRepo:      users,
 		Issuer:        issuer,
 		KBLookup:      kbs,
-		RedisPinger:   kvCache.Ping,  // /healthz、/readyz 探测 Redis（队列与默认配置缓存，P2-27）
+		RedisPinger:   kvCache.Ping,  // /healthz、readyz 探测 Redis（队列与默认配置缓存）
 		NoRoute:       web.Handler(), // 单二进制部署：内嵌前端 SPA（dist 未构建时返回指引页）
 		OnAdminKBAccess: func(ctx context.Context, userID, kbID int64, method, path, ip string) {
 			auditSvc.Record(ctx, &userID, "kb.admin_access", "kb", &kbID,
@@ -284,13 +284,13 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	srv := &http.Server{
 		Addr:    fmt.Sprintf(":%d", cfg.Port),
 		Handler: router,
-		// 慢连接防护（P2-29）：只设头部与空闲超时——
+		// 慢连接防护：只设头部与空闲超时——
 		// ① ReadHeaderTimeout 防 Slowloris 类攻击占住连接；
 		// ② IdleTimeout 回收 keep-alive 空转连接；
 		// ③ ReadTimeout 必须为 0：上传 50×5MB 的请求体在慢网下可能超过任何固定值，
-		//    读取超时会直接掐断上传（体积由 MaxBytesReader 兜住）；
-		// ④ WriteTimeout 必须为 0：/conversations/{c}/messages 是 SSE 长连接，
-		//    任何非零写超时都会在生成中途切断响应（流式输出本身可能持续数分钟）。
+		// 读取超时会直接掐断上传（体积由 MaxBytesReader 兜住）；
+		// ④ WriteTimeout 必须为 0：conversations/{c}/messages 是 SSE 长连接，
+		// 任何非零写超时都会在生成中途切断响应（流式输出本身可能持续数分钟）。
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

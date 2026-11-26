@@ -13,7 +13,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// InviteHandler 邀请制注册（FR-16）：管理端邀请生命周期 + 公开校验/持邀注册 + SMTP 配置。
+// InviteHandler 邀请制注册：管理端邀请生命周期 + 公开校验/持邀注册 + SMTP 配置。
 type InviteHandler struct {
 	svc         *service.InviteService
 	auth        *service.AuthService
@@ -29,13 +29,13 @@ func NewInviteHandler(svc *service.InviteService, auth *service.AuthService, ema
 //
 //	@Summary	发起邀请（管理员）
 //	@Description	邮箱小写化去重后逐个发送；已注册邮箱拒绝；SMTP 未配置或发送失败不阻断创建（invite.send_status 标记，降级返回明文链接）。
-//	@Tags		invitations
-//	@Accept		json
+//	@Tags invitations
+//	@Accept json
 //	@Produce	json
-//	@Param		body	body		object{emails=[]string}	true	"邮箱列表（单次 ≤50）"
-//	@Success	200		{object}	object{results=[]service.InviteResult}
-//	@Failure	422		{object}	httpx.ErrorBody
-//	@Router		/admin/invitations [post]
+//	@Param body	body object{emails=[]string}	true	"邮箱列表（单次 ≤50）"
+//	@Success	200 {object}	object{results=[]service.InviteResult}
+//	@Failure	422 {object}	httpx.ErrorBody
+//	@Router /admin/invitations [post]
 //	@Security	BearerAuth
 func (h *InviteHandler) CreateInvitations(c *gin.Context) {
 	var req struct {
@@ -57,13 +57,13 @@ func (h *InviteHandler) CreateInvitations(c *gin.Context) {
 //
 //	@Summary	邀请列表（管理员）
 //	@Description	按状态/时间筛选，created_at 倒序分页。
-//	@Tags		invitations
+//	@Tags invitations
 //	@Produce	json
-//	@Param		status	query		string	false	"pending|accepted|revoked"
-//	@Param		page	query		int		false	"页码（默认 1）"
-//	@Param		page_size	query	int		false	"页大小（默认 20）"
+//	@Param status	query string	false	"pending|accepted|revoked"
+//	@Param page	query int false	"页码（默认 1）"
+//	@Param page_size	query	int false	"页大小（默认 20）"
 //	@Success	200	{object}	object{items=[]service.InviteItem,total=int,page=int,page_size=int}
-//	@Router		/admin/invitations [get]
+//	@Router /admin/invitations [get]
 //	@Security	BearerAuth
 func (h *InviteHandler) ListInvitations(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -80,12 +80,12 @@ func (h *InviteHandler) ListInvitations(c *gin.Context) {
 //
 //	@Summary	重发邀请（管理员）
 //	@Description	覆盖 token、重置 7 天有效期与发送状态；已接受邀请 409 AUTH_009。
-//	@Tags		invitations
+//	@Tags invitations
 //	@Produce	json
-//	@Param		id	path	int	true	"邀请 ID"
+//	@Param id	path	int	true	"邀请 ID"
 //	@Success	200	{object}	service.InviteItem
 //	@Failure	409	{object}	httpx.ErrorBody
-//	@Router		/admin/invitations/{id}/resend [post]
+//	@Router /admin/invitations/{id}/resend [post]
 //	@Security	BearerAuth
 func (h *InviteHandler) ResendInvitation(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -105,11 +105,11 @@ func (h *InviteHandler) ResendInvitation(c *gin.Context) {
 //
 //	@Summary	撤销邀请（管理员）
 //	@Description	已接受邀请不可撤销（409 AUTH_009）。
-//	@Tags		invitations
+//	@Tags invitations
 //	@Produce	json
-//	@Param		id	path	int	true	"邀请 ID"
+//	@Param id	path	int	true	"邀请 ID"
 //	@Success	200	{object}	object{message=string}
-//	@Router		/admin/invitations/{id} [delete]
+//	@Router /admin/invitations/{id} [delete]
 //	@Security	BearerAuth
 func (h *InviteHandler) RevokeInvitation(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -128,11 +128,11 @@ func (h *InviteHandler) RevokeInvitation(c *gin.Context) {
 //
 //	@Summary	邀请校验（公开）
 //	@Description	返回邀请邮箱（只读展示）与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。
-//	@Tags		auth
+//	@Tags auth
 //	@Produce	json
-//	@Param		token	path	string	true	"邀请 token"
+//	@Param token	path	string	true	"邀请 token"
 //	@Success	200	{object}	object{email=string,expires_at=string}
-//	@Router		/auth/invitations/{token} [get]
+//	@Router /auth/invitations/{token} [get]
 func (h *InviteHandler) ValidateInvitation(c *gin.Context) {
 	email, expiresAt, err := h.svc.Validate(c.Request.Context(), c.Param("token"))
 	if err != nil {
@@ -147,15 +147,15 @@ func (h *InviteHandler) ValidateInvitation(c *gin.Context) {
 
 // RegisterInvited POST /auth/register/invited（公开）：持邀注册。
 //
-//	@Summary	持邀注册（公开，FR-16）
+//	@Summary	持邀注册（公开）
 //	@Description	token 一次性且 7 天有效；注册成功即作废邀请；一律普通用户（管理员由提升产生）。
-//	@Tags		auth
-//	@Accept		json
+//	@Tags auth
+//	@Accept json
 //	@Produce	json
-//	@Param		body	body	object{token=string,username=string,password=string}	true	"邀请 token + 账号信息"
+//	@Param body	body	object{token=string,username=string,password=string}	true	"邀请 token + 账号信息"
 //	@Success	200	{object}	service.AuthResult
 //	@Failure	410	{object}	httpx.ErrorBody
-//	@Router		/auth/register/invited [post]
+//	@Router /auth/register/invited [post]
 func (h *InviteHandler) RegisterInvited(c *gin.Context) {
 	var req struct {
 		Token    string `json:"token" binding:"required"`
@@ -177,10 +177,10 @@ func (h *InviteHandler) RegisterInvited(c *gin.Context) {
 // GetEmailSettings GET /admin/email-settings（管理员）：SMTP 发件配置（密码不回显）。
 //
 //	@Summary	读取邮件配置（管理员）
-//	@Tags		email
+//	@Tags email
 //	@Produce	json
 //	@Success	200	{object}	mail.Config
-//	@Router		/admin/email-settings [get]
+//	@Router /admin/email-settings [get]
 //	@Security	BearerAuth
 func (h *InviteHandler) GetEmailSettings(c *gin.Context) {
 	cfg, err := h.emailStore.Load(c.Request.Context())
@@ -209,12 +209,12 @@ type emailSettingsUpdateRequest struct {
 //
 //	@Summary	保存邮件配置（管理员）
 //	@Description	password 为空表示不修改现有密码；保存记审计。
-//	@Tags		email
-//	@Accept		json
+//	@Tags email
+//	@Accept json
 //	@Produce	json
-//	@Param		body	body	emailSettingsUpdateRequest	true	"SMTP 配置"
+//	@Param body	body	emailSettingsUpdateRequest	true	"SMTP 配置"
 //	@Success	200	{object}	object{message=string}
-//	@Router		/admin/email-settings [patch]
+//	@Router /admin/email-settings [patch]
 //	@Security	BearerAuth
 func (h *InviteHandler) UpdateEmailSettings(c *gin.Context) {
 	var req emailSettingsUpdateRequest
@@ -242,13 +242,13 @@ func (h *InviteHandler) UpdateEmailSettings(c *gin.Context) {
 // TestEmail POST /admin/email-settings/test（管理员）：发送测试邮件。
 //
 //	@Summary	测试邮件发送（管理员）
-//	@Tags		email
-//	@Accept		json
+//	@Tags email
+//	@Accept json
 //	@Produce	json
-//	@Param		body	body	object{to=string}	true	"收件邮箱"
+//	@Param body	body	object{to=string}	true	"收件邮箱"
 //	@Success	200	{object}	object{message=string}
 //	@Failure	422	{object}	httpx.ErrorBody
-//	@Router		/admin/email-settings/test [post]
+//	@Router /admin/email-settings/test [post]
 //	@Security	BearerAuth
 func (h *InviteHandler) TestEmail(c *gin.Context) {
 	var req struct {

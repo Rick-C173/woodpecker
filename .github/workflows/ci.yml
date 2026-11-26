@@ -49,7 +49,7 @@ jobs:
         env:
           TEST_DSN: postgres://woodpecker:woodpecker@localhost:5432/woodpecker?sslmode=disable
 
-  # M4 风险前置：tree-sitter 绑定依赖 cgo，先用独立模块冒烟验证（不影响主模块构建）
+  # tree-sitter 绑定依赖 cgo，先用独立模块冒烟验证（不影响主模块构建）
   cgo-smoke:
     runs-on: ubuntu-latest
     steps:
@@ -62,7 +62,7 @@ jobs:
       - run: go run .
         working-directory: tools/cgo-smoke
 
-  # 前端：类型检查 + ESLint + 单测 + 生产构建（M8 起生效）
+  # 前端：类型检查 + ESLint + 单测 + 生产构建
   web:
     runs-on: ubuntu-latest
     defaults:

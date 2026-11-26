@@ -1,9 +1,9 @@
 package rag
 
-// 凭证与传输层回归（审计 P1-11/P1-12）：
-//   - token → HTTPS BasicAuth（token 放密码位，用户名可配 GIT_TOKEN_USERNAME）
-//   - ssh → PublicKeys（私钥 PEM 解析，主机指纹走 known_hosts）
-//   - 旧数据（加密的裸 token 字符串）解密后 JSON 解析失败 → 按 kind=token 兼容
+// 凭证与传输层回归：
+// - token → HTTPS BasicAuth（token 放密码位，用户名可配 GIT_TOKEN_USERNAME）
+// - ssh → PublicKeys（私钥 PEM 解析，主机指纹走 known_hosts）
+// - 旧数据（加密的裸 token 字符串）解密后 JSON 解析失败 → 按 kind=token 兼容
 
 import (
 	"context"

@@ -1,6 +1,6 @@
 //go:build integration
 
-// 管理端查询真库集成（M7）：审计筛选、设置 Upsert、反馈联表（FR-14/15）。
+// 管理端查询真库集成：审计筛选、设置 Upsert、反馈联表。
 package repo
 
 import (

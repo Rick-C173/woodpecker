@@ -22,7 +22,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// ---- M6 会话问答 handler 测试替身 ----
+// ---- 会话问答 handler 测试替身 ----
 
 type fakeChatStore struct {
 	mu        sync.Mutex

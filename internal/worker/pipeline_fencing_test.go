@@ -34,7 +34,7 @@ func (s *reclaimBeforeStageStore) UpdateDocumentIfTaskRunning(ctx context.Contex
 	return s.FakeDocRepo.UpdateDocumentIfTaskRunning(ctx, taskID, documentID, updates)
 }
 
-// TestProcessAbandonsWhenReclaimedBeforeStage 审查 #5 回归：
+// TestProcessAbandonsWhenReclaimedBeforeStage 回归：
 // 僵尸 worker 不得把 sweeper 已置 failed 的文档覆盖回 processing，否则文档永久卡死
 // （Retry 只接受 failed、Sync 拒绝 processing，用户无恢复入口）。
 func TestProcessAbandonsWhenReclaimedBeforeStage(t *testing.T) {
@@ -68,7 +68,7 @@ func (s *reclaimBeforeFinishStore) FinishTaskIfRunning(ctx context.Context, task
 	return false, nil
 }
 
-// TestProcessFencedAtFinishKeepsFailedDoc 审查 #5 回归：
+// TestProcessFencedAtFinishKeepsFailedDoc 回归：
 // 收尾被 fencing 拒绝时，文档必须保持回收方写入的 failed，不得先落 ready 再失败。
 func TestProcessFencedAtFinishKeepsFailedDoc(t *testing.T) {
 	base := testutil.NewFakeDocs()
