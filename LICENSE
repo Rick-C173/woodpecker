@@ -1,18 +1,3 @@
-Woodpecker（啄木鸟）—— AI 驱动的代码/技术文档知识库
-Copyright (c) 2026 Rick-C173
-
-本项目以**双许可**模式发布，使用时二者择一：
-
-1. 开源许可：GNU Affero General Public License v3.0（AGPL-3.0-only）。
-   个人、学习、研究、非营利用途，以及接受 AGPL 全部义务（包括通过网络服务对外提供时
-   必须开源修改源码）的商业主体，可免费使用、修改与分发。
-
-2. 商业许可：不接受 AGPL-3.0 约束的商业闭源使用（如闭源 SaaS、企业内部商用），
-   须向作者另行购买商业授权。请联系：https://github.com/Rick-C173/woodpecker/issues
-
-以下为 AGPL-3.0 许可证全文。
---------------------------------------------------------------------------------
-
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007
 
