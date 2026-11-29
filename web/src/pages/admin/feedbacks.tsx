@@ -3,7 +3,7 @@
  */
 
 import { useState } from 'react';
-import { ClipboardList } from 'lucide-react';
+import { ClipboardList, TrendingDown } from 'lucide-react';
 import { QueryBoundary } from '@/components/states/query-boundary';
 import { EmptyState } from '@/components/states/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -27,7 +27,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { TablePagination } from '@/components/shared/table-pagination';
-import { useFeedbacks } from '@/hooks/use-admin';
+import { useFeedbackStats, useFeedbacks } from '@/hooks/use-admin';
 import { FEEDBACK_REASONS, FEEDBACK_REASON_LABELS, type FeedbackReason } from '@/lib/chat-events';
 import { formatDateTime } from '@/lib/time';
 
@@ -55,9 +55,15 @@ export function AdminFeedbacksPage() {
   };
 
   const feedbacks = useFeedbacks(filters);
+  const stats = useFeedbackStats();
 
   const hasFilters =
     filters.kb_id !== null || filters.reason !== null || filters.from !== null || filters.to !== null;
+
+  const pickKb = (kbId: number) => {
+    setKbIdInput(String(kbId));
+    setPage(1);
+  };
 
   return (
     <div className="w-full">
@@ -65,6 +71,77 @@ export function AdminFeedbacksPage() {
         title="反馈列表"
         description="用户点踩反馈汇总（FR-14）：原因分布与被点踩回答摘要，帮助定位检索与模型问题。"
       />
+
+      {/* G5 反馈统计：总量/窗口 + 原因分布 + 重灾区库（点击带入筛选） */}
+      <QueryBoundary
+        query={stats}
+        skeleton={
+          <div className="mb-4 grid gap-3 lg:grid-cols-[280px_1fr]">
+            <Skeleton className="h-28" />
+            <Skeleton className="h-28" />
+          </div>
+        }
+      >
+        {(s) => {
+          const maxReason = Math.max(1, ...s.by_reason.map((r) => r.count ?? 0));
+          return (
+            <div className="mb-4 grid gap-3 lg:grid-cols-[280px_1fr]" data-testid="feedback-stats">
+              <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
+                <p className="flex items-center gap-1.5 text-xs text-[var(--faint)]">
+                  <TrendingDown className="size-3.5" aria-hidden="true" />
+                  累计点踩
+                </p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums">{s.total}</p>
+                <p className="mt-1 text-xs text-[var(--muted)]">
+                  近 7 天 {s.last_7_days} · 近 30 天 {s.last_30_days}
+                </p>
+              </div>
+              <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
+                <div className="flex flex-wrap gap-6">
+                  <div className="min-w-56 flex-1 space-y-1.5">
+                    <p className="text-xs text-[var(--faint)]">原因分布</p>
+                    {s.by_reason.map((r) => (
+                      <div key={r.reason ?? 0} className="flex items-center gap-2 text-xs">
+                        <span className="w-16 flex-none text-[var(--muted)]">
+                          {FEEDBACK_REASON_LABELS[(r.reason ?? 0) as FeedbackReason] ?? r.reason ?? '—'}
+                        </span>
+                        <div className="h-2 min-w-0 flex-1 rounded-full bg-[var(--muted-bg)]">
+                          <div
+                            className="h-2 rounded-full bg-[var(--accent)]"
+                            style={{ width: `${((r.count ?? 0) / maxReason) * 100}%` }}
+                          />
+                        </div>
+                        <span className="w-6 flex-none text-right tabular-nums">{r.count ?? 0}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="min-w-40 flex-1">
+                    <p className="mb-1.5 text-xs text-[var(--faint)]">点踩最多的知识库（点击筛选）</p>
+                    {s.by_kb.length === 0 ? (
+                      <p className="text-xs text-[var(--faint)]">暂无库级数据</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {s.by_kb.map((k) => (
+                          <button
+                            key={k.kb_id ?? k.kb_name}
+                            type="button"
+                            onClick={() => k.kb_id !== undefined && pickKb(k.kb_id)}
+                            className="cursor-pointer rounded-full border border-[var(--border)] px-2 py-0.5 text-xs transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)]"
+                            title={`筛选知识库 ${k.kb_name}`}
+                            data-testid="feedback-kb-chip"
+                          >
+                            {k.kb_name} · {k.count}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        }}
+      </QueryBoundary>
 
       {/* 筛选表单 */}
       <div className="mb-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">

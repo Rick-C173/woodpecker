@@ -182,6 +182,16 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 	return s.result(u)
 }
 
+// NeedsBootstrap 系统是否尚未初始化（零用户）：首个注册用户自动成为管理员（FR-01），
+// 登录页据此展示「初始化管理员」表单（P0-3 首管理员引导，见 md/P0修复方案.md §3）。
+func (s *AuthService) NeedsBootstrap(ctx context.Context) (bool, error) {
+	total, err := s.users.Count(ctx)
+	if err != nil {
+		return false, err
+	}
+	return total == 0, nil
+}
+
 // RegisterInvited 持邀注册（FR-16）：校验邀请 token（一次性、未过期）→ 创建用户
 // （email 绑定邀请邮箱，非管理员）→ 标记邀请已接受。首管理员引导不走此路径
 // （创建邀请需要管理员登录，系统零用户时必然无邀请，走 /auth/register）。

@@ -5,7 +5,11 @@
  * 全部为纯函数，便于单测（chat-events.test.ts）。
  */
 
+import type { components } from '@/api/schema';
 import type { Citation, ChatErrorBody } from '@/stores/chat-store';
+
+/** 服务端引用条目（service.CitationItem，落库历史消息里的字段可空）。 */
+export type RawCitation = components['schemas']['service.CitationItem'];
 
 /* ---------------- 点踩（FR-14） ---------------- */
 
@@ -141,5 +145,105 @@ export function splitInlineCitations(text: string): InlineSegment[] {
   if (last < text.length) {
     segments.push({ type: 'text', value: text.slice(last), seq: null });
   }
+  return segments;
+}
+
+/* ---------------- 引用归一化与编号映射（P0-1 / P0-2，md/P0修复方案.md） ---------------- */
+
+/**
+ * 服务端引用条目 → 抽屉 Citation（字段缺省归一化，seq 缺省按位置补齐）。
+ * 历史消息的落库引用与流式 citations 帧（normalizeCitationItems）共用同一抽屉形状。
+ */
+export function normalizeCitations(items: RawCitation[] | undefined | null): Citation[] {
+  return (items ?? []).map((c, i) => ({
+    seq: c.seq ?? i + 1,
+    document_id: c.document_id ?? 0,
+    file_path: c.file_path ?? null,
+    line_start: c.line_start ?? null,
+    line_end: c.line_end ?? null,
+    heading_path: c.heading_path ?? null,
+    source_url: c.source_url ?? null,
+    snippet: c.snippet ?? '',
+  }));
+}
+
+/**
+ * 从回答正文重建「资料编号 → 引用 Seq」映射（P0-2）。
+ *
+ * 后端语义（chat.go citationsOf）：正文中的 [n] 是检索资料编号；引用列表 Seq 按
+ * 正文首次出现顺序重编号——去重、过滤越界后第 k 个有效编号 → Seq k。据此前端可
+ * 从正文自行重建映射，让行内徽标与引用 chips 的编号一致（点徽标 = 聚焦同一条引用）。
+ *
+ * 安全兜底：仅当正文 distinct 编号数与引用条数一致时返回映射——模型引用越界被
+ * 后端过滤（重新生成也失败而保留原文）时两者不等，返回 null（调用方降级为原样渲染）。
+ */
+export function buildCitationSeqMap(
+  content: string,
+  citationCount: number,
+): Map<number, number> | null {
+  if (citationCount <= 0) return null;
+  const seen = new Set<number>();
+  const order: number[] = [];
+  for (const match of content.matchAll(CITE_PATTERN)) {
+    const n = Number(match[1]);
+    if (!seen.has(n)) {
+      seen.add(n);
+      order.push(n);
+    }
+  }
+  if (order.length !== citationCount) return null;
+  const map = new Map<number, number>();
+  order.forEach((ref, i) => map.set(ref, i + 1));
+  return map;
+}
+
+/* ---------------- 回答内文件路径联动（G12，md/功能缺口实施方案.md §4） ---------------- */
+
+/** 正文路径成链的来源：引用列表中的 file_path → 来源文档页 href。 */
+export interface PathLink {
+  /** 文件路径（与正文出现写法一致，如 internal/rag/chunker.go） */
+  path: string;
+  /** 跳转地址（/kbs/{kb}/documents/{docId}） */
+  href: string;
+}
+
+export interface PathLinkSegment {
+  type: 'text' | 'path';
+  value: string;
+  /** path 段的跳转地址；text 段为 null */
+  href: string | null;
+}
+
+/** 转义正则元字符（路径中的 . 等）。 */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 把文本按已知文件路径切成 text / path 段（G12 回答路径联动）。
+ * links 仅来自**本条回答的引用列表**（去重、最长优先）——引用之外的路径一律不命中，
+ * 杜绝把普通文本误判成链接；同一位置多路径可匹配时最长优先（a/b.go 优先于 b.go）。
+ */
+export function splitPathLinks(
+  text: string,
+  links: PathLink[] | undefined | null,
+): PathLinkSegment[] {
+  if (text.length === 0) return [];
+  const seen = new Map<string, string>();
+  for (const l of links ?? []) {
+    if (l.path.length > 0 && !seen.has(l.path)) seen.set(l.path, l.href);
+  }
+  if (seen.size === 0) return [{ type: 'text', value: text, href: null }];
+  const sorted = [...seen.entries()].sort((a, b) => b[0].length - a[0].length);
+  const re = new RegExp(sorted.map(([p]) => escapeRegExp(p)).join('|'), 'g');
+  const segments: PathLinkSegment[] = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const start = m.index ?? 0;
+    if (start > last) segments.push({ type: 'text', value: text.slice(last, start), href: null });
+    segments.push({ type: 'path', value: m[0], href: seen.get(m[0]) ?? null });
+    last = start + m[0].length;
+  }
+  if (last < text.length) segments.push({ type: 'text', value: text.slice(last), href: null });
   return segments;
 }

@@ -418,6 +418,39 @@ func (h *DocumentHandler) SetAutoSync(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"auto_sync": req.AutoSync})
 }
 
+// SetPinned PATCH /kbs/{kb}/documents/{doc}/pinned（管理者+）：置顶/取消「必读」（G1 入门清单）。
+//
+//	@Summary	置顶/取消置顶文档
+//	@Description	G1 入门清单：置顶文档在文档列表中排前（pinned 优先，其余按创建时间倒序）；幂等，重复设置同值直接 200。
+//	@Description	审计：document.pin。
+//	@Description
+//	@Description	权限：管理者及以上（R6，与删除/重建索引同档）。
+//	@Tags		documents
+//	@Accept		json
+//	@Produce	json
+//	@Param		kb	path	integer	true	"知识库 ID"
+//	@Param		doc	path	integer	true	"文档 ID"
+//	@Param		body	body	object{pinned=bool}	true	"置顶开关"
+//	@Success	200	{object}	object{pinned=bool}
+//	@Failure	403	{object}	httpx.ErrorBody	"非管理者（FORBIDDEN）"
+//	@Failure	404	{object}	httpx.ErrorBody	"文档不存在"
+//	@Router		/kbs/{kb}/documents/{doc}/pinned [patch]
+//	@Security	BearerAuth
+func (h *DocumentHandler) SetPinned(c *gin.Context) {
+	var req struct {
+		Pinned bool `json:"pinned"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.Fail(c, httpx.CodeValidation, "pinned 必须为布尔值")
+		return
+	}
+	if err := h.svc.SetPinned(c.Request.Context(), middleware.UserID(c), middleware.KBID(c), parseDocID(c), req.Pinned, c.ClientIP()); err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"pinned": req.Pinned})
+}
+
 // RotateWebhookSecret POST /kbs/{kb}/documents/{doc}/webhook-secret（编辑者+）：生成/轮换验签 token（M14）。
 //
 //	@Summary	生成/轮换 webhook 验签 token

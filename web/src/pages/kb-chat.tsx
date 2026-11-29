@@ -42,9 +42,10 @@ import {
   type ConversationItem,
 } from '@/hooks/use-chat';
 import type { FeedbackReason } from '@/lib/chat-events';
+import { normalizeCitations } from '@/lib/chat-events';
 import { fromNow } from '@/lib/time';
 import { cn } from '@/lib/utils';
-import { useChatStreamView, useChatStore } from '@/stores/chat-store';
+import { useChatStreamView, useChatStore, type Citation } from '@/stores/chat-store';
 import { useUiStore } from '@/stores/ui-store';
 
 function toastError(e: unknown): void {
@@ -209,15 +210,26 @@ export function KbChatPage() {
   const [feedbackTarget, setFeedbackTarget] = useState<
     { id: number; feedback: { reason?: number; comment?: string } | null } | null
   >(null);
+  // P0-1：抽屉数据源随消息——点击行内徽标 / chip 时由消息自带引用写入（见 handleCitationClick）
+  const [drawerSource, setDrawerSource] = useState<Citation[] | null>(null);
 
   // 会话切换：重置 chatStore 瞬态；离开页面 / 切换会话时 abort 进行中的流（interrupted）
   useEffect(() => {
     useChatStore.getState().reset();
+    setDrawerSource(null);
+    closeCitationsDrawer();
     return () => {
       const s = useChatStore.getState();
       if (s.status === 'streaming') s.stop();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cIdNum]);
+
+  // P0-1：引用点击统一入口——记下本次数据源再开抽屉（seq 聚焦逻辑不变）
+  const handleCitationClick = (seq: number, citations: Citation[]) => {
+    setDrawerSource(citations);
+    openCitation(seq);
+  };
 
   const handleCreateConversation = () => {
     createConv.mutate(undefined, {
@@ -281,22 +293,15 @@ export function KbChatPage() {
     });
   };
 
-  // 引用抽屉数据源：流式期间取 chatStore（citations 帧）；否则取最后一条回答的落库引用
+  // 引用抽屉数据源（P0-1）：优先用点击消息自带的引用（drawerSource）；
+  // 兜底：流式期间取 chatStore（citations 帧），否则取最后一条回答的落库引用
   const messages = detail.data?.messages ?? [];
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
   const drawerCitations =
-    view.status !== 'idle'
+    drawerSource ??
+    (view.status !== 'idle'
       ? view.citations
-      : (lastAssistant?.citations?.map((c) => ({
-          seq: c.seq ?? 0,
-          document_id: c.document_id ?? 0,
-          file_path: c.file_path ?? null,
-          line_start: c.line_start ?? null,
-          line_end: c.line_end ?? null,
-          heading_path: c.heading_path ?? null,
-          source_url: c.source_url ?? null,
-          snippet: c.snippet ?? '',
-        })) ?? []);
+      : normalizeCitations(lastAssistant?.citations));
 
   return (
     <div className="flex h-full min-h-0" data-testid="kb-chat-page">
@@ -452,7 +457,7 @@ export function KbChatPage() {
                   kbId={kbIdNum}
                   conversationId={cIdNum}
                   messages={messages}
-                  onCitationClick={openCitation}
+                  onCitationClick={handleCitationClick}
                   onRegenerate={(messageId) => void send({ regenerateMessageId: messageId })}
                   onFeedback={(m) =>
                     setFeedbackTarget({

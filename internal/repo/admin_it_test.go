@@ -155,3 +155,54 @@ func TestFeedbackListIT(t *testing.T) {
 	assert.Equal(t, int64(3), total)
 	assert.Len(t, rows, 1)
 }
+
+// TestFeedbackStatsIT 反馈统计聚合（G5，md/功能缺口实施方案.md §2）：
+// 总量 / 近 7 / 30 天窗口 / 原因 1-4 恒定四档补零 / 按库 Top 聚合。
+func TestFeedbackStatsIT(t *testing.T) {
+	itTruncate(t)
+	ctx := context.Background()
+	users := NewUserRepo(itDB)
+	kbs := NewKBRepo(itDB)
+	conv := NewConversationRepo(itDB)
+	admin := itSeedUser(t, users, "fbstats", true)
+
+	kb1 := &model.KnowledgeBase{Name: "库一", CreatedBy: admin.ID}
+	require.NoError(t, kbs.Create(ctx, kb1))
+	kb2 := &model.KnowledgeBase{Name: "库二", CreatedBy: admin.ID}
+	require.NoError(t, kbs.Create(ctx, kb2))
+
+	mk := func(kbID int64, reason int16, ago time.Duration) {
+		c := &model.Conversation{KBID: kbID, UserID: admin.ID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+		require.NoError(t, conv.CreateConversation(ctx, c))
+		m := &model.Message{ConversationID: c.ID, Role: model.MsgRoleAssistant, Content: "回答文本", CreatedAt: time.Now()}
+		require.NoError(t, conv.CreateMessage(ctx, m))
+		fb := &model.Feedback{MessageID: m.ID, UserID: admin.ID, Reason: reason, CreatedAt: time.Now().Add(-ago)}
+		require.NoError(t, conv.UpsertFeedback(ctx, fb))
+	}
+	mk(kb1.ID, 1, 3*time.Hour)
+	mk(kb1.ID, 1, 2*time.Hour)
+	mk(kb1.ID, 4, 40*24*time.Hour) // 30 天窗口之外
+	mk(kb2.ID, 2, 1*time.Hour)
+
+	st, err := conv.FeedbackStats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(4), st.Total)
+	assert.Equal(t, int64(3), st.Last7Days)
+	assert.Equal(t, int64(3), st.Last30Days, "40 天前的点踩不计入 30 天窗口")
+
+	require.Len(t, st.ByReason, 4, "原因 1-4 恒定四档")
+	assert.Equal(t, int16(1), st.ByReason[0].Reason)
+	assert.Equal(t, int64(2), st.ByReason[0].Count)
+	assert.Equal(t, int16(2), st.ByReason[1].Reason)
+	assert.Equal(t, int64(1), st.ByReason[1].Count)
+	assert.Equal(t, int64(0), st.ByReason[2].Count, "原因 3 无反馈补零")
+	assert.Equal(t, int16(4), st.ByReason[3].Reason)
+	assert.Equal(t, int64(1), st.ByReason[3].Count)
+
+	require.Len(t, st.ByKB, 2, "有反馈的库全部出现（<10）")
+	assert.Equal(t, kb1.ID, st.ByKB[0].KBID)
+	assert.Equal(t, "库一", st.ByKB[0].KBName)
+	assert.Equal(t, int64(3), st.ByKB[0].Count, "按条数降序")
+	assert.Equal(t, kb2.ID, st.ByKB[1].KBID)
+	assert.Equal(t, int64(1), st.ByKB[1].Count)
+}

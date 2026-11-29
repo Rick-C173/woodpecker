@@ -352,6 +352,42 @@
                 }
             }
         },
+        "/admin/feedbacks/stats": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "点踩反馈聚合：总量 / 近 7 天 / 近 30 天 / 原因分布（1-4 恒定四档）+ 按知识库 Top-10。\n\n权限：管理员。",
+                "tags": [
+                    "audit"
+                ],
+                "summary": "反馈统计（G5）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/repo.FeedbackStats"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效；非管理员 403 FORBIDDEN",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/admin/groups": {
             "get": {
                 "security": [
@@ -2076,6 +2112,32 @@
                 }
             }
         },
+        "/auth/bootstrap": {
+            "get": {
+                "description": "返回系统是否尚未初始化（零用户）。前端登录页据此展示「初始化管理员」表单：\n首个注册用户自动成为管理员（POST /auth/register，FR-01 首管理员引导）。\n\n权限：公开。",
+                "tags": [
+                    "auth"
+                ],
+                "summary": "系统初始化状态",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "needs_bootstrap": {
+                                            "type": "boolean"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/auth/invitations/{token}": {
             "get": {
                 "description": "返回邀请邮箱（只读展示）与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。",
@@ -3716,6 +3778,93 @@
                     },
                     "422": {
                         "description": "仅 git 类型可设置",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/kbs/{kb}/documents/{doc}/pinned": {
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "G1 入门清单：置顶文档在文档列表中排前（pinned 优先，其余按创建时间倒序）；幂等，重复设置同值直接 200。\n审计：document.pin。\n\n权限：管理者及以上（R6，与删除/重建索引同档）。",
+                "tags": [
+                    "documents"
+                ],
+                "summary": "置顶/取消置顶文档",
+                "parameters": [
+                    {
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "文档 ID",
+                        "name": "doc",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "pinned": {
+                                        "type": "boolean"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "description": "置顶开关",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "pinned": {
+                                            "type": "boolean"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "非管理者（FORBIDDEN）",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "文档不存在",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -5499,6 +5648,67 @@
                     }
                 }
             },
+            "repo.FeedbackKBCount": {
+                "type": "object",
+                "properties": {
+                    "count": {
+                        "description": "该库的点踩条数",
+                        "type": "integer"
+                    },
+                    "kb_id": {
+                        "description": "知识库 ID",
+                        "type": "integer"
+                    },
+                    "kb_name": {
+                        "description": "知识库名称",
+                        "type": "string"
+                    }
+                }
+            },
+            "repo.FeedbackReasonCount": {
+                "type": "object",
+                "properties": {
+                    "count": {
+                        "description": "该原因的点踩条数",
+                        "type": "integer"
+                    },
+                    "reason": {
+                        "description": "原因 1-4：1 答案不相关 / 2 引用错误 / 3 内容过时 / 4 其他",
+                        "type": "integer"
+                    }
+                }
+            },
+            "repo.FeedbackStats": {
+                "type": "object",
+                "properties": {
+                    "by_kb": {
+                        "description": "按知识库聚合 Top-10（条数降序；无反馈的库不出现在列表中）",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/repo.FeedbackKBCount"
+                        }
+                    },
+                    "by_reason": {
+                        "description": "原因分布（reason 1-4 全量，无反馈的原因 count=0）",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/repo.FeedbackReasonCount"
+                        }
+                    },
+                    "last_30_days": {
+                        "description": "近 30 天点踩条数",
+                        "type": "integer"
+                    },
+                    "last_7_days": {
+                        "description": "近 7 天点踩条数",
+                        "type": "integer"
+                    },
+                    "total": {
+                        "description": "点踩总条数",
+                        "type": "integer"
+                    }
+                }
+            },
             "service.APITokenItem": {
                 "type": "object",
                 "properties": {
@@ -5744,6 +5954,10 @@
                         "description": "名称（仓库名/文件名/网页标题）",
                         "type": "string"
                     },
+                    "pinned": {
+                        "description": "G1 入门清单：置顶「必读」文档（管理者+ 切换，列表 pinned 优先）",
+                        "type": "boolean"
+                    },
                     "repo_url": {
                         "description": "仓库地址（仅 git）",
                         "type": "string"
@@ -5864,6 +6078,10 @@
                     "name": {
                         "description": "名称（仓库名/文件名/网页标题）",
                         "type": "string"
+                    },
+                    "pinned": {
+                        "description": "G1 入门清单：置顶「必读」文档（管理者+ 切换，列表 pinned 优先）",
+                        "type": "boolean"
                     },
                     "repo_url": {
                         "description": "仓库地址（仅 git）",

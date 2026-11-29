@@ -170,6 +170,21 @@ export function useSetAutoSync(kbId: number) {
   });
 }
 
+/** 置顶/取消「必读」文档（G1 入门清单，管理者+；成功后 invalidate 拿最新 pinned 排序）。 */
+export function useSetPinned(kbId: number) {
+  const invalidate = useInvalidateDocuments(kbId);
+  return useMutation({
+    mutationFn: async ({ docId, pinned }: { docId: number; pinned: boolean }): Promise<void> => {
+      const { response } = await api.PATCH('/kbs/{kb}/documents/{doc}/pinned', {
+        params: { path: { kb: kbId, doc: docId } },
+        body: { pinned },
+      });
+      if (!response.ok) throw new Error('设置失败');
+    },
+    onSuccess: invalidate,
+  });
+}
+
 /** 生成/轮换 webhook token（M14）：明文仅本次响应返回。 */
 export function useRotateWebhookSecret(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
