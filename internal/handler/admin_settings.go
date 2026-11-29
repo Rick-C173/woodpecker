@@ -164,3 +164,24 @@ func (h *AdminSettingsHandler) ListFeedbacks(c *gin.Context) {
 	}
 	httpx.PageOK(c, items, total, page, perPage)
 }
+
+// FeedbackStats GET /admin/feedbacks/stats
+//
+//	@Summary	反馈统计（G5）
+//	@Description	点踩反馈聚合：总量 / 近 7 天 / 近 30 天 / 原因分布（1-4 恒定四档）+ 按知识库 Top-10。
+//	@Description
+//	@Description	权限：管理员。
+//	@Tags		audit
+//	@Produce	json
+//	@Success	200	{object}	repo.FeedbackStats
+//	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效；非管理员 403 FORBIDDEN"
+//	@Router		/admin/feedbacks/stats [get]
+//	@Security	BearerAuth
+func (h *AdminSettingsHandler) FeedbackStats(c *gin.Context) {
+	st, err := h.query.FeedbackStats(c.Request.Context())
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, st)
+}

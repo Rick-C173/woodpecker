@@ -119,3 +119,23 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	}
 	httpx.OK(c, res)
 }
+
+// BootstrapStatus GET /auth/bootstrap：系统初始化状态（首管理员引导，P0-3）。
+//
+//	@Summary	系统初始化状态
+//	@Description	返回系统是否尚未初始化（零用户）。前端登录页据此展示「初始化管理员」表单：
+//	@Description	首个注册用户自动成为管理员（POST /auth/register，FR-01 首管理员引导）。
+//	@Description
+//	@Description	权限：公开。
+//	@Tags		auth
+//	@Produce	json
+//	@Success	200	{object}	object{needs_bootstrap=bool}
+//	@Router		/auth/bootstrap [get]
+func (h *AuthHandler) BootstrapStatus(c *gin.Context) {
+	needs, err := h.svc.NeedsBootstrap(c.Request.Context())
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"needs_bootstrap": needs})
+}

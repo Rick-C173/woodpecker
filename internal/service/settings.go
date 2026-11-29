@@ -148,6 +148,7 @@ type AuditRepoAlias interface {
 // FeedbackLookup 反馈仓储（repo.ConversationRepo 满足）。
 type FeedbackLookup interface {
 	ListFeedbacks(ctx context.Context, q AdminFeedbackQuery) ([]repo.FeedbackAdminRow, int64, error)
+	FeedbackStats(ctx context.Context) (*repo.FeedbackStats, error)
 }
 
 func NewAdminQueryService(audit AuditRepoAlias, feedback FeedbackLookup) *AdminQueryService {
@@ -162,4 +163,9 @@ func (s *AdminQueryService) ListAuditLogs(ctx context.Context, q AdminAuditQuery
 // ListFeedbacks 反馈查询。
 func (s *AdminQueryService) ListFeedbacks(ctx context.Context, q AdminFeedbackQuery) ([]repo.FeedbackAdminRow, int64, error) {
 	return s.feedback.ListFeedbacks(ctx, q)
+}
+
+// FeedbackStats 反馈统计（G5）：总量/近 7/30 天 + 原因分布 + 按库 Top-10。
+func (s *AdminQueryService) FeedbackStats(ctx context.Context) (*repo.FeedbackStats, error) {
+	return s.feedback.FeedbackStats(ctx)
 }

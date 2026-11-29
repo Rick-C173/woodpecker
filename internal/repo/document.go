@@ -26,6 +26,7 @@ type DocumentRow struct {
 	GitRef       *string
 	AutoSync     bool // M14：定时同步开关（git 类型）
 	HasWebhook   bool // M14：webhook secret 已配置（不暴露本体）
+	Pinned       bool // G1：置顶「必读」，列表 pinned 优先
 	FileCount    *int
 	TotalSize    *int64
 	LastSyncedAt *time.Time
@@ -138,7 +139,8 @@ func (r *DocumentRepo) ListDocuments(ctx context.Context, q DocumentListQuery) (
 		q.PerPage = 20
 	}
 	var docs []model.Document
-	if err := tx.Order("created_at DESC").Limit(q.PerPage).Offset((q.Page - 1) * q.PerPage).Find(&docs).Error; err != nil {
+	// G1：置顶「必读」文档排前，其余按创建时间倒序（原语义不变）
+	if err := tx.Order("pinned DESC, created_at DESC").Limit(q.PerPage).Offset((q.Page - 1) * q.PerPage).Find(&docs).Error; err != nil {
 		return nil, 0, err
 	}
 	rows := make([]DocumentRow, 0, len(docs))
@@ -146,7 +148,7 @@ func (r *DocumentRepo) ListDocuments(ctx context.Context, q DocumentListQuery) (
 		rows = append(rows, DocumentRow{
 			ID: d.ID, Type: d.Type, Name: d.Name, Status: d.Status, Stage: d.Stage,
 			Error: d.Error, SourceURL: d.SourceURL, RepoURL: d.RepoURL, GitRef: d.GitRef,
-			AutoSync: d.AutoSync, HasWebhook: len(d.WebhookSecret) > 0,
+			AutoSync: d.AutoSync, HasWebhook: len(d.WebhookSecret) > 0, Pinned: d.Pinned,
 			FileCount: d.FileCount, TotalSize: d.TotalSize, LastSyncedAt: d.LastSyncedAt,
 			CreatedBy: d.CreatedBy, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 		})

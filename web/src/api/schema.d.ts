@@ -280,6 +280,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/feedbacks/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 反馈统计（G5）
+         * @description 点踩反馈聚合：总量 / 近 7 天 / 近 30 天 / 原因分布（1-4 恒定四档）+ 按知识库 Top-10。
+         *
+         *     权限：管理员。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["repo.FeedbackStats"];
+                    };
+                };
+                /** @description 未登录 / token 失效；非管理员 403 FORBIDDEN */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/groups": {
         parameters: {
             query?: never;
@@ -1765,6 +1815,50 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 系统初始化状态
+         * @description 返回系统是否尚未初始化（零用户）。前端登录页据此展示「初始化管理员」表单：
+         *     首个注册用户自动成为管理员（POST /auth/register，FR-01 首管理员引导）。
+         *
+         *     权限：公开。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            needs_bootstrap?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3430,6 +3524,80 @@ export interface paths {
         };
         trace?: never;
     };
+    "/kbs/{kb}/documents/{doc}/pinned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 置顶/取消置顶文档
+         * @description G1 入门清单：置顶文档在文档列表中排前（pinned 优先，其余按创建时间倒序）；幂等，重复设置同值直接 200。
+         *     审计：document.pin。
+         *
+         *     权限：管理者及以上（R6，与删除/重建索引同档）。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                    /** @description 文档 ID */
+                    doc: number;
+                };
+                cookie?: never;
+            };
+            /** @description 置顶开关 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        pinned?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            pinned?: boolean;
+                        };
+                    };
+                };
+                /** @description 非管理者（FORBIDDEN） */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 文档不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/kbs/{kb}/documents/{doc}/reindex": {
         parameters: {
             query?: never;
@@ -4856,6 +5024,32 @@ export interface components {
             /** @description 反馈人用户名 */
             username?: string;
         };
+        "repo.FeedbackKBCount": {
+            /** @description 该库的点踩条数 */
+            count?: number;
+            /** @description 知识库 ID */
+            kb_id?: number;
+            /** @description 知识库名称 */
+            kb_name?: string;
+        };
+        "repo.FeedbackReasonCount": {
+            /** @description 该原因的点踩条数 */
+            count?: number;
+            /** @description 原因 1-4：1 答案不相关 / 2 引用错误 / 3 内容过时 / 4 其他 */
+            reason?: number;
+        };
+        "repo.FeedbackStats": {
+            /** @description 按知识库聚合 Top-10（条数降序；无反馈的库不出现在列表中） */
+            by_kb?: components["schemas"]["repo.FeedbackKBCount"][];
+            /** @description 原因分布（reason 1-4 全量，无反馈的原因 count=0） */
+            by_reason?: components["schemas"]["repo.FeedbackReasonCount"][];
+            /** @description 近 30 天点踩条数 */
+            last_30_days?: number;
+            /** @description 近 7 天点踩条数 */
+            last_7_days?: number;
+            /** @description 点踩总条数 */
+            total?: number;
+        };
         "service.APITokenItem": {
             created_at?: string;
             expires_at?: string;
@@ -4966,6 +5160,8 @@ export interface components {
             last_synced_at?: string;
             /** @description 名称（仓库名/文件名/网页标题） */
             name?: string;
+            /** @description G1 入门清单：置顶「必读」文档（管理者+ 切换，列表 pinned 优先） */
+            pinned?: boolean;
             /** @description 仓库地址（仅 git） */
             repo_url?: string;
             /** @description 网页地址（仅 url） */
@@ -5024,6 +5220,8 @@ export interface components {
             last_synced_at?: string;
             /** @description 名称（仓库名/文件名/网页标题） */
             name?: string;
+            /** @description G1 入门清单：置顶「必读」文档（管理者+ 切换，列表 pinned 优先） */
+            pinned?: boolean;
             /** @description 仓库地址（仅 git） */
             repo_url?: string;
             /** @description 网页地址（仅 url） */

@@ -339,6 +339,12 @@ export async function postRegisterInvited(body: {
   return toTyped<Schemas['service.AuthResult']>(res);
 }
 
+/** GET /auth/bootstrap（公开）：系统是否未初始化（零用户）——登录页据此显隐「初始化管理员」表单（P0-3）。 */
+export async function getBootstrapStatus(): Promise<RawResult<{ needs_bootstrap?: boolean }>> {
+  const res = await api.GET('/auth/bootstrap');
+  return toTyped<{ needs_bootstrap?: boolean }>(res);
+}
+
 /* ================= 企业单点登录 SSO / OIDC（FR-19 / M13） ================= */
 
 /** GET /auth/oidc/status（公开）：登录页据此显隐「企业账号登录」。 */

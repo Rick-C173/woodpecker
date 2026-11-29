@@ -361,9 +361,30 @@ func (f *FakeAuditRepo) List(_ context.Context, q repo.AuditQuery) ([]repo.Audit
 	return rev[lo:hi], total, nil
 }
 
-// FakeFeedbackRepo 反馈查询替身（M7：管理端筛选分页）。
+// Stats 返回注入的统计值（G5 FeedbackLookup 接口）；nil 时按 Rows 长度兜底零值。
+type FakeFeedbackStats struct {
+	Total      int64
+	Last7Days  int64
+	Last30Days int64
+	ByReason   []repo.FeedbackReasonCount
+	ByKB       []repo.FeedbackKBCount
+}
+
+// FakeFeedbackRepo 反馈查询替身（M7：管理端筛选分页；G5：统计）。
 type FakeFeedbackRepo struct {
-	Rows []repo.FeedbackAdminRow
+	Rows  []repo.FeedbackAdminRow
+	Stats *FakeFeedbackStats
+}
+
+// FeedbackStats 统计替身：注入 Stats；未注入时按 Rows 长度给出最小一致结果。
+func (f *FakeFeedbackRepo) FeedbackStats(_ context.Context) (*repo.FeedbackStats, error) {
+	if f.Stats != nil {
+		return &repo.FeedbackStats{
+			Total: f.Stats.Total, Last7Days: f.Stats.Last7Days, Last30Days: f.Stats.Last30Days,
+			ByReason: f.Stats.ByReason, ByKB: f.Stats.ByKB,
+		}, nil
+	}
+	return &repo.FeedbackStats{Total: int64(len(f.Rows)), ByReason: []repo.FeedbackReasonCount{}, ByKB: []repo.FeedbackKBCount{}}, nil
 }
 
 func (f *FakeFeedbackRepo) ListFeedbacks(_ context.Context, q repo.FeedbackQuery) ([]repo.FeedbackAdminRow, int64, error) {

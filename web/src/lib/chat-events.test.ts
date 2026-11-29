@@ -5,12 +5,16 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  buildCitationSeqMap,
   buildFeedbackPayload,
   normalizeCitationItems,
+  normalizeCitations,
   normalizeDeltaContent,
   normalizeDoneMessageId,
   normalizeErrorBody,
   splitInlineCitations,
+  splitPathLinks,
+  type RawCitation,
 } from './chat-events';
 
 describe('buildFeedbackPayload（点踩 payload 组装）', () => {
@@ -149,5 +153,99 @@ describe('splitInlineCitations（行内引用分段）', () => {
   it('三位数 [123] 不误匹配（白名单 1-2 位）', () => {
     const segs = splitInlineCitations('数组下标 arr[123] 保持原样');
     expect(segs).toEqual([{ type: 'text', value: '数组下标 arr[123] 保持原样', seq: null }]);
+  });
+});
+
+describe('normalizeCitations（落库引用 → 抽屉形状，P0-1）', () => {
+  it('字段缺省归一化：null 补齐、seq 缺省按位置补', () => {
+    const r = normalizeCitations([
+      { document_id: 7, file_path: 'a.go', line_start: 9, line_end: 16, snippet: 'x' },
+      { seq: 3, document_id: 8, heading_path: '部署 > 配置' },
+    ] as RawCitation[]);
+    expect(r[0]).toEqual({
+      seq: 1, document_id: 7, file_path: 'a.go', line_start: 9, line_end: 16,
+      heading_path: null, source_url: null, snippet: 'x',
+    });
+    expect(r[1]).toEqual({
+      seq: 3, document_id: 8, file_path: null, line_start: null, line_end: null,
+      heading_path: '部署 > 配置', source_url: null, snippet: '',
+    });
+  });
+
+  it('undefined / null / 空数组 → 空数组', () => {
+    expect(normalizeCitations(undefined)).toEqual([]);
+    expect(normalizeCitations(null)).toEqual([]);
+    expect(normalizeCitations([])).toEqual([]);
+  });
+});
+
+describe('buildCitationSeqMap（资料编号 → Seq 重编号映射，P0-2）', () => {
+  it('非连续编号按首次出现顺序映射（正文 [2][4][5] → Seq 1/2/3）', () => {
+    const m = buildCitationSeqMap('见[2]与[4]，另见[5]。', 3);
+    expect(m).toEqual(new Map([[2, 1], [4, 2], [5, 3]]));
+  });
+
+  it('重复编号去重，首次出现定序', () => {
+    const m = buildCitationSeqMap('[3] 开头，[3] 再现，然后 [1]。', 2);
+    expect(m).toEqual(new Map([[3, 1], [1, 2]]));
+  });
+
+  it('distinct 编号数与引用条数不符 → null（越界引用被后端过滤的兜底）', () => {
+    expect(buildCitationSeqMap('正文 [2] 与代码 s[0]', 1)).toBeNull();
+    expect(buildCitationSeqMap('正文 [1] [2] [3]', 2)).toBeNull();
+  });
+
+  it('无引用编号或引用条数为 0 → null', () => {
+    expect(buildCitationSeqMap('没有任何编号', 1)).toBeNull();
+    expect(buildCitationSeqMap('正文 [1]', 0)).toBeNull();
+  });
+});
+
+describe('splitPathLinks（回答内文件路径联动，G12）', () => {
+  const links = [
+    { path: 'internal/rag/chunker.go', href: '/kbs/1/documents/2' },
+    { path: 'chunker.go', href: '/kbs/1/documents/2' },
+  ];
+
+  it('文本中的引用路径成链，其余保持 text', () => {
+    const segs = splitPathLinks('详见 internal/rag/chunker.go 的实现。', links);
+    expect(segs).toEqual([
+      { type: 'text', value: '详见 ', href: null },
+      { type: 'path', value: 'internal/rag/chunker.go', href: '/kbs/1/documents/2' },
+      { type: 'text', value: ' 的实现。', href: null },
+    ]);
+  });
+
+  it('同一位置多路径可匹配时最长优先（internal/… 优先于裸文件名）', () => {
+    const segs = splitPathLinks('chunker.go 与 internal/rag/chunker.go', links);
+    expect(segs.filter((s) => s.type === 'path').map((s) => s.value)).toEqual([
+      'chunker.go',
+      'internal/rag/chunker.go',
+    ]);
+  });
+
+  it('引用之外的路径不成链（杜绝误链）', () => {
+    const segs = splitPathLinks('参考 not-in-list.go 与 README.md', links);
+    expect(segs).toEqual([{ type: 'text', value: '参考 not-in-list.go 与 README.md', href: null }]);
+  });
+
+  it('links 为空 / 文本为空 → 原样返回', () => {
+    expect(splitPathLinks('任意文本', undefined)).toEqual([
+      { type: 'text', value: '任意文本', href: null },
+    ]);
+    expect(splitPathLinks('', links)).toEqual([]);
+    expect(splitPathLinks('任意文本', [])).toEqual([
+      { type: 'text', value: '任意文本', href: null },
+    ]);
+  });
+
+  it('路径中的正则元字符（.）不破坏匹配', () => {
+    const segs = splitPathLinks('见 a.go 和 ab.go', [
+      { path: 'a.go', href: '/d/1' },
+      { path: 'ab.go', href: '/d/2' },
+    ]);
+    const paths = segs.filter((s) => s.type === 'path').map((s) => s.value);
+    expect(paths).toEqual(['a.go', 'ab.go']);
+    expect(segs.find((s) => s.value === 'ab.go')?.href).toBe('/d/2');
   });
 });

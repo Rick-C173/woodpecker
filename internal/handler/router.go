@@ -106,6 +106,8 @@ func NewRouter(d Deps) *gin.Engine {
 	// auth（公开）
 	v1.POST("/auth/login", d.Auth.Login)
 	v1.POST("/auth/register", d.Auth.Register)
+	// 首管理员引导（P0-3）：公开端点，前端登录页据此显隐「初始化管理员」表单
+	v1.GET("/auth/bootstrap", d.Auth.BootstrapStatus)
 	// M10：邮箱邀请制（FR-16）公开端点
 	if d.Invite != nil {
 		v1.GET("/auth/invitations/:token", d.Invite.ValidateInvitation)
@@ -193,6 +195,8 @@ func NewRouter(d Deps) *gin.Engine {
 		docs.POST("/:doc/sync", middleware.RequireKBEditor(), d.Document.Sync)
 		docs.DELETE("/:doc", middleware.RequireKBOwner(), d.Document.Delete)
 		docs.POST("/:doc/reindex", middleware.RequireKBOwner(), d.Document.Reindex)
+		// G1 入门清单：置顶/取消「必读」（管理者+，与删除/重建同档；审计 document.pin）
+		docs.PATCH("/:doc/pinned", middleware.RequireKBOwner(), d.Document.SetPinned)
 		// M14 Git 自动同步：定时拉取开关 + webhook 验签 token（编辑者+）
 		docs.PATCH("/:doc/auto-sync", middleware.RequireKBEditor(), d.Document.SetAutoSync)
 		docs.POST("/:doc/webhook-secret", middleware.RequireKBEditor(), d.Document.RotateWebhookSecret)
@@ -279,6 +283,8 @@ func NewRouter(d Deps) *gin.Engine {
 			admin.PATCH("/settings", as.Update)
 			admin.GET("/audit-logs", as.ListAuditLogs)
 			admin.GET("/feedbacks", as.ListFeedbacks)
+			// G5 反馈统计：总量/近 7/30 天 + 原因分布 + 按库 Top-10
+			admin.GET("/feedbacks/stats", as.FeedbackStats)
 		}
 	}
 

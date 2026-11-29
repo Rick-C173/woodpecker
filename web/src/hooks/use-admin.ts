@@ -400,6 +400,24 @@ export interface FeedbacksPage {
   page_size: number;
 }
 
+/** 反馈统计（G5）：总量 / 近 7 / 30 天 + 原因分布 + 按库 Top-10。 */
+export function useFeedbackStats() {
+  return useQuery({
+    queryKey: qk.admin.feedbacksStats,
+    queryFn: async () => {
+      const { data, response } = await api.GET('/admin/feedbacks/stats', {});
+      if (!response.ok) throw new Error('反馈统计加载失败');
+      return {
+        total: data?.total ?? 0,
+        last_7_days: data?.last_7_days ?? 0,
+        last_30_days: data?.last_30_days ?? 0,
+        by_reason: data?.by_reason ?? [],
+        by_kb: data?.by_kb ?? [],
+      };
+    },
+  });
+}
+
 export function useFeedbacks(filters: FeedbacksFilters, enabled = true) {
   return useQuery({
     queryKey: [...qk.admin.feedbacks, filters],
