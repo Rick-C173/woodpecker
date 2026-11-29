@@ -19,10 +19,11 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { HighlighterCore } from 'shiki/core';
-import { splitInlineCitations } from '@/lib/chat-events';
+import { splitInlineCitations, splitPathLinks, type PathLink } from '@/lib/chat-events';
 import { cn } from '@/lib/utils';
 
 /** 高亮白名单（PRD R1 全部支持格式 + 前端常用；其余语言降级纯文本）。 */
@@ -171,29 +172,68 @@ function CiteBadge({ seq, onCite }: { seq: number; onCite?: (seq: number) => voi
   );
 }
 
-/** 递归把字符串节点中的 [n] 替换为引用徽标（p/li/td 等块内文本）。 */
+/** G12 路径成链的统一渲染：file_path → 来源文档 Link（等宽强调样式）。 */
+function PathLinkSpan({ href, value }: { href: string; value: string }) {
+  return (
+    <Link
+      to={href}
+      className="font-mono text-[13px] text-[var(--primary)] underline underline-offset-2 hover:text-[var(--accent)]"
+      title="查看来源文档"
+    >
+      {value}
+    </Link>
+  );
+}
+
+/** 文本节点按引用 file_path 切分并成链（G12）；无命中返回 null 交给调用方原样渲染。 */
+function decoratePathLinks(text: string, pathLinks?: PathLink[]): ReactNode | null {
+  if (!pathLinks || pathLinks.length === 0) return null;
+  const segs = splitPathLinks(text, pathLinks);
+  if (!segs.some((s) => s.type === 'path')) return null;
+  return segs.map((s, j) =>
+    s.type === 'path' && s.href ? (
+      <PathLinkSpan key={j} href={s.href} value={s.value} />
+    ) : (
+      <span key={j}>{s.value}</span>
+    ),
+  );
+}
+
+/** 递归把字符串节点中的 [n] 替换为引用徽标（p/li/td 等块内文本）。
+ *  citeMap（P0-2）：正文 [n] 是资料编号，引用列表 Seq 按出现顺序重编号——传入映射后
+ *  徽标显示并聚焦 Seq（与引用 chips 编号一致）；映射外的编号降级纯文本（不可点）。
+ *  未传 citeMap 保持原行为（徽标显示原编号）。
+ *  pathLinks（G12）：文本节点中出现的引用 file_path 自动成链到来源文档。 */
 function decorateInlineCitations(
   children: ReactNode,
   onCite?: (seq: number) => void,
+  citeMap?: Map<number, number> | null,
+  pathLinks?: PathLink[],
 ): ReactNode {
-  if (!onCite) return children;
+  if (!onCite && (!pathLinks || pathLinks.length === 0)) return children;
   return Children.map(children, (child) => {
     if (typeof child === 'string') {
       const segments = splitInlineCitations(child);
       if (segments.length === 0) return null;
-      if (segments.length === 1 && segments[0].type === 'text') return child;
-      return segments.map((seg, i) =>
-        seg.type === 'cite' && seg.seq !== null ? (
-          <CiteBadge key={i} seq={seg.seq} onCite={onCite} />
-        ) : (
-          <span key={i}>{seg.value}</span>
-        ),
-      );
+      if (segments.length === 1 && segments[0].type === 'text') {
+        const linked = decoratePathLinks(segments[0].value, pathLinks);
+        return linked ?? child;
+      }
+      return segments.map((seg, i) => {
+        if (seg.type !== 'cite' || seg.seq === null) {
+          const linked = decoratePathLinks(seg.value, pathLinks);
+          if (linked) return <span key={i}>{linked}</span>;
+          return <span key={i}>{seg.value}</span>;
+        }
+        const mapped = citeMap ? citeMap.get(seg.seq) : seg.seq;
+        if (mapped === undefined) return <span key={i}>{seg.value}</span>;
+        return <CiteBadge key={i} seq={mapped} onCite={onCite} />;
+      });
     }
     if (isValidElement(child)) {
       const props = child.props as { children?: ReactNode };
       if (props.children !== undefined && typeof props.children !== 'string') {
-        return cloneElement(child, undefined, decorateInlineCitations(props.children, onCite));
+        return cloneElement(child, undefined, decorateInlineCitations(props.children, onCite, citeMap, pathLinks));
       }
     }
     return child;
@@ -206,11 +246,15 @@ export interface MarkdownProps {
   streaming?: boolean;
   /** 行内 [n] 引用徽标点击回调（未传则不渲染徽标） */
   onCite?: (seq: number) => void;
+  /** 资料编号 → 引用 Seq 映射（P0-2）；null = 无法可靠映射（徽标按原编号渲染） */
+  citeMap?: Map<number, number> | null;
+  /** 引用 file_path → 来源文档链接（G12）；仅引用中的路径会成链 */
+  pathLinks?: PathLink[];
   className?: string;
 }
 
 /** 站内统一 Markdown 渲染（回答正文 / 引用 snippet 预览复用）。 */
-export function Markdown({ content, streaming = false, onCite, className }: MarkdownProps) {
+export function Markdown({ content, streaming = false, onCite, citeMap, pathLinks, className }: MarkdownProps) {
   const [highlighter, setHighlighter] = useState<HighlighterCore | null>(null);
 
   // 挂载后异步加载 shiki；加载完成前代码块以纯 pre 渲染（无闪烁风险：仅样式切换）
@@ -244,6 +288,24 @@ export function Markdown({ content, streaming = false, onCite, className }: Mark
           code: ({ className: cls, children }) => {
             const match = /language-([\w+-]+)/.exec(cls ?? '');
             if (!match) {
+              // G12：行内代码与引用 file_path 同写法时整段成链（path:line 形态取最长命中前缀）
+              const text = typeof children === 'string' ? children : String(children ?? '');
+              if (pathLinks && pathLinks.length > 0 && text.length > 0) {
+                const segs = splitPathLinks(text, pathLinks);
+                if (segs.some((s) => s.type === 'path')) {
+                  return (
+                    <code className="rounded-[4px] bg-[var(--code-bg)] px-1 py-0.5 font-mono text-[13px] text-[var(--code-fg)]">
+                      {segs.map((s, j) =>
+                        s.type === 'path' && s.href ? (
+                          <PathLinkSpan key={j} href={s.href} value={s.value} />
+                        ) : (
+                          <span key={j}>{s.value}</span>
+                        ),
+                      )}
+                    </code>
+                  );
+                }
+              }
               return (
                 <code className="rounded-[4px] bg-[var(--code-bg)] px-1 py-0.5 font-mono text-[13px] text-[var(--code-fg)]">
                   {children}
@@ -280,8 +342,8 @@ export function Markdown({ content, streaming = false, onCite, className }: Mark
               </table>
             </div>
           ),
-          p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{decorateInlineCitations(children, onCite)}</p>,
-          li: ({ children }) => <li className="ml-5 list-disc">{decorateInlineCitations(children, onCite)}</li>,
+          p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{decorateInlineCitations(children, onCite, citeMap, pathLinks)}</p>,
+          li: ({ children }) => <li className="ml-5 list-disc">{decorateInlineCitations(children, onCite, citeMap, pathLinks)}</li>,
           h1: ({ children }) => <h1 className="mb-2 mt-3 text-base font-semibold first:mt-0">{children}</h1>,
           h2: ({ children }) => <h2 className="mb-2 mt-3 text-[15px] font-semibold first:mt-0">{children}</h2>,
           h3: ({ children }) => <h3 className="mb-1.5 mt-2.5 text-sm font-semibold first:mt-0">{children}</h3>,

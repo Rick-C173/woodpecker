@@ -2,9 +2,10 @@
  * 登录页（F3）：RHF + zod 表单 + 真实 /auth/login 接口。
  * AUTH_001/002/003 错误文案走 errors.ts 映射表（登录页是公开端点，401 不会误触全局登出）；
  * 成功后按 must_change_password 分流（→ /change-password），否则回 from 或 /kbs。
- * 卡片顶部保留主题/配色切换入口（架构 §5.4 第 7 条）。
  * M13（FR-19）：SSO 回跳处理——`?oidc=<一次性code>` 兑换 JWT、`?oidc_error=` 展示原因；
  * 后端开启 SSO 时显隐「企业账号登录」按钮（整页跳转 /auth/oidc/login 走 IdP）。
+ * P0-3（首管理员引导）：挂载时查询 /auth/bootstrap——零用户时默认展示「初始化管理员」
+ * 表单（走 /auth/register，首个注册用户自动成为管理员），消除全新部署的引导断点。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -17,7 +18,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { setAuth, type AuthUser } from '@/lib/auth';
-import { getOidcStatus, postLogin, postOidcToken } from '@/api/manual-body';
+import { getBootstrapStatus, getOidcStatus, postLogin, postOidcToken, postRegister } from '@/api/manual-body';
 
 const loginSchema = z.object({
   username: z.string().min(1, '请输入用户名'),
@@ -26,16 +27,66 @@ const loginSchema = z.object({
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
+// 首管理员引导（P0-3）：与后端 Register 校验一致（用户名 1~64、密码 ≥8）
+const bootstrapSchema = z.object({
+  username: z.string().min(1, '请输入用户名').max(64, '用户名不超过 64 字符'),
+  password: z.string().min(8, '密码至少 8 位'),
+});
+
+type BootstrapFormValues = z.infer<typeof bootstrapSchema>;
+
 export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [oidcReady, setOidcReady] = useState(false);
   const [exchanging, setExchanging] = useState(false);
+  // P0-3：系统初始化状态与「初始化管理员」表单显隐（查询完成前不渲染切换，防闪烁）
+  const [bootstrapReady, setBootstrapReady] = useState(false);
+  const [showBootstrap, setShowBootstrap] = useState(false);
 
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { username: '', password: '' },
+  });
+
+  // 首管理员引导（P0-3）：零用户 → 默认展示初始化表单
+  const bootstrapForm = useForm<BootstrapFormValues>({
+    resolver: zodResolver(bootstrapSchema),
+    defaultValues: { username: '', password: '' },
+  });
+
+  const authedNavigate = (user: AuthUser) => {
+    const from = searchParams.get('from');
+    const target =
+      user.must_change_password
+        ? '/change-password'
+        : from && from.startsWith('/') && !from.startsWith('//')
+          ? from
+          : '/kbs';
+    navigate(target, { replace: true });
+  };
+
+  const onBootstrapSubmit = bootstrapForm.handleSubmit(async (values) => {
+    setError(null);
+    try {
+      const { data, response } = await postRegister(values);
+      if (!response.ok || !data?.token) {
+        setError('初始化失败，请稍后重试');
+        return;
+      }
+      const user: AuthUser = {
+        user_id: data.user_id ?? 0,
+        username: data.username ?? '',
+        is_admin: data.is_admin ?? false,
+        must_change_password: data.must_change_password ?? false,
+      };
+      setAuth(data.token, user);
+      authedNavigate(user);
+    } catch (e) {
+      // USER_001 用户名已存在 / AUTH_006 密码过弱等已知码走 errors.ts 文案
+      setError(e instanceof Error ? e.message : '初始化失败，请稍后重试');
+    }
   });
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -123,6 +174,20 @@ export function LoginPage() {
     })();
   }, []);
 
+  // P0-3：系统初始化状态（公开端点；查询失败保持登录表单不变）
+  useEffect(() => {
+    void (async () => {
+      try {
+        const { data } = await getBootstrapStatus();
+        const needs = data?.needs_bootstrap === true;
+        setBootstrapReady(true);
+        setShowBootstrap(needs);
+      } catch {
+        setBootstrapReady(false);
+      }
+    })();
+  }, []);
+
   const submitting = form.formState.isSubmitting;
 
   return (
@@ -141,69 +206,151 @@ export function LoginPage() {
           <p className="mb-4 text-center text-sm text-[var(--muted)]">正在完成企业账号登录…</p>
         ) : null}
 
-        <form className="space-y-4" onSubmit={onSubmit} noValidate>
-          <div className="space-y-1.5">
-            <Label htmlFor="login-username">用户名或邮箱</Label>
-            <Input
-              id="login-username"
-              autoComplete="username"
-              placeholder="用户名或邮箱"
-              {...form.register('username')}
-            />
-            {form.formState.errors.username ? (
-              <p className="text-xs text-[var(--destructive)]">
-                {form.formState.errors.username.message}
-              </p>
-            ) : null}
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="login-password">密码</Label>
-            <Input
-              id="login-password"
-              type="password"
-              autoComplete="current-password"
-              placeholder="密码"
-              {...form.register('password')}
-            />
-            {form.formState.errors.password ? (
-              <p className="text-xs text-[var(--destructive)]">
-                {form.formState.errors.password.message}
-              </p>
-            ) : null}
-          </div>
-
-          {error ? (
-            <p className="rounded-[var(--radius)] bg-[var(--destructive-soft)] px-3 py-2 text-xs text-[var(--destructive)]">
-              {error}
-            </p>
-          ) : null}
-
-          <Button type="submit" className="w-full" disabled={submitting || exchanging}>
-            {submitting ? '登录中…' : '登录'}
-          </Button>
-        </form>
-
-        {oidcReady ? (
+        {showBootstrap ? (
           <>
-            <div className="mt-5 flex items-center gap-3 text-[11px] text-[var(--faint)]">
-              <span className="h-px flex-1 bg-[var(--border)]" />
-              或
-              <span className="h-px flex-1 bg-[var(--border)]" />
-            </div>
-            <a
-              href="/api/v1/auth/oidc/login"
-              className={buttonVariants({ variant: 'outline' }) + ' w-full'}
-              data-testid="oidc-login"
-            >
-              企业账号登录（SSO）
-            </a>
-          </>
-        ) : null}
+            <p className="mb-4 rounded-[var(--radius)] border border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-2 text-xs">
+              首次部署：创建第一个账号，该账号将自动成为系统管理员。
+            </p>
+            <form className="space-y-4" onSubmit={onBootstrapSubmit} noValidate data-testid="bootstrap-form">
+              <div className="space-y-1.5">
+                <Label htmlFor="bootstrap-username">管理员用户名</Label>
+                <Input
+                  id="bootstrap-username"
+                  autoComplete="username"
+                  placeholder="如：admin"
+                  {...bootstrapForm.register('username')}
+                />
+                {bootstrapForm.formState.errors.username ? (
+                  <p className="text-xs text-[var(--destructive)]">
+                    {bootstrapForm.formState.errors.username.message}
+                  </p>
+                ) : null}
+              </div>
 
-        <p className="mt-4 text-center text-xs text-[var(--faint)]">
-          账号由管理员统一创建 · 忘记密码请联系管理员
-        </p>
+              <div className="space-y-1.5">
+                <Label htmlFor="bootstrap-password">密码（至少 8 位）</Label>
+                <Input
+                  id="bootstrap-password"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="设置管理员密码"
+                  {...bootstrapForm.register('password')}
+                />
+                {bootstrapForm.formState.errors.password ? (
+                  <p className="text-xs text-[var(--destructive)]">
+                    {bootstrapForm.formState.errors.password.message}
+                  </p>
+                ) : null}
+              </div>
+
+              {error ? (
+                <p className="rounded-[var(--radius)] bg-[var(--destructive-soft)] px-3 py-2 text-xs text-[var(--destructive)]">
+                  {error}
+                </p>
+              ) : null}
+
+              <Button type="submit" className="w-full" disabled={bootstrapForm.formState.isSubmitting}>
+                {bootstrapForm.formState.isSubmitting ? '初始化中…' : '初始化管理员'}
+              </Button>
+            </form>
+
+            <p className="mt-4 text-center text-xs text-[var(--faint)]">
+              <button
+                type="button"
+                className="cursor-pointer underline underline-offset-2 hover:text-[var(--foreground)]"
+                onClick={() => {
+                  setShowBootstrap(false);
+                  setError(null);
+                }}
+              >
+                已有账号？返回登录
+              </button>
+            </p>
+          </>
+        ) : (
+          <>
+            <form className="space-y-4" onSubmit={onSubmit} noValidate>
+              <div className="space-y-1.5">
+                <Label htmlFor="login-username">用户名或邮箱</Label>
+                <Input
+                  id="login-username"
+                  autoComplete="username"
+                  placeholder="用户名或邮箱"
+                  {...form.register('username')}
+                />
+                {form.formState.errors.username ? (
+                  <p className="text-xs text-[var(--destructive)]">
+                    {form.formState.errors.username.message}
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="login-password">密码</Label>
+                <Input
+                  id="login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="密码"
+                  {...form.register('password')}
+                />
+                {form.formState.errors.password ? (
+                  <p className="text-xs text-[var(--destructive)]">
+                    {form.formState.errors.password.message}
+                  </p>
+                ) : null}
+              </div>
+
+              {error ? (
+                <p className="rounded-[var(--radius)] bg-[var(--destructive-soft)] px-3 py-2 text-xs text-[var(--destructive)]">
+                  {error}
+                </p>
+              ) : null}
+
+              <Button type="submit" className="w-full" disabled={submitting || exchanging}>
+                {submitting ? '登录中…' : '登录'}
+              </Button>
+            </form>
+
+            {oidcReady ? (
+              <>
+                <div className="mt-5 flex items-center gap-3 text-[11px] text-[var(--faint)]">
+                  <span className="h-px flex-1 bg-[var(--border)]" />
+                  或
+                  <span className="h-px flex-1 bg-[var(--border)]" />
+                </div>
+                <a
+                  href="/api/v1/auth/oidc/login"
+                  className={buttonVariants({ variant: 'outline' }) + ' w-full'}
+                  data-testid="oidc-login"
+                >
+                  企业账号登录（SSO）
+                </a>
+              </>
+            ) : null}
+
+            <p className="mt-4 text-center text-xs text-[var(--faint)]">
+              账号由管理员统一创建 · 忘记密码请联系管理员
+              {bootstrapReady ? (
+                <>
+                  <br />
+                  首次部署？
+                  <button
+                    type="button"
+                    className="cursor-pointer underline underline-offset-2 hover:text-[var(--foreground)]"
+                    data-testid="bootstrap-toggle"
+                    onClick={() => {
+                      setShowBootstrap(true);
+                      setError(null);
+                    }}
+                  >
+                    初始化管理员
+                  </button>
+                </>
+              ) : null}
+            </p>
+          </>
+        )}
       </div>
     </div>
   );

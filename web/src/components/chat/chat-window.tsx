@@ -11,15 +11,15 @@ import { useEffect, useRef } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { MessageBubble } from '@/components/chat/message-bubble';
 import { formatErrorMessage, formatRequestId } from '@/lib/errors';
-import { useChatStreamView } from '@/stores/chat-store';
+import { useChatStreamView, type Citation } from '@/stores/chat-store';
 import type { MessageItem } from '@/hooks/use-chat';
 
 export interface ChatWindowProps {
   kbId: number;
   conversationId: number;
   messages: MessageItem[];
-  /** 引用抽屉打开（行内 [n] / 引用 chip 点击） */
-  onCitationClick: (seq: number) => void;
+  /** 引用抽屉打开（行内 [n] / 引用 chip 点击）：随 seq 传出数据源引用列表（P0-1） */
+  onCitationClick: (seq: number, citations: Citation[]) => void;
   onRegenerate: (messageId: number) => void;
   onFeedback: (message: MessageItem) => void;
   onRevokeFeedback: (messageId: number) => void;
@@ -191,7 +191,7 @@ export function ChatWindow({
                         key={c.seq}
                         type="button"
                         className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--primary-soft)] px-2 py-0.5 text-xs text-[var(--primary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
-                        onClick={() => onCitationClick(c.seq)}
+                        onClick={() => onCitationClick(c.seq, view.citations)}
                       >
                         <span className="font-mono font-semibold">[{c.seq}]</span>
                         <span className="truncate font-mono text-[11px]">

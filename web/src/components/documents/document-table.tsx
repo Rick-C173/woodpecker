@@ -2,14 +2,15 @@
  * DocumentTable：文档列表（列表页与知识库详情复用同一组件）。
  * v2：客户端名称筛选 + 可排序列头（名称/类型/状态/文件数/最近更新）。
  * 状态徽标四态色 + 处理中 stage + 失败原因摘要 + 类型徽标；
- * 操作按钮按后端 can_* 字段渲染（R6 不可见原则），删除按钮按前端 mayManageContent 控制；
+ * 操作按钮按后端 can_* 字段渲染（R6 不可见原则），删除/置顶按钮按前端 mayManageContent 控制；
+ * G1 入门清单：pinned 文档名侧「必读」徽标，无显式排序时保持服务端顺序（pinned 优先）；
  * 409 DOC_TASK_RUNNING → toast 提示已有任务。
  */
 
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, ChevronsUpDown, Eye, RefreshCw, RotateCcw, Search, Trash2, Wrench } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronsUpDown, Eye, Pin, PinOff, RefreshCw, RotateCcw, Search, Trash2, Wrench } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -29,6 +30,7 @@ import {
   useDeleteDocument,
   useReindexDocument,
   useRetryDocument,
+  useSetPinned,
   useSyncDocument,
 } from '@/hooks/use-documents';
 
@@ -63,7 +65,7 @@ function SortHead({
 }: {
   label: string;
   k: SortKey;
-  sortKey: SortKey;
+  sortKey: SortKey | null;
   sortDir: 1 | -1;
   onSort: (k: SortKey) => void;
   className?: string;
@@ -104,13 +106,15 @@ export function DocumentTable({
 }: DocumentTableProps) {
   const [pendingDelete, setPendingDelete] = useState<DocumentItem | null>(null);
   const [filter, setFilter] = useState('');
-  const [sortKey, setSortKey] = useState<SortKey>('name');
+  // 默认无显式排序 → 保持服务端顺序（G1：pinned 优先）；点击表头后按列排序
+  const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortDir, setSortDir] = useState<1 | -1>(1);
 
   const retry = useRetryDocument(kbId);
   const sync = useSyncDocument(kbId);
   const reindex = useReindexDocument(kbId);
   const remove = useDeleteDocument(kbId);
+  const pin = useSetPinned(kbId);
 
   const runTask = (fn: () => Promise<void>, successMsg: string) => {
     fn()
@@ -133,6 +137,7 @@ export function DocumentTable({
     const filtered = q
       ? documents.filter((d) => (d.name ?? '').toLowerCase().includes(q))
       : documents;
+    if (sortKey === null) return filtered;
     const collator = new Intl.Collator('zh-Hans-CN');
     return [...filtered].sort((a, b) => {
       let cmp = 0;
@@ -211,6 +216,14 @@ export function DocumentTable({
                     >
                       {doc.name}
                     </Link>
+                    {doc.pinned ? (
+                      <span
+                        className="ml-1.5 inline-flex items-center rounded-full bg-[var(--accent-soft)] px-1.5 align-middle text-[10px] font-semibold text-[var(--accent)]"
+                        data-testid="doc-pinned-badge"
+                      >
+                        必读
+                      </span>
+                    ) : null}
                     {doc.status === 'failed' && doc.error ? (
                       <p className="truncate text-xs text-[var(--destructive)]" title={doc.error}>
                         {doc.error}
@@ -274,6 +287,28 @@ export function DocumentTable({
                           }
                         >
                           <Wrench aria-hidden="true" />
+                        </Button>
+                      ) : null}
+                      {mayManageContent ? (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title={doc.pinned ? '取消置顶' : '置顶为必读'}
+                          aria-label={`${doc.pinned ? '取消置顶' : '置顶为必读'}：${doc.name ?? ''}`}
+                          className={doc.pinned ? 'text-[var(--accent)]' : undefined}
+                          disabled={pin.isPending}
+                          onClick={() =>
+                            pin.mutate(
+                              { docId: doc.id as number, pinned: !(doc.pinned ?? false) },
+                              {
+                                onSuccess: () =>
+                                  toast.success(doc.pinned ? '已取消置顶' : '已置顶为必读'),
+                                onError: toastError,
+                              },
+                            )
+                          }
+                        >
+                          {doc.pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
                         </Button>
                       ) : null}
                       {mayManageContent ? (

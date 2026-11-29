@@ -155,6 +155,90 @@ type FeedbackAdminRow struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// FeedbackReasonCount 点踩原因分布行（G5 反馈统计）。
+type FeedbackReasonCount struct {
+	// 原因 1-4：1 答案不相关 / 2 引用错误 / 3 内容过时 / 4 其他
+	Reason int16 `json:"reason"`
+	// 该原因的点踩条数
+	Count int64 `json:"count"`
+}
+
+// FeedbackKBCount 按知识库聚合的点踩行（G5 反馈统计，按条数降序 Top-N）。
+type FeedbackKBCount struct {
+	// 知识库 ID
+	KBID int64 `json:"kb_id"`
+	// 知识库名称
+	KBName string `json:"kb_name"`
+	// 该库的点踩条数
+	Count int64 `json:"count"`
+}
+
+// FeedbackStats 点踩反馈统计（G5，md/功能缺口实施方案.md §2）。
+type FeedbackStats struct {
+	// 点踩总条数
+	Total int64 `json:"total"`
+	// 近 7 天点踩条数
+	Last7Days int64 `json:"last_7_days"`
+	// 近 30 天点踩条数
+	Last30Days int64 `json:"last_30_days"`
+	// 原因分布（reason 1-4 全量，无反馈的原因 count=0）
+	ByReason []FeedbackReasonCount `json:"by_reason"`
+	// 按知识库聚合 Top-10（条数降序；无反馈的库不出现在列表中）
+	ByKB []FeedbackKBCount `json:"by_kb"`
+}
+
+// FeedbackStats 聚合点踩反馈（G5）：总量/近 7/30 天 + 原因分布 + 按库 Top-10。
+func (r *ConversationRepo) FeedbackStats(ctx context.Context) (*FeedbackStats, error) {
+	// 单条聚合：total / 近 7 天 / 近 30 天——平铺结构体承接（FeedbackStats 含 slice 字段，
+	// 直接 Scan 会被 GORM 当关联关系解析而报错）
+	var agg struct {
+		Total      int64 `gorm:"column:total"`
+		Last7Days  int64 `gorm:"column:last_7_days"`
+		Last30Days int64 `gorm:"column:last_30_days"`
+	}
+	if err := r.dbx(ctx).Raw(`SELECT COUNT(*) AS total,
+			COUNT(*) FILTER (WHERE created_at >= now() - interval '7 days') AS last_7_days,
+			COUNT(*) FILTER (WHERE created_at >= now() - interval '30 days') AS last_30_days
+		FROM feedbacks`).Scan(&agg).Error; err != nil {
+		return nil, err
+	}
+	st := &FeedbackStats{
+		Total: agg.Total, Last7Days: agg.Last7Days, Last30Days: agg.Last30Days,
+		ByReason: make([]FeedbackReasonCount, 0, 4), ByKB: []FeedbackKBCount{},
+	}
+	if err := r.dbx(ctx).Raw(`SELECT reason, COUNT(*) AS count
+		FROM feedbacks GROUP BY reason ORDER BY reason`).Scan(&st.ByReason).Error; err != nil {
+		return nil, err
+	}
+	// 原因 1-4 补零（前端展示恒定四档）
+	seen := map[int16]bool{}
+	for _, rc := range st.ByReason {
+		seen[rc.Reason] = true
+	}
+	full := make([]FeedbackReasonCount, 0, 4)
+	for r16 := int16(1); r16 <= 4; r16++ {
+		if seen[r16] {
+			for _, rc := range st.ByReason {
+				if rc.Reason == r16 {
+					full = append(full, rc)
+				}
+			}
+		} else {
+			full = append(full, FeedbackReasonCount{Reason: r16, Count: 0})
+		}
+	}
+	st.ByReason = full
+	if err := r.dbx(ctx).Raw(`SELECT c.kb_id, k.name AS kb_name, COUNT(*) AS count
+		FROM feedbacks f
+		JOIN messages m ON m.id = f.message_id
+		JOIN conversations c ON c.id = m.conversation_id
+		JOIN knowledge_bases k ON k.id = c.kb_id
+		GROUP BY c.kb_id, k.name ORDER BY count DESC, c.kb_id LIMIT 10`).Scan(&st.ByKB).Error; err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
 // ListFeedbacks 反馈列表（联 messages/conversations/users；新→旧）。
 func (r *ConversationRepo) ListFeedbacks(ctx context.Context, q FeedbackQuery) ([]FeedbackAdminRow, int64, error) {
 	if q.Page < 1 {

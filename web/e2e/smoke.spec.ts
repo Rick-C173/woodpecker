@@ -35,7 +35,8 @@ test('五步冒烟：登录 → 建库 → 上传 → 搜索 → 聊天', async 
   await expect(page.getByRole('heading', { name: kbName })).toBeVisible();
 
   // ③ 上传 sample.md → 摄取至已就绪（异步 worker + 模型服务）
-  await page.getByRole('button', { name: '接入知识源' }).click();
+  // 详情页工具栏与文档空状态各有一个「接入知识源」，取第一个避免 strict mode 歧义
+  await page.getByRole('button', { name: '接入知识源' }).first().click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: '上传文件' }).click();
   await dialog.locator('input[type="file"]').setInputFiles('e2e/fixtures/sample.md');
@@ -48,7 +49,8 @@ test('五步冒烟：登录 → 建库 → 上传 → 搜索 → 聊天', async 
   await page.goto(`${kbUrl}/search`);
   await page.getByPlaceholder('输入关键词检索（如：限流实现）').fill('啄木鸟冒烟');
   await expect(page.getByTestId('search-result-card').first()).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText('共', { exact: false })).toContainText('1');
+  // sample.md 分块后同关键词会命中多条（实测 3 条），只要求 ≥1
+  await expect(page.getByText('共', { exact: false })).toContainText(/共 [1-9]\d* 条命中/);
 
   // ⑤ 问答（SSE 流式，带引用）
   await page.goto(`${kbUrl}/chat`);

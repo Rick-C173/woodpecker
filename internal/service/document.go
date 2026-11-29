@@ -155,6 +155,8 @@ type DocumentItem struct {
 	AutoSync bool `json:"auto_sync"`
 	// 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显）
 	HasWebhook bool `json:"has_webhook"`
+	// G1 入门清单：置顶「必读」文档（管理者+ 切换，列表 pinned 优先）
+	Pinned bool `json:"pinned"`
 	// 创建人用户 ID
 	CreatedBy int64 `json:"created_by"`
 	// 创建时间 RFC3339 UTC
@@ -586,6 +588,26 @@ func (s *DocumentService) SetAutoSync(ctx context.Context, actorID, kbID, docID 
 	return nil
 }
 
+// SetPinned 置顶/取消置顶（G1 入门清单，管理者+）：列表 pinned 优先；幂等；
+// 记审计 document.pin。置顶与内容摄取互不影响（删除文档时置顶随行级联消失）。
+func (s *DocumentService) SetPinned(ctx context.Context, actorID, kbID, docID int64, pinned bool, ip string) error {
+	d, err := s.getOwned(ctx, kbID, docID)
+	if err != nil {
+		return err
+	}
+	if d.Pinned == pinned {
+		return nil // 幂等
+	}
+	d.Pinned = pinned
+	d.UpdatedAt = s.now()
+	if err := s.docs.SaveDocument(ctx, d); err != nil {
+		return err
+	}
+	s.audit.Record(ctx, &actorID, "document.pin", "document", &d.ID,
+		map[string]any{"pinned": pinned}, ip)
+	return nil
+}
+
 // RotateWebhookSecret 生成/轮换 webhook 验签 token（编辑者+）：32 字节随机 → hex(64)，
 // AES-GCM 加密落库；明文仅本次响应返回（与初始密码同一展示语义）。
 // 已有运行中任务不影响轮换（token 在下次 webhook 才被比对）。
@@ -744,7 +766,7 @@ func (s *DocumentService) itemOf(d *model.Document, id int64) *DocumentItem {
 	item := s.rowToItem(repo.DocumentRow{
 		ID: id, Type: d.Type, Name: d.Name, Status: d.Status, Stage: d.Stage,
 		Error: d.Error, SourceURL: d.SourceURL, RepoURL: d.RepoURL, GitRef: d.GitRef,
-		AutoSync: d.AutoSync, HasWebhook: len(d.WebhookSecret) > 0,
+		AutoSync: d.AutoSync, HasWebhook: len(d.WebhookSecret) > 0, Pinned: d.Pinned,
 		FileCount: &fc, TotalSize: &ts, LastSyncedAt: d.LastSyncedAt,
 		CreatedBy: d.CreatedBy, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 	})
@@ -781,6 +803,7 @@ func (s *DocumentService) rowToItem(r repo.DocumentRow) DocumentItem {
 	item.CanRetry = r.Status == model.DocStatusFailed
 	item.AutoSync = r.AutoSync
 	item.HasWebhook = r.HasWebhook
+	item.Pinned = r.Pinned
 	return item
 }
 

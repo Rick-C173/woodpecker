@@ -30,5 +30,6 @@ export const qk = {
     settings: ['admin', 'settings'] as const,
     audit: ['admin', 'audit'] as const,
     feedbacks: ['admin', 'feedbacks'] as const,
+    feedbacksStats: ['admin', 'feedbacks', 'stats'] as const,
   },
 } as const;

@@ -7,19 +7,28 @@
  * - regenerate 重演态（overriding 非空）：以流式 buffer 替换服务端内容，流式光标动画。
  */
 
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { FileText, Globe, ThumbsDown, Undo2 } from 'lucide-react';
 import { Markdown } from '@/components/shared/markdown';
 import { cn } from '@/lib/utils';
 import type { MessageItem } from '@/hooks/use-chat';
-import { FEEDBACK_REASON_LABELS, type FeedbackReason } from '@/lib/chat-events';
+import {
+  buildCitationSeqMap,
+  normalizeCitations,
+  FEEDBACK_REASON_LABELS,
+  type FeedbackReason,
+  type PathLink,
+} from '@/lib/chat-events';
+import type { Citation } from '@/stores/chat-store';
 
 export interface MessageBubbleProps {
   kbId: number;
   message: MessageItem;
   /** regenerate 重演：该回答以流式内容替换 */
   overriding?: { content: string; streaming: boolean; interrupted: boolean } | null;
-  onCitationClick: (seq: number) => void;
+  /** 点击行内徽标 / 引用 chip：随 seq 传出**本条消息**的引用列表（P0-1 抽屉数据源随消息） */
+  onCitationClick: (seq: number, citations: Citation[]) => void;
   onRegenerate: (messageId: number) => void;
   /** 打开点踩 dialog（重选原因覆盖） */
   onFeedback: (message: MessageItem) => void;
@@ -98,6 +107,25 @@ export function MessageBubble({
   const interrupted = message.interrupted === true || (overriding?.interrupted ?? false);
   // interrupted 落库无 citations；本地中断同样不展示引用区
   const citations = interrupted ? [] : (message.citations ?? []);
+  // P0-1：抽屉数据源随消息——本条回答的引用归一化后随点击传出
+  const drawerCitations = useMemo(() => normalizeCitations(citations), [citations]);
+  // P0-2：正文 [n]（资料编号）→ 引用 Seq 重编号映射；无法可靠映射时为 null（徽标按原编号）
+  const citeMap = useMemo(
+    () => buildCitationSeqMap(message.content ?? '', drawerCitations.length),
+    [message.content, drawerCitations.length],
+  );
+  // G12：引用中的 file_path → 来源文档链接（正文/行内代码同写法自动成链）
+  const pathLinks = useMemo(() => {
+    const seen = new Set<string>();
+    const links: PathLink[] = [];
+    for (const c of drawerCitations) {
+      if (c.file_path && c.document_id > 0 && !seen.has(c.file_path)) {
+        seen.add(c.file_path);
+        links.push({ path: c.file_path, href: `/kbs/${kbId}/documents/${c.document_id}` });
+      }
+    }
+    return links;
+  }, [drawerCitations, kbId]);
   const feedback = message.feedback ?? null;
 
   if (isUser) {
@@ -124,7 +152,13 @@ export function MessageBubble({
             <>
               <Markdown
                 content={message.content ?? ''}
-                onCite={citations.length > 0 ? onCitationClick : undefined}
+                onCite={
+                  drawerCitations.length > 0
+                    ? (seq) => onCitationClick(seq, drawerCitations)
+                    : undefined
+                }
+                citeMap={citeMap}
+                pathLinks={pathLinks}
               />
               {interrupted ? (
                 <p className="mt-1.5 inline-flex items-center rounded-[var(--radius)] bg-[var(--muted-bg)] border border-[var(--border)] px-2 py-0.5 text-xs text-[var(--muted-foreground)]" data-testid="interrupted-tag">
@@ -151,7 +185,7 @@ export function MessageBubble({
                   headingPath={c.heading_path ?? null}
                   sourceUrl={c.source_url ?? null}
                   documentId={c.document_id ?? 0}
-                  onClick={onCitationClick}
+                  onClick={(seq) => onCitationClick(seq, drawerCitations)}
                 />
               ))}
             </div>
