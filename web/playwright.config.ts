@@ -11,11 +11,18 @@ export default defineConfig({
   // serial：五个步骤共享一次登录态与同一个新建知识库，禁止并行打乱顺序
   fullyParallel: false,
   timeout: 120_000,
+  // Windows 实测：测试失败后 worker 收尾偶发静止（browser.close 成功后不汇报、
+  // 不退出，runner 干等，上游 microsoft/playwright#39736/#39753 同族）。
+  // 安全网：到点后 runner 强杀 worker 并打印失败报告，替代无限挂死。
+  globalTimeout: 15 * 60_000,
   expect: { timeout: 10_000 },
   reporter: [['list']],
   use: {
     baseURL: 'http://localhost:5173',
-    trace: 'retain-on-failure',
+    // Windows 实测：retain-on-failure 在失败收尾（打包 trace.zip）处挂死
+    // （上游已知问题 microsoft/playwright#38276）——失败摘要打不出来、进程不退出；
+    // 本机先关 trace，需要排查失败时临时改回
+    trace: 'off',
     // Windows 实测：headless（含完整 Chromium 新 headless）的 Browser.close 会挂死；
     // 有头模式收尾正常——本机 e2e 走 headful（CI 沙箱不受影响）
     headless: false,
