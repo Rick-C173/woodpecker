@@ -36,7 +36,7 @@ export function useDocumentsList(kbId: number, filters: DocumentFilters = {}) {
   return useQuery({
     queryKey: qk.kbs.documents(kbId, { ...filters } as Record<string, unknown>),
     queryFn: async (): Promise<DocumentPage> => {
-      const { data } = await api.GET('/kbs/{kb}/documents', {
+      const { data } = await api.GET('/api/v1/kbs/{kb}/documents', {
         params: { path: { kb: kbId }, query: { ...filters } },
       });
       if (!data) return EMPTY_PAGE;
@@ -59,7 +59,7 @@ export function useDocumentDetail(kbId: number, docId: number) {
   return useQuery({
     queryKey: qk.kbs.document(kbId, docId),
     queryFn: async (): Promise<DocumentDetail> => {
-      const { data, response } = await api.GET('/kbs/{kb}/documents/{doc}', {
+      const { data, response } = await api.GET('/api/v1/kbs/{kb}/documents/{doc}', {
         params: { path: { kb: kbId, doc: docId } },
       });
       if (!response.ok || !data) throw new Error('文档加载失败');
@@ -90,7 +90,7 @@ export function useGitIngest(kbId: number) {
       credential?: { kind: 'token' | 'ssh'; secret: string };
       ignore_rules?: string[];
     }): Promise<DocumentItem> => {
-      const { data, response } = await api.POST('/kbs/{kb}/documents/git', {
+      const { data, response } = await api.POST('/api/v1/kbs/{kb}/documents/git', {
         params: { path: { kb: kbId } },
         body,
       });
@@ -132,7 +132,7 @@ export function useRetryDocument(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
     mutationFn: async (docId: number): Promise<void> => {
-      const { response } = await api.POST('/kbs/{kb}/documents/{doc}/retry', {
+      const { response } = await api.POST('/api/v1/kbs/{kb}/documents/{doc}/retry', {
         params: { path: { kb: kbId, doc: docId } },
       });
       if (!response.ok) throw new Error('重试失败');
@@ -146,7 +146,7 @@ export function useSyncDocument(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
     mutationFn: async (docId: number): Promise<void> => {
-      const { response } = await api.POST('/kbs/{kb}/documents/{doc}/sync', {
+      const { response } = await api.POST('/api/v1/kbs/{kb}/documents/{doc}/sync', {
         params: { path: { kb: kbId, doc: docId } },
       });
       if (!response.ok) throw new Error('同步失败');
@@ -160,7 +160,7 @@ export function useSetAutoSync(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
     mutationFn: async ({ docId, autoSync }: { docId: number; autoSync: boolean }): Promise<void> => {
-      const { response } = await api.PATCH('/kbs/{kb}/documents/{doc}/auto-sync', {
+      const { response } = await api.PATCH('/api/v1/kbs/{kb}/documents/{doc}/auto-sync', {
         params: { path: { kb: kbId, doc: docId } },
         body: { auto_sync: autoSync },
       });
@@ -175,7 +175,7 @@ export function useSetPinned(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
     mutationFn: async ({ docId, pinned }: { docId: number; pinned: boolean }): Promise<void> => {
-      const { response } = await api.PATCH('/kbs/{kb}/documents/{doc}/pinned', {
+      const { response } = await api.PATCH('/api/v1/kbs/{kb}/documents/{doc}/pinned', {
         params: { path: { kb: kbId, doc: docId } },
         body: { pinned },
       });
@@ -190,7 +190,7 @@ export function useRotateWebhookSecret(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
     mutationFn: async (docId: number): Promise<{ webhook_token: string; webhook_url: string }> => {
-      const { data, response } = await api.POST('/kbs/{kb}/documents/{doc}/webhook-secret', {
+      const { data, response } = await api.POST('/api/v1/kbs/{kb}/documents/{doc}/webhook-secret', {
         params: { path: { kb: kbId, doc: docId } },
       });
       if (!response.ok || !data) throw new Error('生成失败');
@@ -205,7 +205,7 @@ export function useReindexDocument(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
     mutationFn: async (docId: number): Promise<void> => {
-      const { response } = await api.POST('/kbs/{kb}/documents/{doc}/reindex', {
+      const { response } = await api.POST('/api/v1/kbs/{kb}/documents/{doc}/reindex', {
         params: { path: { kb: kbId, doc: docId } },
       });
       if (!response.ok) throw new Error('重建索引失败');
@@ -219,7 +219,7 @@ export function useDeleteDocument(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
     mutationFn: async (docId: number): Promise<void> => {
-      const { response } = await api.DELETE('/kbs/{kb}/documents/{doc}', {
+      const { response } = await api.DELETE('/api/v1/kbs/{kb}/documents/{doc}', {
         params: { path: { kb: kbId, doc: docId } },
       });
       if (!response.ok) throw new Error('删除文档失败');

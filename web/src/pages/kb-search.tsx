@@ -45,7 +45,7 @@ export function KbSearchPage() {
   const search = useQuery({
     queryKey: qk.kbs.search(kbIdNum, q),
     queryFn: async (): Promise<SearchPageResult> => {
-      const { data } = await api.GET('/kbs/{kb}/search', {
+      const { data } = await api.GET('/api/v1/kbs/{kb}/search', {
         params: { path: { kb: kbIdNum }, query: { q, page } },
       });
       return {

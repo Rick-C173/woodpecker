@@ -22,7 +22,7 @@ func NewModelCfgHandler(svc *service.ModelConfigService) *ModelCfgHandler {
 	return &ModelCfgHandler{svc: svc}
 }
 
-// ListServices GET /admin/model-services：API Key 不回显，仅 has_key。
+// ListServices GET /api/v1/admin/model-services：API Key 不回显，仅 has_key。
 //
 //	@Summary	模型服务列表（管理员）
 //	@Description	模型服务列表。**API Key 永不回显**，仅返回 has_key 标记；entry_count 为服务下条目数。
@@ -32,7 +32,7 @@ func NewModelCfgHandler(svc *service.ModelConfigService) *ModelCfgHandler {
 //	@Produce	json
 //	@Success	200	{object}	object{items=[]service.ModelServiceItem}
 //	@Failure	403	{object}	object{code=string,message=string,request_id=string}
-//	@Router		/admin/model-services [get]
+//	@Router		/api/v1/admin/model-services [get]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) ListServices(c *gin.Context) {
 	items, err := h.svc.ListServices(c.Request.Context())
@@ -49,7 +49,7 @@ type createModelServiceReq struct {
 	APIKey  string `json:"api_key" binding:"required"`
 }
 
-// CreateService POST /admin/model-services。
+// CreateService POST /api/v1/admin/model-services。
 //
 //	@Summary	新建模型服务（管理员）
 //	@Description	新建模型服务。base_url 为 OpenAI 兼容端点前缀；api_key 以 AES-GCM 加密落库、永不回显。
@@ -62,7 +62,7 @@ type createModelServiceReq struct {
 //	@Success	201		{object}	service.ModelServiceItem
 //	@Failure	422		{object}	object{code=string,message=string,request_id=string}
 //	@Failure	403	{object}	httpx.ErrorBody	"FORBIDDEN：非管理员"
-//	@Router		/admin/model-services [post]
+//	@Router		/api/v1/admin/model-services [post]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) CreateService(c *gin.Context) {
 	var req createModelServiceReq
@@ -85,7 +85,7 @@ type patchModelServiceReq struct {
 	Enabled *bool   `json:"enabled"`
 }
 
-// UpdateService PATCH /admin/model-services/{id}。
+// UpdateService PATCH /api/v1/admin/model-services/{id}。
 //
 //	@Summary	修改模型服务（管理员）
 //	@Description	修改模型服务，字段缺省不修改；api_key 缺省=不修改。
@@ -101,7 +101,7 @@ type patchModelServiceReq struct {
 //	@Success	200		{object}	service.ModelServiceItem
 //	@Failure	404		{object}	object{code=string,message=string,request_id=string}
 //	@Failure	422		{object}	object{code=string,message=string,request_id=string}
-//	@Router		/admin/model-services/{id} [patch]
+//	@Router		/api/v1/admin/model-services/{id} [patch]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) UpdateService(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -122,7 +122,7 @@ func (h *ModelCfgHandler) UpdateService(c *gin.Context) {
 	httpx.OK(c, item)
 }
 
-// DeleteService DELETE /admin/model-services/{id}：存在条目 → 409 MODEL_003。
+// DeleteService DELETE /api/v1/admin/model-services/{id}：存在条目 → 409 MODEL_003。
 //
 //	@Summary	删除模型服务（管理员）
 //	@Description	删除模型服务。
@@ -136,7 +136,7 @@ func (h *ModelCfgHandler) UpdateService(c *gin.Context) {
 //	@Success	200	{object}	object{message=string}
 //	@Failure	404	{object}	object{code=string,message=string,request_id=string}
 //	@Failure	409	{object}	object{code=string,message=string,request_id=string}
-//	@Router		/admin/model-services/{id} [delete]
+//	@Router		/api/v1/admin/model-services/{id} [delete]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) DeleteService(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -151,7 +151,7 @@ func (h *ModelCfgHandler) DeleteService(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已删除"})
 }
 
-// TestConnection POST /admin/model-services/{id}/test：
+// TestConnection POST /api/v1/admin/model-services/{id}/test：
 // 响应 {chat: ok/err…, embedding: …, rerank: …}，仅含该服务已配置的用途。
 //
 //	@Summary	模型服务连通性测试（管理员）
@@ -163,7 +163,7 @@ func (h *ModelCfgHandler) DeleteService(c *gin.Context) {
 //	@Param		id	path		int	true	"服务 ID"
 //	@Success	200	{object}	object{chat=string,embedding=string,rerank=string}
 //	@Failure	404	{object}	object{code=string,message=string,request_id=string}
-//	@Router		/admin/model-services/{id}/test [post]
+//	@Router		/api/v1/admin/model-services/{id}/test [post]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) TestConnection(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -179,7 +179,7 @@ func (h *ModelCfgHandler) TestConnection(c *gin.Context) {
 	httpx.OK(c, result)
 }
 
-// ListEntries GET /admin/model-entries?service_id=&purpose=
+// ListEntries GET /api/v1/admin/model-entries?service_id=&purpose=
 //
 //	@Summary	模型条目列表（管理员）
 //	@Description	模型条目列表。purpose 取值 chat|embedding|rerank，缺省=全部；service_id 按服务筛选。is_default 表示该用途唯一默认条目。
@@ -191,7 +191,7 @@ func (h *ModelCfgHandler) TestConnection(c *gin.Context) {
 //	@Param		purpose		query		string	false	"按用途筛选：chat|embedding|rerank"
 //	@Success	200			{object}	object{items=[]service.ModelEntryItem}
 //	@Failure	422			{object}	object{code=string,message=string,request_id=string}
-//	@Router		/admin/model-entries [get]
+//	@Router		/api/v1/admin/model-entries [get]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) ListEntries(c *gin.Context) {
 	serviceID, _ := strconv.ParseInt(c.Query("service_id"), 10, 64)
@@ -218,7 +218,7 @@ type createModelEntryReq struct {
 	IsDefault bool           `json:"is_default"`
 }
 
-// CreateEntry POST /admin/model-entries。
+// CreateEntry POST /api/v1/admin/model-entries。
 //
 //	@Summary	新建模型条目（管理员）
 //	@Description	新建模型条目。purpose: chat|embedding|rerank；params 为模型参数 JSON（temperature/top_p/dimensions/top_n 等）；is_default=true 直接设为该用途默认。
@@ -233,7 +233,7 @@ type createModelEntryReq struct {
 //	@Success	201		{object}	service.ModelEntryItem
 //	@Failure	422		{object}	object{code=string,message=string,request_id=string}
 //	@Failure	404	{object}	httpx.ErrorBody	"NOT_FOUND：服务不存在"
-//	@Router		/admin/model-entries [post]
+//	@Router		/api/v1/admin/model-entries [post]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) CreateEntry(c *gin.Context) {
 	var req createModelEntryReq
@@ -256,7 +256,7 @@ type patchModelEntryReq struct {
 	IsDefault *bool          `json:"is_default"`
 }
 
-// UpdateEntry PATCH /admin/model-entries/{id}：is_default=true 切换默认。
+// UpdateEntry PATCH /api/v1/admin/model-entries/{id}：is_default=true 切换默认。
 //
 //	@Summary	修改模型条目（管理员）
 //	@Description	修改模型条目，字段缺省不修改；is_default=true 切换该用途默认（同用途仅一条默认，原默认自动让位）。
@@ -270,7 +270,7 @@ type patchModelEntryReq struct {
 //	@Success	200		{object}	service.ModelEntryItem
 //	@Failure	404		{object}	object{code=string,message=string,request_id=string}
 //	@Failure	422		{object}	object{code=string,message=string,request_id=string}
-//	@Router		/admin/model-entries/{id} [patch]
+//	@Router		/api/v1/admin/model-entries/{id} [patch]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) UpdateEntry(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -296,7 +296,7 @@ func (h *ModelCfgHandler) UpdateEntry(c *gin.Context) {
 	httpx.OK(c, item)
 }
 
-// DeleteEntry DELETE /admin/model-entries/{id}：默认条目 → 422 MODEL_002。
+// DeleteEntry DELETE /api/v1/admin/model-entries/{id}：默认条目 → 422 MODEL_002。
 //
 //	@Summary	删除模型条目（管理员）
 //	@Description	删除模型条目。
@@ -310,7 +310,7 @@ func (h *ModelCfgHandler) UpdateEntry(c *gin.Context) {
 //	@Success	200	{object}	object{message=string}
 //	@Failure	404	{object}	object{code=string,message=string,request_id=string}
 //	@Failure	422	{object}	object{code=string,message=string,request_id=string}
-//	@Router		/admin/model-entries/{id} [delete]
+//	@Router		/api/v1/admin/model-entries/{id} [delete]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) DeleteEntry(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)

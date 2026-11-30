@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/admin/audit-logs": {
+    "/api/v1/admin/audit-logs": {
         parameters: {
             query?: never;
             header?: never;
@@ -83,7 +83,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/email-settings": {
+    "/api/v1/admin/email-settings": {
         parameters: {
             query?: never;
             header?: never;
@@ -149,7 +149,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/admin/email-settings/test": {
+    "/api/v1/admin/email-settings/test": {
         parameters: {
             query?: never;
             header?: never;
@@ -203,7 +203,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/feedbacks": {
+    "/api/v1/admin/feedbacks": {
         parameters: {
             query?: never;
             header?: never;
@@ -280,7 +280,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/feedbacks/stats": {
+    "/api/v1/admin/feedbacks/stats": {
         parameters: {
             query?: never;
             header?: never;
@@ -330,7 +330,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/groups": {
+    "/api/v1/admin/groups": {
         parameters: {
             query?: never;
             header?: never;
@@ -411,7 +411,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/groups/{id}": {
+    "/api/v1/admin/groups/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -483,7 +483,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/admin/groups/{id}/members": {
+    "/api/v1/admin/groups/{id}/members": {
         parameters: {
             query?: never;
             header?: never;
@@ -566,7 +566,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/groups/{id}/members/{user}": {
+    "/api/v1/admin/groups/{id}/members/{user}": {
         parameters: {
             query?: never;
             header?: never;
@@ -609,7 +609,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/invitations": {
+    "/api/v1/admin/invitations": {
         parameters: {
             query?: never;
             header?: never;
@@ -701,7 +701,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/invitations/{id}": {
+    "/api/v1/admin/invitations/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -745,7 +745,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/invitations/{id}/resend": {
+    "/api/v1/admin/invitations/{id}/resend": {
         parameters: {
             query?: never;
             header?: never;
@@ -796,7 +796,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/model-entries": {
+    "/api/v1/admin/model-entries": {
         parameters: {
             query?: never;
             header?: never;
@@ -917,7 +917,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/model-entries/{id}": {
+    "/api/v1/admin/model-entries/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1055,7 +1055,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/admin/model-services": {
+    "/api/v1/admin/model-services": {
         parameters: {
             query?: never;
             header?: never;
@@ -1167,7 +1167,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/model-services/{id}": {
+    "/api/v1/admin/model-services/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1307,7 +1307,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/admin/model-services/{id}/test": {
+    "/api/v1/admin/model-services/{id}/test": {
         parameters: {
             query?: never;
             header?: never;
@@ -1368,7 +1368,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/oidc-settings": {
+    "/api/v1/admin/oidc-settings": {
         parameters: {
             query?: never;
             header?: never;
@@ -1445,7 +1445,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/admin/oidc-settings/test": {
+    "/api/v1/admin/oidc-settings/test": {
         parameters: {
             query?: never;
             header?: never;
@@ -1498,7 +1498,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/settings": {
+    "/api/v1/admin/settings": {
         parameters: {
             query?: never;
             header?: never;
@@ -1595,7 +1595,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/admin/users": {
+    "/api/v1/admin/users": {
         parameters: {
             query?: never;
             header?: never;
@@ -1704,7 +1704,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/users/{id}": {
+    "/api/v1/admin/users/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1768,7 +1768,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/admin/users/{id}/reset-password": {
+    "/api/v1/admin/users/{id}/reset-password": {
         parameters: {
             query?: never;
             header?: never;
@@ -1821,7 +1821,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/bootstrap": {
+    "/api/v1/auth/bootstrap": {
         parameters: {
             query?: never;
             header?: never;
@@ -1865,7 +1865,172 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/invitations/{token}": {
+    "/api/v1/auth/email/change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 发起邮箱改绑（发送验证码）
+         * @description 向新邮箱发送 6 位验证码（10 分钟有效、60 秒冷却、最多试 5 次）。验证通过前旧邮箱照常可用。
+         *     SSO 账号由身份提供商管理邮箱，返回 422；邮件服务未配置返回 422 EMAIL_001。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description 新邮箱 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.requestEmailChangeReq"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.ProfileItem"];
+                    };
+                };
+                /** @description USER_005 邮箱已被占用 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description VALIDATION_FAILED / EMAIL_001 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description RATE_LIMITED 发送冷却中 */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        /** 放弃邮箱改绑 */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            cancelled?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认邮箱改绑
+         * @description 验证码正确即把待验证邮箱设为生效邮箱。错误 5 次后需重新获取（AUTH_011）。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description 验证码 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.confirmEmailChangeReq"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.ProfileItem"];
+                    };
+                };
+                /** @description USER_005 邮箱已被并发占用 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description AUTH_012 验证码已过期或未申请 */
+                410: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description AUTH_011 验证码错误 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/invitations/{token}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1910,7 +2075,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/login": {
+    "/api/v1/auth/login": {
         parameters: {
             query?: never;
             header?: never;
@@ -1923,7 +2088,7 @@ export interface paths {
          * 登录
          * @description 登录，返回 JWT token 与 must_change_password / is_admin 标记。
          *
-         *     连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /healthz 外所有接口返回 403 AUTH_07。
+         *     连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /api/v1/healthz 外所有接口返回 403 AUTH_07。
          *
          *     权限：公开。
          */
@@ -1966,7 +2131,267 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/oidc/callback": {
+    "/api/v1/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前用户资料
+         * @description 昵称 / 邮箱（含改绑进行中的待验证邮箱）/ 手机号 / 头像标记等。
+         *
+         *     权限：登录（首登未改密期间亦可访问）。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.ProfileItem"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 修改昵称
+         * @description 1~32 个字符，允许重名；传空串清除（回退显示登录名）。登录名不可修改。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description 昵称 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.updateDisplayNameReq"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.ProfileItem"];
+                    };
+                };
+                /** @description VALIDATION_FAILED 超长或含换行 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/auth/me/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 上传头像
+         * @description multipart 字段 file；服务端居中裁剪并缩放为 256×256 PNG 入库。仅登录用户可读。
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /**
+                         * Format: binary
+                         * @description 头像图片
+                         */
+                        file: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.ProfileItem"];
+                    };
+                };
+                /** @description 图片超过 2MB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description VALIDATION_FAILED 非图片或尺寸超限 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** 移除头像 */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.ProfileItem"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me/phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置手机号
+         * @description 中国大陆 11 位手机号（可带 +86 前缀、空格或横线分隔），全局唯一；手机号可作为登录身份。
+         *     本地密码账号必须携带当前密码（AUTH_013）；SSO 账号免密确认。
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description 手机号 + 当前密码 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.setPhoneReq"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.ProfileItem"];
+                    };
+                };
+                /** @description USER_004 手机号已被占用 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description AUTH_013 当前密码错误 / VALIDATION_FAILED 格式非法或与现有登录名相同 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /**
+         * 清除手机号
+         * @description 清除后手机号不再作为登录身份。
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.ProfileItem"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/oidc/callback": {
         parameters: {
             query?: never;
             header?: never;
@@ -2005,7 +2430,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/oidc/login": {
+    "/api/v1/auth/oidc/login": {
         parameters: {
             query?: never;
             header?: never;
@@ -2053,7 +2478,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/oidc/status": {
+    "/api/v1/auth/oidc/status": {
         parameters: {
             query?: never;
             header?: never;
@@ -2094,7 +2519,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/oidc/token": {
+    "/api/v1/auth/oidc/token": {
         parameters: {
             query?: never;
             header?: never;
@@ -2149,7 +2574,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/password": {
+    "/api/v1/auth/password": {
         parameters: {
             query?: never;
             header?: never;
@@ -2212,7 +2637,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/register": {
+    "/api/v1/auth/register": {
         parameters: {
             query?: never;
             header?: never;
@@ -2282,7 +2707,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/auth/register/invited": {
+    "/api/v1/auth/register/invited": {
         parameters: {
             query?: never;
             header?: never;
@@ -2339,7 +2764,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/conversations/{c}": {
+    "/api/v1/conversations/{c}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2508,7 +2933,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/conversations/{c}/messages": {
+    "/api/v1/conversations/{c}/messages": {
         parameters: {
             query?: never;
             header?: never;
@@ -2603,7 +3028,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/healthz": {
+    "/api/v1/healthz": {
         parameters: {
             query?: never;
             header?: never;
@@ -2612,7 +3037,7 @@ export interface paths {
         };
         /**
          * 存活检查（仅进程）
-         * @description 存活探针（livenessProbe 用）。进程可服务请求即返回 {"status":"ok"}；**有意不探测** DB/Redis（依赖抖动时重启进程只会放大故障），依赖就绪判定交给 /readyz。响应同时挂在根路径与 /api/v1 下。
+         * @description 存活探针（livenessProbe 用）。进程可服务请求即返回 {"status":"ok"}；**有意不探测** DB/Redis（依赖抖动时重启进程只会放大故障），依赖就绪判定交给 /api/v1/readyz。全部端点统一挂在 /api/v1 下，根路径不提供副本。
          *
          *     权限：公开。
          */
@@ -2646,7 +3071,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs": {
+    "/api/v1/kbs": {
         parameters: {
             query?: never;
             header?: never;
@@ -2773,7 +3198,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}": {
+    "/api/v1/kbs/{kb}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2952,7 +3377,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/kbs/{kb}/conversations": {
+    "/api/v1/kbs/{kb}/conversations": {
         parameters: {
             query?: never;
             header?: never;
@@ -3044,7 +3469,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents": {
+    "/api/v1/kbs/{kb}/documents": {
         parameters: {
             query?: never;
             header?: never;
@@ -3113,7 +3538,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents/git": {
+    "/api/v1/kbs/{kb}/documents/git": {
         parameters: {
             query?: never;
             header?: never;
@@ -3189,7 +3614,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents/upload": {
+    "/api/v1/kbs/{kb}/documents/upload": {
         parameters: {
             query?: never;
             header?: never;
@@ -3275,7 +3700,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents/url": {
+    "/api/v1/kbs/{kb}/documents/url": {
         parameters: {
             query?: never;
             header?: never;
@@ -3339,7 +3764,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents/{doc}": {
+    "/api/v1/kbs/{kb}/documents/{doc}": {
         parameters: {
             query?: never;
             header?: never;
@@ -3453,7 +3878,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents/{doc}/auto-sync": {
+    "/api/v1/kbs/{kb}/documents/{doc}/auto-sync": {
         parameters: {
             query?: never;
             header?: never;
@@ -3524,7 +3949,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/kbs/{kb}/documents/{doc}/pinned": {
+    "/api/v1/kbs/{kb}/documents/{doc}/pinned": {
         parameters: {
             query?: never;
             header?: never;
@@ -3598,7 +4023,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/kbs/{kb}/documents/{doc}/reindex": {
+    "/api/v1/kbs/{kb}/documents/{doc}/reindex": {
         parameters: {
             query?: never;
             header?: never;
@@ -3684,7 +4109,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents/{doc}/retry": {
+    "/api/v1/kbs/{kb}/documents/{doc}/retry": {
         parameters: {
             query?: never;
             header?: never;
@@ -3770,7 +4195,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents/{doc}/sync": {
+    "/api/v1/kbs/{kb}/documents/{doc}/sync": {
         parameters: {
             query?: never;
             header?: never;
@@ -3856,7 +4281,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents/{doc}/webhook": {
+    "/api/v1/kbs/{kb}/documents/{doc}/webhook": {
         parameters: {
             query?: never;
             header?: never;
@@ -3929,7 +4354,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/documents/{doc}/webhook-secret": {
+    "/api/v1/kbs/{kb}/documents/{doc}/webhook-secret": {
         parameters: {
             query?: never;
             header?: never;
@@ -3994,7 +4419,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/group-roles": {
+    "/api/v1/kbs/{kb}/group-roles": {
         parameters: {
             query?: never;
             header?: never;
@@ -4078,7 +4503,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/group-roles/{group}": {
+    "/api/v1/kbs/{kb}/group-roles/{group}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4148,7 +4573,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/kbs/{kb}/members": {
+    "/api/v1/kbs/{kb}/members": {
         parameters: {
             query?: never;
             header?: never;
@@ -4291,7 +4716,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/kbs/{kb}/members/{user}": {
+    "/api/v1/kbs/{kb}/members/{user}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4449,7 +4874,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/kbs/{kb}/search": {
+    "/api/v1/kbs/{kb}/search": {
         parameters: {
             query?: never;
             header?: never;
@@ -4520,7 +4945,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/messages/{m}/feedback": {
+    "/api/v1/messages/{m}/feedback": {
         parameters: {
             query?: never;
             header?: never;
@@ -4641,7 +5066,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/messages/{m}/regenerate": {
+    "/api/v1/messages/{m}/regenerate": {
         parameters: {
             query?: never;
             header?: never;
@@ -4712,7 +5137,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/readyz": {
+    "/api/v1/readyz": {
         parameters: {
             query?: never;
             header?: never;
@@ -4775,7 +5200,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/tokens": {
+    "/api/v1/tokens": {
         parameters: {
             query?: never;
             header?: never;
@@ -4853,7 +5278,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/tokens/{id}": {
+    "/api/v1/tokens/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4906,6 +5331,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{id}/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取用户头像
+         * @description 返回 256×256 PNG；未上传返回 404（前端回退首字母头像）。
+         *     带 ETag 与 Cache-Control: private，浏览器重复加载走 304。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 用户 ID */
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description image/png */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/png": string;
+                    };
+                };
+                /** @description 未上传头像 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/png": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4914,6 +5391,9 @@ export interface components {
             /** @enum {string} */
             kind: "token" | "ssh";
             secret: string;
+        };
+        "handler.confirmEmailChangeReq": {
+            code: string;
         };
         "handler.createTokenReq": {
             /** @description 可空=永久；1~3650 */
@@ -4958,9 +5438,19 @@ export interface components {
             /** @description 结果说明 */
             message?: string;
         };
+        "handler.requestEmailChangeReq": {
+            email: string;
+        };
         "handler.resetPasswordResp": {
             /** @description 一次性初始密码，仅本次返回 */
             initial_password?: string;
+        };
+        "handler.setPhoneReq": {
+            password: string;
+            phone: string;
+        };
+        "handler.updateDisplayNameReq": {
+            display_name?: string;
         };
         "httpx.ErrorBody": {
             /** @example KB_001 */
@@ -5063,6 +5553,10 @@ export interface components {
         "service.AdminUserItem": {
             /** @description 创建时间 RFC3339 UTC */
             created_at?: string;
+            /** @description 昵称（空=未设置） */
+            display_name?: string;
+            /** @description 邮箱（登录身份之一，可空） */
+            email?: string;
             /** @description 用户 ID */
             id?: number;
             /** @description 是否管理员 */
@@ -5071,12 +5565,16 @@ export interface components {
             kb_count?: number;
             /** @description 首登强制改密标记 */
             must_change_password?: boolean;
+            /** @description 手机号（登录身份之一，可空） */
+            phone?: string;
             /** @description 1=启用 2=禁用 */
             status?: number;
-            /** @description 用户名（唯一） */
+            /** @description 登录名（唯一，不可修改） */
             username?: string;
         };
         "service.AuthResult": {
+            /** @description 昵称（空=未设置，前端回退显示登录名） */
+            display_name?: string;
             /** @description 是否管理员 */
             is_admin?: boolean;
             /** @description 首登强制改密标记：true 时除改密接口外一律 403 AUTH_07 */
@@ -5270,7 +5768,10 @@ export interface components {
         };
         "service.GroupMemberItem": {
             created_at?: string;
+            /** @description 昵称（空=未设置，前端回退登录名） */
+            display_name?: string;
             user_id?: number;
+            /** @description 登录名 */
             username?: string;
         };
         "service.InviteItem": {
@@ -5327,11 +5828,13 @@ export interface components {
         "service.KBMemberItem": {
             /** @description 加入时间 RFC3339 UTC */
             created_at?: string;
+            /** @description 昵称（空=未设置，前端回退登录名） */
+            display_name?: string;
             /** @description 角色：owner|editor|member（R6） */
             role?: string;
             /** @description 用户 ID */
             user_id?: number;
-            /** @description 用户名 */
+            /** @description 登录名 */
             username?: string;
         };
         "service.MessageItem": {
@@ -5391,6 +5894,26 @@ export interface components {
             name?: string;
             /** @description 最近更新时间 RFC3339 UTC */
             updated_at?: string;
+        };
+        "service.ProfileItem": {
+            /** @description 1=本地密码 2=OIDC */
+            auth_source?: number;
+            created_at?: string;
+            /** @description 昵称；空=未设置 */
+            display_name?: string;
+            /** @description 当前生效邮箱（SSO 账号由 IdP 管理） */
+            email?: string;
+            /** @description 待验证验证码的过期时间 */
+            email_code_expires_at?: string;
+            has_avatar?: boolean;
+            is_admin?: boolean;
+            /** @description 待验证的新邮箱（改绑进行中） */
+            pending_email?: string;
+            /** @description 手机号（登录身份之一） */
+            phone?: string;
+            user_id?: number;
+            /** @description 登录名（不可修改） */
+            username?: string;
         };
         "service.SearchItem": {
             /** @description 分块 ID */

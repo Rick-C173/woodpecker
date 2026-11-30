@@ -4,7 +4,10 @@
 //	@Title			Woodpecker API
 //	@Version		1.0
 //	@Description	AI 驱动的代码/技术文档知识库（RAG）。统一响应信封 {code,message,data,request_id}；错误码见 md/API设计.md §2。
-//	@BasePath		/api/v1
+//
+// swag 约定：不使用 @BasePath，各 handler 的 @Router 直接写完整路径（含 /api/v1 前缀）——
+// docs/swagger.json 的 paths 即最终 URL，Apifox 导入与前端类型生成无需再拼接前缀；
+// 新增接口照此书写（internal/handler/api_prefix_test.go 守卫注解与路由一致）。
 //
 //	@securityDefinitions.apikey	BearerAuth
 //	@in							header
@@ -147,6 +150,8 @@ func run(mode string, cfg *config.Config) int {
 	slog.Info("配置摘要",
 		"db", maskDSN(cfg.DatabaseURL),
 		"redis", cfg.RedisAddr,
+		"redis_db", cfg.RedisDB,
+		"redis_auth", cfg.RedisPassword != "", // 只打是否配置了密码，不输出密码本身
 		"upload_dir", cfg.UploadDir,
 		"log_file", logFileForSummary(cfg),
 		"rate_limit_per_min", cfg.RateLimitPerMin,
@@ -218,12 +223,12 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	}
 	modelCfgRepo := repo.NewModelCfgRepo(db)
 	provider := llm.NewOpenAIProvider()
-	kvCache := cache.NewRedisCache(cfg.RedisAddr)
+	kvCache := cache.NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = kvCache.Close() }()
 	modelCfgSvc := service.NewModelConfigService(modelCfgRepo, cipher, kvCache, provider, auditSvc)
 
 	// M4：文档与摄取（FR-03/04/05/11）—— asynq 入队 + Document API
-	docQueue := worker.NewClient(cfg.RedisAddr)
+	docQueue := worker.NewClient(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = docQueue.Close() }()
 	docSvc := service.NewDocumentService(repo.NewDocumentRepo(db), settings, cipher, docQueue, auditSvc)
 	docSvc.SetUploadDir(cfg.UploadDir)
@@ -256,6 +261,9 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	// M15：个人 API Token（FR-20）——机器访问凭证（脚本/CI/CLI，MCP 前置依赖）
 	tokenSvc := service.NewAPITokenService(repo.NewAPITokenRepo(db), auditSvc)
 
+	// 个人资料（昵称/手机号/邮箱改绑/头像）：邮件发送复用邀请制的 SMTP 配置
+	profileSvc := service.NewProfileService(users, repo.NewUserAvatarRepo(db), smtpSender, auditSvc)
+
 	router := handler.NewRouter(handler.Deps{
 		Cfg:           cfg,
 		DB:            db,
@@ -271,10 +279,11 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		Groups:        handler.NewGroupHandler(groupSvc),
 		OIDC:          handler.NewOIDCHandler(oidcSvc),
 		Tokens:        handler.NewAPITokenHandler(tokenSvc),
+		Profile:       handler.NewProfileHandler(profileSvc),
 		UserRepo:      users,
 		Issuer:        issuer,
 		KBLookup:      kbs,
-		RedisPinger:   kvCache.Ping,  // /healthz、/readyz 探测 Redis（队列与默认配置缓存，P2-27）
+		RedisPinger:   kvCache.Ping,  // /api/v1/healthz、/api/v1/readyz 探测 Redis（队列与默认配置缓存，P2-27）
 		NoRoute:       web.Handler(), // 单二进制部署：内嵌前端 SPA（dist 未构建时返回指引页）
 		OnAdminKBAccess: func(ctx context.Context, userID, kbID int64, method, path, ip string) {
 			auditSvc.Record(ctx, &userID, "kb.admin_access", "kb", &kbID,

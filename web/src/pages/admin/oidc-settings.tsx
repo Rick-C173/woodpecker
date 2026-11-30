@@ -70,7 +70,7 @@ export function AdminOidcSettingsPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const { data, response } = await api.GET('/admin/oidc-settings');
+        const { data, response } = await api.GET('/api/v1/admin/oidc-settings');
         if (!response.ok || !data) return;
         if (data.configured === false) return; // 从未配置过 → 保持表单默认值
         setCfg(data);
@@ -101,7 +101,7 @@ export function AdminOidcSettingsPage() {
         .split(/[\s,]+/)
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
-      const { response } = await api.PATCH('/admin/oidc-settings', {
+      const { response } = await api.PATCH('/api/v1/admin/oidc-settings', {
         body: {
           enabled: cfg.enabled === true,
           issuer: cfg.issuer.trim(),
@@ -133,7 +133,7 @@ export function AdminOidcSettingsPage() {
     setTesting(true);
     setTestResult(null);
     try {
-      const { data, response } = await api.POST('/admin/oidc-settings/test');
+      const { data, response } = await api.POST('/api/v1/admin/oidc-settings/test');
       if (!response.ok || !data) {
         toast.error('连接失败（检查 Issuer 与网络可达性）');
         return;

@@ -34,6 +34,7 @@ type hEnv struct {
 	chatStream   *fakeChatStreamH
 	chatSearch   *fakeChatSearchH
 	feedbackRepo *testutil.FakeFeedbackRepo
+	avatars      *testutil.FakeAvatarRepo
 }
 
 func setup(t *testing.T) *hEnv {
@@ -60,6 +61,9 @@ func setup(t *testing.T) *hEnv {
 	feedbackRepo := &testutil.FakeFeedbackRepo{}
 	settingsSvc := service.NewSettingsService(env.Settings, env.AuditSvc)
 	adminQuerySvc := service.NewAdminQueryService(env.Audit, feedbackRepo)
+	// 个人资料：sender nil → 邮箱改绑返回「邮件服务未配置」（本套测试覆盖失败路径）
+	avatars := testutil.NewFakeAvatars()
+	profileSvc := service.NewProfileService(env.Users, avatars, nil, env.AuditSvc)
 	router := handler.NewRouter(handler.Deps{
 		Cfg:           cfg,
 		Auth:          handler.NewAuthHandler(env.AuthSvc),
@@ -70,6 +74,7 @@ func setup(t *testing.T) *hEnv {
 		Search:        handler.NewSearchHandler(searchSvc),
 		Chat:          handler.NewChatHandler(chatSvc),
 		AdminSettings: handler.NewAdminSettingsHandler(settingsSvc, adminQuerySvc),
+		Profile:       handler.NewProfileHandler(profileSvc),
 		UserRepo:      env.Users,
 		Issuer:        env.Issuer,
 		KBLookup:      env.KBs,
@@ -82,7 +87,7 @@ func setup(t *testing.T) *hEnv {
 	})
 	ts := httptest.NewServer(router)
 	t.Cleanup(ts.Close)
-	return &hEnv{ts: ts, env: env, mcTester: mcTester, mcRepo: mcRepo, docDocs: docDocs, docQueue: docQueue, docSvc: docSvc, searchStore: searchStore, chatStore: chatStore, chatStream: chatStream, chatSearch: chatSearch, feedbackRepo: feedbackRepo}
+	return &hEnv{ts: ts, env: env, mcTester: mcTester, mcRepo: mcRepo, docDocs: docDocs, docQueue: docQueue, docSvc: docSvc, searchStore: searchStore, chatStore: chatStore, chatStream: chatStream, chatSearch: chatSearch, feedbackRepo: feedbackRepo, avatars: avatars}
 }
 
 // postMultipart 提交 multipart/form-data（files[] 字段）。
@@ -153,22 +158,23 @@ func jcode(t *testing.T, body map[string]any) string {
 
 func TestHealthEndpoints(t *testing.T) {
 	h := setup(t)
-	// /healthz 是 liveness 探针（审查 #3 拆分）：仅进程存活，不带依赖明细
-	sc, body := get(t, h.ts, "/healthz", "")
+	// /api/v1/healthz 是 liveness 探针（审查 #3 拆分）：仅进程存活，不带依赖明细
+	sc, body := get(t, h.ts, "/api/v1/healthz", "")
 	assert.Equal(t, 200, sc)
 	assert.Equal(t, "ok", body["status"])
 	assert.Nil(t, body["db"])
 	assert.Nil(t, body["redis"])
-	sc, _ = get(t, h.ts, "/api/v1/healthz", "")
-	assert.Equal(t, 200, sc)
-	// /readyz 是 readiness 探针（P2-27）：依赖就绪判定，带 db/redis 明细
-	sc, body = get(t, h.ts, "/readyz", "")
+	// /api/v1/readyz 是 readiness 探针（P2-27）：依赖就绪判定，带 db/redis 明细
+	sc, body = get(t, h.ts, "/api/v1/readyz", "")
 	assert.Equal(t, 200, sc)
 	assert.Equal(t, "ok", body["status"])
 	assert.Equal(t, "up", body["db"])
 	assert.Equal(t, "up", body["redis"])
-	sc, _ = get(t, h.ts, "/api/v1/readyz", "")
-	assert.Equal(t, 200, sc)
+	// 根路径不再提供探针副本：全部端点统一在 /api/v1 下，根路径不注册任何路由
+	sc, _ = get(t, h.ts, "/healthz", "")
+	assert.Equal(t, 404, sc)
+	sc, _ = get(t, h.ts, "/readyz", "")
+	assert.Equal(t, 404, sc)
 }
 
 // 上传前置限制：文件数超 50 在读文件之前就拒掉（P2-28）。

@@ -76,6 +76,7 @@ export function RegisterPage() {
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
         must_change_password: data.must_change_password ?? false,
+        display_name: data.display_name ?? undefined,
       };
       setAuth(data.token, user);
       navigate('/kbs', { replace: true });

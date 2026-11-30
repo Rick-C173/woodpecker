@@ -79,6 +79,12 @@ type Config struct {
 	DBMaxIdleConns           int
 	DBConnMaxLifetimeMinutes int
 
+	// Redis 认证（REDIS_PASSWORD / REDIS_DB）：不用时留空或不设即可（无密码、库 0）。
+	// API 与 Worker 两个进程必须指向同一库——入队与消费、默认模型配置缓存的读写分属两进程，
+	// 库不一致时表现为任务入队后永远不被消费。
+	RedisPassword string // 访问密码，空=不认证
+	RedisDB       int    // 逻辑库编号，缺省 0
+
 	// 摄取（M4）：上传文件落地目录
 	UploadDir string
 	// InviteBaseURL 站点外部访问地址（FR-16 邀请链接前缀，如 https://wp.corp.com）。
@@ -106,7 +112,7 @@ type Config struct {
 	// <=0 关闭定时同步（webhook 触发不受影响）。默认 30。
 	GitAutoSyncMinutes int
 
-	// MCPSelfURL Streamable HTTP MCP 端点（/mcp，M17）回环调用本进程 REST API 的
+	// MCPSelfURL Streamable HTTP MCP 端点（/api/v1/mcp，M17）回环调用本进程 REST API 的
 	// 自访问地址。工具层回环调用 /api/v1 走完整鉴权链，权限 = 调用者本人；
 	// 缺省由 APP_PORT 推导（http://127.0.0.1:{Port}）。仅当 server 监听地址与
 	// 缺省不一致（如容器内服务名访问）时需要显式配置。
@@ -167,6 +173,9 @@ func Load() *Config {
 		DBMaxIdleConns:           envInt("DB_MAX_IDLE_CONNS", 5),
 		DBConnMaxLifetimeMinutes: envInt("DB_CONN_MAX_LIFETIME_MINUTES", 30),
 
+		RedisPassword: envStr("REDIS_PASSWORD", ""),
+		RedisDB:       envInt("REDIS_DB", 0),
+
 		UploadDir:     envStr("UPLOAD_DIR", "data/uploads"),
 		InviteBaseURL: envStr("APP_BASE_URL", ""),
 
@@ -180,6 +189,11 @@ func Load() *Config {
 	}
 	// MCP 回环地址缺省由端口推导（env 显式值优先，故不能放进结构体字面量）。
 	cfg.MCPSelfURL = envStr("MCP_SELF_URL", fmt.Sprintf("http://127.0.0.1:%d", cfg.Port))
+	// REDIS_DB 为负对 Redis 非法（合法范围 0 ~ databases-1，服务端缺省 16 个库）：回退缺省 0 并告警。
+	if cfg.RedisDB < 0 {
+		slog.Warn("REDIS_DB 不能为负数，使用默认值 0", "value", cfg.RedisDB)
+		cfg.RedisDB = 0
+	}
 	if cfg.JWTSecret == "" {
 		if cfg.IsProduction() {
 			// 生产缺失：不回落占位密钥，留空交由 Validate 拒绝启动（审计 P1-5）。

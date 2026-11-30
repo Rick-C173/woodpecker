@@ -16,7 +16,7 @@ export function useGroupsList() {
   return useQuery({
     queryKey: ['admin', 'groups'],
     queryFn: async (): Promise<GroupItem[]> => {
-      const { data } = await api.GET('/admin/groups', {});
+      const { data } = await api.GET('/api/v1/admin/groups', {});
       return data?.items ?? [];
     },
     staleTime: 30_000,
@@ -28,7 +28,7 @@ export function useGroupMembers(groupId: number, enabled = true) {
   return useQuery({
     queryKey: ['admin', 'groups', groupId, 'members'],
     queryFn: async (): Promise<GroupMemberItem[]> => {
-      const { data } = await api.GET('/admin/groups/{id}/members', {
+      const { data } = await api.GET('/api/v1/admin/groups/{id}/members', {
         params: { path: { id: groupId } },
       });
       return data?.items ?? [];
@@ -42,7 +42,7 @@ export function useCreateGroup() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (body: { name: string; description?: string }): Promise<GroupItem> => {
-      const { data, response } = await api.POST('/admin/groups', { body });
+      const { data, response } = await api.POST('/api/v1/admin/groups', { body });
       if (!response.ok || !data) throw new Error('创建用户组失败');
       return data;
     },
@@ -60,7 +60,7 @@ export function useUpdateGroup() {
       id: number;
       body: { name?: string; description?: string };
     }): Promise<GroupItem> => {
-      const { data, response } = await api.PATCH('/admin/groups/{id}', {
+      const { data, response } = await api.PATCH('/api/v1/admin/groups/{id}', {
         params: { path: { id: input.id } },
         body: input.body,
       });
@@ -79,7 +79,7 @@ export function useDeleteGroup() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: number): Promise<void> => {
-      const { response } = await api.DELETE('/admin/groups/{id}', { params: { path: { id } } });
+      const { response } = await api.DELETE('/api/v1/admin/groups/{id}', { params: { path: { id } } });
       if (!response.ok) throw new Error('删除用户组失败');
     },
     onSuccess: () => {
@@ -94,7 +94,7 @@ export function useAddGroupMember() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: { groupId: number; userId: number }): Promise<GroupMemberItem> => {
-      const { data, response } = await api.POST('/admin/groups/{id}/members', {
+      const { data, response } = await api.POST('/api/v1/admin/groups/{id}/members', {
         params: { path: { id: input.groupId } },
         body: { user_id: input.userId },
       });
@@ -113,7 +113,7 @@ export function useRemoveGroupMember() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: { groupId: number; userId: number }): Promise<void> => {
-      const { response } = await api.DELETE('/admin/groups/{id}/members/{user}', {
+      const { response } = await api.DELETE('/api/v1/admin/groups/{id}/members/{user}', {
         params: { path: { id: input.groupId, user: input.userId } },
       });
       if (!response.ok) throw new Error('移除成员失败');
@@ -130,7 +130,7 @@ export function useKBGroupRoles(kbId: number, enabled = true) {
   return useQuery({
     queryKey: ['kbs', kbId, 'group-roles'],
     queryFn: async (): Promise<KBGroupRoleItem[]> => {
-      const { data } = await api.GET('/kbs/{kb}/group-roles', {
+      const { data } = await api.GET('/api/v1/kbs/{kb}/group-roles', {
         params: { path: { kb: kbId } },
       });
       return data?.items ?? [];
@@ -149,7 +149,7 @@ export function useGrantGroup() {
       groupId: number;
       role: string;
     }): Promise<KBGroupRoleItem> => {
-      const { data, response } = await api.POST('/kbs/{kb}/group-roles', {
+      const { data, response } = await api.POST('/api/v1/kbs/{kb}/group-roles', {
         params: { path: { kb: input.kbId } },
         body: { group_id: input.groupId, role: input.role },
       });
@@ -168,7 +168,7 @@ export function useUpdateGroupRole() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: { kbId: number; groupId: number; role: string }): Promise<void> => {
-      const { response } = await api.PATCH('/kbs/{kb}/group-roles/{group}', {
+      const { response } = await api.PATCH('/api/v1/kbs/{kb}/group-roles/{group}', {
         params: { path: { kb: input.kbId, group: input.groupId } },
         body: { role: input.role },
       });
@@ -185,7 +185,7 @@ export function useRevokeGroup() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: { kbId: number; groupId: number }): Promise<void> => {
-      const { response } = await api.DELETE('/kbs/{kb}/group-roles/{group}', {
+      const { response } = await api.DELETE('/api/v1/kbs/{kb}/group-roles/{group}', {
         params: { path: { kb: input.kbId, group: input.groupId } },
       });
       if (!response.ok) throw new Error('撤销组授权失败');

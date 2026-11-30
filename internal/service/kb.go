@@ -51,10 +51,11 @@ type KBItem struct {
 
 // KBMemberItem 成员列表响应。
 type KBMemberItem struct {
-	UserID    int64  `json:"user_id"`    // 用户 ID
-	Username  string `json:"username"`   // 用户名
-	Role      string `json:"role"`       // 角色：owner|editor|member（R6）
-	CreatedAt string `json:"created_at"` // 加入时间 RFC3339 UTC
+	UserID      int64  `json:"user_id"`      // 用户 ID
+	Username    string `json:"username"`     // 登录名
+	DisplayName string `json:"display_name"` // 昵称（空=未设置，前端回退登录名）
+	Role        string `json:"role"`         // 角色：owner|editor|member（R6）
+	CreatedAt   string `json:"created_at"`   // 加入时间 RFC3339 UTC
 }
 
 // KBService 知识库与成员权限（PRD FR-02 / R6）。
@@ -318,10 +319,11 @@ func (s *KBService) ListMembers(ctx context.Context, kbID int64) ([]KBMemberItem
 	items := make([]KBMemberItem, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, KBMemberItem{
-			UserID:    row.UserID,
-			Username:  row.Username,
-			Role:      model.KBRoleName(row.Role),
-			CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339),
+			UserID:      row.UserID,
+			Username:    row.Username,
+			DisplayName: row.DisplayName,
+			Role:        model.KBRoleName(row.Role),
+			CreatedAt:   row.CreatedAt.UTC().Format(time.RFC3339),
 		})
 	}
 	return items, nil

@@ -16,7 +16,7 @@ test('五步冒烟：登录 → 建库 → 上传 → 搜索 → 聊天', async 
   test.setTimeout(420_000); // 摄取与问答依赖模型服务，放宽全局 120s
   // ① 登录 → /kbs
   await page.goto('/login');
-  await page.getByPlaceholder('用户名或邮箱').fill(USERNAME);
+  await page.getByPlaceholder('登录名、邮箱或手机号').fill(USERNAME);
   await page.getByPlaceholder('密码').fill(PASSWORD);
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await expect(page).toHaveURL(/\/kbs$/);

@@ -17,7 +17,7 @@ func NewSearchHandler(svc *service.SearchService) *SearchHandler {
 	return &SearchHandler{svc: svc}
 }
 
-// Search GET /kbs/{kb}/search?q=&page=&page_size=（成员）
+// Search GET /api/v1/kbs/{kb}/search?q=&page=&page_size=（成员）
 //
 //	@Summary	混合检索（向量 HNSW + trigram，RRF 融合，rerank 精排）
 //	@Description	纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。
@@ -34,7 +34,7 @@ func NewSearchHandler(svc *service.SearchService) *SearchHandler {
 //	@Param	page_size	query	integer	false	"每页条数，默认 20"
 //	@Failure	422	{object}	httpx.ErrorBody	"缺少 q 参数（VALIDATION_FAILED）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/search [get]
+//	@Router		/api/v1/kbs/{kb}/search [get]
 func (h *SearchHandler) Search(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	perPage, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))

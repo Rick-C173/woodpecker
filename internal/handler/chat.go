@@ -27,7 +27,7 @@ func convID(c *gin.Context) int64 {
 	return id
 }
 
-// ListConversations GET /kbs/{kb}/conversations（成员，仅我的）
+// ListConversations GET /api/v1/kbs/{kb}/conversations（成员，仅我的）
 //
 //	@Summary	我的会话列表
 //	@Description	我在该知识库下的会话列表（仅自己的，不含他人），按最近活跃排序。返回 {items:[...]}，不分页（会话数规模小）。
@@ -38,7 +38,7 @@ func convID(c *gin.Context) int64 {
 //	@Success	200	{object}	object{items=[]service.ConversationItem}
 //	@Param	kb	path	integer	true	"知识库 ID"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/conversations [get]
+//	@Router		/api/v1/kbs/{kb}/conversations [get]
 func (h *ChatHandler) ListConversations(c *gin.Context) {
 	items, err := h.svc.ListMine(c.Request.Context(), middleware.KBID(c), middleware.UserID(c))
 	if err != nil {
@@ -48,7 +48,7 @@ func (h *ChatHandler) ListConversations(c *gin.Context) {
 	httpx.OK(c, gin.H{"items": items})
 }
 
-// CreateConversation POST /kbs/{kb}/conversations（成员）
+// CreateConversation POST /api/v1/kbs/{kb}/conversations（成员）
 //
 //	@Summary	新建会话
 //	@Description	在该知识库下新建空会话，返回会话条目。标题默认为「新会话」，首条提问后自动改为提问摘要（≤50 字）。
@@ -59,7 +59,7 @@ func (h *ChatHandler) ListConversations(c *gin.Context) {
 //	@Success	201	{object}	service.ConversationItem
 //	@Param	kb	path	integer	true	"知识库 ID"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/conversations [post]
+//	@Router		/api/v1/kbs/{kb}/conversations [post]
 func (h *ChatHandler) CreateConversation(c *gin.Context) {
 	item, err := h.svc.CreateConversation(c.Request.Context(), middleware.KBID(c), middleware.UserID(c))
 	if err != nil {
@@ -69,7 +69,7 @@ func (h *ChatHandler) CreateConversation(c *gin.Context) {
 	httpx.Created(c, item)
 }
 
-// GetConversation GET /conversations/{c}（所属用户/管理员）
+// GetConversation GET /api/v1/conversations/{c}（所属用户/管理员）
 //
 //	@Summary	消息历史（含引用与我的反馈）
 //	@Description	会话详情：基础信息 + 全部消息（含每条回答的 citations 引用与我（当前请求者）的 feedback 点踩）。
@@ -83,7 +83,7 @@ func (h *ChatHandler) CreateConversation(c *gin.Context) {
 //	@Param	c	path	integer	true	"会话 ID"
 //	@Failure	404	{object}	httpx.ErrorBody	"会话不存在 / 非所属用户且非管理员 / 非库成员（统一 404，不泄露存在性）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
-//	@Router		/conversations/{c} [get]
+//	@Router		/api/v1/conversations/{c} [get]
 func (h *ChatHandler) GetConversation(c *gin.Context) {
 	detail, err := h.svc.Get(c.Request.Context(), convID(c), middleware.UserID(c), middleware.IsAdmin(c))
 	if err != nil {
@@ -93,7 +93,7 @@ func (h *ChatHandler) GetConversation(c *gin.Context) {
 	httpx.OK(c, detail)
 }
 
-// RenameConversation PATCH /conversations/{c}（所属用户）
+// RenameConversation PATCH /api/v1/conversations/{c}（所属用户）
 //
 //	@Summary	重命名会话
 //	@Description	重命名会话。字段缺省不修改；title 必填。
@@ -106,7 +106,7 @@ func (h *ChatHandler) GetConversation(c *gin.Context) {
 //	@Failure	422	{object}	httpx.ErrorBody	"title 为空（VALIDATION_FAILED）"
 //	@Failure	404	{object}	httpx.ErrorBody	"会话不存在或无权访问"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
-//	@Router		/conversations/{c} [patch]
+//	@Router		/api/v1/conversations/{c} [patch]
 func (h *ChatHandler) RenameConversation(c *gin.Context) {
 	var req struct {
 		Title string `json:"title" binding:"required"`
@@ -122,7 +122,7 @@ func (h *ChatHandler) RenameConversation(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已重命名"})
 }
 
-// DeleteConversation DELETE /conversations/{c}（所属用户；反馈级联删）
+// DeleteConversation DELETE /api/v1/conversations/{c}（所属用户；反馈级联删）
 //
 //	@Summary	删除会话
 //	@Description	删除会话及其全部消息，反馈记录级联删除。
@@ -134,7 +134,7 @@ func (h *ChatHandler) RenameConversation(c *gin.Context) {
 //	@Param	c	path	integer	true	"会话 ID"
 //	@Failure	404	{object}	httpx.ErrorBody	"会话不存在或无权访问"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
-//	@Router		/conversations/{c} [delete]
+//	@Router		/api/v1/conversations/{c} [delete]
 func (h *ChatHandler) DeleteConversation(c *gin.Context) {
 	if err := h.svc.Delete(c.Request.Context(), convID(c), middleware.UserID(c), middleware.IsAdmin(c)); err != nil {
 		httpx.FailServiceError(c, err)
@@ -143,7 +143,7 @@ func (h *ChatHandler) DeleteConversation(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已删除"})
 }
 
-// Ask POST /conversations/{c}/messages（所属用户，问答限流 10 req/min）：SSE 响应。
+// Ask POST /api/v1/conversations/{c}/messages（所属用户，问答限流 10 req/min）：SSE 响应。
 //
 //	@Summary	提问（SSE 流式回答 + 引用）
 //	@Description	提问（SSE 流式回答）。Content-Type: text/event-stream。
@@ -167,7 +167,7 @@ func (h *ChatHandler) DeleteConversation(c *gin.Context) {
 //	@Failure	404	{object}	httpx.ErrorBody	"会话不存在或无权访问"
 //	@Failure	429	{object}	httpx.ErrorBody	"问答限流 10 req/min/用户（RATE_LIMITED）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
-//	@Router		/conversations/{c}/messages [post]
+//	@Router		/api/v1/conversations/{c}/messages [post]
 func (h *ChatHandler) Ask(c *gin.Context) {
 	var req struct {
 		Content string `json:"content" binding:"required"`
@@ -184,7 +184,7 @@ func (h *ChatHandler) Ask(c *gin.Context) {
 	writeSSE(c, events)
 }
 
-// Regenerate POST /messages/{m}/regenerate（所属用户）：SSE；替换该回答内容。
+// Regenerate POST /api/v1/messages/{m}/regenerate（所属用户）：SSE；替换该回答内容。
 //
 //	@Summary	重新生成（SSE）
 //	@Description	重新生成指定回答（SSE 流，事件协议同提问接口）。成功后**替换**该条 assistant 消息内容与引用，原回答不保留版本。
@@ -197,7 +197,7 @@ func (h *ChatHandler) Ask(c *gin.Context) {
 //	@Failure	404	{object}	httpx.ErrorBody	"消息不存在或无权访问"
 //	@Failure	429	{object}	httpx.ErrorBody	"问答限流（RATE_LIMITED）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
-//	@Router		/messages/{m}/regenerate [post]
+//	@Router		/api/v1/messages/{m}/regenerate [post]
 func (h *ChatHandler) Regenerate(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("m"), 10, 64)
 	events, err := h.svc.Regenerate(c.Request.Context(), id, middleware.UserID(c), middleware.IsAdmin(c))
@@ -208,7 +208,7 @@ func (h *ChatHandler) Regenerate(c *gin.Context) {
 	writeSSE(c, events)
 }
 
-// Feedback POST /messages/{m}/feedback（所属用户）：点踩（重复覆盖）。
+// Feedback POST /api/v1/messages/{m}/feedback（所属用户）：点踩（重复覆盖）。
 //
 //	@Summary	点踩反馈
 //	@Description	对回答点踩（FR-14）。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。
@@ -222,7 +222,7 @@ func (h *ChatHandler) Regenerate(c *gin.Context) {
 //	@Failure	422	{object}	httpx.ErrorBody	"reason 缺省或非法（VALIDATION_FAILED）"
 //	@Failure	404	{object}	httpx.ErrorBody	"消息不存在或无权访问"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
-//	@Router		/messages/{m}/feedback [post]
+//	@Router		/api/v1/messages/{m}/feedback [post]
 func (h *ChatHandler) Feedback(c *gin.Context) {
 	var req struct {
 		Reason  int16  `json:"reason" binding:"required"`
@@ -240,7 +240,7 @@ func (h *ChatHandler) Feedback(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已记录反馈"})
 }
 
-// DeleteFeedback DELETE /messages/{m}/feedback（所属用户）：撤销点踩。
+// DeleteFeedback DELETE /api/v1/messages/{m}/feedback（所属用户）：撤销点踩。
 //
 //	@Summary	撤销点踩
 //	@Description	撤销自己对某条回答的点踩。未点踩时同样返回成功（幂等）。
@@ -252,7 +252,7 @@ func (h *ChatHandler) Feedback(c *gin.Context) {
 //	@Param	m	path	integer	true	"回答消息 ID"
 //	@Failure	404	{object}	httpx.ErrorBody	"消息不存在或无权访问"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
-//	@Router		/messages/{m}/feedback [delete]
+//	@Router		/api/v1/messages/{m}/feedback [delete]
 func (h *ChatHandler) DeleteFeedback(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("m"), 10, 64)
 	if err := h.svc.DeleteFeedback(c.Request.Context(), id, middleware.UserID(c)); err != nil {

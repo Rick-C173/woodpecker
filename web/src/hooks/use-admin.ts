@@ -49,7 +49,7 @@ export function useAdminUsers(filters: AdminUsersFilters, enabled = true) {
   return useQuery({
     queryKey: [...qk.admin.users, filters],
     queryFn: async (): Promise<AdminUsersPage> => {
-      const { data, response } = await api.GET('/admin/users', {
+      const { data, response } = await api.GET('/api/v1/admin/users', {
         params: {
           query: {
             q: filters.q || undefined,
@@ -118,7 +118,7 @@ export function useModelServices(enabled = true) {
   return useQuery({
     queryKey: [...qk.admin.models, 'services'],
     queryFn: async (): Promise<ModelServiceItem[]> => {
-      const { data, response } = await api.GET('/admin/model-services', {});
+      const { data, response } = await api.GET('/api/v1/admin/model-services', {});
       if (!response.ok) throw new Error('模型服务列表加载失败');
       return data?.items ?? [];
     },
@@ -136,7 +136,7 @@ export function useModelEntries(filters: ModelEntriesFilters, enabled = true) {
   return useQuery({
     queryKey: [...qk.admin.models, 'entries', filters],
     queryFn: async (): Promise<ModelEntryItem[]> => {
-      const { data, response } = await api.GET('/admin/model-entries', {
+      const { data, response } = await api.GET('/api/v1/admin/model-entries', {
         params: {
           query: {
             service_id: filters.service_id ?? undefined,
@@ -163,7 +163,7 @@ export function useCreateModelService() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (body: CreateModelServiceReq): Promise<ModelServiceItem> => {
-      const { data, response } = await api.POST('/admin/model-services', { body });
+      const { data, response } = await api.POST('/api/v1/admin/model-services', { body });
       if (!response.ok || !data) throw new Error('创建模型服务失败');
       return data;
     },
@@ -191,7 +191,7 @@ export function usePatchModelService() {
       id: number;
       body: PatchModelServiceReq;
     }): Promise<ModelServiceItem> => {
-      const { data, response } = await api.PATCH('/admin/model-services/{id}', {
+      const { data, response } = await api.PATCH('/api/v1/admin/model-services/{id}', {
         params: { path: { id } },
         body,
       });
@@ -208,7 +208,7 @@ export function useDeleteModelService() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: number): Promise<void> => {
-      const { response } = await api.DELETE('/admin/model-services/{id}', {
+      const { response } = await api.DELETE('/api/v1/admin/model-services/{id}', {
         params: { path: { id } },
       });
       if (!response.ok) throw new Error('删除模型服务失败');
@@ -225,7 +225,7 @@ export type ModelTestResult = { chat?: string; embedding?: string; rerank?: stri
 export function useTestModelService() {
   return useMutation({
     mutationFn: async (id: number): Promise<ModelTestResult> => {
-      const { data, response } = await api.POST('/admin/model-services/{id}/test', {
+      const { data, response } = await api.POST('/api/v1/admin/model-services/{id}/test', {
         params: { path: { id } },
       });
       if (!response.ok || !data) throw new Error('测试连接失败');
@@ -290,7 +290,7 @@ export function useDeleteModelEntry() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: number): Promise<void> => {
-      const { response } = await api.DELETE('/admin/model-entries/{id}', {
+      const { response } = await api.DELETE('/api/v1/admin/model-entries/{id}', {
         params: { path: { id } },
       });
       if (!response.ok) throw new Error('删除模型条目失败');
@@ -307,7 +307,7 @@ export function useAdminSettings(enabled = true) {
   return useQuery({
     queryKey: qk.admin.settings,
     queryFn: async (): Promise<SettingsView> => {
-      const { data, response } = await api.GET('/admin/settings', {});
+      const { data, response } = await api.GET('/api/v1/admin/settings', {});
       if (!response.ok || !data) throw new Error('设置加载失败');
       return data;
     },
@@ -356,7 +356,7 @@ export function useAuditLogs(filters: AuditLogsFilters, enabled = true) {
   return useQuery({
     queryKey: [...qk.admin.audit, filters],
     queryFn: async (): Promise<AuditLogsPage> => {
-      const { data, response } = await api.GET('/admin/audit-logs', {
+      const { data, response } = await api.GET('/api/v1/admin/audit-logs', {
         params: {
           query: {
             user_id: filters.user_id ?? undefined,
@@ -405,7 +405,7 @@ export function useFeedbackStats() {
   return useQuery({
     queryKey: qk.admin.feedbacksStats,
     queryFn: async () => {
-      const { data, response } = await api.GET('/admin/feedbacks/stats', {});
+      const { data, response } = await api.GET('/api/v1/admin/feedbacks/stats', {});
       if (!response.ok) throw new Error('反馈统计加载失败');
       return {
         total: data?.total ?? 0,
@@ -422,7 +422,7 @@ export function useFeedbacks(filters: FeedbacksFilters, enabled = true) {
   return useQuery({
     queryKey: [...qk.admin.feedbacks, filters],
     queryFn: async (): Promise<FeedbacksPage> => {
-      const { data, response } = await api.GET('/admin/feedbacks', {
+      const { data, response } = await api.GET('/api/v1/admin/feedbacks', {
         params: {
           query: {
             kb_id: filters.kb_id ?? undefined,

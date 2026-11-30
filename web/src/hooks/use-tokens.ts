@@ -16,7 +16,7 @@ export function useTokensList(enabled = true) {
   return useQuery({
     queryKey: qk.tokens.list,
     queryFn: async (): Promise<APITokenItem[]> => {
-      const { data } = await api.GET('/tokens', {});
+      const { data } = await api.GET('/api/v1/tokens', {});
       return data?.items ?? [];
     },
     staleTime: 30_000,
@@ -33,7 +33,7 @@ export function useCreateToken() {
       /** 可空=永久；1~3650 */
       expires_in_days?: number;
     }): Promise<CreatedToken> => {
-      const { data, response } = await api.POST('/tokens', { body });
+      const { data, response } = await api.POST('/api/v1/tokens', { body });
       if (!response.ok || !data) throw new Error('创建 Token 失败');
       return data;
     },
@@ -48,7 +48,7 @@ export function useRevokeToken() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: number): Promise<void> => {
-      const { response } = await api.DELETE('/tokens/{id}', {
+      const { response } = await api.DELETE('/api/v1/tokens/{id}', {
         params: { path: { id } },
       });
       if (!response.ok) throw new Error('吊销失败');

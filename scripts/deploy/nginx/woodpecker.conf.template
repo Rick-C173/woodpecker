@@ -41,7 +41,8 @@ server {
         client_max_body_size 260m;
     }
 
-    # OIDC 回调（FR-19）：后端端点在 /api/ 前缀下已覆盖，无需单独配置。
+    # OIDC 回调（FR-19）与 MCP 端点（M17，POST /api/v1/mcp）：后端端点统一在 /api/ 前缀下，
+    # 已被上面的 location /api/ 覆盖，无需单独配置。
 
     # SPA history 路由回退
     location / {

@@ -1,8 +1,8 @@
 // http.go Streamable HTTP 传输层（M17，团队共享部署）。
 //
 // 与 stdio 模式（cmd/mcp-server 独立进程）并存：本文件把同一套工具层（tools.go）
-// 挂到 HTTP 端点 /mcp 上，由 woodpecker server 进程直接托管——团队成员的 IDE Agent
-// 免安装 exe，直连 http://wp.corp:8080/mcp 并携带个人 API Token。
+// 挂到 HTTP 端点 /api/v1/mcp 上，由 woodpecker server 进程直接托管——团队成员的 IDE Agent
+// 免安装 exe，直连 http://wp.corp:8080/api/v1/mcp 并携带个人 API Token。
 //
 // 传输形态：Stateless（不读/不设 Mcp-Session-Id，每请求临时会话，GET/DELETE 返回 405，
 // 对齐 MCP 规范 SEP-2567 会话化方向）+ JSONResponse（响应 application/json 而非 SSE，
@@ -55,7 +55,7 @@ func HTTPClientResolver(baseURL string, timeout time.Duration) ClientResolver {
 	}
 }
 
-// NewHTTPHandler 构建挂在 /mcp 上的 Streamable HTTP handler。
+// NewHTTPHandler 构建挂在 /api/v1/mcp 上的 Streamable HTTP handler。
 // selfURL 是本进程 REST API 的自访问地址（工具回环调用 /api/v1，
 // 与 stdio exe 的 -server 参数同构）；disableLocalhostProtection 用于
 // 「同机 Nginx 反代 + proxy_set_header Host $host」部署（见 md/MCP接入指南.md）。

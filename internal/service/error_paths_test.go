@@ -23,19 +23,19 @@ func TestServiceErrorString(t *testing.T) {
 func TestRepoErrorPropagation(t *testing.T) {
 	boom := errors.New("db boom")
 
-	t.Run("Login Save 失败（密码错误路径）", func(t *testing.T) {
+	t.Run("Login UpdateLoginState 失败（密码错误路径）", func(t *testing.T) {
 		env := testutil.NewTestEnv(t, nil)
 		env.SeedUser(t, "alice", "password8", false)
-		env.Users.ErrOnSave = boom
+		env.Users.ErrOnUpdateLoginState = boom
 		_, err := env.AuthSvc.Login(context.Background(), "alice", "wrong-pass", "ip")
 		require.Error(t, err)
 		assert.Nil(t, svcErrNil(t, err), "存储错误应原样透传")
 	})
 
-	t.Run("Login Save 失败（成功路径）", func(t *testing.T) {
+	t.Run("Login UpdateLoginState 失败（成功路径）", func(t *testing.T) {
 		env := testutil.NewTestEnv(t, nil)
 		env.SeedUser(t, "alice", "password8", false)
-		env.Users.ErrOnSave = boom
+		env.Users.ErrOnUpdateLoginState = boom
 		_, err := env.AuthSvc.Login(context.Background(), "alice", "password8", "ip")
 		require.Error(t, err)
 	})
@@ -55,10 +55,10 @@ func TestRepoErrorPropagation(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("ChangePassword Save 失败", func(t *testing.T) {
+	t.Run("ChangePassword UpdatePassword 失败", func(t *testing.T) {
 		env := testutil.NewTestEnv(t, nil)
 		u := env.SeedUser(t, "alice", "password8", false)
-		env.Users.ErrOnSave = boom
+		env.Users.ErrOnUpdatePassword = boom
 		_, err := env.AuthSvc.ChangePassword(context.Background(), u.ID, "password8", "newpass99")
 		require.Error(t, err)
 	})

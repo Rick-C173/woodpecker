@@ -1,4 +1,4 @@
-/** errors.ts 单测：27 码存在性 + 未知码兜底（F2 验收）。 */
+/** errors.ts 单测：33 码存在性 + 未知码兜底（F2 验收）。 */
 
 import { describe, expect, it } from 'vitest';
 import {
@@ -9,7 +9,7 @@ import {
   formatRequestId,
 } from './errors';
 
-/** API设计.md §2 错误码全表（27 码，含 response.go 的 INTERNAL 兜底码）。 */
+/** API设计.md §2 错误码全表（33 码，含 response.go 的 INTERNAL 兜底码）。 */
 const EXPECTED_CODES = [
   'AUTH_001',
   'AUTH_002',
@@ -18,9 +18,15 @@ const EXPECTED_CODES = [
   'AUTH_005',
   'AUTH_006',
   'AUTH_007',
+  'AUTH_011',
+  'AUTH_012',
+  'AUTH_013',
   'USER_001',
   'USER_002',
   'USER_003',
+  'USER_004',
+  'USER_005',
+  'EMAIL_001',
   'KB_001',
   'DOC_001',
   'DOC_002',
@@ -41,7 +47,7 @@ const EXPECTED_CODES = [
 ] as const;
 
 describe('ERROR_MESSAGES 覆盖度', () => {
-  it('27 个错误码全部有中文文案映射', () => {
+  it('33 个错误码全部有中文文案映射', () => {
     for (const code of EXPECTED_CODES) {
       const message = ERROR_MESSAGES[code];
       expect(message, `错误码 ${code} 缺少文案`).toBeDefined();
@@ -51,7 +57,7 @@ describe('ERROR_MESSAGES 覆盖度', () => {
 
   it('KNOWN_ERROR_CODES 与预期清单一致', () => {
     expect([...KNOWN_ERROR_CODES].sort()).toEqual([...EXPECTED_CODES].sort());
-    expect(KNOWN_ERROR_CODES).toHaveLength(27);
+    expect(KNOWN_ERROR_CODES).toHaveLength(33);
   });
 
   it('文案为中文且不含原始错误码字面量', () => {

@@ -282,7 +282,10 @@ export function AdminGroupsPage() {
                 <SelectContent>
                   {(usersQ.data?.items ?? []).map((u) => (
                     <SelectItem key={u.id} value={String(u.id)}>
-                      {u.username}
+                      {u.display_name || u.username}
+                      <span className="ml-1.5 font-mono text-[11px] text-[var(--faint)]">
+                        {u.username}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -331,7 +334,12 @@ function GroupMemberRows({
     <div className="divide-y divide-[var(--border)] rounded-md border border-[var(--border)]">
       {items.map((m) => (
         <div key={m.user_id} className="flex items-center justify-between px-3 py-2 text-sm">
-          <span className="font-medium">{m.username}</span>
+          <span className="font-medium">
+            {m.display_name || m.username}
+            <span className="ml-1.5 font-mono text-[11px] font-normal text-[var(--faint)]">
+              {m.username}
+            </span>
+          </span>
           <Button
             variant="ghost"
             size="sm"

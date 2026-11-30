@@ -20,7 +20,7 @@ type UserLookupRepo interface {
 }
 
 // M16（形态扩展 G2）：MCP Server 工具层由 internal/mcpserver 实现——stdio 独立进程
-// （cmd/mcp-server）与 Streamable HTTP 端点（M17，本进程 /mcp，见 NewRouter 根路由段）
+// （cmd/mcp-server）与 Streamable HTTP 端点（M17，本进程 /api/v1/mcp，见 NewRouter 末段）
 // 两种部署共用同一套工具与后端 API 回环调用；接入见 md/MCP接入指南.md。
 //
 // Deps 组合根注入：main.go 构造 repos/services 后传入（技术选型 §5 分层）。
@@ -60,6 +60,9 @@ type Deps struct {
 	// M15：个人 API Token（FR-20）；nil=不注册路由（最小组装兼容）
 	Tokens *APITokenHandler
 
+	// 个人资料（昵称/手机号/邮箱改绑/头像）；nil=不注册路由（最小组装兼容）
+	Profile *ProfileHandler
+
 	KBLookup middleware.KBLookup
 	// OnAdminKBAccess 管理员以非成员身份访问库时回调（审计）
 	OnAdminKBAccess func(ctx context.Context, userID, kbID int64, method, path, ip string)
@@ -75,6 +78,8 @@ type Deps struct {
 
 // NewRouter 装配全局中间件与 /api/v1 路由。
 // 后续里程碑在此追加：kbs/documents(M2/M4) → search(M5) → conversations(M6) → admin-settings/audit(M7)。
+// 全部 HTTP 端点（含探针与 MCP）统一挂在 /api/v1 下，根路径不注册任何路由——
+// 未匹配路径交给 NoRoute（内嵌前端 SPA 或 gin 默认 404）；TestAllRoutesUnderAPIPrefix 守卫。
 func NewRouter(d Deps) *gin.Engine {
 	cfg := d.Cfg
 	if cfg.LogLevel != "debug" {
@@ -100,7 +105,7 @@ func NewRouter(d Deps) *gin.Engine {
 	}
 
 	v1 := r.Group("/api/v1")
-	v1.GET("/healthz", Health()) // liveness：仅进程存活，不探测依赖
+	v1.GET("/healthz", Health()) // liveness：仅进程存活，不探测依赖（根路径不再提供副本）
 	v1.GET("/readyz", Readyz(pinger, d.RedisPinger))
 
 	// auth（公开）
@@ -127,10 +132,33 @@ func NewRouter(d Deps) *gin.Engine {
 	authed := v1.Group("", middleware.Auth(d.Issuer, userLookup(d.UserRepo), apiTokenLookup(d.Tokens)), limiter.Handler(middleware.UserKey))
 	// 改密接口本身（含首登强制改密）不受强制改密拦截；成功后 token_version+1 需重新登录。
 	authed.POST("/auth/password", d.Auth.ChangePassword)
+	// 个人资料读取（昵称/邮箱/手机号/头像标记）：与改密同列强制改密白名单——
+	// 首登未改密时允许查看资料（middleware.passwordChangeAllowlist 已预留 GET /api/v1/auth/me）。
+	if d.Profile != nil {
+		authed.GET("/auth/me", d.Profile.Me)
+	}
+	// 任意登录用户可看他人头像（未上传 404，前端回退首字母）。
+	if d.Profile != nil {
+		authed.GET("/users/:id/avatar", d.Profile.GetAvatar)
+	}
 
 	// 首登强制改密（PRD FR-01 / 审计 P1-4）：除改密白名单外，带 must_change_password 的会话一律 403 AUTH_07。
 	// mustChangeOK 与 authed 权限完全一致，只是多一层状态拦截。
 	mustChangeOK := authed.Group("", middleware.RequirePasswordChanged())
+
+	// 个人资料修改（昵称 / 手机号 / 邮箱改绑 / 头像）：登录名不可改；改资料不让登录态失效。
+	// 头像上传单路由限流 10 req/min（与问答限流同档，防刷盘）。
+	if d.Profile != nil {
+		mustChangeOK.PATCH("/auth/me", d.Profile.UpdateMe)
+		mustChangeOK.PUT("/auth/me/phone", d.Profile.SetPhone)
+		mustChangeOK.DELETE("/auth/me/phone", d.Profile.ClearPhone)
+		mustChangeOK.POST("/auth/email/change-requests", d.Profile.RequestEmailChange)
+		mustChangeOK.POST("/auth/email/confirm", d.Profile.ConfirmEmailChange)
+		mustChangeOK.DELETE("/auth/email/change-requests", d.Profile.CancelEmailChange)
+		avatarLimiter := middleware.NewRateLimiter(10, time.Minute)
+		mustChangeOK.PUT("/auth/me/avatar", avatarLimiter.Handler(middleware.UserKey), d.Profile.UploadAvatar)
+		mustChangeOK.DELETE("/auth/me/avatar", d.Profile.RemoveAvatar)
+	}
 
 	// 个人 API Token（M15 / FR-20）：仅本人管理；首登未改密的 JWT 会话不可创建
 	// （机器凭证路径 must_change_password 恒为 false，不受此拦截）。
@@ -288,15 +316,15 @@ func NewRouter(d Deps) *gin.Engine {
 		}
 	}
 
-	r.GET("/healthz", Health())                     // 基础设施探针挂在根路径（liveness：仅进程）
-	r.GET("/readyz", Readyz(pinger, d.RedisPinger)) // readiness：依赖就绪判定
-
 	// M17：Streamable HTTP MCP 端点（团队共享部署，免安装 stdio exe）。
 	// 仅 api/all 模式走到这里（NewRouter 不在 worker-only 分支被调）；工具层
 	// （internal/mcpserver）回环调用本进程 /api/v1，权限 = 调用者 token 所属用户。
-	// r.Any 覆盖 POST/GET/DELETE——GET/DELETE 由 SDK 的 stateless 模式回 405。
+	// 与其余端点一样挂在 /api/v1 下：反代只需放行 /api/，无需为 MCP 单独配置 location。
+	// v1 组本身不挂组级中间件（鉴权在各子组），故本端点只经 MCPAuth——
+	// 若日后给 v1 组加全局中间件，注意会一并作用于 MCP。
+	// v1.Any 覆盖 POST/GET/DELETE——GET/DELETE 由 SDK 的 stateless 模式回 405。
 	if d.Tokens != nil {
-		r.Any("/mcp", middleware.MCPAuth(apiTokenLookup(d.Tokens)),
+		v1.Any("/mcp", middleware.MCPAuth(apiTokenLookup(d.Tokens)),
 			gin.WrapH(mcpserver.NewHTTPHandler(cfg.MCPSelfURL, cfg.MCPDisableLocalhostProtection)))
 	}
 

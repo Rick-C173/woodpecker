@@ -9,7 +9,7 @@ import (
 
 func clearEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"APP_ENV", "APP_PORT", "DATABASE_URL", "REDIS_ADDR", "JWT_SECRET", "ENCRYPTION_KEY", "LOG_LEVEL", "CORS_ORIGINS",
+	for _, k := range []string{"APP_ENV", "APP_PORT", "DATABASE_URL", "REDIS_ADDR", "REDIS_PASSWORD", "REDIS_DB", "JWT_SECRET", "ENCRYPTION_KEY", "LOG_LEVEL", "CORS_ORIGINS",
 		"RATE_LIMIT_PER_MIN", "PASSWORD_MIN_LEN", "PASSWORD_LOCK_THRESHOLD", "PASSWORD_LOCK_MINUTES", "INITIAL_PASSWORD_LEN",
 		"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS", "DB_CONN_MAX_LIFETIME_MINUTES",
 		"BANNER_ENABLED", "LOG_TO_FILE", "LOG_FILE_PATH", "UPLOAD_DIR"} {
@@ -24,6 +24,9 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 8080, cfg.Port)
 	assert.Contains(t, cfg.DatabaseURL, "postgres://")
 	assert.Equal(t, "127.0.0.1:6379", cfg.RedisAddr)
+	// Redis 认证缺省：不设即无密码、库 0
+	assert.Empty(t, cfg.RedisPassword, "REDIS_PASSWORD 缺省为空（不认证）")
+	assert.Equal(t, 0, cfg.RedisDB, "REDIS_DB 缺省为 0")
 	assert.Equal(t, "info", cfg.LogLevel)
 	// 未注入密钥时给出占位值而非空串
 	assert.NotEmpty(t, cfg.JWTSecret)
@@ -77,6 +80,28 @@ func TestLoadPortFromEnv(t *testing.T) {
 	t.Setenv("APP_PORT", "9000")
 	cfg := Load()
 	assert.Equal(t, 9000, cfg.Port)
+}
+
+// TestLoadRedisAuth REDIS_PASSWORD / REDIS_DB 读取与回退：不用时留空或不设即为缺省（无密码、库 0）。
+func TestLoadRedisAuth(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("REDIS_PASSWORD", "s3cret")
+	t.Setenv("REDIS_DB", "3")
+	cfg := Load()
+	assert.Equal(t, "s3cret", cfg.RedisPassword)
+	assert.Equal(t, 3, cfg.RedisDB)
+
+	// 密码留空 = 不认证（与不设等价）
+	clearEnv(t)
+	t.Setenv("REDIS_PASSWORD", "")
+	assert.Empty(t, Load().RedisPassword)
+
+	// 库号留空 / 非整数 / 负数：回退缺省 0
+	for _, v := range []string{"", "abc", "-1"} {
+		clearEnv(t)
+		t.Setenv("REDIS_DB", v)
+		assert.Equal(t, 0, Load().RedisDB, "REDIS_DB=%q 应回退 0", v)
+	}
 }
 
 func TestLoadInvalidPortFallsBack(t *testing.T) {

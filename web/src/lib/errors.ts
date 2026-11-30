@@ -1,5 +1,5 @@
 /**
- * 错误码 → 中文提示文案映射表（API设计.md §2，27 码全覆盖 + 兜底）。
+ * 错误码 → 中文提示文案映射表（API设计.md §2，33 码全覆盖 + 兜底）。
  * 展示时优先查表；查不到时兜底展示后端 message + request_id。
  */
 
@@ -10,8 +10,8 @@ export interface ApiErrorBody {
   request_id?: string | null;
 }
 
-/** 全局错误码表：AUTH_001~007 / USER_001~003 / KB_001 / DOC_001~004 / MODEL_001~004 /
- *  LLM_001~002 / SYS_001 / DOC_TASK_RUNNING / RATE_LIMITED / NOT_FOUND / VALIDATION_FAILED
+/** 全局错误码表：AUTH_001~007 / AUTH_011~013 / USER_001~005 / KB_001 / DOC_001~004 / MODEL_001~004 /
+ *  LLM_001~002 / SYS_001 / DOC_TASK_RUNNING / EMAIL_001 / RATE_LIMITED / NOT_FOUND / VALIDATION_FAILED
  *  / INTERNAL（非 ServiceError 的 500 兜底，见 internal/httpx/response.go） */
 export const ERROR_MESSAGES: Record<string, string> = {
   AUTH_001: '用户名或密码错误',
@@ -21,9 +21,15 @@ export const ERROR_MESSAGES: Record<string, string> = {
   AUTH_005: '自助注册暂未开放，请联系管理员开通账号',
   AUTH_006: '密码长度至少 8 位',
   AUTH_007: '请先修改初始密码',
+  AUTH_011: '验证码错误',
+  AUTH_012: '验证码已过期，请重新获取',
+  AUTH_013: '当前密码错误',
   USER_001: '用户名已存在，请换一个',
   USER_002: '不能禁用自己的账号',
   USER_003: '无法操作：至少需要保留一名管理员',
+  USER_004: '该手机号已被其他账号使用',
+  USER_005: '该邮箱已被其他账号使用',
+  EMAIL_001: '邮件发送失败，请联系管理员检查邮件配置',
   KB_001: '知识库名称已存在',
   DOC_001: '仓库超过大小或文件数限制（≤1GB / 5 万文件）',
   DOC_002: '该文件格式不支持，请查看支持的格式清单',

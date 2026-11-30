@@ -1,6 +1,6 @@
 /**
  * 用户管理（FR-13，/admin/users）：
- * 列表（用户名/状态徽标/管理员徽标/加入时间）+ q/status 筛选 + 分页；
+ * 列表（昵称+登录名/联系方式/状态徽标/管理员徽标/加入时间）+ q/status 筛选 + 分页；
  * 创建用户 dialog（一次性初始密码展示卡 + 复制，仅此一次）；
  * 禁用/启用（USER_002 不能禁用自己）、设/撤管理员（USER_003 最后管理员保护）、
  * 重置密码（同初始密码展示卡）。
@@ -175,9 +175,9 @@ export function AdminUsersPage() {
             setQInput(e.target.value);
             setPage(1);
           }}
-          placeholder="按用户名搜索"
+          placeholder="搜索登录名 / 昵称 / 邮箱 / 手机号"
           className="w-56"
-          aria-label="用户名关键词"
+          aria-label="用户关键词"
         />
         <Select
           value={status === null ? 'all' : String(status)}
@@ -221,7 +221,8 @@ export function AdminUsersPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>用户名</TableHead>
+                    <TableHead>用户</TableHead>
+                    <TableHead className="w-56">联系方式</TableHead>
                     <TableHead className="w-24">状态</TableHead>
                     <TableHead className="w-28">角色</TableHead>
                     <TableHead className="w-20 text-right">知识库</TableHead>
@@ -236,10 +237,16 @@ export function AdminUsersPage() {
                     return (
                       <TableRow key={u.id} data-testid="user-row">
                         <TableCell className="font-medium">
-                          {u.username}
-                          {isSelf ? (
-                            <span className="ml-1.5 text-[10px] text-[var(--faint)]">（我）</span>
-                          ) : null}
+                          {/* 昵称优先，未设置回退登录名；登录名恒定展示（不可修改的唯一标识） */}
+                          <span className="block">{u.display_name || u.username}</span>
+                          <span className="block font-mono text-[11px] font-normal text-[var(--faint)]">
+                            {u.username}
+                            {isSelf ? <span className="ml-1.5">（我）</span> : null}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-xs text-[var(--muted)]">
+                          <span className="block">{u.email ?? '—'}</span>
+                          <span className="block font-mono">{u.phone ?? '—'}</span>
                         </TableCell>
                         <TableCell>
                           <StatusBadge status={u.status} />

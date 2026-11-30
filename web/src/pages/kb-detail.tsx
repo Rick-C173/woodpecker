@@ -227,25 +227,29 @@ function MembersTab({ kbId }: { kbId: number }) {
       >
         {(items) => (
           <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>用户名</TableHead>
-                <TableHead className="w-24">用户 ID</TableHead>
-                <TableHead className="w-32">角色</TableHead>
-                <TableHead className="w-36">加入时间</TableHead>
-                <TableHead className="w-24 text-right">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((m) => {
-                // owner 不能变更/移除自己的角色（R6 扩展保护，后端同样拦截）
-                const isSelf = user?.user_id !== undefined && m.user_id === user.user_id;
-                return (
-                <TableRow key={m.user_id}>
-                  <TableCell className="font-medium">
-                    {m.username}
-                    {isSelf ? <span className="ml-1.5 text-[10px] text-[var(--faint)]">（我）</span> : null}
-                  </TableCell>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>成员</TableHead>
+                  <TableHead className="w-24">用户 ID</TableHead>
+                  <TableHead className="w-32">角色</TableHead>
+                  <TableHead className="w-36">加入时间</TableHead>
+                  <TableHead className="w-24 text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((m) => {
+                  // owner 不能变更/移除自己的角色（R6 扩展保护，后端同样拦截）
+                  const isSelf = user?.user_id !== undefined && m.user_id === user.user_id;
+                  return (
+                  <TableRow key={m.user_id}>
+                    <TableCell className="font-medium">
+                      {/* 昵称优先，未设置回退登录名；登录名以小字保留（唯一标识） */}
+                      <span className="block">{m.display_name || m.username}</span>
+                      <span className="block font-mono text-[11px] font-normal text-[var(--faint)]">
+                        {m.username}
+                        {isSelf ? <span className="ml-1.5">（我）</span> : null}
+                      </span>
+                    </TableCell>
                   <TableCell className="tabular-nums">{m.user_id}</TableCell>
                   <TableCell>
                     <RoleSelect

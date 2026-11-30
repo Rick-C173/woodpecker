@@ -13,9 +13,16 @@ import createClient, { type Middleware } from 'openapi-fetch';
 import type { paths } from './schema';
 import { ApiError } from '@/lib/errors';
 import { clearAuth, emitAuthEvent, getToken } from '@/lib/auth';
+import { clearAvatarCache } from '@/lib/avatar';
 
 /** 公开端点：其 401 是业务结果（如 AUTH_001 密码错误、AUTH_010 SSO 兑换过期），不得触发全局登出跳转。 */
-const PUBLIC_PATHS = ['/auth/login', '/auth/register', '/auth/bootstrap', '/auth/oidc/status', '/auth/oidc/token'];
+const PUBLIC_PATHS = [
+  '/api/v1/auth/login',
+  '/api/v1/auth/register',
+  '/api/v1/auth/bootstrap',
+  '/api/v1/auth/oidc/status',
+  '/api/v1/auth/oidc/token',
+];
 
 /** 解析后端统一错误信封 {code, message, request_id}。 */
 async function parseErrorBody(
@@ -52,6 +59,7 @@ const authMiddleware: Middleware = {
     const isPublicPath = PUBLIC_PATHS.some((p) => request.url.includes(p));
     if (response.status === 401 && !isPublicPath) {
       clearAuth();
+      clearAvatarCache(); // 头像 object URL 随登录态失效，避免下一账号串图
       emitAuthEvent('logout');
     } else if (body.code === 'AUTH_007') {
       // 首登未改密的兜底：守卫与登录响应标记不一致时，由响应全局跳改密页（双保险）。
@@ -62,8 +70,12 @@ const authMiddleware: Middleware = {
   },
 };
 
-/** 全局唯一 API client 实例。 */
-export const api = createClient<paths>({ baseUrl: '/api/v1' });
+/**
+ * 全局唯一 API client 实例。
+ * paths 自带 /api/v1 完整路径（契约不使用 basePath / servers），baseUrl 留空即同源相对路径；
+ * 不要再设成 '/api/v1'，否则会拼出 /api/v1/api/v1/…。
+ */
+export const api = createClient<paths>({ baseUrl: '' });
 api.use(authMiddleware);
 
 export type ApiClient = typeof api;

@@ -80,6 +80,7 @@ export function LoginPage() {
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
         must_change_password: data.must_change_password ?? false,
+        display_name: data.display_name ?? undefined,
       };
       setAuth(data.token, user);
       authedNavigate(user);
@@ -102,6 +103,7 @@ export function LoginPage() {
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
         must_change_password: data.must_change_password ?? false,
+        display_name: data.display_name ?? undefined,
       };
       setAuth(data.token, user);
 
@@ -149,6 +151,7 @@ export function LoginPage() {
           username: data.username ?? '',
           is_admin: data.is_admin ?? false,
           must_change_password: data.must_change_password ?? false,
+          display_name: data.display_name ?? undefined,
         };
         setAuth(data.token, user);
         navigate(user.must_change_password ? '/change-password' : '/kbs', { replace: true });
@@ -271,11 +274,11 @@ export function LoginPage() {
           <>
             <form className="space-y-4" onSubmit={onSubmit} noValidate>
               <div className="space-y-1.5">
-                <Label htmlFor="login-username">用户名或邮箱</Label>
+                <Label htmlFor="login-username">登录名 / 邮箱 / 手机号</Label>
                 <Input
                   id="login-username"
                   autoComplete="username"
-                  placeholder="用户名或邮箱"
+                  placeholder="登录名、邮箱或手机号"
                   {...form.register('username')}
                 />
                 {form.formState.errors.username ? (

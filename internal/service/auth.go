@@ -35,10 +35,15 @@ type UserRepo interface {
 	CountAdmins(ctx context.Context) (int64, error)
 	GetByUsername(ctx context.Context, username string) (*model.User, error)
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
+	GetByPhone(ctx context.Context, phone string) (*model.User, error)
 	GetByID(ctx context.Context, id int64) (*model.User, error)
 	List(ctx context.Context, q repo.UserListQuery) ([]model.User, int64, error)
 	Create(ctx context.Context, u *model.User) error
 	Save(ctx context.Context, u *model.User) error
+	// UpdateLoginState 登录链路只写回失败计数与锁定时间（不整行覆盖资料）。
+	UpdateLoginState(ctx context.Context, userID int64, failedAttempts int, lockedUntil *time.Time) error
+	// UpdatePassword 改密只写密码哈希与版本号（清除首登强制改密标记由版本号语义保证）。
+	UpdatePassword(ctx context.Context, userID int64, passwordHash string, tokenVersion int) error
 }
 
 // InviteLookup 持邀注册所需（repo.InviteRepo 满足，FR-16）。
@@ -76,6 +81,7 @@ type AuthResult struct {
 	IsAdmin            bool   `json:"is_admin"`             // 是否管理员
 	UserID             int64  `json:"user_id"`              // 用户 ID
 	Username           string `json:"username"`             // 用户名
+	DisplayName        string `json:"display_name"`         // 昵称（空=未设置，前端回退显示登录名）
 }
 
 func (s *AuthService) result(u *model.User) (*AuthResult, error) {
@@ -89,18 +95,31 @@ func (s *AuthService) result(u *model.User) (*AuthResult, error) {
 		IsAdmin:            u.IsAdmin,
 		UserID:             u.ID,
 		Username:           u.Username,
+		DisplayName:        u.DisplayName,
 	}, nil
 }
 
-func (s *AuthService) Login(ctx context.Context, username, password, ip string) (*AuthResult, error) {
-	u, err := s.users.GetByUsername(ctx, username)
-	if err != nil && strings.Contains(username, "@") {
-		// FR-16：登录支持用户名或邮箱（邮箱统一小写）
-		u, err = s.users.GetByEmail(ctx, strings.ToLower(username))
+// lookupLogin 登录身份解析：登录名精确匹配优先；未命中时含 @ 按邮箱（统一小写）、
+// 符合手机号格式按手机号。登录名本身可以是任意字符（含 @ 或纯数字），因此顺序不可调换。
+func (s *AuthService) lookupLogin(ctx context.Context, identifier string) (*model.User, error) {
+	u, err := s.users.GetByUsername(ctx, identifier)
+	if err == nil || !errors.Is(err, repo.ErrNotFound) {
+		return u, err
 	}
+	if strings.Contains(identifier, "@") {
+		u, err = s.users.GetByEmail(ctx, strings.ToLower(identifier))
+	} else if phone := NormalizePhone(identifier); phone != "" {
+		u, err = s.users.GetByPhone(ctx, phone)
+	}
+	return u, err
+}
+
+// Login 登录名 / 邮箱 / 手机号任一 + 密码。
+func (s *AuthService) Login(ctx context.Context, identifier, password, ip string) (*AuthResult, error) {
+	u, err := s.lookupLogin(ctx, identifier)
 	if err != nil {
 		s.audit.Record(ctx, nil, "auth.login_failed", "user", nil,
-			map[string]any{"username": username, "reason": "unknown_user"}, ip)
+			map[string]any{"identifier": maskIdentifier(identifier), "reason": "unknown_user"}, ip)
 		return nil, NewServiceError(CodeAuthInvalid, "用户名或密码错误")
 	}
 	if u.Status == model.UserStatusDisabled {
@@ -113,28 +132,35 @@ func (s *AuthService) Login(ctx context.Context, username, password, ip string) 
 
 	ok, verr := crypto.VerifyPassword(password, u.PasswordHash)
 	if verr != nil || !ok {
-		u.FailedAttempts++
-		detail := map[string]any{"username": username}
-		if u.FailedAttempts >= s.policy.LockThreshold {
-			locked := s.now().Add(s.policy.LockDuration)
-			u.LockedUntil = &locked
+		failed := u.FailedAttempts + 1
+		var locked *time.Time
+		detail := map[string]any{"user_id": u.ID}
+		if failed >= s.policy.LockThreshold {
+			l := s.now().Add(s.policy.LockDuration)
+			locked = &l
 			s.audit.Record(ctx, &u.ID, "auth.locked", "user", &u.ID, detail, ip)
 		}
-		u.UpdatedAt = s.now()
-		if err := s.users.Save(ctx, u); err != nil {
+		if err := s.users.UpdateLoginState(ctx, u.ID, failed, locked); err != nil {
 			return nil, err
 		}
 		s.audit.Record(ctx, &u.ID, "auth.login_failed", "user", &u.ID, detail, ip)
 		return nil, NewServiceError(CodeAuthInvalid, "用户名或密码错误")
 	}
 
-	u.FailedAttempts = 0
-	u.LockedUntil = nil
-	u.UpdatedAt = s.now()
-	if err := s.users.Save(ctx, u); err != nil {
+	// 清零失败计数与锁定时间（与旧行为一致：每次成功登录都写回；只动这两列）
+	if err := s.users.UpdateLoginState(ctx, u.ID, 0, nil); err != nil {
 		return nil, err
 	}
+	u.FailedAttempts, u.LockedUntil = 0, nil
 	return s.result(u)
+}
+
+// maskIdentifier 审计用：手机号只留首尾（138****1234），其余原样。
+func maskIdentifier(identifier string) string {
+	if p := NormalizePhone(identifier); len(p) == 11 {
+		return p[:3] + "****" + p[7:]
+	}
+	return identifier
 }
 
 // Register 自助注册（PRD FR-01）：仅当系统无任何用户（首管理员引导）或管理员开启开关时放行。
@@ -258,11 +284,9 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID int64, oldPassw
 	if err != nil {
 		return nil, err
 	}
-	u.PasswordHash = hash
-	u.MustChangePassword = false
-	u.TokenVersion++
-	u.UpdatedAt = s.now()
-	if err := s.users.Save(ctx, u); err != nil {
+	// 只更新密码相关列（不整行写回，避免覆盖并发修改的昵称/手机号等资料）
+	u.PasswordHash, u.MustChangePassword, u.TokenVersion = hash, false, u.TokenVersion+1
+	if err := s.users.UpdatePassword(ctx, u.ID, hash, u.TokenVersion); err != nil {
 		return nil, err
 	}
 	s.audit.Record(ctx, &u.ID, "user.change_password", "user", &u.ID, nil, "")

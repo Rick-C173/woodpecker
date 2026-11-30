@@ -31,8 +31,10 @@ type RedisCache struct {
 	rdb *redis.Client
 }
 
-func NewRedisCache(addr string) *RedisCache {
-	return &RedisCache{rdb: redis.NewClient(&redis.Options{Addr: addr})}
+// NewRedisCache 构造 Redis 客户端。password 为空=不认证；db 为逻辑库编号（0 为缺省库），
+// 须与 asynq 队列（worker.NewClient / NewServer）使用同一库。
+func NewRedisCache(addr, password string, db int) *RedisCache {
+	return &RedisCache{rdb: redis.NewClient(&redis.Options{Addr: addr, Password: password, DB: db})}
 }
 
 func (c *RedisCache) Get(ctx context.Context, key string) (val string, ok bool, err error) {
@@ -54,7 +56,7 @@ func (c *RedisCache) Del(ctx context.Context, key string) error {
 	return c.rdb.Del(ctx, key).Err()
 }
 
-// Ping 连通性探测（/healthz、/readyz 用）：Redis 不可用时 asynq 队列与默认配置缓存都会失效，
+// Ping 连通性探测（/api/v1/healthz、/api/v1/readyz 用）：Redis 不可用时 asynq 队列与默认配置缓存都会失效，
 // 必须能被探针发现（审计 P2-27）。
 func (c *RedisCache) Ping(ctx context.Context) error {
 	return c.rdb.Ping(ctx).Err()

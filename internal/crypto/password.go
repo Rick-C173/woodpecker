@@ -78,3 +78,16 @@ func RandomPassword(n int) (string, error) {
 	}
 	return string(out), nil
 }
+
+// RandomDigits 生成 n 位数字验证码（首位可为 0；邮箱改绑等一次性验证码用）。
+func RandomDigits(n int) (string, error) {
+	out := make([]byte, n)
+	for i := range out {
+		k, err := rand.Int(rand.Reader, big.NewInt(10))
+		if err != nil {
+			return "", err
+		}
+		out[i] = byte('0' + k.Int64())
+	}
+	return string(out), nil
+}

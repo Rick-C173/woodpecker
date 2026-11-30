@@ -55,9 +55,10 @@ type GroupItem struct {
 
 // GroupMemberItem 组成员项。
 type GroupMemberItem struct {
-	UserID    int64  `json:"user_id"`
-	Username  string `json:"username"`
-	CreatedAt string `json:"created_at"`
+	UserID      int64  `json:"user_id"`
+	Username    string `json:"username"`     // 登录名
+	DisplayName string `json:"display_name"` // 昵称（空=未设置，前端回退登录名）
+	CreatedAt   string `json:"created_at"`
 }
 
 // KBGroupRoleItem 库的组授权项。
@@ -257,9 +258,10 @@ func (s *GroupService) ListMembers(ctx context.Context, groupID int64) ([]GroupM
 	items := make([]GroupMemberItem, 0, len(rows))
 	for _, r := range rows {
 		items = append(items, GroupMemberItem{
-			UserID:    r.UserID,
-			Username:  r.Username,
-			CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339),
+			UserID:      r.UserID,
+			Username:    r.Username,
+			DisplayName: r.DisplayName,
+			CreatedAt:   r.CreatedAt.UTC().Format(time.RFC3339),
 		})
 	}
 	return items, nil

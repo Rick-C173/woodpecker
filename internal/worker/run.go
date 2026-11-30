@@ -34,10 +34,11 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 	auditSvc := service.NewAuditService(repo.NewAuditRepo(db))
 	settings := repo.NewSettingRepo(db)
-	modelCfgSvc := service.NewModelConfigService(repo.NewModelCfgRepo(db), cipher, cache.NewRedisCache(cfg.RedisAddr), llm.NewOpenAIProvider(), auditSvc)
+	modelCfgSvc := service.NewModelConfigService(repo.NewModelCfgRepo(db), cipher,
+		cache.NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB), llm.NewOpenAIProvider(), auditSvc)
 
 	docs := repo.NewDocumentRepo(db)
-	queue := NewClient(cfg.RedisAddr)
+	queue := NewClient(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = queue.Close() }()
 
 	pipeline := NewPipeline(docs, settings, cipher, modelCfgSvc, llm.NewOpenAIProvider(), queue)

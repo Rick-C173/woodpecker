@@ -19,14 +19,14 @@ func NewGroupHandler(svc *service.GroupService) *GroupHandler {
 	return &GroupHandler{svc: svc}
 }
 
-// List GET /admin/groups（管理员）。
+// List GET /api/v1/admin/groups（管理员）。
 //
 //	@Summary	用户组列表（管理员）
 //	@Description	含成员数与授权库数。
 //	@Tags		groups
 //	@Produce	json
 //	@Success	200	{object}	object{items=[]service.GroupItem}
-//	@Router		/admin/groups [get]
+//	@Router		/api/v1/admin/groups [get]
 //	@Security	BearerAuth
 func (h *GroupHandler) List(c *gin.Context) {
 	items, err := h.svc.List(c.Request.Context())
@@ -37,7 +37,7 @@ func (h *GroupHandler) List(c *gin.Context) {
 	httpx.OK(c, gin.H{"items": items})
 }
 
-// Create POST /admin/groups（管理员）。
+// Create POST /api/v1/admin/groups（管理员）。
 //
 //	@Summary	建组（管理员）
 //	@Description	name 全局唯一 ≤50 字符；重名 409 GROUP_001。
@@ -47,7 +47,7 @@ func (h *GroupHandler) List(c *gin.Context) {
 //	@Param		body	body		object{name=string,description=string}	true	"组名与描述"
 //	@Success	201		{object}	service.GroupItem
 //	@Failure	409		{object}	httpx.ErrorBody	"GROUP_001"
-//	@Router		/admin/groups [post]
+//	@Router		/api/v1/admin/groups [post]
 //	@Security	BearerAuth
 func (h *GroupHandler) Create(c *gin.Context) {
 	var req struct {
@@ -66,7 +66,7 @@ func (h *GroupHandler) Create(c *gin.Context) {
 	httpx.Created(c, item)
 }
 
-// Update PATCH /admin/groups/{id}（管理员）。
+// Update PATCH /api/v1/admin/groups/{id}（管理员）。
 //
 //	@Summary	改组（管理员）
 //	@Tags		groups
@@ -75,7 +75,7 @@ func (h *GroupHandler) Create(c *gin.Context) {
 //	@Param		id		path		int										true	"组 ID"
 //	@Param		body	body		object{name=string,description=string}	true	"待修改字段（均可缺省）"
 //	@Success	200		{object}	service.GroupItem
-//	@Router		/admin/groups/{id} [patch]
+//	@Router		/api/v1/admin/groups/{id} [patch]
 //	@Security	BearerAuth
 func (h *GroupHandler) Update(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -99,14 +99,14 @@ func (h *GroupHandler) Update(c *gin.Context) {
 	httpx.OK(c, item)
 }
 
-// Delete DELETE /admin/groups/{id}（管理员，级联）。
+// Delete DELETE /api/v1/admin/groups/{id}（管理员，级联）。
 //
 //	@Summary	删组（管理员，级联解除组员与授权）
 //	@Tags		groups
 //	@Produce	json
 //	@Param		id	path		int	true	"组 ID"
 //	@Success	200	{object}	object{message=string}
-//	@Router		/admin/groups/{id} [delete]
+//	@Router		/api/v1/admin/groups/{id} [delete]
 //	@Security	BearerAuth
 func (h *GroupHandler) Delete(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -121,14 +121,14 @@ func (h *GroupHandler) Delete(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已删除"})
 }
 
-// ListMembers GET /admin/groups/{id}/members（管理员）。
+// ListMembers GET /api/v1/admin/groups/{id}/members（管理员）。
 //
 //	@Summary	组成员列表（管理员）
 //	@Tags		groups
 //	@Produce	json
 //	@Param		id	path		int	true	"组 ID"
 //	@Success	200	{object}	object{items=[]service.GroupMemberItem}
-//	@Router		/admin/groups/{id}/members [get]
+//	@Router		/api/v1/admin/groups/{id}/members [get]
 //	@Security	BearerAuth
 func (h *GroupHandler) ListMembers(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -144,7 +144,7 @@ func (h *GroupHandler) ListMembers(c *gin.Context) {
 	httpx.OK(c, gin.H{"items": items})
 }
 
-// AddMember POST /admin/groups/{id}/members（管理员）。
+// AddMember POST /api/v1/admin/groups/{id}/members（管理员）。
 //
 //	@Summary	加组员（管理员）
 //	@Description	用户不存在 404；已在组内 409 GROUP_002。
@@ -155,7 +155,7 @@ func (h *GroupHandler) ListMembers(c *gin.Context) {
 //	@Param		body	body		object{user_id=int}	true	"用户"
 //	@Success	201		{object}	service.GroupMemberItem
 //	@Failure	409		{object}	httpx.ErrorBody	"GROUP_002"
-//	@Router		/admin/groups/{id}/members [post]
+//	@Router		/api/v1/admin/groups/{id}/members [post]
 //	@Security	BearerAuth
 func (h *GroupHandler) AddMember(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -178,7 +178,7 @@ func (h *GroupHandler) AddMember(c *gin.Context) {
 	httpx.Created(c, item)
 }
 
-// RemoveMember DELETE /admin/groups/{id}/members/{user}（管理员）。
+// RemoveMember DELETE /api/v1/admin/groups/{id}/members/{user}（管理员）。
 //
 //	@Summary	移出组（管理员，即时失去组授库访问）
 //	@Tags		groups
@@ -186,7 +186,7 @@ func (h *GroupHandler) AddMember(c *gin.Context) {
 //	@Param		id		path		int	true	"组 ID"
 //	@Param		user	path		int	true	"用户 ID"
 //	@Success	200		{object}	object{message=string}
-//	@Router		/admin/groups/{id}/members/{user} [delete]
+//	@Router		/api/v1/admin/groups/{id}/members/{user} [delete]
 //	@Security	BearerAuth
 func (h *GroupHandler) RemoveMember(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -206,14 +206,14 @@ func (h *GroupHandler) RemoveMember(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已移除"})
 }
 
-// ListGrants GET /kbs/{kb}/group-roles（管理员/管理者）。
+// ListGrants GET /api/v1/kbs/{kb}/group-roles（管理员/管理者）。
 //
 //	@Summary	组授权列表（管理员/管理者）
 //	@Tags		kbs
 //	@Produce	json
 //	@Param		kb	path		int	true	"知识库 ID"
 //	@Success	200	{object}	object{items=[]service.KBGroupRoleItem}
-//	@Router		/kbs/{kb}/group-roles [get]
+//	@Router		/api/v1/kbs/{kb}/group-roles [get]
 //	@Security	BearerAuth
 func (h *GroupHandler) ListGrants(c *gin.Context) {
 	items, err := h.svc.ListGrantsByKB(c.Request.Context(), middleware.KBID(c))
@@ -224,7 +224,7 @@ func (h *GroupHandler) ListGrants(c *gin.Context) {
 	httpx.OK(c, gin.H{"items": items})
 }
 
-// Grant POST /kbs/{kb}/group-roles（管理员/管理者）。
+// Grant POST /api/v1/kbs/{kb}/group-roles（管理员/管理者）。
 //
 //	@Summary	组授权（管理员/管理者）
 //	@Description	{group_id, role: owner|editor|member}；已授权 409 GROUP_003。
@@ -235,7 +235,7 @@ func (h *GroupHandler) ListGrants(c *gin.Context) {
 //	@Param		body	body		object{group_id=int,role=string}	true	"组与角色"
 //	@Success	201		{object}	service.KBGroupRoleItem
 //	@Failure	409		{object}	httpx.ErrorBody	"GROUP_003"
-//	@Router		/kbs/{kb}/group-roles [post]
+//	@Router		/api/v1/kbs/{kb}/group-roles [post]
 //	@Security	BearerAuth
 func (h *GroupHandler) Grant(c *gin.Context) {
 	var req struct {
@@ -254,7 +254,7 @@ func (h *GroupHandler) Grant(c *gin.Context) {
 	httpx.Created(c, item)
 }
 
-// UpdateGrant PATCH /kbs/{kb}/group-roles/{group}（管理员/管理者）。
+// UpdateGrant PATCH /api/v1/kbs/{kb}/group-roles/{group}（管理员/管理者）。
 //
 //	@Summary	变更组角色（管理员/管理者）
 //	@Tags		kbs
@@ -264,7 +264,7 @@ func (h *GroupHandler) Grant(c *gin.Context) {
 //	@Param		group	path		int						true	"组 ID"
 //	@Param		body	body		object{role=string}	true	"新角色"
 //	@Success	200		{object}	object{message=string}
-//	@Router		/kbs/{kb}/group-roles/{group} [patch]
+//	@Router		/api/v1/kbs/{kb}/group-roles/{group} [patch]
 //	@Security	BearerAuth
 func (h *GroupHandler) UpdateGrant(c *gin.Context) {
 	groupID, err := strconv.ParseInt(c.Param("group"), 10, 64)
@@ -286,7 +286,7 @@ func (h *GroupHandler) UpdateGrant(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已更新"})
 }
 
-// RevokeGrant DELETE /kbs/{kb}/group-roles/{group}（管理员/管理者）。
+// RevokeGrant DELETE /api/v1/kbs/{kb}/group-roles/{group}（管理员/管理者）。
 //
 //	@Summary	撤销组授权（管理员/管理者，组员即时失访）
 //	@Tags		kbs
@@ -294,7 +294,7 @@ func (h *GroupHandler) UpdateGrant(c *gin.Context) {
 //	@Param		kb		path		int	true	"知识库 ID"
 //	@Param		group	path		int	true	"组 ID"
 //	@Success	200		{object}	object{message=string}
-//	@Router		/kbs/{kb}/group-roles/{group} [delete]
+//	@Router		/api/v1/kbs/{kb}/group-roles/{group} [delete]
 //	@Security	BearerAuth
 func (h *GroupHandler) RevokeGrant(c *gin.Context) {
 	groupID, err := strconv.ParseInt(c.Param("group"), 10, 64)

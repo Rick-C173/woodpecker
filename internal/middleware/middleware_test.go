@@ -200,7 +200,6 @@ func TestRequirePasswordChanged(t *testing.T) {
 	guarded := g.Group("", RequirePasswordChanged())
 	guarded.GET("/kbs", func(c *gin.Context) { c.Status(200) })
 	guarded.GET("/admin/users", func(c *gin.Context) { c.Status(200) })
-	r.GET("/healthz", func(c *gin.Context) { c.Status(200) })
 
 	call := func(method, path, tk string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()

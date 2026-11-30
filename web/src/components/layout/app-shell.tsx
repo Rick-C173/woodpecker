@@ -23,12 +23,16 @@ import {
   PanelLeftOpen,
   Search,
   ShieldCheck,
+  UserRound,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUiStore } from '@/stores/ui-store';
 import { useAuth } from '@/hooks/use-auth';
 import { useKbsList } from '@/hooks/use-kbs';
 import { isLoggedIn } from '@/lib/auth';
+import { clearAvatarCache } from '@/lib/avatar';
+import { displayNameOf } from '@/lib/display';
+import { UserAvatar } from '@/components/shared/user-avatar';
 import { useTheme, THEME_PREFERENCES } from '@/components/theme/theme-provider';
 import { ThemeToggleButton, PaletteDots } from '@/components/theme/theme-controls';
 import { DensityProvider, useDensity } from '@/components/theme/density-provider';
@@ -201,10 +205,14 @@ function ShellInner() {
   const sidebarKbs = (kbs.data ?? []).slice(0, SIDEBAR_KB_LIMIT);
 
   const handleLogout = () => {
+    clearAvatarCache(); // 头像 object URL 与登录态同生命周期，避免下一账号看到上一账号头像
     logout();
     toast.success('已退出登录');
     navigate('/login', { replace: true });
   };
+
+  // 展示名：昵称优先，未设置回退登录名（资料页保存后经 updateAuthUser 即时刷新）
+  const displayName = displayNameOf(user);
 
   return (
     <div className="flex h-screen bg-[var(--background)] text-[var(--foreground)]">
@@ -279,6 +287,7 @@ function ShellInner() {
                 </>
               )}
               <NavGroup label="个人" collapsed={collapsed} />
+              <NavRow to="/settings/profile" icon={UserRound} label="个人资料" collapsed={collapsed} />
               <NavRow to="/settings/tokens" icon={KeyRound} label="API Token" collapsed={collapsed} />
               <NavRow to="/change-password" icon={LockKeyhole} label="修改密码" collapsed={collapsed} />
               {user?.is_admin && (
@@ -302,12 +311,10 @@ function ShellInner() {
                 title={user?.username ?? ''}
                 className="flex h-11 w-full items-center gap-2.5 rounded-[var(--radius-sm)] px-1.5 transition-colors hover:bg-[var(--hover-bg)]"
               >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[13px] font-semibold text-[var(--on-accent)]">
-                  {user?.username?.charAt(0)?.toUpperCase() ?? '?'}
-                </span>
+                <UserAvatar userId={user?.user_id} name={displayName} size={32} />
                 <span className="min-w-0 flex-1 text-left">
                   <CollapsibleSpan collapsed={collapsed} className="block text-[13px] font-semibold leading-tight">
-                    {user?.username ?? '未登录'}
+                    {displayName}
                   </CollapsibleSpan>
                   <CollapsibleSpan collapsed={collapsed} className="block text-[11px] leading-tight text-[var(--muted)]">
                     {user?.is_admin ? '系统管理员' : '普通用户'}
@@ -321,8 +328,12 @@ function ShellInner() {
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="start" className="w-64">
               <DropdownMenuLabel>
-                {user?.username ?? '未登录'} · {user?.is_admin ? '系统管理员' : '普通用户'}
+                {displayName} · {user?.is_admin ? '系统管理员' : '普通用户'}
               </DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => navigate('/settings/profile')}>
+                <UserRound aria-hidden />
+                个人资料
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => navigate('/change-password')}>
                 <KeyRound aria-hidden />
                 修改密码

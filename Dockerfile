@@ -51,7 +51,7 @@ ENV UPLOAD_DIR=/data/uploads \
 
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:${APP_PORT:-8080}/healthz >/dev/null 2>&1 || exit 1
+  CMD wget -qO- http://127.0.0.1:${APP_PORT:-8080}/api/v1/healthz >/dev/null 2>&1 || exit 1
 
 ENTRYPOINT ["woodpecker"]
 CMD ["--mode=all"]

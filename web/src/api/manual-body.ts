@@ -94,7 +94,7 @@ export interface PatchModelEntryReq {
 export async function postModelEntry(
   body: CreateModelEntryReq,
 ): Promise<RawResult<Schemas['service.ModelEntryItem']>> {
-  const res = await api.POST('/admin/model-entries', { body } as unknown as PostInit);
+  const res = await api.POST('/api/v1/admin/model-entries', { body } as unknown as PostInit);
   return toTyped(res);
 }
 
@@ -103,7 +103,7 @@ export async function patchModelEntry(
   id: number,
   body: PatchModelEntryReq,
 ): Promise<RawResult<Schemas['service.ModelEntryItem']>> {
-  const res = await api.PATCH('/admin/model-entries/{id}', {
+  const res = await api.PATCH('/api/v1/admin/model-entries/{id}', {
     params: { path: { id } },
     body,
   } as unknown as PostInit);
@@ -135,7 +135,7 @@ function toTyped<T>(res: { data?: unknown; response: Response }): RawResult<T> {
 export async function postLogin(
   body: LoginReq,
 ): Promise<RawResult<Schemas['service.AuthResult']>> {
-  const res = await api.POST('/auth/login', { body } as unknown as PostInit);
+  const res = await api.POST('/api/v1/auth/login', { body } as unknown as PostInit);
   return toTyped(res);
 }
 
@@ -143,7 +143,7 @@ export async function postLogin(
 export async function postRegister(
   body: RegisterReq,
 ): Promise<RawResult<Schemas['service.AuthResult']>> {
-  const res = await api.POST('/auth/register', { body } as unknown as PostInit);
+  const res = await api.POST('/api/v1/auth/register', { body } as unknown as PostInit);
   return toTyped(res);
 }
 
@@ -151,7 +151,7 @@ export async function postRegister(
 export async function postChangePassword(
   body: ChangePasswordReq,
 ): Promise<RawResult<Schemas['service.AuthResult']>> {
-  const res = await api.POST('/auth/password', { body } as unknown as PostInit);
+  const res = await api.POST('/api/v1/auth/password', { body } as unknown as PostInit);
   return toTyped(res);
 }
 
@@ -160,7 +160,7 @@ export async function postUrlIngest(
   kbId: number,
   body: UrlIngestReq,
 ): Promise<RawResult<Schemas['service.DocumentItem']>> {
-  const res = await api.POST('/kbs/{kb}/documents/url', {
+  const res = await api.POST('/api/v1/kbs/{kb}/documents/url', {
     params: { path: { kb: kbId } },
     body,
   } as unknown as PostInit);
@@ -174,7 +174,7 @@ export async function postUploadFiles(
 ): Promise<RawResult<UploadResult>> {
   const form = new FormData();
   for (const f of files) form.append('files[]', f, f.name);
-  const res = await api.POST('/kbs/{kb}/documents/upload', {
+  const res = await api.POST('/api/v1/kbs/{kb}/documents/upload', {
     params: { path: { kb: kbId } },
     body: form,
     // FormData 让浏览器自动带 multipart boundary，禁止手工设置 Content-Type
@@ -188,7 +188,7 @@ export async function postUploadFiles(
 export async function postCreateUser(
   body: CreateUserReq,
 ): Promise<RawResult<Schemas['handler.createUserResp']>> {
-  const res = await api.POST('/admin/users', { body } as unknown as PostInit);
+  const res = await api.POST('/api/v1/admin/users', { body } as unknown as PostInit);
   return toTyped(res);
 }
 
@@ -197,7 +197,7 @@ export async function patchAdminUser(
   id: number,
   body: PatchUserReq,
 ): Promise<RawResult<Schemas['handler.patchUserResp']>> {
-  const res = await api.PATCH('/admin/users/{id}', {
+  const res = await api.PATCH('/api/v1/admin/users/{id}', {
     params: { path: { id } },
     body,
   } as unknown as PostInit);
@@ -208,7 +208,7 @@ export async function patchAdminUser(
 export async function postResetPassword(
   id: number,
 ): Promise<RawResult<Schemas['handler.resetPasswordResp']>> {
-  const res = await api.POST('/admin/users/{id}/reset-password', {
+  const res = await api.POST('/api/v1/admin/users/{id}/reset-password', {
     params: { path: { id } },
   });
   return toTyped(res);
@@ -218,7 +218,7 @@ export async function postResetPassword(
 export async function patchAdminSettings(
   body: PatchSettingsReq,
 ): Promise<RawResult<{ message?: string }>> {
-  const res = await api.PATCH('/admin/settings', { body } as unknown as PostInit);
+  const res = await api.PATCH('/api/v1/admin/settings', { body } as unknown as PostInit);
   return toTyped<{ message?: string }>(res);
 }
 
@@ -263,7 +263,7 @@ export interface EmailSettings {
 export async function postInvitations(
   emails: string[],
 ): Promise<RawResult<{ results: InviteResult[] }>> {
-  const res = await api.POST('/admin/invitations', { body: { emails } } as unknown as PostInit);
+  const res = await api.POST('/api/v1/admin/invitations', { body: { emails } } as unknown as PostInit);
   return toTyped<{ results: InviteResult[] }>(res);
 }
 
@@ -275,7 +275,7 @@ export async function getInvitations(
 ): Promise<RawResult<{ items?: InviteItem[]; total: number; page: number; page_size: number }>> {
   const q = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
   if (status) q.set('status', status);
-  const res = await api.GET('/admin/invitations', {
+  const res = await api.GET('/api/v1/admin/invitations', {
     params: { query: Object.fromEntries(q) },
   } as unknown as Parameters<typeof api.GET>[1]);
   return toTyped(res);
@@ -285,7 +285,7 @@ export async function getInvitations(
 export async function postResendInvitation(
   id: number,
 ): Promise<RawResult<InviteItem>> {
-  const res = await api.POST('/admin/invitations/{id}/resend', {
+  const res = await api.POST('/api/v1/admin/invitations/{id}/resend', {
     params: { path: { id } },
   });
   return toTyped<InviteItem>(res);
@@ -295,13 +295,13 @@ export async function postResendInvitation(
 export async function deleteInvitation(
   id: number,
 ): Promise<RawResult<{ message?: string }>> {
-  const res = await api.DELETE('/admin/invitations/{id}', { params: { path: { id } } });
+  const res = await api.DELETE('/api/v1/admin/invitations/{id}', { params: { path: { id } } });
   return toTyped<{ message?: string }>(res);
 }
 
 /** GET /admin/email-settings：SMTP 配置（密码不回显）。 */
 export async function getEmailSettings(): Promise<RawResult<EmailSettings>> {
-  const res = await api.GET('/admin/email-settings');
+  const res = await api.GET('/api/v1/admin/email-settings');
   return toTyped<EmailSettings>(res);
 }
 
@@ -309,7 +309,7 @@ export async function getEmailSettings(): Promise<RawResult<EmailSettings>> {
 export async function patchEmailSettings(
   body: EmailSettings & { password?: string },
 ): Promise<RawResult<{ message?: string }>> {
-  const res = await api.PATCH('/admin/email-settings', { body } as unknown as PostInit);
+  const res = await api.PATCH('/api/v1/admin/email-settings', { body } as unknown as PostInit);
   return toTyped<{ message?: string }>(res);
 }
 
@@ -317,7 +317,7 @@ export async function patchEmailSettings(
 export async function postEmailTest(
   to: string,
 ): Promise<RawResult<{ message?: string }>> {
-  const res = await api.POST('/admin/email-settings/test', { body: { to } } as unknown as PostInit);
+  const res = await api.POST('/api/v1/admin/email-settings/test', { body: { to } } as unknown as PostInit);
   return toTyped<{ message?: string }>(res);
 }
 
@@ -325,7 +325,7 @@ export async function postEmailTest(
 export async function getInvitation(
   token: string,
 ): Promise<RawResult<{ email: string; expires_at: string }>> {
-  const res = await api.GET('/auth/invitations/{token}', { params: { path: { token } } });
+  const res = await api.GET('/api/v1/auth/invitations/{token}', { params: { path: { token } } });
   return toTyped(res);
 }
 
@@ -335,13 +335,13 @@ export async function postRegisterInvited(body: {
   username: string;
   password: string;
 }): Promise<RawResult<Schemas['service.AuthResult']>> {
-  const res = await api.POST('/auth/register/invited', { body } as unknown as PostInit);
+  const res = await api.POST('/api/v1/auth/register/invited', { body } as unknown as PostInit);
   return toTyped<Schemas['service.AuthResult']>(res);
 }
 
 /** GET /auth/bootstrap（公开）：系统是否未初始化（零用户）——登录页据此显隐「初始化管理员」表单（P0-3）。 */
 export async function getBootstrapStatus(): Promise<RawResult<{ needs_bootstrap?: boolean }>> {
-  const res = await api.GET('/auth/bootstrap');
+  const res = await api.GET('/api/v1/auth/bootstrap');
   return toTyped<{ needs_bootstrap?: boolean }>(res);
 }
 
@@ -349,7 +349,7 @@ export async function getBootstrapStatus(): Promise<RawResult<{ needs_bootstrap?
 
 /** GET /auth/oidc/status（公开）：登录页据此显隐「企业账号登录」。 */
 export async function getOidcStatus(): Promise<RawResult<{ enabled?: boolean }>> {
-  const res = await api.GET('/auth/oidc/status');
+  const res = await api.GET('/api/v1/auth/oidc/status');
   return toTyped<{ enabled?: boolean }>(res);
 }
 
@@ -357,7 +357,7 @@ export async function getOidcStatus(): Promise<RawResult<{ enabled?: boolean }>>
 export async function postOidcToken(
   code: string,
 ): Promise<RawResult<Schemas['service.AuthResult']>> {
-  const res = await api.POST('/auth/oidc/token', { body: { code } } as unknown as PostInit);
+  const res = await api.POST('/api/v1/auth/oidc/token', { body: { code } } as unknown as PostInit);
   return toTyped<Schemas['service.AuthResult']>(res);
 }
 
@@ -368,7 +368,7 @@ export async function patchConversation(
   cId: number,
   body: RenameConversationReq,
 ): Promise<RawResult<{ message?: string }>> {
-  const res = await api.PATCH('/conversations/{c}', {
+  const res = await api.PATCH('/api/v1/conversations/{c}', {
     params: { path: { c: cId } },
     body,
   } as unknown as PostInit);
@@ -380,9 +380,25 @@ export async function postMessageFeedback(
   mId: number,
   body: MessageFeedbackReq,
 ): Promise<RawResult<{ message?: string }>> {
-  const res = await api.POST('/messages/{m}/feedback', {
+  const res = await api.POST('/api/v1/messages/{m}/feedback', {
     params: { path: { m: mId } },
     body,
   } as unknown as PostInit);
   return toTyped<{ message?: string }>(res);
+}
+
+/* ================= 个人资料（头像 multipart） ================= */
+
+/** PUT /auth/me/avatar：multipart file（JPEG/PNG/GIF/WebP，≤2MB，服务端裁成 256×256 PNG）。 */
+export async function putAvatar(
+  file: File,
+): Promise<RawResult<Schemas['service.ProfileItem']>> {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  // 契约把 multipart 声明为 { file: string }，运行时传 FormData（openapi-fetch 原生透传并
+  // 由浏览器补 boundary）——与 postUploadFiles 同一处理方式。
+  const res = await api.PUT('/api/v1/auth/me/avatar', {
+    body: form,
+  } as unknown as { body: { file: string } });
+  return toTyped<Schemas['service.ProfileItem']>(res);
 }

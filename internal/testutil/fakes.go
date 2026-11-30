@@ -22,15 +22,17 @@ import (
 // ---- 用户存储替身 ----
 
 type FakeUserRepo struct {
-	mu               sync.Mutex
-	byName           map[string]*model.User
-	nextID           int64
-	ErrOnList        error // 注入 List 错误
-	ErrOnSave        error // 注入 Save 错误
-	ErrOnCreate      error // 注入 Create 错误
-	ErrOnCount       error // 注入 Count 错误
-	ErrOnCountAdmins error // 注入 CountAdmins 错误
-	ErrOnKBCount     error // 注入 CountKBMemberships 错误
+	mu                    sync.Mutex
+	byName                map[string]*model.User
+	nextID                int64
+	ErrOnList             error // 注入 List 错误
+	ErrOnSave             error // 注入 Save 错误
+	ErrOnCreate           error // 注入 Create 错误
+	ErrOnCount            error // 注入 Count 错误
+	ErrOnCountAdmins      error // 注入 CountAdmins 错误
+	ErrOnKBCount          error // 注入 CountKBMemberships 错误
+	ErrOnUpdateLoginState error // 注入 UpdateLoginState 错误
+	ErrOnUpdatePassword   error // 注入 UpdatePassword 错误
 }
 
 func NewFakeUsers() *FakeUserRepo {
@@ -79,6 +81,19 @@ func (f *FakeUserRepo) GetByEmail(_ context.Context, email string) (*model.User,
 	defer f.mu.Unlock()
 	for _, u := range f.byName {
 		if u.Email != nil && strings.EqualFold(*u.Email, email) {
+			cp := *u
+			return &cp, nil
+		}
+	}
+	return nil, repo.ErrNotFound
+}
+
+// GetByPhone 按手机号查找（登录身份之一）；精确匹配，与真实现一致。
+func (f *FakeUserRepo) GetByPhone(_ context.Context, phone string) (*model.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.byName {
+		if u.Phone != nil && *u.Phone == phone {
 			cp := *u
 			return &cp, nil
 		}
@@ -191,6 +206,154 @@ func (f *FakeUserRepo) CountKBMemberships(_ context.Context, userID int64) (int6
 	return 0, nil
 }
 
+// UpdateLoginState 登录链路按列写回失败计数与锁定时间（与真实现同语义，只动这两列）。
+func (f *FakeUserRepo) UpdateLoginState(_ context.Context, userID int64, failedAttempts int, lockedUntil *time.Time) error {
+	if f.ErrOnUpdateLoginState != nil {
+		return f.ErrOnUpdateLoginState
+	}
+	return f.updateByID(userID, func(u *model.User) {
+		u.FailedAttempts = failedAttempts
+		u.LockedUntil = lockedUntil
+	})
+}
+
+// UpdatePassword 改密按列写回密码哈希、清除首登标记、版本号。
+func (f *FakeUserRepo) UpdatePassword(_ context.Context, userID int64, passwordHash string, tokenVersion int) error {
+	if f.ErrOnUpdatePassword != nil {
+		return f.ErrOnUpdatePassword
+	}
+	return f.updateByID(userID, func(u *model.User) {
+		u.PasswordHash = passwordHash
+		u.MustChangePassword = false
+		u.TokenVersion = tokenVersion
+	})
+}
+
+// UpdateFields 按列更新（个人资料用）：只允许资料列，username 恒不可改。
+func (f *FakeUserRepo) UpdateFields(_ context.Context, userID int64, cols map[string]any) error {
+	if _, ok := cols["username"]; ok {
+		return errors.New("username 不可修改")
+	}
+	return f.updateByID(userID, func(u *model.User) { applyUserFields(u, cols) })
+}
+
+// SetPhone 设置/清除手机号；重复手机号按唯一冲突处理（模拟 uq_users_phone）。
+func (f *FakeUserRepo) SetPhone(_ context.Context, userID int64, phone *string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if phone != nil {
+		for _, u := range f.byName {
+			if u.ID != userID && u.Phone != nil && *u.Phone == *phone {
+				return &repo.UniqueConflictError{Constraint: repo.UniquePhone}
+			}
+		}
+	}
+	return f.updateByIDLocked(userID, func(u *model.User) { u.Phone = phone })
+}
+
+// StartEmailChange 记录待验证邮箱与验证码。
+func (f *FakeUserRepo) StartEmailChange(_ context.Context, userID int64, email, codeHash string, expiresAt, sentAt time.Time) error {
+	return f.updateByID(userID, func(u *model.User) {
+		u.PendingEmail = &email
+		u.EmailCodeHash = &codeHash
+		u.EmailCodeExpiresAt = &expiresAt
+		u.EmailCodeAttempts = 0
+		u.EmailCodeSentAt = &sentAt
+	})
+}
+
+// BumpEmailCodeAttempts 验证码错误一次。
+func (f *FakeUserRepo) BumpEmailCodeAttempts(_ context.Context, userID int64) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.byName {
+		if u.ID == userID && u.EmailCodeHash != nil {
+			u.EmailCodeAttempts++
+			return u.EmailCodeAttempts, nil
+		}
+	}
+	return 0, repo.ErrNotFound
+}
+
+// ConfirmEmailChange 原子确认：哈希匹配且未过期才生效；目标邮箱被并发占用按唯一冲突处理。
+func (f *FakeUserRepo) ConfirmEmailChange(_ context.Context, userID int64, codeHash string, now time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var target *model.User
+	for _, u := range f.byName {
+		if u.ID == userID {
+			target = u
+			break
+		}
+	}
+	if target == nil || target.EmailCodeHash == nil || *target.EmailCodeHash != codeHash ||
+		target.EmailCodeExpiresAt == nil || !now.Before(*target.EmailCodeExpiresAt) || target.PendingEmail == nil {
+		return false, nil
+	}
+	// 另一账号已持有目标邮箱 → 模拟 uq_users_email 冲突
+	for _, u := range f.byName {
+		if u.ID != userID && u.Email != nil && *u.Email == *target.PendingEmail {
+			return false, &repo.UniqueConflictError{Constraint: repo.UniqueEmail}
+		}
+	}
+	email := *target.PendingEmail
+	target.Email = &email
+	target.PendingEmail, target.EmailCodeHash, target.EmailCodeExpiresAt, target.EmailCodeSentAt = nil, nil, nil, nil
+	target.EmailCodeAttempts = 0
+	cp := *target
+	f.byName[target.Username] = &cp
+	return true, nil
+}
+
+// ClearEmailChange 放弃改绑。
+func (f *FakeUserRepo) ClearEmailChange(_ context.Context, userID int64) error {
+	return f.updateByID(userID, func(u *model.User) {
+		u.PendingEmail, u.EmailCodeHash, u.EmailCodeExpiresAt, u.EmailCodeSentAt = nil, nil, nil, nil
+		u.EmailCodeAttempts = 0
+	})
+}
+
+// updateByID 按主键原位修改（map 以 username 为键，先查 ID 定位再改副本）。
+func (f *FakeUserRepo) updateByID(userID int64, fn func(u *model.User)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.updateByIDLocked(userID, fn)
+}
+
+func (f *FakeUserRepo) updateByIDLocked(userID int64, fn func(u *model.User)) error {
+	for name, u := range f.byName {
+		if u.ID == userID {
+			fn(u)
+			cp := *u
+			f.byName[name] = &cp
+			return nil
+		}
+	}
+	return repo.ErrNotFound
+}
+
+// applyUserFields 把列名 → 值映射应用到用户（仅资料列）。
+func applyUserFields(u *model.User, cols map[string]any) {
+	for k, v := range cols {
+		switch k {
+		case "display_name":
+			u.DisplayName = v.(string)
+		case "phone":
+			u.Phone = v.(*string)
+		case "pending_email":
+			u.PendingEmail = v.(*string)
+		case "email_code_hash":
+			u.EmailCodeHash = v.(*string)
+		case "email_code_expires_at":
+			u.EmailCodeExpiresAt = v.(*time.Time)
+		case "email_code_attempts":
+			u.EmailCodeAttempts = v.(int)
+		case "email_code_sent_at":
+			u.EmailCodeSentAt = v.(*time.Time)
+		}
+	}
+}
+
 // Snapshot 按用户名取副本（断言用）。
 func (f *FakeUserRepo) Snapshot(name string) *model.User {
 	f.mu.Lock()
@@ -209,6 +372,67 @@ func (f *FakeUserRepo) Mutate(name string, fn func(u *model.User)) {
 	if u, ok := f.byName[name]; ok {
 		fn(u)
 	}
+}
+
+// MutateByID 按用户 ID 原位修改字段（断言前置状态用）。
+func (f *FakeUserRepo) MutateByID(userID int64, fn func(u *model.User)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for name, u := range f.byName {
+		if u.ID == userID {
+			fn(u)
+			cp := *u
+			f.byName[name] = &cp
+			return
+		}
+	}
+}
+
+// ---- 头像替身 ----
+
+// FakeAvatarRepo 内存头像存储（满足 service.AvatarRepo）。
+type FakeAvatarRepo struct {
+	mu   sync.Mutex
+	data map[int64][]byte
+}
+
+func NewFakeAvatars() *FakeAvatarRepo {
+	return &FakeAvatarRepo{data: map[int64][]byte{}}
+}
+
+func (f *FakeAvatarRepo) Upsert(_ context.Context, userID int64, d []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := make([]byte, len(d))
+	copy(cp, d)
+	f.data[userID] = cp
+	return nil
+}
+
+func (f *FakeAvatarRepo) Get(_ context.Context, userID int64) ([]byte, time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.data[userID]
+	if !ok {
+		return nil, time.Time{}, repo.ErrNotFound
+	}
+	cp := make([]byte, len(d))
+	copy(cp, d)
+	return cp, time.Now(), nil
+}
+
+func (f *FakeAvatarRepo) Delete(_ context.Context, userID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.data, userID)
+	return nil
+}
+
+func (f *FakeAvatarRepo) Exists(_ context.Context, userID int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.data[userID]
+	return ok, nil
 }
 
 // ---- 设置与审计替身 ----
