@@ -48,17 +48,24 @@ def parse_go_test(text):
 
 
 def parse_test_list(text):
-    """解析 go test -list 输出：{pkg: [test names]}，并筛选边界值/等价类相关用例"""
-    pkgs, cur = {}, None
+    """解析 go test -list 输出：{pkg: [test names]}。
+    输出顺序：每个包先列用例名，随后以 `ok\\t<pkg>\\t<time>`（或 FAIL/`?` 无测试）结尾。"""
+    pkgs, pending = {}, []
     for line in text.splitlines():
-        if line.startswith("=== RUN") or not line.strip():
+        s = line.strip()
+        if not s:
             continue
-        if not line.startswith(("Test", "Example", "Benchmark", "Fuzz")) and ("woodpecker" in line or line.endswith(":")):
-            cur = line.strip().rstrip(":")
-            pkgs[cur] = []
+        m = re.match(r"^(ok|FAIL)\s+(woodpecker/\S+)", line)
+        if m:
+            if m.group(2) not in pkgs:
+                pkgs[m.group(2)] = pending
+            pending = []
             continue
-        if cur and line.strip():
-            pkgs[cur].append(line.strip())
+        if s.startswith(("?", "can't load", "#")):
+            pending = []
+            continue
+        if s.startswith(("Test", "Example", "Benchmark", "Fuzz")):
+            pending.append(s)
     return pkgs
 
 
@@ -112,6 +119,7 @@ def parse_mutation():
 def parse_web():
     """解析前端测试日志：vitest 汇总 / eslint 问题数 / typecheck 输出。"""
     wt = read("bin-web-test.log")
+    wt = re.sub(r"\x1b\[[0-9;]*m", "", wt)  # 去除 ANSI 颜色码
     files = re.search(r"Test Files\s+(\d+)\s+passed", wt)
     tests = re.search(r"Tests\s+([\d,]+)\s+passed", wt)
     failed_tests = re.search(r"Tests\s+([\d,]+)\s+failed", wt)
@@ -124,7 +132,7 @@ def parse_web():
     else:
         lint_n, lint_err, lint_warn = -1, -1, -1  # 无法解析，视为失败
     tc = read("bin-web-typecheck.log")
-    tc_ok = tc.strip() == ""
+    tc_ok = not re.search(r"error TS\d+", tc)  # tsc 失败时输出含 error TSxxxx；仅 npm notice 即通过
     return {
         "files": int(files.group(1)) if files else None,
         "tests": int(tests.group(1).replace(",", "")) if tests else None,
@@ -132,6 +140,27 @@ def parse_web():
         "lint_n": lint_n, "lint_err": lint_err, "lint_warn": lint_warn,
         "typecheck_ok": tc_ok,
     }
+
+
+def parse_e2e():
+    """解析 E2E 冒烟输出（smoke-runner 直跑格式或 playwright list 格式）。"""
+    txt = read("bin-web-e2e.log")
+    if not txt.strip():
+        return None
+    if "SMOKE ALL PASSED" in txt:
+        passed = txt.count("PASS ")
+        return {"passed": passed, "failed": 0, "ran": True}
+    if "FAIL" in txt:
+        passed = len(re.findall(r"^PASS ", txt, re.M))
+        failed = len(re.findall(r"^FAIL", txt, re.M))
+        return {"passed": passed, "failed": max(failed, 1), "ran": True}
+    p = re.search(r"(\d+)\s+passed", txt)
+    f = re.search(r"(\d+)\s+failed", txt)
+    if not (p or f):
+        return None
+    return {"passed": int(p.group(1)) if p else 0,
+            "failed": int(f.group(1)) if f else 0,
+            "ran": True}
 
 
 def parse_apifox():
@@ -167,6 +196,7 @@ def main():
     mut = parse_mutation()
     apifox = parse_apifox()
     web = parse_web()
+    e2e = parse_e2e()
 
     total_cover = None
     m = re.search(r"total:\s+\(statements\)\s+([\d.]+)%", cover_log)
@@ -265,10 +295,17 @@ def main():
          ("TypeScript 类型检查", "npm run typecheck",
           "通过" if web["typecheck_ok"] else f"失败：<pre>{html.escape(read('bin-web-typecheck.log'))}</pre>")])
 
+    if e2e:
+        sec_web += table(
+            ["端到端测试（Playwright）", "命令", "结果"],
+            [("五步冒烟：登录→建库→上传→检索→SSE 问答", "npm run test:e2e",
+              f'<span class="{"pass" if e2e["failed"] == 0 else "fail"}">{e2e["passed"]} 通过 / {e2e["failed"]} 失败</span>')])
+
     # ---- 汇总判定 ----
     all_ok = (unit_fail == 0 and race_fail == 0 and it_fail == 0 and vet_code == 0
               and lint_code == 0 and web["failed"] == 0 and web["lint_err"] <= 0
-              and web["typecheck_ok"])
+              and web["typecheck_ok"] and (e2e is None or e2e["failed"] == 0)
+              and (apifox is None or apifox.get("data", {}).get("failCount", 0) == 0))
 
     kpis = (
         f'<div class="kpis">'

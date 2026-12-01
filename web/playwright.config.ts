@@ -23,9 +23,13 @@ export default defineConfig({
     // （上游已知问题 microsoft/playwright#38276）——失败摘要打不出来、进程不退出；
     // 本机先关 trace，需要排查失败时临时改回
     trace: 'off',
-    // Windows 实测：headless（含完整 Chromium 新 headless）的 Browser.close 会挂死；
-    // 有头模式收尾正常——本机 e2e 走 headful（CI 沙箱不受影响）
-    headless: false,
+    // Windows 实测：headful（channel chrome）在后台会话/无交互桌面的 shell 中
+    // worker 挂死（900s globalTimeout 到点强杀）；headless + 关 GPU 参数组合稳定，
+    // --disable-gpu --no-sandbox 规避 headless shell GPU 崩溃问题
+    headless: true,
+    launchOptions: {
+      args: ['--disable-gpu', '--no-sandbox'],
+    },
     viewport: { width: 1280, height: 800 },
   },
   webServer: {
