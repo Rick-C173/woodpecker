@@ -15,7 +15,7 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
-        "/admin/audit-logs": {
+        "/api/v1/admin/audit-logs": {
             "get": {
                 "description": "审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。\n\n权限：管理员。",
                 "produces": [
@@ -108,7 +108,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/email-settings": {
+        "/api/v1/admin/email-settings": {
             "get": {
                 "security": [
                     {
@@ -174,7 +174,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/email-settings/test": {
+        "/api/v1/admin/email-settings/test": {
             "post": {
                 "security": [
                     {
@@ -228,7 +228,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/feedbacks": {
+        "/api/v1/admin/feedbacks": {
             "get": {
                 "description": "点踩反馈列表（FR-14，分页，新到旧）。联查被点踩回答与反馈人，message_text 为回答内容截断摘要。\n\n权限：管理员。",
                 "produces": [
@@ -315,7 +315,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/feedbacks/stats": {
+        "/api/v1/admin/feedbacks/stats": {
             "get": {
                 "security": [
                     {
@@ -346,7 +346,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/groups": {
+        "/api/v1/admin/groups": {
             "get": {
                 "security": [
                     {
@@ -430,7 +430,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/groups/{id}": {
+        "/api/v1/admin/groups/{id}": {
             "delete": {
                 "security": [
                     {
@@ -519,7 +519,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/groups/{id}/members": {
+        "/api/v1/admin/groups/{id}/members": {
             "get": {
                 "security": [
                     {
@@ -615,7 +615,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/groups/{id}/members/{user}": {
+        "/api/v1/admin/groups/{id}/members/{user}": {
             "delete": {
                 "security": [
                     {
@@ -660,7 +660,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/invitations": {
+        "/api/v1/admin/invitations": {
             "get": {
                 "security": [
                     {
@@ -781,7 +781,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/invitations/{id}": {
+        "/api/v1/admin/invitations/{id}": {
             "delete": {
                 "security": [
                     {
@@ -820,7 +820,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/invitations/{id}/resend": {
+        "/api/v1/admin/invitations/{id}/resend": {
             "post": {
                 "security": [
                     {
@@ -860,7 +860,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/model-entries": {
+        "/api/v1/admin/model-entries": {
             "get": {
                 "security": [
                     {
@@ -947,24 +947,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "is_default": {
-                                    "type": "boolean"
-                                },
-                                "model_name": {
-                                    "type": "string"
-                                },
-                                "params": {
-                                    "type": "object"
-                                },
-                                "purpose": {
-                                    "type": "string"
-                                },
-                                "service_id": {
-                                    "type": "integer"
-                                }
-                            }
+                            "$ref": "#/definitions/handler.createModelEntryReq"
                         }
                     }
                 ],
@@ -1001,7 +984,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/model-entries/{id}": {
+        "/api/v1/admin/model-entries/{id}": {
             "delete": {
                 "security": [
                     {
@@ -1104,21 +1087,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "is_default": {
-                                    "type": "boolean"
-                                },
-                                "model_name": {
-                                    "type": "string"
-                                },
-                                "params": {
-                                    "type": "object"
-                                },
-                                "purpose": {
-                                    "type": "string"
-                                }
-                            }
+                            "$ref": "#/definitions/handler.patchModelEntryReq"
                         }
                     }
                 ],
@@ -1166,7 +1135,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/model-services": {
+        "/api/v1/admin/model-services": {
             "get": {
                 "security": [
                     {
@@ -1287,7 +1256,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/model-services/{id}": {
+        "/api/v1/admin/model-services/{id}": {
             "delete": {
                 "security": [
                     {
@@ -1452,7 +1421,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/model-services/{id}/test": {
+        "/api/v1/admin/model-services/{id}/test": {
             "post": {
                 "security": [
                     {
@@ -1514,7 +1483,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/oidc-settings": {
+        "/api/v1/admin/oidc-settings": {
             "get": {
                 "security": [
                     {
@@ -1615,7 +1584,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/oidc-settings/test": {
+        "/api/v1/admin/oidc-settings/test": {
             "post": {
                 "security": [
                     {
@@ -1660,7 +1629,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/settings": {
+        "/api/v1/admin/settings": {
             "get": {
                 "description": "系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。\n\n权限：管理员。缺省值直接展示，前端一次拉全。",
                 "produces": [
@@ -1697,6 +1666,17 @@ const docTemplate = `{
                     "settings"
                 ],
                 "summary": "更新系统设置（记审计）",
+                "parameters": [
+                    {
+                        "description": "待更新的设置（至少提供一项）",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/service.UpdateRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1724,7 +1704,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/users": {
+        "/api/v1/admin/users": {
             "get": {
                 "description": "用户列表（分页，按创建时间排序）。status: 1=启用 2=禁用；含 must_change_password 与 kb_count（所属库数量）。\n\n权限：管理员（普通用户 403）。",
                 "produces": [
@@ -1804,6 +1784,17 @@ const docTemplate = `{
                     "admin-users"
                 ],
                 "summary": "创建用户（返回一次性初始密码）",
+                "parameters": [
+                    {
+                        "description": "新用户信息",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.createUserReq"
+                        }
+                    }
+                ],
                 "responses": {
                     "201": {
                         "description": "Created",
@@ -1826,7 +1817,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/users/{id}": {
+        "/api/v1/admin/users/{id}": {
             "patch": {
                 "description": "禁用/启用账号、设/撤管理员（字段缺省不修改）。\n\n保护规则：禁用自己 → 422 USER_002；撤销最后一个管理员 → 422 USER_003。权限变更（禁用/撤管理员）后旧 token 立即失效（token_version 不符 → 401 AUTH_004）。\n\n权限：管理员。",
                 "consumes": [
@@ -1840,6 +1831,15 @@ const docTemplate = `{
                 ],
                 "summary": "禁用/启用、设/撤管理员（USER_002/003 保护）",
                 "parameters": [
+                    {
+                        "description": "待修改字段（均可缺省）",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.patchUserReq"
+                        }
+                    },
                     {
                         "type": "integer",
                         "description": "ID",
@@ -1870,7 +1870,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/admin/users/{id}/reset-password": {
+        "/api/v1/admin/users/{id}/reset-password": {
             "post": {
                 "description": "重置用户密码，响应含**一次性初始密码**。重置后 must_change_password=true，旧 token 立即失效。\n\n权限：管理员。",
                 "produces": [
@@ -1905,7 +1905,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/bootstrap": {
+        "/api/v1/auth/bootstrap": {
             "get": {
                 "description": "返回系统是否尚未初始化（零用户）。前端登录页据此展示「初始化管理员」表单：\n首个注册用户自动成为管理员（POST /auth/register，FR-01 首管理员引导）。\n\n权限：公开。",
                 "produces": [
@@ -1930,7 +1930,148 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/invitations/{token}": {
+        "/api/v1/auth/email/change-requests": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "向新邮箱发送 6 位验证码（10 分钟有效、60 秒冷却、最多试 5 次）。验证通过前旧邮箱照常可用。\nSSO 账号由身份提供商管理邮箱，返回 422；邮件服务未配置返回 422 EMAIL_001。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "发起邮箱改绑（发送验证码）",
+                "parameters": [
+                    {
+                        "description": "新邮箱",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.requestEmailChangeReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ProfileItem"
+                        }
+                    },
+                    "409": {
+                        "description": "USER_005 邮箱已被占用",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "VALIDATION_FAILED / EMAIL_001",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "429": {
+                        "description": "RATE_LIMITED 发送冷却中",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "放弃邮箱改绑",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "cancelled": {
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/email/confirm": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "验证码正确即把待验证邮箱设为生效邮箱。错误 5 次后需重新获取（AUTH_011）。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "确认邮箱改绑",
+                "parameters": [
+                    {
+                        "description": "验证码",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.confirmEmailChangeReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ProfileItem"
+                        }
+                    },
+                    "409": {
+                        "description": "USER_005 邮箱已被并发占用",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "410": {
+                        "description": "AUTH_012 验证码已过期或未申请",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "AUTH_011 验证码错误",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/invitations/{token}": {
             "get": {
                 "description": "返回邀请邮箱（只读展示）与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。",
                 "produces": [
@@ -1967,9 +2108,9 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/login": {
+        "/api/v1/auth/login": {
             "post": {
-                "description": "登录，返回 JWT token 与 must_change_password / is_admin 标记。\n\n连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /healthz 外所有接口返回 403 AUTH_07。\n\n权限：公开。",
+                "description": "登录，返回 JWT token 与 must_change_password / is_admin 标记。\n\n连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /api/v1/healthz 外所有接口返回 403 AUTH_07。\n\n权限：公开。",
                 "consumes": [
                     "application/json"
                 ],
@@ -1980,6 +2121,17 @@ const docTemplate = `{
                     "auth"
                 ],
                 "summary": "登录",
+                "parameters": [
+                    {
+                        "description": "登录凭证",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.loginReq"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -2007,7 +2159,226 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/oidc/callback": {
+        "/api/v1/auth/me": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "昵称 / 邮箱（含改绑进行中的待验证邮箱）/ 手机号 / 头像标记等。\n\n权限：登录（首登未改密期间亦可访问）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "当前用户资料",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ProfileItem"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "1~32 个字符，允许重名；传空串清除（回退显示登录名）。登录名不可修改。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "修改昵称",
+                "parameters": [
+                    {
+                        "description": "昵称",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.updateDisplayNameReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ProfileItem"
+                        }
+                    },
+                    "422": {
+                        "description": "VALIDATION_FAILED 超长或含换行",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/me/avatar": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "multipart 字段 file；服务端居中裁剪并缩放为 256×256 PNG 入库。仅登录用户可读。",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "上传头像",
+                "parameters": [
+                    {
+                        "type": "file",
+                        "description": "头像图片",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ProfileItem"
+                        }
+                    },
+                    "413": {
+                        "description": "图片超过 2MB",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "VALIDATION_FAILED 非图片或尺寸超限",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "移除头像",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ProfileItem"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/me/phone": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "中国大陆 11 位手机号（可带 +86 前缀、空格或横线分隔），全局唯一；手机号可作为登录身份。\n本地密码账号必须携带当前密码（AUTH_013）；SSO 账号免密确认。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "设置手机号",
+                "parameters": [
+                    {
+                        "description": "手机号 + 当前密码",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.setPhoneReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ProfileItem"
+                        }
+                    },
+                    "409": {
+                        "description": "USER_004 手机号已被占用",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "AUTH_013 当前密码错误 / VALIDATION_FAILED 格式非法或与现有登录名相同",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "清除后手机号不再作为登录身份。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "清除手机号",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ProfileItem"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/oidc/callback": {
             "get": {
                 "description": "校验 state/cookie → 换 token、JIT 建号、组同步 → 302 前端 ` + "`" + `/?oidc=\u003c一次性code\u003e` + "`" + `；失败 302 ` + "`" + `/?oidc_error=\u003c原因\u003e` + "`" + `。",
                 "tags": [
@@ -2024,7 +2395,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/oidc/login": {
+        "/api/v1/auth/oidc/login": {
             "get": {
                 "description": "state+nonce+PKCE verifier 存 HttpOnly cookie（10 分钟）；未启用 404。",
                 "tags": [
@@ -2047,7 +2418,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/oidc/status": {
+        "/api/v1/auth/oidc/status": {
             "get": {
                 "description": "` + "`" + `{enabled}` + "`" + `，登录页据此显隐「企业账号登录」。",
                 "produces": [
@@ -2072,7 +2443,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/oidc/token": {
+        "/api/v1/auth/oidc/token": {
             "post": {
                 "description": "` + "`" + `{code}` + "`" + ` 一次性 60s；响应与密码登录同构 AuthResult。",
                 "consumes": [
@@ -2117,7 +2488,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/password": {
+        "/api/v1/auth/password": {
             "post": {
                 "security": [
                     {
@@ -2135,6 +2506,17 @@ const docTemplate = `{
                     "auth"
                 ],
                 "summary": "修改自己密码（含首登强制改密）",
+                "parameters": [
+                    {
+                        "description": "原密码与新密码",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.changePasswordReq"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -2157,7 +2539,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/register": {
+        "/api/v1/auth/register": {
             "post": {
                 "description": "自助注册（FR-01，默认关闭，系统设置 self_register 控制）。首个注册用户自动成为管理员。\n\n错误：403 AUTH_005 自助注册未开放；409 USER_001 用户名已存在；422 AUTH_006 密码不符合规则（至少 8 位）。\n\n权限：公开（设置开启时）。",
                 "consumes": [
@@ -2170,6 +2552,17 @@ const docTemplate = `{
                     "auth"
                 ],
                 "summary": "自助注册（首个用户自动成为管理员；默认关闭，见 FR-01）",
+                "parameters": [
+                    {
+                        "description": "用户名与密码",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.registerReq"
+                        }
+                    }
+                ],
                 "responses": {
                     "201": {
                         "description": "注册成功，直接返回登录态",
@@ -2198,7 +2591,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/auth/register/invited": {
+        "/api/v1/auth/register/invited": {
             "post": {
                 "description": "token 一次性且 7 天有效；注册成功即作废邀请；一律普通用户（管理员由提升产生）。",
                 "consumes": [
@@ -2249,7 +2642,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/conversations/{c}": {
+        "/api/v1/conversations/{c}": {
             "get": {
                 "description": "会话详情：基础信息 + 全部消息（含每条回答的 citations 引用与我（当前请求者）的 feedback 点踩）。\n\n访问规则：先校验会话所属知识库的成员资格（R6 非成员 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可访问任意会话。被移除的成员立即失去历史会话访问。\n\n权限：会话所属用户或管理员。",
                 "produces": [
@@ -2335,6 +2728,9 @@ const docTemplate = `{
             },
             "patch": {
                 "description": "重命名会话。字段缺省不修改；title 必填。\n\n权限：会话所属用户（管理员也只能改自己的？——与实现一致：管理员可访问任意会话，但重命名/删除按所属用户语义处理）。",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -2343,6 +2739,15 @@ const docTemplate = `{
                 ],
                 "summary": "重命名会话",
                 "parameters": [
+                    {
+                        "description": "新标题",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.renameConversationReq"
+                        }
+                    },
                     {
                         "type": "integer",
                         "description": "会话 ID",
@@ -2384,7 +2789,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/conversations/{c}/messages": {
+        "/api/v1/conversations/{c}/messages": {
             "post": {
                 "description": "提问（SSE 流式回答）。Content-Type: text/event-stream。\n\n事件流顺序：delta*（回答增量，多次）→ citations?（引用列表，仅当回答中出现 [n] 标注且引用有效时发一次）→ done（结束）。异常时发 error 终止；每 15s 发 ping 心跳防代理断连。\n\ncitations 规则（审计 P1-16）：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done（PRD FR-07）。\n\n停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。\n\n流式期间消息不落库，done 时才写库（含 tokens 与 citations）。\n\n权限：会话所属用户（管理员可代任意会话提问）；问答限流 10 req/min/用户 → 429 RATE_LIMITED。",
                 "consumes": [
@@ -2454,9 +2859,9 @@ const docTemplate = `{
                 }
             }
         },
-        "/healthz": {
+        "/api/v1/healthz": {
             "get": {
-                "description": "存活探针（livenessProbe 用）。进程可服务请求即返回 {\"status\":\"ok\"}；**有意不探测** DB/Redis（依赖抖动时重启进程只会放大故障），依赖就绪判定交给 /readyz。响应同时挂在根路径与 /api/v1 下。\n\n权限：公开。",
+                "description": "存活探针（livenessProbe 用）。进程可服务请求即返回 {\"status\":\"ok\"}；**有意不探测** DB/Redis（依赖抖动时重启进程只会放大故障），依赖就绪判定交给 /api/v1/readyz。全部端点统一挂在 /api/v1 下，根路径不提供副本。\n\n权限：公开。",
                 "produces": [
                     "application/json"
                 ],
@@ -2479,7 +2884,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs": {
+        "/api/v1/kbs": {
             "get": {
                 "security": [
                     {
@@ -2617,7 +3022,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}": {
+        "/api/v1/kbs/{kb}": {
             "get": {
                 "security": [
                     {
@@ -2812,7 +3217,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/conversations": {
+        "/api/v1/kbs/{kb}/conversations": {
             "get": {
                 "description": "我在该知识库下的会话列表（仅自己的，不含他人），按最近活跃排序。返回 {items:[...]}，不分页（会话数规模小）。\n\n权限：库成员。",
                 "produces": [
@@ -2888,7 +3293,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents": {
+        "/api/v1/kbs/{kb}/documents": {
             "get": {
                 "description": "文档列表（分页，新到旧）。返回 {items,total,page,page_size}。\n\n权限：库成员（R6：非成员按 404 处理，不泄露库名；管理员越权访问会记审计）。\n\n操作类字段 can_sync/can_reindex/can_retry 按请求者权限与文档状态动态返回，前端据此渲染按钮。",
                 "produces": [
@@ -2964,7 +3369,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/git": {
+        "/api/v1/kbs/{kb}/documents/git": {
             "post": {
                 "description": "接入 Git 仓库，立即返回 201 与文档记录（status=pending），摄取任务异步执行。\n\ncredential 决定 worker 认证方式：kind=token 走 HTTPS BasicAuth（用户名取 GIT_TOKEN_USERNAME，默认 oauth2）；kind=ssh 用 PEM 私钥（需配置 known_hosts 校验）。向后兼容裸字符串（按 token 处理）。\n\n权限：编辑者及以上（owner/editor，含管理员）。\n\n错误：422 VALIDATION_FAILED（repo_url 为空 / credential 格式非法、kind 必须为 token 或 ssh、secret 非空）/ DOC_003 凭证无效或地址不可达；401。",
                 "consumes": [
@@ -3034,7 +3439,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/upload": {
+        "/api/v1/kbs/{kb}/documents/upload": {
             "post": {
                 "security": [
                     {
@@ -3053,6 +3458,13 @@ const docTemplate = `{
                 ],
                 "summary": "上传文件（每文件一个文档）",
                 "parameters": [
+                    {
+                        "type": "file",
+                        "description": "上传文件列表，字段名 files[]，可重复（≤50 个，单文件 ≤5MB）",
+                        "name": "files",
+                        "in": "formData",
+                        "required": true
+                    },
                     {
                         "type": "integer",
                         "description": "知识库 ID",
@@ -3076,7 +3488,15 @@ const docTemplate = `{
                                 "rejected": {
                                     "type": "array",
                                     "items": {
-                                        "type": "object"
+                                        "type": "object",
+                                        "properties": {
+                                            "code": {
+                                                "type": "string"
+                                            },
+                                            "message": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3125,7 +3545,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/url": {
+        "/api/v1/kbs/{kb}/documents/url": {
             "post": {
                 "description": "接入网页，立即返回 201（status=pending），抓取与切块异步执行。网页类型的引用无 file_path/line 字段，改为 source_url。\n\n权限：编辑者及以上（owner/editor，含管理员）。\n\n错误：422 VALIDATION_FAILED（url 为空/非法）/ DOC_003 地址不可达。",
                 "consumes": [
@@ -3139,6 +3559,15 @@ const docTemplate = `{
                 ],
                 "summary": "接入网页",
                 "parameters": [
+                    {
+                        "description": "网页地址",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.createURLReq"
+                        }
+                    },
                     {
                         "type": "integer",
                         "description": "知识库 ID",
@@ -3169,7 +3598,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/{doc}": {
+        "/api/v1/kbs/{kb}/documents/{doc}": {
             "get": {
                 "description": "文档详情：基础字段 + 文件清单（含已排除标记与原因）+ 任务历史（新到旧）。\n\n权限：库成员。",
                 "produces": [
@@ -3268,7 +3697,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/{doc}/auto-sync": {
+        "/api/v1/kbs/{kb}/documents/{doc}/auto-sync": {
             "patch": {
                 "security": [
                     {
@@ -3343,7 +3772,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/{doc}/pinned": {
+        "/api/v1/kbs/{kb}/documents/{doc}/pinned": {
             "patch": {
                 "security": [
                     {
@@ -3418,7 +3847,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/{doc}/reindex": {
+        "/api/v1/kbs/{kb}/documents/{doc}/reindex": {
             "post": {
                 "description": "对已就绪文档全量重建索引（ReplaceDocumentChunks 语义：先清后建）。202 排队。\n\n仅 ready 状态可重建；同文档已有运行中任务时 409 DOC_TASK_RUNNING。\n\n权限：管理者及以上（owner，含管理员）。",
                 "produces": [
@@ -3483,7 +3912,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/{doc}/retry": {
+        "/api/v1/kbs/{kb}/documents/{doc}/retry": {
             "post": {
                 "description": "对失败态文档重新发起摄取，产生一个全新任务（202 排队）。\n\n仅 failed 状态可重试；同文档已有运行中任务时 409 DOC_TASK_RUNNING（任务幂等）。\n\n权限：编辑者及以上（owner/editor，含管理员）。",
                 "produces": [
@@ -3548,7 +3977,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/{doc}/sync": {
+        "/api/v1/kbs/{kb}/documents/{doc}/sync": {
             "post": {
                 "description": "手动触发 git 类型文档的增量同步：比对 last_commit 与远端 HEAD，变化的文件按文件替换（DeleteChunksByFile + InsertChunks），未变化文件不动。202 排队。\n\n仅 git 类型可同步；同文档已有运行中任务时 409 DOC_TASK_RUNNING；同步失败（远端不可达）旧内容保持可用（DOC_004）。\n\n权限：编辑者及以上（owner/editor，含管理员）。",
                 "produces": [
@@ -3613,7 +4042,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/{doc}/webhook": {
+        "/api/v1/kbs/{kb}/documents/{doc}/webhook": {
             "post": {
                 "description": "校验自定义 header X-Woodpecker-Token（与加密落库 secret 比对），通过即入队增量 sync；\n未配置 webhook 与文档不存在统一 404（不泄露）；token 无效 401 DOC_005；已有任务 409。\n公开路由（无登录态）：文档级权限由 webhook secret 替代用户认证。",
                 "produces": [
@@ -3665,7 +4094,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/documents/{doc}/webhook-secret": {
+        "/api/v1/kbs/{kb}/documents/{doc}/webhook-secret": {
             "post": {
                 "security": [
                     {
@@ -3726,7 +4155,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/group-roles": {
+        "/api/v1/kbs/{kb}/group-roles": {
             "get": {
                 "security": [
                     {
@@ -3825,7 +4254,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/group-roles/{group}": {
+        "/api/v1/kbs/{kb}/group-roles/{group}": {
             "delete": {
                 "security": [
                     {
@@ -3930,7 +4359,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/members": {
+        "/api/v1/kbs/{kb}/members": {
             "get": {
                 "security": [
                     {
@@ -4087,7 +4516,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/members/{user}": {
+        "/api/v1/kbs/{kb}/members/{user}": {
             "delete": {
                 "security": [
                     {
@@ -4296,7 +4725,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/kbs/{kb}/search": {
+        "/api/v1/kbs/{kb}/search": {
             "get": {
                 "description": "纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。\n\nscore 为融合得分，越小越相关。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。\n\n权限：库成员。",
                 "produces": [
@@ -4356,7 +4785,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/messages/{m}/feedback": {
+        "/api/v1/messages/{m}/feedback": {
             "post": {
                 "description": "对回答点踩（FR-14）。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。\n\n权限：会话所属用户。",
                 "consumes": [
@@ -4370,6 +4799,15 @@ const docTemplate = `{
                 ],
                 "summary": "点踩反馈",
                 "parameters": [
+                    {
+                        "description": "点踩原因与补充说明",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.messageFeedbackReq"
+                        }
+                    },
                     {
                         "type": "integer",
                         "description": "回答消息 ID",
@@ -4455,7 +4893,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/messages/{m}/regenerate": {
+        "/api/v1/messages/{m}/regenerate": {
             "post": {
                 "description": "重新生成指定回答（SSE 流，事件协议同提问接口）。成功后**替换**该条 assistant 消息内容与引用，原回答不保留版本。\n\n权限：会话所属用户；同样受问答限流 10 req/min → 429。",
                 "produces": [
@@ -4502,7 +4940,27 @@ const docTemplate = `{
                 }
             }
         },
-        "/readyz": {
+        "/api/v1/metrics": {
+            "get": {
+                "description": "输出 text/plain 格式的运行指标：HTTP 请求计数/耗时（method/route/status）、\n在途请求数、LLM 调用耗时与失败（llm_chat/llm_embed/llm_rerank）、\n混合检索耗时（search_hybrid）、检索降级计数、对话首 token 时延（TTFT）、\nasynq 队列深度（worker/all 模式周期采集）。\n\n无需鉴权：仅含聚合统计，不含业务数据；公网暴露时可在反代层拦截该路径。",
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "health"
+                ],
+                "summary": "Prometheus 运行指标",
+                "responses": {
+                    "200": {
+                        "description": "Prometheus 文本格式指标",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/readyz": {
             "get": {
                 "description": "就绪探针（readinessProbe 用）：并发探测数据库与 Redis（asynq 队列 + 默认配置缓存），全部就绪返回 200。\n\n任一依赖不可用返回 503，响应体保持统一错误信封（code/message/request_id）并附带 db/redis 明细，便于一眼定位是哪个依赖挂了。探测超时 3s。\n\n权限：公开，无需认证。",
                 "produces": [
@@ -4559,7 +5017,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/tokens": {
+        "/api/v1/tokens": {
             "get": {
                 "security": [
                     {
@@ -4635,7 +5093,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/tokens/{id}": {
+        "/api/v1/tokens/{id}": {
             "delete": {
                 "security": [
                     {
@@ -4679,6 +5137,46 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/api/v1/users/{id}/avatar": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回 256×256 PNG；未上传返回 404（前端回退首字母头像）。\n带 ETag 与 Cache-Control: private，浏览器重复加载走 304。",
+                "produces": [
+                    "image/png"
+                ],
+                "tags": [
+                    "users"
+                ],
+                "summary": "获取用户头像",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "用户 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "image/png",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "未上传头像",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -4701,6 +5199,58 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.changePasswordReq": {
+            "type": "object",
+            "required": [
+                "new_password",
+                "old_password"
+            ],
+            "properties": {
+                "new_password": {
+                    "type": "string"
+                },
+                "old_password": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.confirmEmailChangeReq": {
+            "type": "object",
+            "required": [
+                "code"
+            ],
+            "properties": {
+                "code": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.createModelEntryReq": {
+            "type": "object",
+            "required": [
+                "model_name",
+                "purpose",
+                "service_id"
+            ],
+            "properties": {
+                "is_default": {
+                    "type": "boolean"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "purpose": {
+                    "type": "string"
+                },
+                "service_id": {
+                    "type": "integer"
+                }
+            }
+        },
         "handler.createTokenReq": {
             "type": "object",
             "required": [
@@ -4712,6 +5262,38 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.createURLReq": {
+            "type": "object",
+            "required": [
+                "url"
+            ],
+            "properties": {
+                "url": {
+                    "description": "网页地址",
+                    "type": "string"
+                }
+            }
+        },
+        "handler.createUserReq": {
+            "type": "object",
+            "required": [
+                "username"
+            ],
+            "properties": {
+                "is_admin": {
+                    "description": "是否管理员",
+                    "type": "boolean"
+                },
+                "password": {
+                    "description": "初始密码，缺省则随机生成（≥8 位，AUTH_006）",
+                    "type": "string"
+                },
+                "username": {
+                    "description": "用户名（唯一）",
                     "type": "string"
                 }
             }
@@ -4761,6 +5343,37 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.loginReq": {
+            "type": "object",
+            "required": [
+                "password",
+                "username"
+            ],
+            "properties": {
+                "password": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.messageFeedbackReq": {
+            "type": "object",
+            "required": [
+                "reason"
+            ],
+            "properties": {
+                "comment": {
+                    "description": "补充说明（reason=4 必填）",
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "1=答案不相关 2=引用错误 3=内容过时 4=其他",
+                    "type": "integer"
+                }
+            }
+        },
         "handler.oidcSettingsRequest": {
             "type": "object",
             "properties": {
@@ -4800,6 +5413,37 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.patchModelEntryReq": {
+            "type": "object",
+            "properties": {
+                "is_default": {
+                    "type": "boolean"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "purpose": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.patchUserReq": {
+            "type": "object",
+            "properties": {
+                "is_admin": {
+                    "description": "撤最后一个管理员 → USER_003",
+                    "type": "boolean"
+                },
+                "status": {
+                    "description": "1=启用 2=禁用（禁用自己 → USER_002）",
+                    "type": "integer"
+                }
+            }
+        },
         "handler.patchUserResp": {
             "type": "object",
             "properties": {
@@ -4813,11 +5457,72 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.registerReq": {
+            "type": "object",
+            "required": [
+                "password",
+                "username"
+            ],
+            "properties": {
+                "password": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.renameConversationReq": {
+            "type": "object",
+            "required": [
+                "title"
+            ],
+            "properties": {
+                "title": {
+                    "description": "新标题",
+                    "type": "string"
+                }
+            }
+        },
+        "handler.requestEmailChangeReq": {
+            "type": "object",
+            "required": [
+                "email"
+            ],
+            "properties": {
+                "email": {
+                    "type": "string"
+                }
+            }
+        },
         "handler.resetPasswordResp": {
             "type": "object",
             "properties": {
                 "initial_password": {
                     "description": "一次性初始密码，仅本次返回",
+                    "type": "string"
+                }
+            }
+        },
+        "handler.setPhoneReq": {
+            "type": "object",
+            "required": [
+                "password",
+                "phone"
+            ],
+            "properties": {
+                "password": {
+                    "type": "string"
+                },
+                "phone": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.updateDisplayNameReq": {
+            "type": "object",
+            "properties": {
+                "display_name": {
                     "type": "string"
                 }
             }
@@ -5042,6 +5747,14 @@ const docTemplate = `{
                     "description": "创建时间 RFC3339 UTC",
                     "type": "string"
                 },
+                "display_name": {
+                    "description": "昵称（空=未设置）",
+                    "type": "string"
+                },
+                "email": {
+                    "description": "邮箱（登录身份之一，可空）",
+                    "type": "string"
+                },
                 "id": {
                     "description": "用户 ID",
                     "type": "integer"
@@ -5058,12 +5771,16 @@ const docTemplate = `{
                     "description": "首登强制改密标记",
                     "type": "boolean"
                 },
+                "phone": {
+                    "description": "手机号（登录身份之一，可空）",
+                    "type": "string"
+                },
                 "status": {
                     "description": "1=启用 2=禁用",
                     "type": "integer"
                 },
                 "username": {
-                    "description": "用户名（唯一）",
+                    "description": "登录名（唯一，不可修改）",
                     "type": "string"
                 }
             }
@@ -5071,6 +5788,10 @@ const docTemplate = `{
         "service.AuthResult": {
             "type": "object",
             "properties": {
+                "display_name": {
+                    "description": "昵称（空=未设置，前端回退显示登录名）",
+                    "type": "string"
+                },
                 "is_admin": {
                     "description": "是否管理员",
                     "type": "boolean"
@@ -5127,6 +5848,10 @@ const docTemplate = `{
                 "snippet": {
                     "description": "来源分块内容快照",
                     "type": "string"
+                },
+                "source_index": {
+                    "description": "正文 [n] 的原始资料编号（1 基，与【资料】块编号一致）。\n0 = 历史数据未知（阶段二前的落库引用无此信息）。",
+                    "type": "integer"
                 },
                 "source_url": {
                     "description": "网页原文 URL（仅 url 类型文档）",
@@ -5490,10 +6215,15 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "display_name": {
+                    "description": "昵称（空=未设置，前端回退登录名）",
+                    "type": "string"
+                },
                 "user_id": {
                     "type": "integer"
                 },
                 "username": {
+                    "description": "登录名",
                     "type": "string"
                 }
             }
@@ -5624,6 +6354,10 @@ const docTemplate = `{
                     "description": "加入时间 RFC3339 UTC",
                     "type": "string"
                 },
+                "display_name": {
+                    "description": "昵称（空=未设置，前端回退登录名）",
+                    "type": "string"
+                },
                 "role": {
                     "description": "角色：owner|editor|member（R6）",
                     "type": "string"
@@ -5633,7 +6367,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "username": {
-                    "description": "用户名",
+                    "description": "登录名",
                     "type": "string"
                 }
             }
@@ -5764,6 +6498,51 @@ const docTemplate = `{
                 }
             }
         },
+        "service.ProfileItem": {
+            "type": "object",
+            "properties": {
+                "auth_source": {
+                    "description": "1=本地密码 2=OIDC",
+                    "type": "integer"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "display_name": {
+                    "description": "昵称；空=未设置",
+                    "type": "string"
+                },
+                "email": {
+                    "description": "当前生效邮箱（SSO 账号由 IdP 管理）",
+                    "type": "string"
+                },
+                "email_code_expires_at": {
+                    "description": "待验证验证码的过期时间",
+                    "type": "string"
+                },
+                "has_avatar": {
+                    "type": "boolean"
+                },
+                "is_admin": {
+                    "type": "boolean"
+                },
+                "pending_email": {
+                    "description": "待验证的新邮箱（改绑进行中）",
+                    "type": "string"
+                },
+                "phone": {
+                    "description": "手机号（登录身份之一）",
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                },
+                "username": {
+                    "description": "登录名（不可修改）",
+                    "type": "string"
+                }
+            }
+        },
         "service.SearchItem": {
             "type": "object",
             "properties": {
@@ -5819,6 +6598,10 @@ const docTemplate = `{
                     "description": "每页条数（默认 20，最大 100）",
                     "type": "integer"
                 },
+                "reranked": {
+                    "description": "是否经过 rerank 精排（false = rerank 未配置或调用失败，结果为 RRF 融合序）。\n阶段一可观测性：降级不再静默，前端可据此展示质量标记。",
+                    "type": "boolean"
+                },
                 "total": {
                     "description": "命中总数",
                     "type": "integer"
@@ -5844,6 +6627,20 @@ const docTemplate = `{
                     "type": "boolean"
                 }
             }
+        },
+        "service.UpdateRequest": {
+            "type": "object",
+            "properties": {
+                "exclusion_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "self_register": {
+                    "type": "boolean"
+                }
+            }
         }
     },
     "securityDefinitions": {
@@ -5860,7 +6657,7 @@ const docTemplate = `{
 var SwaggerInfo = &swag.Spec{
 	Version:          "1.0",
 	Host:             "",
-	BasePath:         "/api/v1",
+	BasePath:         "",
 	Schemes:          []string{},
 	Title:            "Woodpecker API",
 	Description:      "AI 驱动的代码/技术文档知识库（RAG）。统一响应信封 {code,message,data,request_id}；错误码见 md/API设计.md §2。",

@@ -26,11 +26,17 @@ const (
 	CodeInviteUsed     = httpx.CodeInviteUsed     // 409 邀请已被使用
 	CodeOIDCLoginFail  = httpx.CodeOIDCLoginFail  // 401 SSO 登录失败
 	CodeEmailSendFail  = httpx.CodeEmailSendFail  // 422 邮件发送失败
+	// 个人资料扩展（邮箱改绑验证码 / 修改手机号的当前密码确认；均非 401，避免前端全局登出）
+	CodeEmailCodeWrong   = httpx.CodeEmailCodeWrong   // 422 验证码错误
+	CodeEmailCodeExpired = httpx.CodeEmailCodeExpired // 410 验证码已过期或未申请
+	CodeCurrentPassword  = httpx.CodeCurrentPassword  // 422 当前密码错误
 
 	// 用户与权限
 	CodeUserExists      = httpx.CodeUserExists      // 409 用户名已存在
 	CodeUserSelfDisable = httpx.CodeUserSelfDisable // 422 不能禁用自己
 	CodeUserLastAdmin   = httpx.CodeUserLastAdmin   // 422 最后一个管理员保护
+	CodeUserPhoneExists = httpx.CodeUserPhoneExists // 409 手机号已被占用
+	CodeUserEmailExists = httpx.CodeUserEmailExists // 409 邮箱已被占用
 	CodeKBNameExists    = httpx.CodeKBNameExists    // 409 知识库名称重复
 	CodeForbidden       = httpx.CodeForbidden       // 403 通用越权
 
@@ -49,9 +55,13 @@ const (
 	CodeModelNoDefault  = httpx.CodeModelNoDefault  // 422 该用途缺少默认条目
 	CodeModelHasEntries = httpx.CodeModelHasEntries // 409 模型服务下存在条目
 
+	// 检索（RETRIEVAL_0xx）
+	CodeRetrievalUnavailable = httpx.CodeRetrievalUnavailable // 502 检索服务不可用
+
 	// 通用
-	CodeNotFound   = httpx.CodeNotFound   // 404 资源不存在
-	CodeValidation = httpx.CodeValidation // 422 参数校验失败
+	CodeNotFound    = httpx.CodeNotFound    // 404 资源不存在
+	CodeValidation  = httpx.CodeValidation  // 422 参数校验失败
+	CodeRateLimited = httpx.CodeRateLimited // 429 请求过于频繁
 
 	// 个人 API Token（M15 / FR-20）
 	CodeTokenLimit   = httpx.CodeTokenLimit   // 422 数量超出上限

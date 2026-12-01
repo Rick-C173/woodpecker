@@ -327,6 +327,7 @@ func (s *OIDCService) upsertOIDCUser(ctx context.Context, claims *oidcClaims, cf
 		MustChangePassword: false,
 		Email:              &email,
 		AuthSource:         model.AuthSourceOIDC,
+		DisplayName:        sanitizeDisplayName(claims.Raw["name"]), // IdP name → 初始昵称（本人可改）
 	}
 	if err := s.users.Create(ctx, nu); err != nil {
 		return 0, err
@@ -411,6 +412,7 @@ func (s *OIDCService) ExchangeToken(ctx context.Context, code string) (*AuthResu
 		Token:              token,
 		UserID:             u.ID,
 		Username:           u.Username,
+		DisplayName:        u.DisplayName,
 		IsAdmin:            u.IsAdmin,
 		MustChangePassword: u.MustChangePassword,
 	}, nil

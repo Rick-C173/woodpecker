@@ -8,6 +8,10 @@ export const qk = {
   auth: {
     session: ['auth', 'session'] as const,
   },
+  // 个人资料（GET /api/v1/auth/me）：昵称/邮箱改绑状态/手机号/头像标记
+  profile: {
+    me: ['profile', 'me'] as const,
+  },
   kbs: {
     list: ['kbs'] as const,
     detail: (kbId: number) => ['kbs', kbId] as const,

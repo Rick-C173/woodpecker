@@ -142,7 +142,8 @@ func TestHTTPAuthRejects(t *testing.T) {
 		}
 		return 0, fmt.Errorf("invalid token")
 	}
-	r.Any("/mcp", middleware.MCPAuth(lookup), gin.WrapH(NewHTTPHandler("http://127.0.0.1:1", false)))
+	// 挂载路径与生产一致（router.go：v1 组下的 /api/v1/mcp）
+	r.Any("/api/v1/mcp", middleware.MCPAuth(lookup), gin.WrapH(NewHTTPHandler("http://127.0.0.1:1", false)))
 
 	cases := []struct {
 		name   string
@@ -155,7 +156,7 @@ func TestHTTPAuthRejects(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req, _ := http.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
+			req, _ := http.NewRequest(http.MethodPost, "/api/v1/mcp", strings.NewReader(
 				`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"v0"}}}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Accept", "application/json, text/event-stream")

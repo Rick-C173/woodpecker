@@ -25,6 +25,8 @@ export interface ChatErrorBody {
 
 export interface Citation {
   seq: number;
+  /** 正文 [n] 的原始资料编号（1 基；0=阶段二前的历史数据未知） */
+  source_index: number;
   document_id: number;
   file_path: string | null;
   line_start: number | null;

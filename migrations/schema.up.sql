@@ -1,10 +1,14 @@
--- Woodpecker 初始表结构（v1 合并基线，2026-11-26 终态 schema，含 M15 API Token）。
+-- Woodpecker 初始表结构（v1 合并基线，2026-11-30 终态 schema，含 M15 API Token）。
+--   已合并回基线的 patch：schema_patch_user_profile（用户资料扩展）、
+--   schema_patch_document_pinned（文档置顶标记）——原 patch 文件已删除。
 -- ⚠ 迁移纪律（migrations.go / 数据库设计.md 头部）：
 --   1. 本文件为基线：功能开发期可临时新增 schema_patch_<feature>.up.sql（"." 字典序小于
 --      "_"，保证基线先执行），功能验证完毕把 patch 内容合并回本文件并删除 patch 文件；
 --   2. 再次合并的唯一条件：所有部署环境均可 DROP 重建（无生产数据窗口期），人工决策执行；
 --      一旦出现生产数据，合并窗口永久关闭，转为只增不改；
---   3. chunks 引用 document_files、messages 引用 model_entries，建表顺序不可调换。
+--   3. chunks 引用 document_files、messages 引用 model_entries，建表顺序不可调换；
+--   4. 种子数据不进本文件：初始账号等按环境放在 migrations/seed/*.sql，
+--      由 scripts/seed.go 手动执行（本文件仅 DDL，服务启动自动应用）。
 
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
@@ -23,10 +27,31 @@ CREATE TABLE users (
     failed_attempts      INT          NOT NULL DEFAULT 0,
     locked_until         TIMESTAMPTZ,
     auth_source          SMALLINT     NOT NULL DEFAULT 1,  -- 1=本地密码 2=OIDC
+    -- 用户资料扩展（登录名保持不可修改、全局唯一）：display_name 昵称（允许重名；
+    -- 空=回退显示登录名）；pending_email / email_code_* 邮箱改绑验证码流程
+    -- （验证通过前旧邮箱照常可用）。NOT NULL 列的默认值均等于 Go 零值：
+    -- 项目用 GORM Create 写入全部字段，DB 默认值对新行不生效。
+    display_name         VARCHAR(32)  NOT NULL DEFAULT '',
+    phone                VARCHAR(20),                     -- 登录身份之一（部分唯一），可空
+    pending_email        VARCHAR(255),
+    email_code_hash      VARCHAR(64),
+    email_code_expires_at TIMESTAMPTZ,
+    email_code_attempts  INT          NOT NULL DEFAULT 0,
+    email_code_sent_at   TIMESTAMPTZ,
     created_at           TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at           TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX uq_users_email ON users(email) WHERE email IS NOT NULL;
+-- 手机号唯一：部分唯一索引，允许多个 NULL（与 uq_users_email 同写法）
+CREATE UNIQUE INDEX uq_users_phone ON users(phone) WHERE phone IS NOT NULL;
+
+-- 用户头像：存库不存文件——每日备份只备份数据库、镜像只持久化上传目录一个卷，
+-- 存文件会漏备份。上传后统一裁剪缩放为 256×256 PNG。
+CREATE TABLE user_avatars (
+    user_id    BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    data       BYTEA       NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- 模型服务配置（PRD FR-12），先于 messages 建表
 CREATE TABLE model_services (
@@ -144,6 +169,9 @@ CREATE TABLE documents (
     last_synced_at TIMESTAMPTZ,
     auto_sync      BOOLEAN NOT NULL DEFAULT false,
     webhook_secret BYTEA,
+    -- G1 入门清单/推荐阅读（md/功能缺口实施方案.md §1）：文档置顶标记，
+    -- 列表 pinned 优先（管理者+ 可切换，审计 document.pin）
+    pinned         BOOLEAN NOT NULL DEFAULT false,
     source_url     VARCHAR(2000),
     file_count     INT,
     total_size     BIGINT,
@@ -152,6 +180,8 @@ CREATE TABLE documents (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_documents_kb_status ON documents(kb_id, status);
+-- 列表排序索引：pinned 优先 + 既有 created_at DESC 顺序
+CREATE INDEX idx_documents_kb_pinned ON documents (kb_id, pinned, created_at DESC);
 
 CREATE TABLE document_files (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

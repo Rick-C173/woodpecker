@@ -10,7 +10,13 @@ import { toast } from 'sonner';
 import { Copy, Mail, RotateCw, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/shared/page-header';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import {
   Table,
@@ -22,16 +28,13 @@ import {
 } from '@/components/ui/table';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { TablePagination } from '@/components/shared/table-pagination';
-import {
-  deleteInvitation,
-  getInvitations,
-  postResendInvitation,
-  postInvitations,
-  type InviteItem,
-  type InviteResult,
-} from '@/api/manual-body';
+import { api } from '@/api/client';
+import type { components } from '@/api/schema';
 import { formatDateTime } from '@/lib/time';
 import { cn } from '@/lib/utils';
+
+type InviteItem = components['schemas']['service.InviteItem'];
+type InviteResult = components['schemas']['service.InviteResult'];
 
 function toastError(e: unknown): void {
   toast.error(e instanceof Error ? e.message : '操作失败，请稍后重试');
@@ -79,7 +82,9 @@ export function AdminInvitationsPage() {
   const loadList = async (p: number, st: string) => {
     setLoading(true);
     try {
-      const { data, response } = await getInvitations(st, p, pageSize);
+      const { data, response } = await api.GET('/api/v1/admin/invitations', {
+        params: { query: { status: st || undefined, page: p, page_size: pageSize } },
+      });
       if (!response.ok) {
         toastError(new Error('加载邀请列表失败'));
         return;
@@ -105,7 +110,7 @@ export function AdminInvitationsPage() {
     }
     setSending(true);
     try {
-      const { data, response } = await postInvitations(emails);
+      const { data, response } = await api.POST('/api/v1/admin/invitations', { body: { emails } });
       if (!response.ok || !data?.results) {
         toast.error('邀请发起失败');
         return;
@@ -134,7 +139,9 @@ export function AdminInvitationsPage() {
 
   const handleResend = async (id: number) => {
     try {
-      const { response, data } = await postResendInvitation(id);
+      const { response, data } = await api.POST('/api/v1/admin/invitations/{id}/resend', {
+        params: { path: { id } },
+      });
       if (!response.ok) {
         toast.error('重发失败');
         return;
@@ -150,7 +157,9 @@ export function AdminInvitationsPage() {
   const handleRevoke = async () => {
     if (!pendingRevoke) return;
     try {
-      const { response } = await deleteInvitation(pendingRevoke.id);
+      const { response } = await api.DELETE('/api/v1/admin/invitations/{id}', {
+        params: { path: { id: pendingRevoke.id ?? 0 } },
+      });
       if (!response.ok) {
         toast.error('撤销失败');
         return;
@@ -241,15 +250,24 @@ export function AdminInvitationsPage() {
       {/* 邀请列表 */}
       <section className="space-y-3">
         <div className="flex items-center gap-2">
-          <Input
-            placeholder="状态过滤：空=全部 / pending / accepted / revoked"
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value.trim());
-              void loadList(1, e.target.value.trim());
+          <Select
+            value={status || 'all'}
+            onValueChange={(v) => {
+              const st = v === 'all' ? '' : v;
+              setStatus(st);
+              void loadList(1, st);
             }}
-            className="max-w-xs"
-          />
+          >
+            <SelectTrigger className="w-36" aria-label="状态筛选">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部状态</SelectItem>
+              <SelectItem value="pending">待接受</SelectItem>
+              <SelectItem value="accepted">已接受</SelectItem>
+              <SelectItem value="revoked">已撤销</SelectItem>
+            </SelectContent>
+          </Select>
           <span className="text-xs text-[var(--faint)]">共 {total} 条</span>
         </div>
         <div className="rounded-lg border border-[var(--border)]">
@@ -282,7 +300,7 @@ export function AdminInvitationsPage() {
               {items?.map((inv) => (
                 <TableRow key={inv.id}>
                   <TableCell className="font-mono">{inv.email}</TableCell>
-                  <TableCell><StatusBadge status={inv.status} /></TableCell>
+                  <TableCell><StatusBadge status={inv.status ?? ''} /></TableCell>
                   <TableCell>
                     <span
                       className={cn(
@@ -291,15 +309,15 @@ export function AdminInvitationsPage() {
                       )}
                       title={inv.send_error}
                     >
-                      {SEND_LABEL[inv.send_status] ?? inv.send_status}
+                      {SEND_LABEL[inv.send_status ?? ''] ?? inv.send_status}
                     </span>
                   </TableCell>
-                  <TableCell>{formatDateTime(inv.expires_at)}</TableCell>
-                  <TableCell>{formatDateTime(inv.created_at)}</TableCell>
+                  <TableCell>{formatDateTime(inv.expires_at ?? '')}</TableCell>
+                  <TableCell>{formatDateTime(inv.created_at ?? '')}</TableCell>
                   <TableCell className="text-right">
                     {inv.status === 'pending' && (
                       <div className="inline-flex gap-1">
-                        <Button variant="outline" size="sm" onClick={() => handleResend(inv.id)}>
+                        <Button variant="outline" size="sm" onClick={() => handleResend(inv.id ?? 0)}>
                           <RotateCw className="size-3.5" aria-hidden="true" />
                           重发
                         </Button>

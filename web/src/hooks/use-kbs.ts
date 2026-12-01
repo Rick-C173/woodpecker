@@ -15,7 +15,7 @@ export function useKbsList(enabled = true) {
   return useQuery({
     queryKey: qk.kbs.list,
     queryFn: async (): Promise<KBItem[]> => {
-      const { data } = await api.GET('/kbs', {});
+      const { data } = await api.GET('/api/v1/kbs', {});
       return data?.items ?? [];
     },
     staleTime: 30_000,
@@ -28,7 +28,7 @@ export function useKbDetail(kbId: number, enabled = true) {
   return useQuery({
     queryKey: qk.kbs.detail(kbId),
     queryFn: async (): Promise<KBItem> => {
-      const { data, response } = await api.GET('/kbs/{kb}', {
+      const { data, response } = await api.GET('/api/v1/kbs/{kb}', {
         params: { path: { kb: kbId } },
       });
       if (!response.ok || !data) {
@@ -51,7 +51,7 @@ export function useCreateKb() {
       /** 1=私有（缺省）2=全员可见（FR-17） */
       visibility?: number;
     }): Promise<KBItem> => {
-      const { data, response } = await api.POST('/kbs', { body });
+      const { data, response } = await api.POST('/api/v1/kbs', { body });
       if (!response.ok || !data) throw new Error('创建知识库失败');
       return data;
     },
@@ -70,7 +70,7 @@ export function useUpdateKb(kbId: number) {
       description?: string;
       visibility?: number;
     }): Promise<KBItem> => {
-      const { data, response } = await api.PATCH('/kbs/{kb}', {
+      const { data, response } = await api.PATCH('/api/v1/kbs/{kb}', {
         params: { path: { kb: kbId } },
         body,
       });
@@ -89,7 +89,7 @@ export function useDeleteKb() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (kbId: number): Promise<void> => {
-      const { response } = await api.DELETE('/kbs/{kb}', { params: { path: { kb: kbId } } });
+      const { response } = await api.DELETE('/api/v1/kbs/{kb}', { params: { path: { kb: kbId } } });
       if (!response.ok) throw new Error('删除知识库失败');
     },
     onSuccess: () => {

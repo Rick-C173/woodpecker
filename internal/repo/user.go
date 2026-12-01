@@ -4,7 +4,9 @@ package repo
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"woodpecker/internal/model"
@@ -12,6 +14,31 @@ import (
 
 // ErrNotFound 查询无结果；service 层据此映射业务错误码。
 var ErrNotFound = errors.New("记录不存在")
+
+// 登录身份唯一索引名（唯一冲突判定用，与 schema 一致）。
+const (
+	UniqueUsername = "users_username_key"
+	UniqueEmail    = "uq_users_email"
+	UniquePhone    = "uq_users_phone"
+)
+
+// UniqueConflictError 唯一约束冲突：Constraint 为触发的索引名（UniqueUsername / UniqueEmail / UniquePhone）。
+type UniqueConflictError struct{ Constraint string }
+
+func (e *UniqueConflictError) Error() string { return "唯一约束冲突: " + e.Constraint }
+
+// asUniqueConflict 把 PG 唯一键冲突（SQLSTATE 23505）转成带索引名的哨兵错误，其余原样返回。
+// 并发下「先查后写」仍会撞索引，service 层据 Constraint 映射业务码。
+func asUniqueConflict(err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.SQLState() == "23505" {
+		return &UniqueConflictError{Constraint: pgErr.ConstraintName}
+	}
+	return err
+}
 
 func isNoRows(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) }
 
@@ -61,6 +88,18 @@ func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*model.User, e
 	return &u, nil
 }
 
+// GetByPhone 按手机号取用户（登录身份之一）；不存在返回 ErrNotFound。
+func (r *UserRepo) GetByPhone(ctx context.Context, phone string) (*model.User, error) {
+	var u model.User
+	if err := r.dbx(ctx).Where("phone = ?", phone).First(&u).Error; err != nil {
+		if isNoRows(err) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &u, nil
+}
+
 // CountByEmail 邮箱是否已被占用（FR-16 邀请查重）。
 func (r *UserRepo) CountByEmail(ctx context.Context, email string) (int64, error) {
 	var n int64
@@ -99,7 +138,12 @@ type UserListQuery struct {
 func (r *UserRepo) List(ctx context.Context, q UserListQuery) ([]model.User, int64, error) {
 	tx := r.dbx(ctx).Model(&model.User{})
 	if q.Keyword != "" {
-		tx = tx.Where("username ILIKE ?", "%"+q.Keyword+"%")
+		// 管理端搜索：登录名 / 昵称 / 邮箱 / 手机号任一匹配
+		kw := "%" + q.Keyword + "%"
+		tx = tx.Where(
+			`(username ILIKE ? OR display_name ILIKE ? OR email ILIKE ? OR phone ILIKE ?)`,
+			kw, kw, kw, kw,
+		)
 	}
 	if q.Status != 0 {
 		tx = tx.Where("status = ?", q.Status)
@@ -116,11 +160,112 @@ func (r *UserRepo) List(ctx context.Context, q UserListQuery) ([]model.User, int
 }
 
 func (r *UserRepo) Create(ctx context.Context, u *model.User) error {
-	return r.dbx(ctx).Create(u).Error
+	return asUniqueConflict(r.dbx(ctx).Create(u).Error)
 }
 
 func (r *UserRepo) Save(ctx context.Context, u *model.User) error {
-	return r.dbx(ctx).Save(u).Error
+	return asUniqueConflict(r.dbx(ctx).Save(u).Error)
+}
+
+// UpdatePassword 改密只写密码相关列：密码哈希、清除首登强制改密标记、版本号 +1（旧 token 全失效）。
+func (r *UserRepo) UpdatePassword(ctx context.Context, userID int64, passwordHash string, tokenVersion int) error {
+	return r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"password_hash":        passwordHash,
+		"must_change_password": false,
+		"token_version":        tokenVersion,
+		"updated_at":           time.Now(),
+	}).Error
+}
+
+// ---- 个人资料：按列更新 ----
+// 既有写法是「GetByID → 改字段 → Save 整行」，并发下会互相覆盖（登录每次都整行写回失败计数）。
+// 资料类修改一律只更新目标列，且绝不触碰 username / token_version（登录名不可改、改资料不踢人）。
+
+// UpdateFields 按主键更新指定列（cols: 列名 → 新值），同步 updated_at。
+func (r *UserRepo) UpdateFields(ctx context.Context, userID int64, cols map[string]any) error {
+	if len(cols) == 0 {
+		return nil
+	}
+	cols["updated_at"] = time.Now()
+	return asUniqueConflict(r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(cols).Error)
+}
+
+// UpdateLoginState 登录链路对失败计数 / 锁定时间的写回（只动这两列，不覆盖资料）。
+func (r *UserRepo) UpdateLoginState(ctx context.Context, userID int64, failedAttempts int, lockedUntil *time.Time) error {
+	return r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"failed_attempts": failedAttempts,
+		"locked_until":    lockedUntil,
+		"updated_at":      time.Now(),
+	}).Error
+}
+
+// SetPhone 设置手机号（传 nil 清除）；唯一冲突返回 *UniqueConflictError（Constraint=UniquePhone）。
+func (r *UserRepo) SetPhone(ctx context.Context, userID int64, phone *string) error {
+	return asUniqueConflict(r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"phone":      phone,
+		"updated_at": time.Now(),
+	}).Error)
+}
+
+// StartEmailChange 记录待验证邮箱与验证码（哈希 + 有效期），并重置尝试次数。
+func (r *UserRepo) StartEmailChange(ctx context.Context, userID int64, email, codeHash string, expiresAt, sentAt time.Time) error {
+	return r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"pending_email":         email,
+		"email_code_hash":       codeHash,
+		"email_code_expires_at": expiresAt,
+		"email_code_attempts":   0,
+		"email_code_sent_at":    sentAt,
+		"updated_at":            time.Now(),
+	}).Error
+}
+
+// BumpEmailCodeAttempts 验证码错误一次：尝试次数 +1，返回更新后的次数。
+func (r *UserRepo) BumpEmailCodeAttempts(ctx context.Context, userID int64) (int, error) {
+	res := r.dbx(ctx).Exec(
+		`UPDATE users SET email_code_attempts = email_code_attempts + 1 WHERE id = ? AND email_code_hash IS NOT NULL`,
+		userID,
+	)
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return 0, ErrNotFound
+	}
+	var n int
+	if err := r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Select("email_code_attempts").Scan(&n).Error; err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// ConfirmEmailChange 确认邮箱改绑：条件更新（验证码哈希匹配且未过期）在一条语句内完成，
+// 成功后清空验证码流程字段。返回 false 表示验证码已被替换或已过期。唯一冲突返回 *UniqueConflictError。
+func (r *UserRepo) ConfirmEmailChange(ctx context.Context, userID int64, codeHash string, now time.Time) (bool, error) {
+	res := r.dbx(ctx).Exec(
+		`UPDATE users
+		 SET email = pending_email,
+		     pending_email = NULL, email_code_hash = NULL, email_code_expires_at = NULL,
+		     email_code_attempts = 0, email_code_sent_at = NULL,
+		     updated_at = now()
+		 WHERE id = ? AND email_code_hash = ? AND email_code_expires_at > ?`,
+		userID, codeHash, now,
+	)
+	if err := asUniqueConflict(res.Error); err != nil {
+		return false, err
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// ClearEmailChange 放弃改绑：清空待验证邮箱与验证码字段。
+func (r *UserRepo) ClearEmailChange(ctx context.Context, userID int64) error {
+	return r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
+		"pending_email":         nil,
+		"email_code_hash":       nil,
+		"email_code_expires_at": nil,
+		"email_code_attempts":   0,
+		"email_code_sent_at":    nil,
+		"updated_at":            time.Now(),
+	}).Error
 }
 
 // CountKBMemberships 用户可访问的知识库数（FR-13 用户列表展示）。

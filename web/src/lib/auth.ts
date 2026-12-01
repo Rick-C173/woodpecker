@@ -10,6 +10,8 @@ export interface AuthUser {
   username: string;
   is_admin: boolean;
   must_change_password: boolean;
+  /** 昵称（可选）：旧版本登录时没有该字段，读取时不能当必填校验，否则老会话会被判为未登录。 */
+  display_name?: string;
 }
 
 const TOKEN_KEY = 'wp-token';
@@ -72,12 +74,25 @@ export function getAuthUser(): AuthUser | null {
         username: parsed.username,
         is_admin: parsed.is_admin,
         must_change_password: parsed.must_change_password,
+        // 昵称是可选的：缺失/非字符串一律按未设置处理（不能因为它导致登录态失效）
+        display_name: typeof parsed.display_name === 'string' ? parsed.display_name : undefined,
       };
     }
     return null;
   } catch {
     return null;
   }
+}
+
+/**
+ * 局部更新已登录用户资料（如改完昵称后刷新顶栏显示）：
+ * token 不变，仅合并字段并通知订阅者——跨标签页要重新登录才同步，同标签页内即时生效。
+ */
+export function updateAuthUser(patch: Partial<AuthUser>): void {
+  const current = getAuthUser();
+  if (!current) return;
+  safeSet(USER_KEY, JSON.stringify({ ...current, ...patch }));
+  notify();
 }
 
 export function isLoggedIn(): boolean {

@@ -1,0 +1,274 @@
+[
+  {
+    "id": "global-rate-limit",
+    "question": "系统全局限流阈值是多少？",
+    "answer": "全局限流为每分钟 100 次请求；问答接口单独限制为每分钟 10 次 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/API设计.md", "content": "限流：全局 100 req/min/用户；问答接口 10 req/min/用户。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "upload-limits",
+    "question": "上传文件和单次数量有什么限制？",
+    "answer": "单文件不超过 5MB，单次最多 50 个文件 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/PRD.md", "content": "单个上传文件 ≤ 5 MB；单次上传 ≤ 50 个文件。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "repo-limits",
+    "question": "单个 Git 仓库的接入上限是多少？",
+    "answer": "单个 Git 仓库不超过 1GB、5 万个文件 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/PRD.md", "content": "单个 Git 仓库 ≤ 1 GB / 5 万文件；超限拒绝接入。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "chunk-params",
+    "question": "切块长度和重叠窗口是多少？",
+    "answer": "切块最大 800 rune，重叠窗口 100 rune [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/调参笔记.md", "content": "maxChunkRunes 800 rune；overlapRunes 100；minChunkRunes 80。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "vector-threshold",
+    "question": "向量检索的余弦距离阈值是多少？",
+    "answer": "向量余弦距离阈值是 0.85 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/调参笔记.md", "content": "余弦距离 > 0.85（即余弦相似度 < 0.15）的向量命中直接丢弃。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "trigram-threshold",
+    "question": "pg_trgm 关键词侧阈值为什么调低？",
+    "answer": "关键词侧 pg_trgm 相似度阈值调低到 0.05 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/调参笔记.md", "content": "关键词侧显式 similarity(content, q) > 0.05。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "rrf-k",
+    "question": "RRF 融合的 k 值取多少？",
+    "answer": "RRF 融合的 k 值取 60 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/调参笔记.md", "content": "RRF 融合 k=60，双侧各取 Top-50 候选。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "rerank-fallback",
+    "question": "rerank 未配置或失败时怎么处理？",
+    "answer": "rerank 未配置或失败时降级为 RRF 排序 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/调参笔记.md", "content": "rerank 未配置默认条目或调用失败时，静默降级为 RRF 排序。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "citation-topn",
+    "question": "问答回答最多引用几条依据？",
+    "answer": "问答引用最多返回 5 条依据 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/核心架构与痛点.md", "content": "问答引用取 Top-5（PRD R5）。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "history-window",
+    "question": "多轮问答会携带多少条历史消息？",
+    "answer": "多轮问答固定携带最近 8 条历史消息 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/核心架构与痛点.md", "content": "多轮上下文固定最近 8 条。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "sse-heartbeat",
+    "question": "SSE 心跳间隔是多少？",
+    "answer": "SSE 心跳每 15 秒发送一次 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/API设计.md", "content": "心跳：每 15s 发 event: ping，防止代理断连。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "password-lock",
+    "question": "密码连续错误会怎样？",
+    "answer": "密码连续错误 5 次会锁定 10 分钟 [1]；改密后旧 JWT 也会失效 [2]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/开发计划.md", "content": "密码错误 5 次锁定 10 分钟。" },
+      { "source_index": 2, "file_path": "md/API设计.md", "content": "修改密码成功后 token_version+1，旧 token 失效。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "jwt-token-version",
+    "question": "改密后旧 JWT 是否立即失效？",
+    "answer": "改密后 token_version+1，旧 JWT 立即失效 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/API设计.md", "content": "修改自己密码，成功后 token_version+1 需重新登录。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "api-token-cap",
+    "question": "每个用户最多能创建多少个 API Token？",
+    "answer": "每个用户最多创建 20 个 API Token [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/开发计划.md", "content": "每人上限 20（TOK_001）。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "invite-ttl",
+    "question": "邮箱邀请 token 有效期多久？",
+    "answer": "邀请 token 有效期为 7 天 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/PRD.md", "content": "邀请 token 一次性、7 天有效期。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "audit-actions",
+    "question": "审计动作枚举覆盖多少项？",
+    "answer": "审计动作枚举共 23 项 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/开发计划.md", "content": "对照动作枚举逐项补全埋点，23 项全部覆盖。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "kb-visibility",
+    "question": "知识库可见性取值怎么定义？",
+    "answer": "可见性用 1 表示私有、2 表示全员可见 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/开发计划.md", "content": "knowledge_bases.visibility SMALLINT DEFAULT 1（1=私有 2=全员可见）。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "group-role",
+    "question": "用户组授权和直接授权的角色如何生效？",
+    "answer": "用户组授权与直接授权取最高角色生效 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/开发计划.md", "content": "库内有效角色 = 直接授权与组授权的最高者。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "zombie-timeout",
+    "question": "worker 僵尸任务心跳超时默认多久？",
+    "answer": "运行中任务心跳超时默认 5 分钟 [1]；Redis 是单点 [2]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/运行手册.md", "content": "worker 心跳超时默认 5 分钟。" },
+      { "source_index": 2, "file_path": "md/运行手册.md", "content": "Redis 单点是队列/限流/配置缓存的单点。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "worker-id",
+    "question": "多副本 worker 为什么必须唯一标识？",
+    "answer": "多副本 worker 必须各自设置唯一 WORKER_ID [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/运行手册.md", "content": "多副本 worker 每个实例必须唯一 WORKER_ID。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "redis-ha",
+    "question": "Redis 单点有哪些高可用建议？",
+    "answer": "Redis 单点可用哨兵或 Operator 主从做高可用 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/运行手册.md", "content": "Redis 高可用建议哨兵部署或 k8s Redis Operator。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "migration-rollback",
+    "question": "迁移没有 down 脚本时如何回滚？",
+    "answer": "迁移没有 down 脚本，回滚依赖 pg_dump 快照 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/运行手册.md", "content": "迁移无 down，快照是唯一回滚手段；升级前自动 pg_dump。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "feedback-stats",
+    "question": "反馈统计接口按哪些维度聚合？",
+    "answer": "反馈统计按总量、近 7/30 天、原因四档和按库 Top-10 聚合 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/API设计.md", "content": "反馈统计：total、last_7_days、last_30_days、by_reason[4]、by_kb[top10]。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "mcp-transports",
+    "question": "MCP 有哪两种接入形态？",
+    "answer": "MCP 有 stdio 和 Streamable HTTP 两种接入形态 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/MCP接入指南.md", "content": "MCP 支持 stdio 与 Streamable HTTP 两种接入形态。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "oidc-protection",
+    "question": "OIDC 登录用哪些机制防攻击？",
+    "answer": "OIDC 登录用 state、nonce 和 PKCE 防攻击 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/技术选型.md", "content": "OIDC 登录使用 state、nonce 与 PKCE 防护。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "pdf-support",
+    "question": "PDF 和 Office 文档是否已支持？",
+    "answer": "PDF 和 Office 文档接入尚未支持，列为后续项 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/PRD.md", "content": "PDF / Office 文档接入列为 P1 后续，尚未支持。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "multi-tenant",
+    "question": "系统支持多租户和计费配额吗？",
+    "answer": "系统不支持多租户和计费配额 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/PRD.md", "content": "排除：多租户、计费配额、消息通知、移动端。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "density-mode",
+    "question": "前端普通用户和管理端分别用什么密度？",
+    "answer": "前端普通用户用 cozy，管理端用 compact [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/前端架构设计.md", "content": "普通用户 cozy、管理端 compact 双密度。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "command-palette",
+    "question": "命令面板的全局快捷键是什么？",
+    "answer": "命令面板的全局快捷键是 Ctrl+K [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/前端架构设计.md", "content": "command-palette 支持 Ctrl+K 全局跳转。" }
+    ],
+    "gold_indices": [1]
+  },
+  {
+    "id": "db-pool",
+    "question": "数据库连接池默认参数是多少？",
+    "answer": "数据库连接池默认最大 20 个连接、空闲 5 个 [1]。",
+    "chunks": [
+      { "source_index": 1, "file_path": "md/数据库设计.md", "content": "DB_MAX_OPEN_CONNS=20，DB_MAX_IDLE_CONNS=5，连接寿命 30 分钟。" }
+    ],
+    "gold_indices": [1]
+  }
+]

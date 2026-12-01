@@ -71,25 +71,25 @@ func upDown(ok bool) string {
 	return "down"
 }
 
-// Health GET /healthz：进程存活探针（livenessProbe 用）。
+// Health GET /api/v1/healthz：进程存活探针（livenessProbe 用）。
 // 有意**不探测** DB/Redis（审查 #3）：liveness 失败会触发容器重启——依赖抖动时重启进程只会
-// 放大故障；依赖是否就绪交给 /readyz（readinessProbe）判定。响应保持 M0 验收契约 {"status":"ok"}。
+// 放大故障；依赖是否就绪交给 /api/v1/readyz（readinessProbe）判定。响应保持 M0 验收契约 {"status":"ok"}。
 //
 //	@Summary	存活检查（仅进程）
-//	@Description	存活探针（livenessProbe 用）。进程可服务请求即返回 {"status":"ok"}；**有意不探测** DB/Redis（依赖抖动时重启进程只会放大故障），依赖就绪判定交给 /readyz。响应同时挂在根路径与 /api/v1 下。
+//	@Description	存活探针（livenessProbe 用）。进程可服务请求即返回 {"status":"ok"}；**有意不探测** DB/Redis（依赖抖动时重启进程只会放大故障），依赖就绪判定交给 /api/v1/readyz。全部端点统一挂在 /api/v1 下，根路径不提供副本。
 //	@Description
 //	@Description	权限：公开。
 //	@Tags		infra
 //	@Produce	json
 //	@Success	200	{object}	object{status=string}
-//	@Router		/healthz [get]
+//	@Router		/api/v1/healthz [get]
 func Health() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		httpx.OK(c, gin.H{"status": "ok"})
 	}
 }
 
-// Readyz GET /readyz：就绪探针（readinessProbe 用）：DB + Redis 全就绪才 200，否则 503
+// Readyz GET /api/v1/readyz：就绪探针（readinessProbe 用）：DB + Redis 全就绪才 200，否则 503
 // 并指明是哪个依赖 down（审计 P2-27）。
 //
 //	@Summary	就绪检查（DB + Redis）
@@ -102,7 +102,7 @@ func Health() gin.HandlerFunc {
 //	@Produce	json
 //	@Success	200	{object}	object{status=string,db=string,redis=string}
 //	@Failure	503	{object}	object{status=string,code=string,message=string,request_id=string,db=string,redis=string}
-//	@Router		/readyz [get]
+//	@Router		/api/v1/readyz [get]
 func Readyz(db, redis Pinger) gin.HandlerFunc {
 	return dependencyProbe(db, redis)
 }

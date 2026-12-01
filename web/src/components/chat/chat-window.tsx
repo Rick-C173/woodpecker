@@ -144,7 +144,7 @@ export function ChatWindow({
         {view.regenerateMessageId === null && view.question !== null ? (
           <>
             <div className="msg flex justify-end" data-testid="message-user-pending">
-              <div className="max-w-[75%] rounded-[var(--radius)] bg-[var(--primary-soft)] px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-[var(--foreground)] shadow-[var(--shadow)]">
+              <div className="max-w-[75%] rounded-[var(--radius)] border border-[var(--user-bubble-border)] bg-[var(--user-bubble)] px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-[var(--foreground)] shadow-[var(--shadow)]">
                 {view.question}
               </div>
             </div>

@@ -20,8 +20,17 @@ type User struct {
 	LockedUntil        *time.Time `gorm:"column:locked_until"`
 	Email              *string    `gorm:"column:email;size:255"` // FR-16：登录可用户名或邮箱；存量账号为空
 	AuthSource         int16      `gorm:"column:auth_source"`    // FR-19：1=本地密码（默认）2=OIDC
+	DisplayName        string     `gorm:"column:display_name;size:32"`
+	Phone              *string    `gorm:"column:phone;size:20"` // 手机号（登录身份之一，唯一；schema_patch_user_profile）
 	CreatedAt          time.Time  `gorm:"column:created_at"`
 	UpdatedAt          time.Time  `gorm:"column:updated_at"`
+
+	// 邮箱改绑验证码流程（验证通过前旧邮箱照常可用）：验证码只存 sha256 hex
+	PendingEmail       *string    `gorm:"column:pending_email;size:255"`
+	EmailCodeHash      *string    `gorm:"column:email_code_hash;size:64"`
+	EmailCodeExpiresAt *time.Time `gorm:"column:email_code_expires_at"`
+	EmailCodeAttempts  int        `gorm:"column:email_code_attempts"`
+	EmailCodeSentAt    *time.Time `gorm:"column:email_code_sent_at"`
 }
 
 // 账号来源（FR-19）。
@@ -31,6 +40,15 @@ const (
 )
 
 func (User) TableName() string { return "users" }
+
+// UserAvatar 用户头像（上传后统一裁剪缩放为 PNG；一行一用户，无记录=使用首字母头像）。
+type UserAvatar struct {
+	UserID    int64     `gorm:"primaryKey;column:user_id"`
+	Data      []byte    `gorm:"column:data"`
+	UpdatedAt time.Time `gorm:"column:updated_at"`
+}
+
+func (UserAvatar) TableName() string { return "user_avatars" }
 
 // Invite 邀请（FR-16）：每邮箱一条记录，重复邀请覆盖 token（重发）。
 // token 只存 sha256 hex（URL 明文仅出现在邮件与创建响应）。

@@ -1,0 +1,46 @@
+# 告警规则（P1-C）：源自 md/运行手册.md §7 的建议表达式，落成可加载文件。
+groups:
+  - name: woodpecker
+    rules:
+      - alert: WoodpeckerIngestQueueBacklog
+        expr: woodpecker_asynq_queue_tasks{state="pending"} > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "摄取队列积压"
+          description: "pending 任务超过 50 且持续 10 分钟，检查 embedding 配额/worker 状态。"
+
+      - alert: WoodpeckerIngestRetriesPiling
+        expr: woodpecker_asynq_queue_tasks{state="retry"} > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "摄取重试堆积"
+          description: "retry 任务超过 10 且持续 10 分钟，检查模型服务与失败原因。"
+
+      - alert: WoodpeckerLLMErrors
+        expr: rate(woodpecker_stage_failures_total{stage=~"llm_.*"}[10m]) > 0.1
+        labels:
+          severity: warning
+        annotations:
+          summary: "模型调用失败率突增"
+          description: "chat/embed/rerank 失败速率超过 0.1/s，检查供应商状态与默认配置。"
+
+      - alert: WoodpeckerHighLatency
+        expr: histogram_quantile(0.95, rate(woodpecker_llm_first_token_seconds_bucket[10m])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "问答首 token P95 超过 10s"
+          description: "模型响应明显变慢，检查供应商/网络/模型负载。"
+
+      - alert: WoodpeckerHTTP5xx
+        expr: rate(woodpecker_http_requests_total{status=~"5.."}[5m]) / rate(woodpecker_http_requests_total[5m]) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "HTTP 5xx 比例超过 2%"
+          description: "服务端错误率异常，检查 api 日志与依赖状态。"

@@ -64,10 +64,10 @@ export const ADMIN_LABELS: Record<string, string> = Object.fromEntries(
   ADMIN_NAV_GROUPS.flatMap((g) => g.items.map((i) => [i.to, i.label])),
 );
 
-/** 管理端壳：compact 密度子树（不落盘）+ 内容留白 + Outlet。 */
+/** 管理端壳：compact 密度子树（不落盘）+ 内容留白（移动端收窄）+ Outlet。 */
 export function AdminShell() {
   return (
-    <div data-density="compact" className="h-full px-7 py-6">
+    <div data-density="compact" className="h-full px-4 py-5 sm:px-7 sm:py-6">
       <Outlet />
     </div>
   );

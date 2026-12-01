@@ -10,11 +10,12 @@ AI 驱动的代码/技术文档知识库：把仓库、文档与网页摄取为�
 - **流式问答**：SSE（delta → citations → done），回答带 `[n]` 引用标注，引用明细与落库一致；多轮上下文；重新生成
 - **反馈闭环**：点踩原因（1-4）+ 说明，管理端可查
 - **用户管理**：自助注册（首管理员引导）、强制改密、锁定/禁用、审计日志
+- **个人资料**：登录名创建后不可改（全局唯一），可自维护昵称与头像（未上传回退首字母头像）；登录名 / 邮箱 / 手机号任一可登录，手机号更换需当前密码确认，邮箱改绑走验证码（10 分钟有效、5 次上限、60 秒冷却）
 - **模型配置**：管理端配置 OpenAI 兼容服务（embeddings/chat/rerank），支持本机 Ollama
 
 ## 技术栈
 
-Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（vector(1024)）· Redis · golang-migrate · golangci-lint
+Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（vector(1024)）· Redis · 自研迁移 runner（嵌入 SQL）· golangci-lint
 
 ## 快速开始
 
@@ -29,8 +30,8 @@ make run                # 等价于 go run ./cmd/server --mode=all
 # 仅 API：make api      # 仅 Worker：make worker
 
 # 3. 健康检查
-curl http://127.0.0.1:8080/healthz
-curl http://127.0.0.1:8080/readyz   # {"db":"up","redis":"up"}
+curl http://127.0.0.1:8080/api/v1/healthz
+curl http://127.0.0.1:8080/api/v1/readyz   # {"db":"up","redis":"up"}
 ```
 
 > 生产环境必须显式注入 `JWT_SECRET` 与 `ENCRYPTION_KEY`（AES-256-GCM，32 字节）并将 `APP_ENV=production`，否则拒绝启动。
@@ -82,14 +83,15 @@ make api-docs      # swag init 生成 docs/swagger.json（OpenAPI 事实源）
 - OpenAPI 事实源：`docs/swagger.json`（由 handler 注解 `make api-docs` 生成）
 - 接口契约同步 Apifox：`make api-sync`（只新增）/ `make api-sync-overwrite`（全量覆盖），同步前自动备份
 - 统一响应：成功直接返回数据对象/分页信封；失败 `{"code","message","request_id"}`，错误码见 `internal/httpx/errcode.go`
+- 路径约定：全部后端端点（含健康探针与 MCP）统一在 `/api/v1` 下，根路径只服务前端页面；`docs/swagger.json` 的 paths 写完整路径（不使用 basePath），新增接口的 swag `@Router` 注解须自带 `/api/v1` 前缀
 
 ## MCP Server（AI 辅助开发接入）
 
 IDE Agent（Cursor / Claude Code / Trae）可通过 MCP 协议查询知识库（检索 + 带引用问答）。两种接入形态：
 
 ```bash
-# HTTP 远程接入（M17，团队共享推荐）：server 自带 /mcp 端点，客户端免安装
-#   客户端配置 url: http://wp.corp:8080/mcp + header "Authorization: Bearer wpk_xxx"
+# HTTP 远程接入（M17，团队共享推荐）：server 自带 /api/v1/mcp 端点，客户端免安装
+#   客户端配置 url: http://wp.corp:8080/api/v1/mcp + header "Authorization: Bearer wpk_xxx"
 
 # 本机 exe（M16，stdio）：
 go build -o woodpecker-mcp.exe ./cmd/mcp-server
@@ -117,7 +119,7 @@ docs/                  swag 生成的 OpenAPI spec
 
 ## 已知限制
 
-- 集成测试与探针测试默认连独立测试库 `woodpecker_test`（建库后需以超级用户安装 `vector` 扩展，`pg_trgm` 可由普通用户自装），不再影响开发库数据；CI 或其他环境用 `TEST_DSN` 覆盖
+- 开发服务连 `woodpecker_dev`，集成/探针测试连独立测试库 `woodpecker_test`（DSN 由 `.env.test` 提供，建库后需以超级用户安装 `vector` 扩展，`pg_trgm` 可由普通用户自装）；测试会清空全表，与开发库数据互不影响；CI 或其他环境用 `TEST_DSN` 覆盖
 - 模型连通性测试接口对 embedding+chat 双模型串行冷启动可能超过客户端超时
 - 引用事件在生成完成落库后才发送；客户端中途断开时正文仍带 `[n]` 标记可自行解析
 

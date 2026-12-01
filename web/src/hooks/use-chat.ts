@@ -11,7 +11,6 @@ import { useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@/api/schema';
 import { api } from '@/api/client';
-import { patchConversation, postMessageFeedback } from '@/api/manual-body';
 import { getToken } from '@/lib/auth';
 import { ERROR_MESSAGES } from '@/lib/errors';
 import {
@@ -36,7 +35,7 @@ export function useConversations(kbId: number, enabled = true) {
   return useQuery({
     queryKey: qk.kbs.conversations(kbId),
     queryFn: async (): Promise<ConversationItem[]> => {
-      const { data } = await api.GET('/kbs/{kb}/conversations', {
+      const { data } = await api.GET('/api/v1/kbs/{kb}/conversations', {
         params: { path: { kb: kbId } },
       });
       return data?.items ?? [];
@@ -51,7 +50,7 @@ export function useConversationDetail(cId: number, enabled = true) {
   return useQuery({
     queryKey: qk.conversations.detail(cId),
     queryFn: async (): Promise<ConversationDetail> => {
-      const { data, response } = await api.GET('/conversations/{c}', {
+      const { data, response } = await api.GET('/api/v1/conversations/{c}', {
         params: { path: { c: cId } },
       });
       if (!response.ok || !data) throw new Error('会话加载失败');
@@ -69,7 +68,7 @@ export function useCreateConversation(kbId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (): Promise<ConversationItem> => {
-      const { data, response } = await api.POST('/kbs/{kb}/conversations', {
+      const { data, response } = await api.POST('/api/v1/kbs/{kb}/conversations', {
         params: { path: { kb: kbId } },
       });
       if (!response.ok || !data) throw new Error('新建会话失败');
@@ -86,7 +85,7 @@ export function useDeleteConversation(kbId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (cId: number): Promise<void> => {
-      const { response } = await api.DELETE('/conversations/{c}', {
+      const { response } = await api.DELETE('/api/v1/conversations/{c}', {
         params: { path: { c: cId } },
       });
       if (!response.ok) throw new Error('删除会话失败');
@@ -97,12 +96,15 @@ export function useDeleteConversation(kbId: number) {
   });
 }
 
-/** 重命名会话（PATCH /conversations/{c}，swagger 缺 requestBody 走 manual-body）。 */
+/** 重命名会话（PATCH /conversations/{c}）。 */
 export function useRenameConversation(kbId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ cId, title }: { cId: number; title: string }): Promise<void> => {
-      const { response } = await patchConversation(cId, { title });
+      const { response } = await api.PATCH('/api/v1/conversations/{c}', {
+        params: { path: { c: cId } },
+        body: { title },
+      });
       if (!response.ok) throw new Error('重命名失败');
     },
     onSuccess: (_data, vars) => {
@@ -125,7 +127,10 @@ export function useSetFeedback(cId: number) {
       reason: number;
       comment?: string;
     }): Promise<void> => {
-      const { response } = await postMessageFeedback(messageId, { reason, comment });
+      const { response } = await api.POST('/api/v1/messages/{m}/feedback', {
+        params: { path: { m: messageId } },
+        body: { reason, comment },
+      });
       if (!response.ok) throw new Error('提交反馈失败');
     },
     onSuccess: () => {
@@ -139,7 +144,7 @@ export function useUnsetFeedback(cId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (messageId: number): Promise<void> => {
-      const { response } = await api.DELETE('/messages/{m}/feedback', {
+      const { response } = await api.DELETE('/api/v1/messages/{m}/feedback', {
         params: { path: { m: messageId } },
       });
       if (!response.ok) throw new Error('撤销反馈失败');

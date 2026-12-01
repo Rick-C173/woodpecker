@@ -13,7 +13,7 @@ import (
 func newMiniCache(t *testing.T) (*RedisCache, *miniredis.Miniredis) {
 	t.Helper()
 	mr := miniredis.RunT(t)
-	return NewRedisCache(mr.Addr()), mr
+	return NewRedisCache(mr.Addr(), "", 0), mr
 }
 
 func TestRedisCacheRoundtrip(t *testing.T) {
@@ -53,7 +53,7 @@ func TestRedisCacheRoundtrip(t *testing.T) {
 
 func TestRedisCacheServerDown(t *testing.T) {
 	mr := miniredis.RunT(t)
-	c := NewRedisCache(mr.Addr())
+	c := NewRedisCache(mr.Addr(), "", 0)
 	ctx := context.Background()
 
 	mr.Close() // 服务不可用
@@ -62,6 +62,26 @@ func TestRedisCacheServerDown(t *testing.T) {
 	require.Error(t, err)
 	require.Error(t, c.Set(ctx, "k", "v", time.Minute))
 	require.Error(t, c.Del(ctx, "k"))
+}
+
+// TestRedisCacheAuthAndDB REDIS_PASSWORD / REDIS_DB 生效：密码须与服务端一致，读写落在指定逻辑库。
+func TestRedisCacheAuthAndDB(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	mr := miniredis.RunT(t)
+	mr.RequireAuth("s3cret")
+
+	authed := NewRedisCache(mr.Addr(), "s3cret", 3)
+	t.Cleanup(func() { _ = authed.Close() })
+	require.NoError(t, authed.Ping(ctx))
+	require.NoError(t, authed.Set(ctx, "k1", "v1", time.Minute))
+	assert.Equal(t, []string{"k1"}, mr.DB(3).Keys(), "写入应落在 REDIS_DB 指定的库")
+	assert.Empty(t, mr.Keys(), "缺省库 0 不应出现该键")
+
+	// 密码不匹配（漏配或配错）：连接阶段即失败，/api/v1/readyz 据此能发现
+	noauth := NewRedisCache(mr.Addr(), "", 3)
+	t.Cleanup(func() { _ = noauth.Close() })
+	assert.Error(t, noauth.Ping(ctx))
 }
 
 func TestRedisCacheClose(t *testing.T) {

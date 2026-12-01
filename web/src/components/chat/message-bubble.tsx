@@ -109,10 +109,11 @@ export function MessageBubble({
   const citations = interrupted ? [] : (message.citations ?? []);
   // P0-1：抽屉数据源随消息——本条回答的引用归一化后随点击传出
   const drawerCitations = useMemo(() => normalizeCitations(citations), [citations]);
-  // P0-2：正文 [n]（资料编号）→ 引用 Seq 重编号映射；无法可靠映射时为 null（徽标按原编号）
+  // P0-2 / 阶段二：正文 [n]（资料编号）→ 引用 Seq 映射。后端已回传 source_index
+  // 时直接建映射；旧数据（source_index 缺失）降级为正文启发式推断，仍不可靠时 null。
   const citeMap = useMemo(
-    () => buildCitationSeqMap(message.content ?? '', drawerCitations.length),
-    [message.content, drawerCitations.length],
+    () => buildCitationSeqMap(message.content ?? '', drawerCitations),
+    [message.content, drawerCitations],
   );
   // G12：引用中的 file_path → 来源文档链接（正文/行内代码同写法自动成链）
   const pathLinks = useMemo(() => {
@@ -131,7 +132,7 @@ export function MessageBubble({
   if (isUser) {
     return (
       <div className="msg flex justify-end" data-testid="message-user">
-        <div className="max-w-[75%] rounded-[var(--radius)] bg-[var(--primary-soft)] px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-[var(--foreground)] shadow-[var(--shadow)]">
+        <div className="max-w-[75%] rounded-[var(--radius)] border border-[var(--user-bubble-border)] bg-[var(--user-bubble)] px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-[var(--foreground)] shadow-[var(--shadow)]">
           {message.content ?? ''}
         </div>
       </div>

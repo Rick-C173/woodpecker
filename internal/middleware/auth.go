@@ -109,7 +109,6 @@ var passwordChangeAllowlist = map[string]struct{}{
 	"POST /api/v1/auth/logout":          {},
 	"GET /api/v1/auth/me":               {},
 	"GET /api/v1/healthz":               {},
-	"GET /healthz":                      {},
 }
 
 // RequirePasswordChanged 「首次登录强制修改初始密码」的服务端强制（PRD FR-01 / 审计 P1-4）。

@@ -14,9 +14,11 @@ import (
 // Client 封装 asynq.Client，实现 service.Enqueuer 与 Pipeline.Enqueuer（API 侧入队用）。
 type Client struct{ inner *asynq.Client }
 
-// NewClient 创建 asynq 客户端（复用 Redis）。
-func NewClient(redisAddr string) *Client {
-	return &Client{inner: asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddr})}
+// NewClient 创建 asynq 客户端（复用 Redis）。password 为空=不认证；db 须与 RedisCache 同库。
+func NewClient(redisAddr, redisPassword string, redisDB int) *Client {
+	return &Client{inner: asynq.NewClient(asynq.RedisClientOpt{
+		Addr: redisAddr, Password: redisPassword, DB: redisDB,
+	})}
 }
 
 // EnqueueIngest 入队一个摄取任务（service.Enqueuer 接口实现）。
@@ -46,7 +48,7 @@ type Server struct {
 // NewServer 创建 asynq 服务端并注册摄取处理器。
 func NewServer(cfg *config.Config, pipeline *Pipeline) *Server {
 	srv := asynq.NewServer(
-		asynq.RedisClientOpt{Addr: cfg.RedisAddr},
+		asynq.RedisClientOpt{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB},
 		asynq.Config{
 			Concurrency: 4,
 			Queues:      map[string]int{"default": 1},

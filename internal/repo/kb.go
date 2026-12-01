@@ -23,12 +23,13 @@ type KBRow struct {
 	Role        int16 // 0=无成员行（管理员视角或全员可见访客）
 }
 
-// KBMemberRow 成员列表行（含用户名）。
+// KBMemberRow 成员列表行（含登录名与昵称）。
 type KBMemberRow struct {
-	UserID    int64
-	Username  string
-	Role      int16
-	CreatedAt time.Time
+	UserID      int64
+	Username    string
+	DisplayName string
+	Role        int16
+	CreatedAt   time.Time
 }
 
 type KBRepo struct{ db *gorm.DB }
@@ -155,11 +156,11 @@ SELECT LEAST(
 
 func (r *KBRepo) ListMembers(ctx context.Context, kbID int64) ([]KBMemberRow, error) {
 	const q = `
-SELECT m.user_id, u.username, m.role, m.created_at
-FROM kb_members m
-JOIN users u ON u.id = m.user_id
-WHERE m.kb_id = ?
-ORDER BY m.role ASC, u.username ASC`
+	SELECT m.user_id, u.username, u.display_name, m.role, m.created_at
+	FROM kb_members m
+	JOIN users u ON u.id = m.user_id
+	WHERE m.kb_id = ?
+	ORDER BY m.role ASC, u.username ASC`
 	var rows []KBMemberRow
 	err := r.dbx(ctx).Raw(q, kbID).Scan(&rows).Error
 	return rows, err

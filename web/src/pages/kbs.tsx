@@ -4,12 +4,12 @@
  */
 
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { FolderKanban, Globe2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { FolderKanban, Globe2, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { QueryBoundary } from '@/components/states/query-boundary';
 import { EmptyState } from '@/components/states/empty-state';
 import { PageHeader } from '@/components/shared/page-header';
@@ -172,12 +172,18 @@ function KbFormDialog({
 export function KbsPage() {
   const { user } = useAuth();
   const isAdmin = user?.is_admin ?? false;
+  const navigate = useNavigate();
   const list = useKbsList();
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<KBItem | null>(null);
   const [deleting, setDeleting] = useState<KBItem | null>(null);
   const deleteKb = useDeleteKb();
+
+  // P1-6：客户端搜索 / 可见性筛选 / 排序（列表规模增长后可定位目标库）
+  const [kw, setKw] = useState('');
+  const [visFilter, setVisFilter] = useState<'all' | '1' | '2'>('all');
+  const [sortBy, setSortBy] = useState<'updated' | 'name'>('updated');
 
   const openCreate = () => {
     setEditing(null);
@@ -190,7 +196,7 @@ export function KbsPage() {
   };
 
   return (
-    <div className="w-full px-8 py-7">
+    <div className="w-full px-4 py-5 sm:px-8 sm:py-7">
       <PageHeader
         title="知识库"
         description={
@@ -211,6 +217,43 @@ export function KbsPage() {
           ) : null
         }
       />
+
+      {/* 工具条：搜索 / 可见性 / 排序 */}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-64">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--faint)]"
+            aria-hidden="true"
+          />
+          <Input
+            value={kw}
+            onChange={(e) => setKw(e.target.value)}
+            placeholder="搜索知识库名称或描述"
+            aria-label="搜索知识库"
+            className="pl-8"
+            data-testid="kb-search-input"
+          />
+        </div>
+        <Select value={visFilter} onValueChange={(v) => setVisFilter(v as 'all' | '1' | '2')}>
+          <SelectTrigger className="w-36" aria-label="可见性筛选">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">全部可见性</SelectItem>
+            <SelectItem value="1">私有</SelectItem>
+            <SelectItem value="2">全员可见</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={sortBy} onValueChange={(v) => setSortBy(v as 'updated' | 'name')}>
+          <SelectTrigger className="w-32" aria-label="排序方式">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="updated">最近更新</SelectItem>
+            <SelectItem value="name">名称</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
 
       <QueryBoundary
         query={list}
@@ -234,73 +277,107 @@ export function KbsPage() {
           />
         }
       >
-        {(items) => (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
-            {items.map((kb) => (
-              <Link key={kb.id} to={`/kbs/${kb.id}`} className="kb-card group block">
-                {/* 标题行只留 avatar + name：角色/属性徽标在 meta 行（阶段 A demo 定稿） */}
-                <div className="flex items-start gap-3">
-                  <span
-                    className="flex size-10 shrink-0 items-center justify-center rounded-[var(--radius)] bg-[var(--accent-weak)] text-[15px] font-semibold text-[var(--accent)]"
-                    aria-hidden="true"
-                  >
-                    {kb.name?.charAt(0)?.toUpperCase() || 'K'}
-                  </span>
-                  <h2 className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug" title={kb.name ?? ''}>
-                    {kb.name}
-                  </h2>
-                </div>
-                <p className="mt-2.5 line-clamp-2 min-h-10 text-[13px] text-[var(--muted)]">
-                  {kb.description || '暂无描述'}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--faint)]">
-                  <RoleBadge role={kb.my_role} />
-                  {kb.visibility === 2 ? (
+        {(items) => {
+          const kwLower = kw.trim().toLowerCase();
+          const filtered = items.filter((kb) => {
+            if (visFilter !== 'all' && String(kb.visibility ?? 1) !== visFilter) return false;
+            if (!kwLower) return true;
+            return (
+              (kb.name ?? '').toLowerCase().includes(kwLower) ||
+              (kb.description ?? '').toLowerCase().includes(kwLower)
+            );
+          });
+          const sorted = [...filtered].sort((a, b) => {
+            if (sortBy === 'name') return (a.name ?? '').localeCompare(b.name ?? '', 'zh-Hans-CN');
+            return (b.updated_at ?? '').localeCompare(a.updated_at ?? '');
+          });
+          if (items.length > 0 && sorted.length === 0) {
+            return (
+              <EmptyState
+                icon={FolderKanban}
+                title="没有匹配的知识库"
+                description="换个关键词，或清空可见性筛选试试。"
+              />
+            );
+          }
+          return (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+              {sorted.map((kb) => (
+                <div
+                  key={kb.id}
+                  className="kb-card group cursor-pointer"
+                  onClick={() => navigate(`/kbs/${kb.id}`)}
+                  data-testid="kb-card"
+                >
+                  {/* 标题行只留 avatar + name：名称为语义链接（键盘可达），整卡点击仅指针便捷入口 */}
+                  <div className="flex items-start gap-3">
                     <span
-                      className="inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--border)] px-2 py-0.5 font-medium"
-                      title="全员可见：登录用户可浏览与问答（只读）"
+                      className="flex size-10 shrink-0 items-center justify-center rounded-[var(--radius)] bg-[var(--accent-weak)] text-[15px] font-semibold text-[var(--accent-text)]"
+                      aria-hidden="true"
                     >
-                      <Globe2 className="size-3" aria-hidden="true" />
-                      全员可见
+                      {kb.name?.charAt(0)?.toUpperCase() || 'K'}
                     </span>
-                  ) : null}
-                  <span>{kb.document_count ?? 0} 个文档</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{fromNow(kb.updated_at) || '—'}</span>
-                </div>
-                {isAdmin ? (
-                  <div className="mt-3 flex justify-end gap-1 border-t border-[var(--border)] pt-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        openEdit(kb);
-                      }}
-                    >
-                      <Pencil aria-hidden="true" />
-                      编辑
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-[var(--destructive)]"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setDeleting(kb);
-                      }}
-                    >
-                      <Trash2 aria-hidden="true" />
-                      删除
-                    </Button>
+                    <h2 className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug" title={kb.name ?? ''}>
+                      <Link
+                        to={`/kbs/${kb.id}`}
+                        className="hover:underline"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {kb.name}
+                      </Link>
+                    </h2>
                   </div>
-                ) : null}
-              </Link>
-            ))}
-          </div>
-        )}
+                  <p className="mt-2.5 line-clamp-2 min-h-10 text-[13px] text-[var(--muted)]">
+                    {kb.description || '暂无描述'}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[var(--faint)]">
+                    <RoleBadge role={kb.my_role} />
+                    {kb.visibility === 2 ? (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--border)] px-2 py-0.5 font-medium"
+                        title="全员可见：登录用户可浏览与问答（只读）"
+                      >
+                        <Globe2 className="size-3" aria-hidden="true" />
+                        全员可见
+                      </span>
+                    ) : null}
+                    <span>{kb.document_count ?? 0} 个文档</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{fromNow(kb.updated_at) || '—'}</span>
+                  </div>
+                  {isAdmin ? (
+                    /* 管理操作常驻（P1-1）：不依赖 hover，触屏/键盘可达 */
+                    <div className="mt-3 flex justify-end gap-1 border-t border-[var(--border)] pt-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEdit(kb);
+                        }}
+                      >
+                        <Pencil aria-hidden="true" />
+                        编辑
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-[var(--destructive)]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleting(kb);
+                        }}
+                      >
+                        <Trash2 aria-hidden="true" />
+                        删除
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          );
+        }}
       </QueryBoundary>
 
       <KbFormDialog open={formOpen} onOpenChange={setFormOpen} editing={editing} />

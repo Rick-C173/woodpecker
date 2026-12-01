@@ -155,7 +155,7 @@ export function AdminFeedbacksPage() {
                 setKbIdInput(e.target.value);
                 setPage(1);
               }}
-              placeholder="kb_id"
+              placeholder="知识库 ID"
               inputMode="numeric"
             />
           </div>

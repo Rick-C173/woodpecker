@@ -11,13 +11,18 @@ COVER_OUT  := coverage.out
 COVER_HTML := coverage.html
 MODE       ?= all
 
+# 测试库配置：.env.test 提供 TEST_DSN（集成/探针测试专用库 woodpecker_test）。
+# shell 已设置的 TEST_DSN（如 CI 注入）优先生效；文件缺失时回退测试代码内置 DSN。
+-include .env.test
+export TEST_DSN
+
 # Apifox 接口文档同步(项目 ID 与冲突策略见 md/Apifox同步.md)
 APIFOX_PROJECT ?= 9076931
 DOCS_DIR       := docs
 BACKUP_DIR     := bin/apifox-backup
 
 .DEFAULT_GOAL := help
-.PHONY: help run api worker build build-all test cover cover-html integration fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-sync api-sync-overwrite api-backup clean
+.PHONY: help run api worker build build-all test cover cover-html integration seed-dev seed-prod fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup docker-build docker-up docker-down monitoring-up monitoring-down clean
 
 ## ---- 帮助 ----
 help:
@@ -31,19 +36,24 @@ help:
 	@echo   make test                      全量单元测试
 	@echo   make cover                     单测 + 语句覆盖率汇总
 	@echo   make cover-html                生成 coverage.html 覆盖率详情
-	@echo   make integration               集成测试(默认连 127.0.0.1:5432,可用 TEST_DSN 环境变量覆盖)
+	@echo   make integration               集成测试(连 .env.test 指定的测试库 woodpecker_test,可用 TEST_DSN 环境变量覆盖)
+	@echo   make seed-dev                  开发库种子数据(初始 root/root 与各角色演示账号,幂等)
+	@echo   make seed-prod                 正式库种子数据(仅初始 root/root 管理员,幂等)
 	@echo   make lint                      golangci-lint run(配置见 .golangci.yml)
 	@echo   make lint-fix                  golangci-lint run --fix(含 gofmt/goimports 自动修复)
 	@echo   make fmt                       golangci-lint fmt(格式化)
 	@echo   make vet                       go vet ./...
 	@echo   make tidy                      go mod tidy
 	@echo   make api-docs                  swag init 生成 docs/swagger.json(OpenAPI 事实源)
+	@echo   make api-check                 契约门禁:重生成 swagger 并校验 docs/docs.go 无漂移
 	@echo   make api-sync                  生成 spec 并同步 Apifox(ignore：只新增,不动已有接口)
 	@echo   make api-sync-overwrite        生成 spec 并全量覆盖 Apifox(接口定义变更后用)
 	@echo   make api-backup                导出 Apifox 项目完整快照到 $(BACKUP_DIR)/
 	@echo   make docker-build              构建生产镜像(server + web)
 	@echo   make docker-up                 生产编排启动(需先配置 .env,见 deploy/.env.production.example)
 	@echo   make docker-down               停止生产编排
+	@echo   make monitoring-up             启动 Prometheus + Grafana(可选监控栈)
+	@echo   make monitoring-down           停止 Prometheus + Grafana
 	@echo   make web-install               前端安装依赖(npm ci)
 	@echo   make web                       前端开发服务器(Vite,5173,/api 代理 8080)
 	@echo   make web-test                  前端单元测试(vitest)
@@ -92,11 +102,24 @@ cover-html:
 	@echo 已生成 $(COVER_HTML)
 	@-chcp 936 >nul
 
-# 集成测试默认连独立测试库 woodpecker_test(与开发库隔离,可用 TEST_DSN 覆盖)；
+# 集成测试连独立测试库 woodpecker_test（DSN 来自 .env.test，可用 TEST_DSN 环境变量覆盖）；
 # 测试库需预先以超级用户安装 vector 扩展：CREATE EXTENSION vector;
 # -p 1：多个 IT 包(integration/repo/qa_probe)串行跑,避免并行 itTruncate 互相清表。
 integration:
 	go test -count=1 -p 1 -tags=integration ./internal/integration ./internal/repo ./internal/qa_probe
+
+## ---- 种子数据(migrations/seed/) ----
+# 初始账号：正式环境仅 root/root 管理员；开发环境额外预置各角色演示账号(密码均 root)。
+# 脚本幂等：先跑 schema.up.sql 建表,再单事务执行种子 SQL,唯一键冲突自动跳过。
+seed-dev:
+	@-chcp 65001 >nul
+	go run scripts/seed.go dev
+	@-chcp 936 >nul
+
+seed-prod:
+	@-chcp 65001 >nul
+	go run scripts/seed.go prod
+	@-chcp 936 >nul
 
 ## ---- 代码质量 ----
 fmt:
@@ -130,6 +153,16 @@ docker-up:
 
 docker-down:
 	docker compose down
+
+## 可选监控栈（P1-C）：Prometheus + Grafana，独立 compose 文件，不影响默认启动
+monitoring-up:
+	@-chcp 65001 >nul
+	docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
+	@echo Prometheus: http://localhost:$${PROMETHEUS_PORT:-9090}  Grafana: http://localhost:$${GRAFANA_PORT:-3000}
+	@-chcp 936 >nul
+
+monitoring-down:
+	docker compose -f docker-compose.yml -f docker-compose.monitoring.yml stop prometheus grafana
 
 ## ---- 前端(web/,Node 22+)----
 
@@ -169,6 +202,15 @@ api-docs:
 	@-chcp 65001 >nul
 	swag init -g cmd/server/main.go -o $(DOCS_DIR) --parseInternal
 	@echo 已生成 $(DOCS_DIR)/swagger.json
+	@-chcp 936 >nul
+
+# 契约门禁（阶段一）：重生成后 docs/docs.go 必须与注解一致（docs.go 已入库，swagger.json 被
+# ignore——以 docs.go 的 diff 作为漂移信号）。前端产物（openapi.json/schema.d.ts）由 CI web
+# 任务跑 gen:api 后同样 diff 校验。
+api-check: api-docs
+	@-chcp 65001 >nul
+	@git diff --exit-code -- docs/docs.go
+	@echo swagger 与注解一致
 	@-chcp 936 >nul
 
 # 日常同步：只把新增接口导入 Apifox,已有接口(含云端精修的描述/示例)一律不动。

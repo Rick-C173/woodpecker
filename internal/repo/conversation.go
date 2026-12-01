@@ -25,6 +25,7 @@ type CitationRow struct {
 	MessageID   int64
 	DocumentID  int64
 	Seq         int
+	SourceIndex int
 	ChunkID     int64
 	FilePath    *string
 	LineStart   *int
@@ -140,7 +141,8 @@ func (r *ConversationRepo) ListMessages(ctx context.Context, conversationID int6
 		for _, c := range cs {
 			cites[c.MessageID] = append(cites[c.MessageID], CitationRow{
 				ID: c.ID, MessageID: c.MessageID, DocumentID: c.DocumentID, Seq: c.Seq,
-				ChunkID: c.ChunkID, FilePath: c.FilePath, LineStart: c.LineStart, LineEnd: c.LineEnd,
+				SourceIndex: c.SourceIndex,
+				ChunkID:     c.ChunkID, FilePath: c.FilePath, LineStart: c.LineStart, LineEnd: c.LineEnd,
 				HeadingPath: c.HeadingPath, SourceURL: c.SourceURL, Snippet: c.Snippet,
 			})
 		}

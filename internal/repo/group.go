@@ -22,11 +22,12 @@ type GroupRow struct {
 	KBCount     int64
 }
 
-// GroupMemberRow 组成员行（含用户名）。
+// GroupMemberRow 组成员行（含登录名与昵称）。
 type GroupMemberRow struct {
-	UserID    int64
-	Username  string
-	CreatedAt time.Time
+	UserID      int64
+	Username    string
+	DisplayName string
+	CreatedAt   time.Time
 }
 
 // KBGroupRoleRow 库的组授权行（含组名）。
@@ -114,11 +115,11 @@ func (r *GroupRepo) RemoveMember(ctx context.Context, groupID, userID int64) err
 // ListMembers 组成员列表（含用户名）。
 func (r *GroupRepo) ListMembers(ctx context.Context, groupID int64) ([]GroupMemberRow, error) {
 	const q = `
-SELECT m.user_id, u.username, m.created_at
-FROM group_members m
-JOIN users u ON u.id = m.user_id
-WHERE m.group_id = ?
-ORDER BY m.created_at DESC, m.user_id DESC`
+	SELECT m.user_id, u.username, u.display_name, m.created_at
+	FROM group_members m
+	JOIN users u ON u.id = m.user_id
+	WHERE m.group_id = ?
+	ORDER BY m.created_at DESC, m.user_id DESC`
 	var rows []GroupMemberRow
 	err := r.dbx(ctx).Raw(q, groupID).Scan(&rows).Error
 	return rows, err

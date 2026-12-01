@@ -13,7 +13,7 @@ export const PALETTE_STORAGE_KEY = 'wp-palette';
 export const PALETTES: readonly Palette[] = ['p1', 'p2', 'p3', 'p4', 'p5'];
 
 export const PALETTE_NAMES: Record<Palette, string> = {
-  p1: '琥珀',
+  p1: '蓝',
   p2: '靛蓝',
   p3: '青碧',
   p4: '天青',

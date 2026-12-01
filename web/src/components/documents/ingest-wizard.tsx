@@ -306,8 +306,8 @@ function UploadIngestForm({ kbId, onSuccess }: { kbId: number; onSuccess: () => 
         <div className="space-y-1 rounded-[var(--radius)] bg-[var(--destructive-soft)] px-3 py-2">
           <p className="text-xs font-medium text-[var(--destructive)]">服务端拒绝以下文件：</p>
           {serverErrors.map((r, i) => (
-            <p key={`${r.code}-${i}`} className="text-xs text-[var(--destructive)]">
-              {r.message}
+            <p key={`${r.code ?? ''}-${i}`} className="text-xs text-[var(--destructive)]">
+              {r.message ?? ''}
             </p>
           ))}
         </div>
@@ -324,10 +324,10 @@ function UploadIngestForm({ kbId, onSuccess }: { kbId: number; onSuccess: () => 
   );
 }
 
-/** 上传 rejected 条目（与 manual-body.ts UploadRejected 一致，避免跨 import 循环） */
+/** 上传 rejected 条目（契约 /kbs/{kb}/documents/upload 响应 schema，字段可选） */
 interface UploadRejectedItem {
-  code: string;
-  message: string;
+  code?: string;
+  message?: string;
 }
 
 /* ------------------------------ 网页接入 ------------------------------ */

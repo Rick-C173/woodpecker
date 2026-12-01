@@ -17,7 +17,7 @@ export function useMembers(kbId: number, enabled = true) {
   return useQuery({
     queryKey: qk.kbs.members(kbId),
     queryFn: async (): Promise<KBMemberItem[]> => {
-      const { data } = await api.GET('/kbs/{kb}/members', {
+      const { data } = await api.GET('/api/v1/kbs/{kb}/members', {
         params: { path: { kb: kbId } },
       });
       return data?.items ?? [];
@@ -32,7 +32,7 @@ export function useAddMember(kbId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (body: { user_id: number; role: MemberRole }): Promise<KBMemberItem> => {
-      const { data, response } = await api.POST('/kbs/{kb}/members', {
+      const { data, response } = await api.POST('/api/v1/kbs/{kb}/members', {
         params: { path: { kb: kbId } },
         body,
       });
@@ -50,7 +50,7 @@ export function useUpdateMemberRole(kbId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ userId, role }: { userId: number; role: MemberRole }): Promise<void> => {
-      const { response } = await api.PATCH('/kbs/{kb}/members/{user}', {
+      const { response } = await api.PATCH('/api/v1/kbs/{kb}/members/{user}', {
         params: { path: { kb: kbId, user: userId } },
         body: { role },
       });
@@ -67,7 +67,7 @@ export function useRemoveMember(kbId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (userId: number): Promise<void> => {
-      const { response } = await api.DELETE('/kbs/{kb}/members/{user}', {
+      const { response } = await api.DELETE('/api/v1/kbs/{kb}/members/{user}', {
         params: { path: { kb: kbId, user: userId } },
       });
       if (!response.ok) throw new Error('移除成员失败');

@@ -17,19 +17,19 @@ func pingerErr(_ context.Context) error { return errors.New("boom") }
 func testRouter(db, redis Pinger) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.GET("/healthz", Health())
-	r.GET("/readyz", Readyz(db, redis))
+	r.GET("/api/v1/healthz", Health())
+	r.GET("/api/v1/readyz", Readyz(db, redis))
 	return r
 }
 
-// /healthz 是 liveness 探针：仅进程存活即 200，不探测 DB/Redis（审查 #3：依赖抖动时
-// liveness 失败触发容器重启只会放大故障；依赖就绪判定归 /readyz）。
+// /api/v1/healthz 是 liveness 探针：仅进程存活即 200，不探测 DB/Redis（审查 #3：依赖抖动时
+// liveness 失败触发容器重启只会放大故障；依赖就绪判定归 /api/v1/readyz）。
 func TestHealthzLivenessOnly(t *testing.T) {
 	for name, p := range map[string]Pinger{"ok": pingerOK, "err": pingerErr} {
 		r := testRouter(p, p)
 
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/healthz", nil))
 
 		assert.Equal(t, http.StatusOK, w.Code, name)
 		assert.Contains(t, w.Body.String(), `"status":"ok"`, name)
@@ -38,12 +38,12 @@ func TestHealthzLivenessOnly(t *testing.T) {
 	}
 }
 
-// /readyz 是 readiness 探针：依赖全就绪 200（审查 #3 拆分后的依赖判定入口）。
+// /api/v1/readyz 是 readiness 探针：依赖全就绪 200（审查 #3 拆分后的依赖判定入口）。
 func TestReadyzOK(t *testing.T) {
 	r := testRouter(pingerOK, pingerOK)
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `"status":"ok"`)
@@ -56,7 +56,7 @@ func TestReadyzDBDown(t *testing.T) {
 	r := testRouter(pingerErr, pingerOK)
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.Contains(t, w.Body.String(), `"code":"SYS_001"`)
@@ -71,7 +71,7 @@ func TestReadyzRedisDown(t *testing.T) {
 	r := testRouter(pingerOK, pingerErr)
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.Contains(t, w.Body.String(), `"code":"SYS_002"`)
@@ -85,7 +85,7 @@ func TestReadyzBothDown(t *testing.T) {
 	r := testRouter(pingerErr, pingerErr)
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.Contains(t, w.Body.String(), `"code":"SYS_001"`)
@@ -97,7 +97,7 @@ func TestReadyzRedisProbeAbsent(t *testing.T) {
 	r := testRouter(pingerOK, nil)
 
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/readyz", nil))
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), `"redis":"up"`)

@@ -31,6 +31,69 @@ function localToRfc3339Utc(value: string): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/** 动作 → 中文名（P1-4）：覆盖后端全部埋点动作；未知动作回退原文。 */
+const ACTION_LABELS: Record<string, string> = {
+  'user.register': '注册账号',
+  'user.create': '创建用户',
+  'user.disable': '禁用用户',
+  'user.enable': '启用用户',
+  'user.set_admin': '变更管理员',
+  'user.reset_password': '重置密码',
+  'user.change_password': '修改密码',
+  'user.update_display_name': '修改昵称',
+  'user.update_phone': '绑定手机号',
+  'user.update_phone_denied': '绑定手机号被拒',
+  'user.clear_phone': '解绑手机号',
+  'user.email_change_requested': '申请换绑邮箱',
+  'user.email_changed': '邮箱换绑完成',
+  'user.email_change_denied': '换绑邮箱被拒',
+  'user.email_change_cancelled': '取消换绑邮箱',
+  'user.email_change_send_failed': '换绑邮件发送失败',
+  'user.update_avatar': '上传头像',
+  'user.remove_avatar': '移除头像',
+  'kb.create': '创建知识库',
+  'kb.update': '更新知识库',
+  'kb.delete': '删除知识库',
+  'kb.admin_access': '管理员访问知识库',
+  'kb.group_grant': '知识库组授权',
+  'kb.group_role_change': '知识库组角色变更',
+  'kb.group_revoke': '撤销知识库组授权',
+  'group.create': '创建用户组',
+  'group.update': '更新用户组',
+  'group.delete': '删除用户组',
+  'group.member_add': '添加组成员',
+  'group.member_remove': '移除组成员',
+  'invite.create': '发起邀请',
+  'invite.resend': '重发邀请',
+  'invite.revoke': '撤销邀请',
+  'document.create': '接入文档',
+  'document.delete': '删除文档',
+  'document.retry': '重试摄取',
+  'document.sync': '同步文档',
+  'document.reindex': '重建索引',
+  'document.pin': '置顶文档',
+  'document.auto_sync_update': '更新定时同步',
+  'document.webhook_rotate': '轮换 Webhook 密钥',
+  'model.service_update': '更新模型服务',
+  'model.entry_update': '更新模型条目',
+  'setting.update': '更新系统设置',
+  'oidc.config_update': '更新 SSO 配置',
+  'oidc.group_sync': 'SSO 组同步',
+  'oidc.user_provisioned': 'SSO 自动建号',
+};
+
+/** 对象类型 → 中文名。 */
+const OBJECT_LABELS: Record<string, string> = {
+  kb: '知识库',
+  user: '用户',
+  group: '用户组',
+  document: '文档',
+  model_service: '模型服务',
+  model_entry: '模型条目',
+  setting: '系统设置',
+  settings: '系统设置',
+};
+
 export function AdminAuditLogsPage() {
   const [userIdInput, setUserIdInput] = useState('');
   const [action, setAction] = useState('');
@@ -186,10 +249,16 @@ export function AdminAuditLogsPage() {
                       <TableCell className="text-sm">
                         {row.username ?? (row.user_id !== null && row.user_id !== undefined ? `#${row.user_id}` : '系统')}
                       </TableCell>
-                      <TableCell className="font-mono text-xs">{row.action}</TableCell>
-                      <TableCell className="font-mono text-xs">
+                      <TableCell>
+                        <span title={row.action}>
+                          {row.action ? (ACTION_LABELS[row.action] ?? row.action) : '—'}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-xs">
                         {row.object_type
-                          ? `${row.object_type}${row.object_id !== null && row.object_id !== undefined ? `#${row.object_id}` : ''}`
+                          ? `${OBJECT_LABELS[row.object_type] ?? row.object_type}${
+                              row.object_id !== null && row.object_id !== undefined ? ` #${row.object_id}` : ''
+                            }`
                           : '—'}
                       </TableCell>
                       <TableCell className="font-mono text-xs text-[var(--muted)]">
@@ -197,12 +266,18 @@ export function AdminAuditLogsPage() {
                       </TableCell>
                       <TableCell className="max-w-64">
                         {row.detail && Object.keys(row.detail).length > 0 ? (
-                          <code
-                            className="block truncate font-mono text-xs text-[var(--muted)]"
-                            title={JSON.stringify(row.detail, null, 2)}
-                          >
-                            {JSON.stringify(row.detail)}
-                          </code>
+                          /* P1-4：单行摘要可展开为键值对详情（原生 details，无 JS） */
+                          <details className="min-w-0">
+                            <summary
+                              className="block cursor-pointer truncate font-mono text-xs text-[var(--accent-text)] transition-colors hover:underline"
+                              title="点击展开/收起详情"
+                            >
+                              {JSON.stringify(row.detail)}
+                            </summary>
+                            <pre className="mt-1 max-h-48 overflow-auto rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--code-bg)] p-2 font-mono text-[11px] leading-relaxed text-[var(--code-fg)]">
+                              {JSON.stringify(row.detail, null, 2)}
+                            </pre>
+                          </details>
                         ) : (
                           <span className="text-xs text-[var(--faint)]">—</span>
                         )}

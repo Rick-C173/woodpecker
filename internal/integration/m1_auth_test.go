@@ -67,6 +67,9 @@ func setup(t *testing.T) *env {
 	oidcSvc := service.NewOIDCService(oidcStore, users, groupRepo, issuer, auditSvc)
 	// M15：个人 API Token（FR-20）
 	tokenSvc := service.NewAPITokenService(repo.NewAPITokenRepo(db), auditSvc)
+	// 个人资料：SMTP 用真实 Sender（不可达主机 → 发信失败路径可测）
+	avatarRepo := repo.NewUserAvatarRepo(db)
+	profileSvc := service.NewProfileService(users, avatarRepo, mail.NewSMTPSender(smtpStore), auditSvc)
 
 	router := handler.NewRouter(handler.Deps{
 		Cfg:      cfg,
@@ -79,6 +82,7 @@ func setup(t *testing.T) *env {
 		Groups:   handler.NewGroupHandler(groupSvc),
 		OIDC:     handler.NewOIDCHandler(oidcSvc),
 		Tokens:   handler.NewAPITokenHandler(tokenSvc),
+		Profile:  handler.NewProfileHandler(profileSvc),
 		UserRepo: users,
 		Issuer:   issuer,
 		KBLookup: kbs,

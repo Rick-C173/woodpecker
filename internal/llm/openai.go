@@ -14,6 +14,8 @@ import (
 	"time"
 
 	openai "github.com/sashabaranov/go-openai"
+
+	"woodpecker/internal/metrics"
 )
 
 // 分类错误：网络层不可达 → ErrUnavailable；API 返回异常 → ErrBadResponse。
@@ -138,19 +140,24 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 	if params.TopP != nil {
 		creq.TopP = *params.TopP
 	}
+	start := time.Now()
 	stream, err := p.streamClient(cfg).CreateChatCompletionStream(ctx, creq)
 	if err != nil {
+		metrics.StageFailure("llm_chat", "error")
 		return nil, classifyErr(err, "对话")
 	}
 	ch := make(chan ChatDelta, 16)
 	go func() {
 		defer close(ch)
+		defer func() { metrics.ObserveStage("llm_chat", time.Since(start)) }()
 		defer func() { _ = stream.Close() }()
+		firstSeen := false
 		for {
 			resp, err := stream.Recv()
 			if err != nil {
 				if !errors.Is(err, io.EOF) && ctx.Err() == nil {
 					// 上游异常：把错误注入通道后结束（消费方感知内容中断）
+					metrics.StageFailure("llm_chat", "error")
 					ch <- ChatDelta{Content: "\n[生成中断] " + classifyErr(err, "对话").Error()}
 				}
 				return
@@ -161,6 +168,10 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 			delta := resp.Choices[0].Delta.Content
 			if delta == "" {
 				continue
+			}
+			if !firstSeen {
+				metrics.ObserveFirstToken(time.Since(start)) // TTFT（含建连）
+				firstSeen = true
 			}
 			select {
 			case ch <- ChatDelta{Content: delta}:
@@ -177,10 +188,17 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 // 维度处理（审计 P1-14）：模型条目 params 里配了 dimensions（或 dims）就随请求发送，
 // 并对返回向量做维度校验；未配置则按 vector(1024) 校验。
 // 校验失败返回可读错误，避免脏数据一路走到 DB 才报 `expected 1024 dimensions`。
-func (p *OpenAIProvider) Embed(ctx context.Context, cfg ResolvedConfig, texts []string) ([][]float32, error) {
+func (p *OpenAIProvider) Embed(ctx context.Context, cfg ResolvedConfig, texts []string) (out [][]float32, err error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
+	start := time.Now()
+	defer func() {
+		metrics.ObserveStage("llm_embed", time.Since(start))
+		if err != nil {
+			metrics.StageFailure("llm_embed", "error")
+		}
+	}()
 	expectDims, hasExplicit := embeddingDims(cfg.Params)
 	req := openai.EmbeddingRequest{
 		Model: openai.EmbeddingModel(cfg.ModelName),
@@ -196,7 +214,7 @@ func (p *OpenAIProvider) Embed(ctx context.Context, cfg ResolvedConfig, texts []
 	if len(resp.Data) != len(texts) {
 		return nil, fmt.Errorf("%w（向量化）: 返回 %d 条，期望 %d 条", ErrBadResponse, len(resp.Data), len(texts))
 	}
-	out := make([][]float32, len(texts))
+	res := make([][]float32, len(texts))
 	for _, d := range resp.Data {
 		if d.Index < 0 || d.Index >= len(texts) {
 			return nil, fmt.Errorf("%w（向量化）: 非法索引 %d", ErrBadResponse, d.Index)
@@ -206,9 +224,9 @@ func (p *OpenAIProvider) Embed(ctx context.Context, cfg ResolvedConfig, texts []
 				"%w（向量化）: 向量化维度不符: 期望 %d 实际 %d（请检查模型条目 params.dimensions 或更换模型）",
 				ErrBadResponse, expectDims, got)
 		}
-		out[d.Index] = d.Embedding
+		res[d.Index] = d.Embedding
 	}
-	return out, nil
+	return res, nil
 }
 
 // rerankRequest / rerankResponse SiliconFlow/Jina 风格 /v1/rerank。
@@ -238,10 +256,17 @@ type rerankResponse struct {
 }
 
 // Rerank 按相关度重排（Provider 接口实现）。
-func (p *OpenAIProvider) Rerank(ctx context.Context, cfg ResolvedConfig, query string, docs []string) ([]float64, error) {
+func (p *OpenAIProvider) Rerank(ctx context.Context, cfg ResolvedConfig, query string, docs []string) (scores []float64, err error) {
 	if len(docs) == 0 {
 		return nil, nil
 	}
+	start := time.Now()
+	defer func() {
+		metrics.ObserveStage("llm_rerank", time.Since(start))
+		if err != nil {
+			metrics.StageFailure("llm_rerank", "error")
+		}
+	}()
 	payload, _ := json.Marshal(rerankRequest{
 		Model: cfg.ModelName, Query: query, Documents: docs, TopN: rerankTopN(cfg.Params, len(docs)),
 	})
@@ -269,13 +294,13 @@ func (p *OpenAIProvider) Rerank(ctx context.Context, cfg ResolvedConfig, query s
 	if err := json.NewDecoder(httpResp.Body).Decode(&rr); err != nil {
 		return nil, fmt.Errorf("%w（重排）: %s", ErrBadResponse, err.Error())
 	}
-	scores := make([]float64, len(docs))
+	out := make([]float64, len(docs))
 	for _, r := range rr.Results {
 		if r.Index >= 0 && r.Index < len(docs) {
-			scores[r.Index] = r.RelevanceScore
+			out[r.Index] = r.RelevanceScore
 		}
 	}
-	return scores, nil
+	return out, nil
 }
 
 // ---- 连通性测试（Tester 实现）----

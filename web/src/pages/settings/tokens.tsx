@@ -3,7 +3,7 @@
  * - 列表：名称 / 前缀（wpk_ + prefix，明文永不回显）/ 状态 / 最近使用 / 创建时间；
  * - 创建：名称 + 有效期（缺省永久）→ 明文 wpk_<64hex> 仅弹窗展示一次 + 复制；
  * - 吊销：软吊销（revoked_at），二次确认；TOK_001 超 20 个 toast 提示不关闭；
- * - MCP 指引：Bearer wpk_ 调用业务 API / POST /mcp（Streamable HTTP）接入提示。
+ * - MCP 指引：Bearer wpk_ 调用业务 API / POST /api/v1/mcp（Streamable HTTP）接入提示。
  */
 
 import { useState } from 'react';
@@ -268,7 +268,7 @@ export function SettingsTokensPage() {
           REST：<code className="rounded bg-[var(--muted-bg)] px-1 font-mono">Authorization: Bearer wpk_…</code>
         </span>
         <span>
-          MCP：<code className="rounded bg-[var(--muted-bg)] px-1 font-mono">POST /mcp</code>
+          MCP：<code className="rounded bg-[var(--muted-bg)] px-1 font-mono">POST /api/v1/mcp</code>
           （Streamable HTTP，Bearer 同样可用）
         </span>
         <span className="text-[var(--faint)]">详见仓库文档 md/MCP接入指南.md</span>

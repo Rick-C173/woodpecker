@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { setAuth, type AuthUser } from '@/lib/auth';
-import { getInvitation, postRegisterInvited } from '@/api/manual-body';
+import { api } from '@/api/client';
 
 const registerSchema = z.object({
   username: z.string().min(1, '请输入用户名'),
@@ -47,7 +47,9 @@ export function RegisterPage() {
     }
     void (async () => {
       try {
-        const { data, response } = await getInvitation(token);
+        const { data, response } = await api.GET('/api/v1/auth/invitations/{token}', {
+          params: { path: { token } },
+        });
         if (!response.ok) {
           setLoad({ kind: 'invalid', message: '邀请无效或已过期，请联系管理员重新邀请。' });
           return;
@@ -62,10 +64,12 @@ export function RegisterPage() {
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
     try {
-      const { data, response } = await postRegisterInvited({
-        token,
-        username: values.username,
-        password: values.password,
+      const { data, response } = await api.POST('/api/v1/auth/register/invited', {
+        body: {
+          token,
+          username: values.username,
+          password: values.password,
+        },
       });
       if (!response.ok || !data?.token) {
         setError('注册失败，请稍后重试');
@@ -76,6 +80,7 @@ export function RegisterPage() {
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
         must_change_password: data.must_change_password ?? false,
+        display_name: data.display_name ?? undefined,
       };
       setAuth(data.token, user);
       navigate('/kbs', { replace: true });

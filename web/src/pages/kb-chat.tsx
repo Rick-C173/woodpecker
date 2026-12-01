@@ -13,6 +13,7 @@ import {
   ChevronRight,
   MessageSquarePlus,
   MessagesSquare,
+  PanelLeftOpen,
   Pencil,
   Trash2,
   X,
@@ -135,7 +136,7 @@ function ConversationListItem({
   }
 
   return (
-    <div className={cn('group relative rounded-[var(--radius)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)]', active && 'ring-1 ring-[var(--border-strong)]')}>
+    <div className={cn('group relative rounded-[var(--radius)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]', active && 'ring-1 ring-[var(--border-strong)]')}>
       <span className="absolute inset-0 rounded-[var(--radius)]" aria-hidden="true" />
       <div
         className={cn(
@@ -152,11 +153,11 @@ function ConversationListItem({
         <span className="flex-none text-[11px] tabular-nums text-[var(--faint)] group-hover:hidden">
           {fromNow(conversation.updated_at) || ''}
         </span>
-        {/* hover 操作：重命名 / 删除 */}
-        <span className="hidden flex-none items-center gap-0.5 group-hover:flex">
+        {/* 操作常驻渲染（P1-1）：低调显示，hover/focus-in 提亮——不再依赖 display:none 的 hover-only */}
+        <span className="flex flex-none items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
           <button
             type="button"
-            className="flex size-6 cursor-pointer items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
+            className="flex size-7 cursor-pointer items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]"
             onClick={onStartEdit}
             title="重命名"
             aria-label={`重命名会话 ${conversation.title ?? ''}`}
@@ -165,7 +166,7 @@ function ConversationListItem({
           </button>
           <button
             type="button"
-            className="flex size-6 cursor-pointer items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--destructive-soft)] hover:text-[var(--destructive)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
+            className="flex size-7 cursor-pointer items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--destructive-soft)] hover:text-[var(--destructive)] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]"
             onClick={onDelete}
             title="删除会话"
             aria-label={`删除会话 ${conversation.title ?? ''}`}
@@ -207,6 +208,8 @@ export function KbChatPage() {
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ConversationItem | null>(null);
+  // P0-1：<md 屏会话列表为 off-canvas 抽屉
+  const [convSidebarOpen, setConvSidebarOpen] = useState(false);
   const [feedbackTarget, setFeedbackTarget] = useState<
     { id: number; feedback: { reason?: number; comment?: string } | null } | null
   >(null);
@@ -305,21 +308,46 @@ export function KbChatPage() {
 
   return (
     <div className="flex h-full min-h-0" data-testid="kb-chat-page">
-      {/* 左侧：会话列表侧栏 */}
-      <aside className="flex w-60 flex-none flex-col border-r border-[var(--border)] bg-[var(--card)]">
+      {/* 移动端会话栏遮罩（<md） */}
+      {convSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/40 md:hidden"
+          aria-hidden="true"
+          onClick={() => setConvSidebarOpen(false)}
+          data-testid="conversation-backdrop"
+        />
+      )}
+      {/* 左侧：会话列表侧栏（<md 为 off-canvas 抽屉） */}
+      <aside
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 flex w-60 flex-none flex-col border-r border-[var(--border)] bg-[var(--card)] transition-transform duration-200',
+          'md:static md:z-auto md:translate-x-0',
+          convSidebarOpen ? 'translate-x-0 shadow-[var(--shadow-hover)]' : '-translate-x-full',
+        )}
+      >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-3">
           <h2 className="text-sm font-semibold">会话</h2>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleCreateConversation}
-            disabled={createConv.isPending || !kbValid}
-            title="新建会话"
-            data-testid="new-conversation"
-          >
-            <MessageSquarePlus aria-hidden="true" />
-            新会话
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleCreateConversation}
+              disabled={createConv.isPending || !kbValid}
+              title="新建会话"
+              data-testid="new-conversation"
+            >
+              <MessageSquarePlus aria-hidden="true" />
+              新会话
+            </Button>
+            <button
+              type="button"
+              onClick={() => setConvSidebarOpen(false)}
+              aria-label="关闭会话列表"
+              className="flex size-8 items-center justify-center rounded-[var(--radius)] text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)] md:hidden"
+            >
+              <X className="size-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <div className="px-1.5 pb-1">
           <Input
@@ -374,7 +402,10 @@ export function KbChatPage() {
                         {groups[g].map((c) => (
                           <div key={c.id} role="button" tabIndex={0} className="cursor-pointer"
                             onClick={() => {
-                              if (editingId === null) navigate(`/kbs/${kbIdNum}/chat/${c.id}`);
+                              if (editingId === null) {
+                                setConvSidebarOpen(false); // 移动端选中后收起抽屉
+                                navigate(`/kbs/${kbIdNum}/chat/${c.id}`);
+                              }
                             }}
                             onKeyDown={(e) => {
                               if ((e.key === 'Enter' || e.key === ' ') && editingId === null) {
@@ -407,7 +438,16 @@ export function KbChatPage() {
       {/* 右侧：消息区 + 引用抽屉 */}
       <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {!convSelected ? (
-          <div className="flex flex-1 items-center justify-center px-6">
+          <div className="relative flex flex-1 items-center justify-center px-6">
+            {/* 移动端会话栏开关（未选会话分支） */}
+            <button
+              type="button"
+              onClick={() => setConvSidebarOpen(true)}
+              aria-label="打开会话列表"
+              className="absolute left-3 top-3 flex size-8 items-center justify-center rounded-[var(--radius)] text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] md:hidden"
+            >
+              <PanelLeftOpen className="size-4" aria-hidden="true" />
+            </button>
             <EmptyState
               icon={MessagesSquare}
               title="向知识库提问"
@@ -418,6 +458,15 @@ export function KbChatPage() {
         ) : (
           <>
             <div className="flex h-12 flex-none items-center gap-3 border-b border-[var(--border)] bg-[var(--card)] px-4">
+              {/* 移动端会话栏开关（已选会话分支） */}
+              <button
+                type="button"
+                onClick={() => setConvSidebarOpen(true)}
+                aria-label="打开会话列表"
+                className="flex size-8 flex-none items-center justify-center rounded-[var(--radius)] text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] md:hidden"
+              >
+                <PanelLeftOpen className="size-4" aria-hidden="true" />
+              </button>
               <Link
                 to={`/kbs/${kbIdNum}`}
                 className="flex-none rounded-[var(--radius)] p-1.5 text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)]"

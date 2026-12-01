@@ -29,7 +29,7 @@ func parseDocID(c *gin.Context) int64 {
 	return id
 }
 
-// List GET /kbs/{kb}/documents?type=&status=&page=&page_size=
+// List GET /api/v1/kbs/{kb}/documents?type=&status=&page=&page_size=
 //
 //	@Summary	文档列表
 //	@Description	文档列表（分页，新到旧）。返回 {items,total,page,page_size}。
@@ -46,7 +46,7 @@ func parseDocID(c *gin.Context) int64 {
 //	@Param	page	query	integer	false	"页码，默认 1"
 //	@Param	page_size	query	integer	false	"每页条数，默认 20，最大 100"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/documents [get]
+//	@Router		/api/v1/kbs/{kb}/documents [get]
 func (h *DocumentHandler) List(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	perPage, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
@@ -108,7 +108,7 @@ var (
 	errCredentialSecret = errors.New("credential.secret 不能为空")
 )
 
-// CreateGit POST /kbs/{kb}/documents/git（编辑者+）
+// CreateGit POST /api/v1/kbs/{kb}/documents/git（编辑者+）
 //
 //	@Summary	接入 Git 仓库
 //	@Description	接入 Git 仓库，立即返回 201 与文档记录（status=pending），摄取任务异步执行。
@@ -126,7 +126,7 @@ var (
 //	@Param	kb	path	integer	true	"知识库 ID"
 //	@Failure	422	{object}	httpx.ErrorBody	"参数校验失败（repo_url 为空 / credential 格式非法）或 DOC_003 凭证无效、地址不可达"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/documents/git [post]
+//	@Router		/api/v1/kbs/{kb}/documents/git [post]
 func (h *DocumentHandler) CreateGit(c *gin.Context) {
 	var req struct {
 		RepoURL     string          `json:"repo_url" binding:"required"`
@@ -163,7 +163,7 @@ const (
 // （不做成 const 是因为构造 >250MB 的真实请求体代价过大）。
 var uploadBodyLimit int64 = maxUploadBodyBytes
 
-// CreateUpload POST /kbs/{kb}/documents/upload（编辑者+）：multipart files[]。
+// CreateUpload POST /api/v1/kbs/{kb}/documents/upload（编辑者+）：multipart files[]。
 //
 //	@Summary	上传文件（每文件一个文档）
 //	@Description	multipart 上传，每个文件创建一个独立文档，摄取任务异步执行。
@@ -176,12 +176,13 @@ var uploadBodyLimit int64 = maxUploadBodyBytes
 //	@Tags		documents
 //	@Accept		multipart/form-data
 //	@Produce	json
-//	@Success	201	{object}	object{items=[]service.DocumentItem,rejected=[]object}
+//	@Param		files	formData	file	true	"上传文件列表，字段名 files[]，可重复（≤50 个，单文件 ≤5MB）"
+//	@Success	201	{object}	object{items=[]service.DocumentItem,rejected=[]object{code=string,message=string}}
 //	@Failure	413	{object}	object{code=string,message=string,request_id=string}
 //	@Failure	422	{object}	object{code=string,message=string,request_id=string}
 //	@Param	kb	path	integer	true	"知识库 ID"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/documents/upload [post]
+//	@Router		/api/v1/kbs/{kb}/documents/upload [post]
 //	@Security	BearerAuth
 func (h *DocumentHandler) CreateUpload(c *gin.Context) {
 	// ① 请求体硬上限：multipart 解析阶段即受 MaxBytesReader 约束，超出返回 413。
@@ -233,7 +234,12 @@ func (h *DocumentHandler) CreateUpload(c *gin.Context) {
 	httpx.Created(c, body)
 }
 
-// CreateURL POST /kbs/{kb}/documents/url（编辑者+）
+// createURLReq 网页接入请求体。
+type createURLReq struct {
+	URL string `json:"url" binding:"required"` // 网页地址
+}
+
+// CreateURL POST /api/v1/kbs/{kb}/documents/url（编辑者+）
 //
 //	@Summary	接入网页
 //	@Description	接入网页，立即返回 201（status=pending），抓取与切块异步执行。网页类型的引用无 file_path/line 字段，改为 source_url。
@@ -244,15 +250,14 @@ func (h *DocumentHandler) CreateUpload(c *gin.Context) {
 //	@Tags		documents
 //	@Accept		json
 //	@Produce	json
+//	@Param		body	body	createURLReq	true	"网页地址"
 //	@Success	201	{object}	service.DocumentItem
 //	@Param	kb	path	integer	true	"知识库 ID"
 //	@Failure	422	{object}	httpx.ErrorBody	"url 为空/非法或 DOC_003 地址不可达"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/documents/url [post]
+//	@Router		/api/v1/kbs/{kb}/documents/url [post]
 func (h *DocumentHandler) CreateURL(c *gin.Context) {
-	var req struct {
-		URL string `json:"url" binding:"required"`
-	}
+	var req createURLReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.Fail(c, httpx.CodeValidation, "url 不能为空")
 		return
@@ -265,7 +270,7 @@ func (h *DocumentHandler) CreateURL(c *gin.Context) {
 	httpx.Created(c, item)
 }
 
-// Get GET /kbs/{kb}/documents/{doc}（成员）
+// Get GET /api/v1/kbs/{kb}/documents/{doc}（成员）
 //
 //	@Summary	文档详情（状态、文件清单、任务历史）
 //	@Description	文档详情：基础字段 + 文件清单（含已排除标记与原因）+ 任务历史（新到旧）。
@@ -278,7 +283,7 @@ func (h *DocumentHandler) CreateURL(c *gin.Context) {
 //	@Param	doc	path	integer	true	"文档 ID"
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在或已删除（NOT_FOUND）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/documents/{doc} [get]
+//	@Router		/api/v1/kbs/{kb}/documents/{doc} [get]
 func (h *DocumentHandler) Get(c *gin.Context) {
 	item, err := h.svc.Get(c.Request.Context(), middleware.KBID(c), parseDocID(c))
 	if err != nil {
@@ -288,7 +293,7 @@ func (h *DocumentHandler) Get(c *gin.Context) {
 	httpx.OK(c, item)
 }
 
-// Delete DELETE /kbs/{kb}/documents/{doc}（管理者+）
+// Delete DELETE /api/v1/kbs/{kb}/documents/{doc}（管理者+）
 //
 //	@Summary	删除文档（级联清分块/清单/任务）
 //	@Description	删除文档，级联删除分块、文件清单与任务历史；进行中的任务按僵尸任务语义收尾。删除写审计。
@@ -301,7 +306,7 @@ func (h *DocumentHandler) Get(c *gin.Context) {
 //	@Param	doc	path	integer	true	"文档 ID"
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在（NOT_FOUND）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/documents/{doc} [delete]
+//	@Router		/api/v1/kbs/{kb}/documents/{doc} [delete]
 func (h *DocumentHandler) Delete(c *gin.Context) {
 	if err := h.svc.Delete(c.Request.Context(), middleware.UserID(c), middleware.KBID(c), parseDocID(c), c.ClientIP()); err != nil {
 		httpx.FailServiceError(c, err)
@@ -310,7 +315,7 @@ func (h *DocumentHandler) Delete(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已删除"})
 }
 
-// Retry POST /kbs/{kb}/documents/{doc}/retry（编辑者+）：仅失败态，202。
+// Retry POST /api/v1/kbs/{kb}/documents/{doc}/retry（编辑者+）：仅失败态，202。
 //
 //	@Summary	重试摄取（产生全新任务）
 //	@Description	对失败态文档重新发起摄取，产生一个全新任务（202 排队）。
@@ -327,7 +332,7 @@ func (h *DocumentHandler) Delete(c *gin.Context) {
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在"
 //	@Failure	422	{object}	httpx.ErrorBody	"仅失败态可重试"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/documents/{doc}/retry [post]
+//	@Router		/api/v1/kbs/{kb}/documents/{doc}/retry [post]
 func (h *DocumentHandler) Retry(c *gin.Context) {
 	if err := h.svc.Retry(c.Request.Context(), middleware.UserID(c), middleware.KBID(c), parseDocID(c), c.ClientIP()); err != nil {
 		httpx.FailServiceError(c, err)
@@ -336,7 +341,7 @@ func (h *DocumentHandler) Retry(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"message": "重试任务已排队"})
 }
 
-// Reindex POST /kbs/{kb}/documents/{doc}/reindex（管理者+）：仅就绪态，202。
+// Reindex POST /api/v1/kbs/{kb}/documents/{doc}/reindex（管理者+）：仅就绪态，202。
 //
 //	@Summary	重建索引
 //	@Description	对已就绪文档全量重建索引（ReplaceDocumentChunks 语义：先清后建）。202 排队。
@@ -353,7 +358,7 @@ func (h *DocumentHandler) Retry(c *gin.Context) {
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在"
 //	@Failure	422	{object}	httpx.ErrorBody	"仅就绪态可重建"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/documents/{doc}/reindex [post]
+//	@Router		/api/v1/kbs/{kb}/documents/{doc}/reindex [post]
 func (h *DocumentHandler) Reindex(c *gin.Context) {
 	if err := h.svc.Reindex(c.Request.Context(), middleware.UserID(c), middleware.KBID(c), parseDocID(c), c.ClientIP()); err != nil {
 		httpx.FailServiceError(c, err)
@@ -362,7 +367,7 @@ func (h *DocumentHandler) Reindex(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"message": "重建索引任务已排队"})
 }
 
-// Sync POST /kbs/{kb}/documents/{doc}/sync（编辑者+）：仅 git 类型，202。
+// Sync POST /api/v1/kbs/{kb}/documents/{doc}/sync（编辑者+）：仅 git 类型，202。
 //
 //	@Summary	手动同步（增量比对 last_commit）
 //	@Description	手动触发 git 类型文档的增量同步：比对 last_commit 与远端 HEAD，变化的文件按文件替换（DeleteChunksByFile + InsertChunks），未变化文件不动。202 排队。
@@ -379,7 +384,7 @@ func (h *DocumentHandler) Reindex(c *gin.Context) {
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在"
 //	@Failure	422	{object}	httpx.ErrorBody	"仅 git 类型可同步"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
-//	@Router		/kbs/{kb}/documents/{doc}/sync [post]
+//	@Router		/api/v1/kbs/{kb}/documents/{doc}/sync [post]
 func (h *DocumentHandler) Sync(c *gin.Context) {
 	if err := h.svc.Sync(c.Request.Context(), middleware.UserID(c), middleware.KBID(c), parseDocID(c), c.ClientIP()); err != nil {
 		httpx.FailServiceError(c, err)
@@ -388,7 +393,7 @@ func (h *DocumentHandler) Sync(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"message": "同步任务已排队"})
 }
 
-// SetAutoSync PATCH /kbs/{kb}/documents/{doc}/auto-sync（编辑者+）：开关定时拉取（M14）。
+// SetAutoSync PATCH /api/v1/kbs/{kb}/documents/{doc}/auto-sync（编辑者+）：开关定时拉取（M14）。
 //
 //	@Summary	开关定时同步
 //	@Description	仅 git 类型：true 时 worker 按 GIT_AUTO_SYNC_MINUTES 周期扫描并入队增量 sync（幂等，重复设置同值直接 200）。
@@ -401,7 +406,7 @@ func (h *DocumentHandler) Sync(c *gin.Context) {
 //	@Success	200	{object}	object{auto_sync=bool}
 //	@Failure	422	{object}	httpx.ErrorBody	"仅 git 类型可设置"
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在"
-//	@Router		/kbs/{kb}/documents/{doc}/auto-sync [patch]
+//	@Router		/api/v1/kbs/{kb}/documents/{doc}/auto-sync [patch]
 //	@Security	BearerAuth
 func (h *DocumentHandler) SetAutoSync(c *gin.Context) {
 	var req struct {
@@ -418,7 +423,7 @@ func (h *DocumentHandler) SetAutoSync(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"auto_sync": req.AutoSync})
 }
 
-// SetPinned PATCH /kbs/{kb}/documents/{doc}/pinned（管理者+）：置顶/取消「必读」（G1 入门清单）。
+// SetPinned PATCH /api/v1/kbs/{kb}/documents/{doc}/pinned（管理者+）：置顶/取消「必读」（G1 入门清单）。
 //
 //	@Summary	置顶/取消置顶文档
 //	@Description	G1 入门清单：置顶文档在文档列表中排前（pinned 优先，其余按创建时间倒序）；幂等，重复设置同值直接 200。
@@ -434,7 +439,7 @@ func (h *DocumentHandler) SetAutoSync(c *gin.Context) {
 //	@Success	200	{object}	object{pinned=bool}
 //	@Failure	403	{object}	httpx.ErrorBody	"非管理者（FORBIDDEN）"
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在"
-//	@Router		/kbs/{kb}/documents/{doc}/pinned [patch]
+//	@Router		/api/v1/kbs/{kb}/documents/{doc}/pinned [patch]
 //	@Security	BearerAuth
 func (h *DocumentHandler) SetPinned(c *gin.Context) {
 	var req struct {
@@ -451,7 +456,7 @@ func (h *DocumentHandler) SetPinned(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"pinned": req.Pinned})
 }
 
-// RotateWebhookSecret POST /kbs/{kb}/documents/{doc}/webhook-secret（编辑者+）：生成/轮换验签 token（M14）。
+// RotateWebhookSecret POST /api/v1/kbs/{kb}/documents/{doc}/webhook-secret（编辑者+）：生成/轮换验签 token（M14）。
 //
 //	@Summary	生成/轮换 webhook 验签 token
 //	@Description	生成 32 字节随机 token（AES-GCM 加密落库），明文仅本次响应返回；Git 平台侧配置自定义 header X-Woodpecker-Token=<token>。
@@ -462,7 +467,7 @@ func (h *DocumentHandler) SetPinned(c *gin.Context) {
 //	@Success	200	{object}	object{webhook_token=string,webhook_url=string}
 //	@Failure	422	{object}	httpx.ErrorBody	"仅 git 类型"
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在"
-//	@Router		/kbs/{kb}/documents/{doc}/webhook-secret [post]
+//	@Router		/api/v1/kbs/{kb}/documents/{doc}/webhook-secret [post]
 //	@Security	BearerAuth
 func (h *DocumentHandler) RotateWebhookSecret(c *gin.Context) {
 	plain, err := h.svc.RotateWebhookSecret(c.Request.Context(), middleware.UserID(c), middleware.KBID(c), parseDocID(c), c.ClientIP())
@@ -474,7 +479,7 @@ func (h *DocumentHandler) RotateWebhookSecret(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"webhook_token": plain, "webhook_url": webhookURL})
 }
 
-// Webhook POST /kbs/{kb}/documents/{doc}/webhook（公开 + token 校验）：Git 平台 push 事件入口（M14）。
+// Webhook POST /api/v1/kbs/{kb}/documents/{doc}/webhook（公开 + token 校验）：Git 平台 push 事件入口（M14）。
 //
 //	@Summary	Git 平台 webhook 回调
 //	@Description	校验自定义 header X-Woodpecker-Token（与加密落库 secret 比对），通过即入队增量 sync；
@@ -487,7 +492,7 @@ func (h *DocumentHandler) RotateWebhookSecret(c *gin.Context) {
 //	@Failure	401	{object}	httpx.ErrorBody	"token 无效（DOC_005）"
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在或未启用 webhook"
 //	@Failure	409	{object}	httpx.ErrorBody	"已有运行中任务"
-//	@Router		/kbs/{kb}/documents/{doc}/webhook [post]
+//	@Router		/api/v1/kbs/{kb}/documents/{doc}/webhook [post]
 func (h *DocumentHandler) Webhook(c *gin.Context) {
 	// 公开路由：不经过 KBAccess 中间件，kb 从路径参数自行解析（与 parseDocID 同理）
 	kb, _ := strconv.ParseInt(c.Param("kb"), 10, 64)

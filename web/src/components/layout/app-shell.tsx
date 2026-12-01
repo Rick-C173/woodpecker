@@ -8,7 +8,7 @@
  * - 管理端密度：AdminShell 内局部 data-density='compact' 覆盖，不落盘。
  */
 
-import { Fragment } from 'react';
+import { Fragment, useEffect, useMemo } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -17,18 +17,25 @@ import {
   ChevronUp,
   KeyRound,
   LibraryBig,
-  LockKeyhole,
   LogOut,
+  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   ShieldCheck,
+  UserRound,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useUiStore } from '@/stores/ui-store';
 import { useAuth } from '@/hooks/use-auth';
 import { useKbsList } from '@/hooks/use-kbs';
 import { isLoggedIn } from '@/lib/auth';
+import { clearAvatarCache } from '@/lib/avatar';
+import { displayNameOf } from '@/lib/display';
+import { getRecentKbIds } from '@/lib/recent-kbs';
+import type { components } from '@/api/schema';
+import { UserAvatar } from '@/components/shared/user-avatar';
 import { useTheme, THEME_PREFERENCES } from '@/components/theme/theme-provider';
 import { ThemeToggleButton, PaletteDots } from '@/components/theme/theme-controls';
 import { DensityProvider, useDensity } from '@/components/theme/density-provider';
@@ -54,10 +61,12 @@ import { cn } from '@/lib/utils';
 /** 侧栏知识库导航最多展示数（更多走 /kbs 列表页）。 */
 const SIDEBAR_KB_LIMIT = 8;
 
+type KBItem = components['schemas']['service.KBItem'];
+
 const COLLAPSE_SPAN =
   'overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)]';
 
-/** 可折叠文字 span：max-width 200px ↔ 0（demo 批准模式，禁用省略号）。 */
+/** 可折叠文字 span：基态展开（移动端抽屉恒展开）；折叠仅在 ≥lg 桌面生效。 */
 function CollapsibleSpan({
   collapsed,
   className,
@@ -68,7 +77,14 @@ function CollapsibleSpan({
   children: React.ReactNode;
 }) {
   return (
-    <span className={cn(COLLAPSE_SPAN, collapsed ? 'max-w-0 opacity-0' : 'max-w-[200px] opacity-100', className)}>
+    <span
+      className={cn(
+        COLLAPSE_SPAN,
+        'max-w-[200px] opacity-100',
+        collapsed && 'lg:max-w-0 lg:opacity-0',
+        className,
+      )}
+    >
       {children}
     </span>
   );
@@ -108,7 +124,7 @@ function NavRow({
   );
 }
 
-/** 分组标题：折叠时文字收起、分割线淡入（两态高度/内距恒定）。 */
+/** 分组标题：折叠时文字收起、分割线淡入（仅 ≥lg；移动端恒展开）。 */
 function NavGroup({ label, collapsed }: { label: string; collapsed: boolean }) {
   return (
     <div className="flex items-center gap-2 overflow-hidden px-2.5 pb-1 pt-4">
@@ -122,7 +138,7 @@ function NavGroup({ label, collapsed }: { label: string; collapsed: boolean }) {
         aria-hidden
         className={cn(
           'h-px flex-1 bg-[var(--border)] transition-opacity duration-200',
-          collapsed ? 'opacity-100' : 'opacity-0',
+          collapsed ? 'opacity-0 lg:opacity-100' : 'opacity-0',
         )}
       />
     </div>
@@ -189,6 +205,8 @@ function ShellInner() {
   const { user, logout } = useAuth();
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
+  const mobileNavOpen = useUiStore((s) => s.mobileNavOpen);
+  const setMobileNavOpen = useUiStore((s) => s.setMobileNavOpen);
   const setCommandOpen = useUiStore((s) => s.setCommandOpen);
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -198,22 +216,61 @@ function ShellInner() {
 
   // 未登录（守卫跳转瞬间）不发列表请求，避免 401 噪音
   const kbs = useKbsList(!isAdminRoute && isLoggedIn());
-  const sidebarKbs = (kbs.data ?? []).slice(0, SIDEBAR_KB_LIMIT);
+
+  // P1-3：真实「最近访问」——按 localStorage 记录的访问顺序置顶，其余保持服务端顺序
+  const orderedKbs = useMemo(() => {
+    const all = kbs.data ?? [];
+    const recentIds = getRecentKbIds();
+    const recents = recentIds
+      .map((id) => all.find((kb) => kb.id === id))
+      .filter((kb): kb is KBItem => Boolean(kb));
+    const rest = all.filter((kb) => kb.id === undefined || !recentIds.includes(kb.id));
+    return [...recents, ...rest];
+    // pathname 变化时重读 localStorage（详情页访问会更新记录）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kbs.data, pathname]);
+  const sidebarKbs = orderedKbs.slice(0, SIDEBAR_KB_LIMIT);
+  const recentGroupLabel = (kbs.data ?? []).some(
+    (kb) => kb.id !== undefined && getRecentKbIds().includes(kb.id),
+  )
+    ? '最近访问'
+    : '我的知识库';
+
+  // 路由变化：收起移动端抽屉
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [pathname, setMobileNavOpen]);
 
   const handleLogout = () => {
+    clearAvatarCache(); // 头像 object URL 与登录态同生命周期，避免下一账号看到上一账号头像
     logout();
     toast.success('已退出登录');
     navigate('/login', { replace: true });
   };
 
+  // 展示名：昵称优先，未设置回退登录名（资料页保存后经 updateAuthUser 即时刷新）
+  const displayName = displayNameOf(user);
+
   return (
     <div className="flex h-screen bg-[var(--background)] text-[var(--foreground)]">
-      {/* ---------- 侧栏（双变体） ---------- */}
+      {/* ---------- 移动端抽屉遮罩（<lg） ---------- */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+          data-testid="sidebar-backdrop"
+        />
+      )}
+
+      {/* ---------- 侧栏（双变体；<lg 为 off-canvas 抽屉） ---------- */}
       <aside
         className={cn(
-          'flex h-full flex-none flex-col border-r border-[var(--border)] bg-[var(--card)]',
-          'transition-[width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]',
-          collapsed ? 'w-14' : 'w-[var(--side-w)]',
+          'fixed inset-y-0 left-0 z-50 flex h-full w-[min(var(--side-w),85vw)] flex-none flex-col border-r border-[var(--border)] bg-[var(--card)]',
+          'transition-[transform,width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]',
+          'lg:static lg:z-auto lg:translate-x-0',
+          collapsed ? 'lg:w-14' : 'lg:w-[var(--side-w)]',
+          mobileNavOpen ? 'translate-x-0 shadow-[var(--shadow-hover)]' : '-translate-x-full',
         )}
       >
         {/* 品牌 */}
@@ -228,8 +285,8 @@ function ShellInner() {
             啄木鸟
           </CollapsibleSpan>
         </div>
-        {/* 折叠开关：位置两态恒定（左对齐），仅图标语义切换 */}
-        <div className="flex h-8 shrink-0 items-center px-2.5 pb-1">
+        {/* 折叠开关：仅桌面显示（移动端用顶栏菜单键）；位置两态恒定（左对齐），仅图标语义切换 */}
+        <div className="hidden h-8 shrink-0 items-center px-2.5 pb-1 lg:flex">
           <button
             type="button"
             onClick={toggleSidebar}
@@ -237,7 +294,7 @@ function ShellInner() {
             aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
             aria-expanded={!collapsed}
             data-testid="sidebar-toggle"
-            className="flex size-7 items-center justify-center rounded-[var(--radius-sm)] text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)]"
+            className="flex size-8 items-center justify-center rounded-[var(--radius-sm)] text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)]"
           >
             {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
           </button>
@@ -262,7 +319,7 @@ function ShellInner() {
               <NavRow to="/kbs" icon={LibraryBig} label="知识库" collapsed={collapsed} end />
               {sidebarKbs.length > 0 && (
                 <>
-                  <NavGroup label="最近访问" collapsed={collapsed} />
+                  <NavGroup label={recentGroupLabel} collapsed={collapsed} />
                   {kbs.isLoading ? (
                     <p className="px-2.5 py-1 text-xs text-[var(--faint)]">加载中…</p>
                   ) : (
@@ -276,11 +333,16 @@ function ShellInner() {
                       />
                     ))
                   )}
+                  {(kbs.data?.length ?? 0) > SIDEBAR_KB_LIMIT && (
+                    <NavRow
+                      to="/kbs"
+                      icon={LibraryBig}
+                      label={`查看全部（${kbs.data?.length ?? 0}）`}
+                      collapsed={collapsed}
+                    />
+                  )}
                 </>
               )}
-              <NavGroup label="个人" collapsed={collapsed} />
-              <NavRow to="/settings/tokens" icon={KeyRound} label="API Token" collapsed={collapsed} />
-              <NavRow to="/change-password" icon={LockKeyhole} label="修改密码" collapsed={collapsed} />
               {user?.is_admin && (
                 <>
                   <NavGroup label="管理" collapsed={collapsed} />
@@ -302,27 +364,36 @@ function ShellInner() {
                 title={user?.username ?? ''}
                 className="flex h-11 w-full items-center gap-2.5 rounded-[var(--radius-sm)] px-1.5 transition-colors hover:bg-[var(--hover-bg)]"
               >
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[13px] font-semibold text-[var(--on-accent)]">
-                  {user?.username?.charAt(0)?.toUpperCase() ?? '?'}
-                </span>
+                <UserAvatar userId={user?.user_id} name={displayName} size={32} />
                 <span className="min-w-0 flex-1 text-left">
                   <CollapsibleSpan collapsed={collapsed} className="block text-[13px] font-semibold leading-tight">
-                    {user?.username ?? '未登录'}
+                    {displayName}
                   </CollapsibleSpan>
                   <CollapsibleSpan collapsed={collapsed} className="block text-[11px] leading-tight text-[var(--muted)]">
                     {user?.is_admin ? '系统管理员' : '普通用户'}
                   </CollapsibleSpan>
                 </span>
                 <ChevronUp
-                  className={cn('size-3.5 shrink-0 text-[var(--faint)] transition-opacity duration-200', collapsed ? 'opacity-0' : 'opacity-100')}
+                  className={cn(
+                    'size-3.5 shrink-0 text-[var(--faint)] transition-opacity duration-200',
+                    collapsed ? 'lg:opacity-0' : 'opacity-100',
+                  )}
                   aria-hidden
                 />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="start" className="w-64">
               <DropdownMenuLabel>
-                {user?.username ?? '未登录'} · {user?.is_admin ? '系统管理员' : '普通用户'}
+                {displayName} · {user?.is_admin ? '系统管理员' : '普通用户'}
               </DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => navigate('/settings/profile')}>
+                <UserRound aria-hidden />
+                个人资料
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate('/settings/tokens')}>
+                <KeyRound aria-hidden />
+                API Token
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => navigate('/change-password')}>
                 <KeyRound aria-hidden />
                 修改密码
@@ -343,6 +414,17 @@ function ShellInner() {
       {/* ---------- 右列：顶栏 + 内容 ---------- */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-[var(--border)] bg-[var(--card)] px-4">
+          {/* 移动端导航抽屉开关（<lg） */}
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(!mobileNavOpen)}
+            aria-label={mobileNavOpen ? '关闭导航菜单' : '打开导航菜单'}
+            aria-expanded={mobileNavOpen}
+            data-testid="sidebar-mobile-toggle"
+            className="flex size-8 flex-none items-center justify-center rounded-[var(--radius-sm)] text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)] lg:hidden"
+          >
+            {mobileNavOpen ? <X className="size-4" aria-hidden /> : <Menu className="size-4" aria-hidden />}
+          </button>
           <button
             type="button"
             onClick={() => setCommandOpen(true)}

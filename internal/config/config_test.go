@@ -9,8 +9,10 @@ import (
 
 func clearEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"APP_ENV", "APP_PORT", "DATABASE_URL", "REDIS_ADDR", "JWT_SECRET", "ENCRYPTION_KEY", "LOG_LEVEL", "CORS_ORIGINS",
-		"RATE_LIMIT_PER_MIN", "PASSWORD_MIN_LEN", "PASSWORD_LOCK_THRESHOLD", "PASSWORD_LOCK_MINUTES", "INITIAL_PASSWORD_LEN",
+	for _, k := range []string{"APP_ENV", "APP_PORT", "DATABASE_URL", "REDIS_ADDR", "REDIS_PASSWORD", "REDIS_DB", "JWT_SECRET", "ENCRYPTION_KEY", "LOG_LEVEL", "CORS_ORIGINS",
+		"RATE_LIMIT_PER_MIN", "PUBLIC_RATE_LIMIT_PER_MIN", "RATE_LIMIT_BACKEND", "METRICS_ALLOW_CIDRS",
+		"QUERY_REWRITE_ENABLED", "QUERY_REWRITE_TIMEOUT_MS", "QUERY_REWRITE_MIN_RUNES", "QUERY_REWRITE_CACHE_TTL_MINUTES",
+		"PASSWORD_MIN_LEN", "PASSWORD_LOCK_THRESHOLD", "PASSWORD_LOCK_MINUTES", "INITIAL_PASSWORD_LEN",
 		"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS", "DB_CONN_MAX_LIFETIME_MINUTES",
 		"BANNER_ENABLED", "LOG_TO_FILE", "LOG_FILE_PATH", "UPLOAD_DIR"} {
 		t.Setenv(k, "")
@@ -24,12 +26,21 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 8080, cfg.Port)
 	assert.Contains(t, cfg.DatabaseURL, "postgres://")
 	assert.Equal(t, "127.0.0.1:6379", cfg.RedisAddr)
+	// Redis 认证缺省：不设即无密码、库 0
+	assert.Empty(t, cfg.RedisPassword, "REDIS_PASSWORD 缺省为空（不认证）")
+	assert.Equal(t, 0, cfg.RedisDB, "REDIS_DB 缺省为 0")
 	assert.Equal(t, "info", cfg.LogLevel)
 	// 未注入密钥时给出占位值而非空串
 	assert.NotEmpty(t, cfg.JWTSecret)
 	assert.NotEmpty(t, cfg.EncryptionKey)
 	// 限流 / 密码策略 / 连接池默认值
 	assert.Equal(t, 100, cfg.RateLimitPerMin)
+	assert.Equal(t, 60, cfg.PublicRateLimitPerMin, "公开认证端点 IP 限流缺省 60/min")
+	assert.Empty(t, cfg.MetricsAllowCIDRs, "指标端点缺省不限制来源")
+	assert.False(t, cfg.QueryRewriteEnabled, "查询改写缺省关闭")
+	assert.Equal(t, 800, cfg.QueryRewriteTimeoutMS)
+	assert.Equal(t, 10, cfg.QueryRewriteMinRunes)
+	assert.Equal(t, 10, cfg.QueryRewriteCacheTTLMinutes)
 	assert.Equal(t, 8, cfg.PasswordMinLen)
 	assert.Equal(t, 5, cfg.PasswordLockThreshold)
 	assert.Equal(t, 10, cfg.PasswordLockMinutes)
@@ -47,6 +58,12 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadPolicyFromEnv(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("RATE_LIMIT_PER_MIN", "0") // 0 = 关闭限流
+	t.Setenv("PUBLIC_RATE_LIMIT_PER_MIN", "30")
+	t.Setenv("METRICS_ALLOW_CIDRS", "10.0.0.0/8")
+	t.Setenv("QUERY_REWRITE_ENABLED", "true")
+	t.Setenv("QUERY_REWRITE_TIMEOUT_MS", "500")
+	t.Setenv("QUERY_REWRITE_MIN_RUNES", "12")
+	t.Setenv("QUERY_REWRITE_CACHE_TTL_MINUTES", "5")
 	t.Setenv("PASSWORD_MIN_LEN", "12")
 	t.Setenv("PASSWORD_LOCK_THRESHOLD", "3")
 	t.Setenv("PASSWORD_LOCK_MINUTES", "15")
@@ -55,6 +72,12 @@ func TestLoadPolicyFromEnv(t *testing.T) {
 	t.Setenv("DB_CONN_MAX_LIFETIME_MINUTES", "60")
 	cfg := Load()
 	assert.Equal(t, 0, cfg.RateLimitPerMin)
+	assert.Equal(t, 30, cfg.PublicRateLimitPerMin)
+	assert.Equal(t, "10.0.0.0/8", cfg.MetricsAllowCIDRs)
+	assert.True(t, cfg.QueryRewriteEnabled)
+	assert.Equal(t, 500, cfg.QueryRewriteTimeoutMS)
+	assert.Equal(t, 12, cfg.QueryRewriteMinRunes)
+	assert.Equal(t, 5, cfg.QueryRewriteCacheTTLMinutes)
 	assert.Equal(t, 12, cfg.PasswordMinLen)
 	assert.Equal(t, 3, cfg.PasswordLockThreshold)
 	assert.Equal(t, 15, cfg.PasswordLockMinutes)
@@ -77,6 +100,28 @@ func TestLoadPortFromEnv(t *testing.T) {
 	t.Setenv("APP_PORT", "9000")
 	cfg := Load()
 	assert.Equal(t, 9000, cfg.Port)
+}
+
+// TestLoadRedisAuth REDIS_PASSWORD / REDIS_DB 读取与回退：不用时留空或不设即为缺省（无密码、库 0）。
+func TestLoadRedisAuth(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("REDIS_PASSWORD", "s3cret")
+	t.Setenv("REDIS_DB", "3")
+	cfg := Load()
+	assert.Equal(t, "s3cret", cfg.RedisPassword)
+	assert.Equal(t, 3, cfg.RedisDB)
+
+	// 密码留空 = 不认证（与不设等价）
+	clearEnv(t)
+	t.Setenv("REDIS_PASSWORD", "")
+	assert.Empty(t, Load().RedisPassword)
+
+	// 库号留空 / 非整数 / 负数：回退缺省 0
+	for _, v := range []string{"", "abc", "-1"} {
+		clearEnv(t)
+		t.Setenv("REDIS_DB", v)
+		assert.Equal(t, 0, Load().RedisDB, "REDIS_DB=%q 应回退 0", v)
+	}
 }
 
 func TestLoadInvalidPortFallsBack(t *testing.T) {

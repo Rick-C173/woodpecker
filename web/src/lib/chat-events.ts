@@ -82,6 +82,7 @@ export function normalizeCitationItems(data: unknown): Citation[] {
     const it = raw as Record<string, unknown>;
     result.push({
       seq: typeof it.seq === 'number' ? it.seq : result.length + 1,
+      source_index: typeof it.source_index === 'number' ? it.source_index : 0,
       document_id: typeof it.document_id === 'number' ? it.document_id : 0,
       file_path: typeof it.file_path === 'string' ? it.file_path : null,
       line_start: typeof it.line_start === 'number' ? it.line_start : null,
@@ -157,6 +158,7 @@ export function splitInlineCitations(text: string): InlineSegment[] {
 export function normalizeCitations(items: RawCitation[] | undefined | null): Citation[] {
   return (items ?? []).map((c, i) => ({
     seq: c.seq ?? i + 1,
+    source_index: c.source_index ?? 0,
     document_id: c.document_id ?? 0,
     file_path: c.file_path ?? null,
     line_start: c.line_start ?? null,
@@ -168,20 +170,29 @@ export function normalizeCitations(items: RawCitation[] | undefined | null): Cit
 }
 
 /**
- * 从回答正文重建「资料编号 → 引用 Seq」映射（P0-2）。
+ * 构建「资料编号 → 引用 Seq」映射（P0-2 / 阶段二 source_index 契约）。
  *
  * 后端语义（chat.go citationsOf）：正文中的 [n] 是检索资料编号；引用列表 Seq 按
- * 正文首次出现顺序重编号——去重、过滤越界后第 k 个有效编号 → Seq k。据此前端可
- * 从正文自行重建映射，让行内徽标与引用 chips 的编号一致（点徽标 = 聚焦同一条引用）。
+ * 正文首次出现顺序重编号。阶段二起后端在引用条目中回传 source_index（原始资料编号），
+ * 前端直接建映射，行内徽标与引用 chips 编号完全一致。
  *
- * 安全兜底：仅当正文 distinct 编号数与引用条数一致时返回映射——模型引用越界被
- * 后端过滤（重新生成也失败而保留原文）时两者不等，返回 null（调用方降级为原样渲染）。
+ * 降级路径：source_index 缺失（阶段二前落库的历史引用，值为 0）→ 退回正文启发式
+ * 推断——仅当正文 distinct 编号数与引用条数一致时返回映射（模型引用越界被后端过滤
+ * 且重新生成也失败时两者不等，返回 null，调用方降级为原样渲染）。
  */
 export function buildCitationSeqMap(
   content: string,
-  citationCount: number,
+  citations: Citation[] | undefined | null,
 ): Map<number, number> | null {
-  if (citationCount <= 0) return null;
+  const items = citations ?? [];
+  if (items.length === 0) return null;
+  // 快路径：全部条目携带 source_index（阶段二后的新数据）→ 直接映射
+  if (items.every((c) => c.source_index >= 1)) {
+    const map = new Map<number, number>();
+    for (const c of items) map.set(c.source_index, c.seq);
+    return map;
+  }
+  // 慢路径：旧数据无 source_index → 正文启发式（P0-2 原实现）
   const seen = new Set<number>();
   const order: number[] = [];
   for (const match of content.matchAll(CITE_PATTERN)) {
@@ -191,9 +202,9 @@ export function buildCitationSeqMap(
       order.push(n);
     }
   }
-  if (order.length !== citationCount) return null;
+  if (order.length !== items.length) return null;
   const map = new Map<number, number>();
-  order.forEach((ref, i) => map.set(ref, i + 1));
+  order.forEach((ref, i) => map.set(ref, items[i].seq));
   return map;
 }
 

@@ -45,7 +45,7 @@ export function KbSearchPage() {
   const search = useQuery({
     queryKey: qk.kbs.search(kbIdNum, q),
     queryFn: async (): Promise<SearchPageResult> => {
-      const { data } = await api.GET('/kbs/{kb}/search', {
+      const { data } = await api.GET('/api/v1/kbs/{kb}/search', {
         params: { path: { kb: kbIdNum }, query: { q, page } },
       });
       return {
@@ -66,7 +66,7 @@ export function KbSearchPage() {
   );
 
   return (
-    <div className="w-full px-8 py-7">
+    <div className="w-full px-4 py-5 sm:px-8 sm:py-7">
       <h1 className="mb-1 text-lg font-semibold">内容检索</h1>
       <p className="mb-4 text-sm text-[var(--muted)]">
         混合检索（向量 + 全文）+ 精排，命中片段含文件路径与行号，可跳转到对应文档。
@@ -117,7 +117,10 @@ export function KbSearchPage() {
             <>
               <p className="mb-3 text-xs text-[var(--faint)]">共 {data.total} 条命中</p>
               <div className="space-y-3">
-                {data.items.map((item) => (
+                {data.items.map((item, idx) => {
+                  // P1-4：RRF 分数不直接暴露给用户——按本页名次映射为三档相关度；原始分留 tooltip
+                  const level = idx < data.items.length / 3 ? '高' : idx < (2 * data.items.length) / 3 ? '中' : '低';
+                  return (
                   <article
                     key={item.chunk_id}
                     className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]"
@@ -129,7 +132,7 @@ export function KbSearchPage() {
                           <>
                             <Link
                               to={`/kbs/${kbIdNum}/documents/${item.document_id}`}
-                              className="block truncate text-[var(--primary)] hover:underline"
+                              className="block truncate text-[var(--accent-text)] hover:underline"
                             >
                               {item.file_path}
                             </Link>
@@ -149,9 +152,9 @@ export function KbSearchPage() {
                       {item.score !== undefined && item.score !== null ? (
                         <span
                           className="rounded-md bg-[var(--muted-bg)] border border-[var(--border)] px-1.5 py-0.5 text-xs tabular-nums text-[var(--muted-foreground)]"
-                          title="融合得分（RRF，越小越相关）"
+                          title={`融合得分 ${item.score.toFixed(4)}（RRF，越小越相关）`}
                         >
-                          score {item.score.toFixed(4)}
+                          相关度 {level}
                         </span>
                       ) : null}
                     </div>
@@ -162,14 +165,15 @@ export function KbSearchPage() {
                       <p className="mt-2">
                         <Link
                           to={`/kbs/${kbIdNum}/documents/${item.document_id}`}
-                          className="text-xs text-[var(--primary)] hover:underline"
+                          className="text-xs text-[var(--accent-text)] hover:underline"
                         >
                           查看来源文档 →
                         </Link>
                       </p>
                     ) : null}
                   </article>
-                ))}
+                  );
+                })}
               </div>
 
               {data.total > data.page_size ? (

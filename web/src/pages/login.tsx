@@ -18,7 +18,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { setAuth, type AuthUser } from '@/lib/auth';
-import { getBootstrapStatus, getOidcStatus, postLogin, postOidcToken, postRegister } from '@/api/manual-body';
+import { api } from '@/api/client';
 
 const loginSchema = z.object({
   username: z.string().min(1, '请输入用户名'),
@@ -70,7 +70,7 @@ export function LoginPage() {
   const onBootstrapSubmit = bootstrapForm.handleSubmit(async (values) => {
     setError(null);
     try {
-      const { data, response } = await postRegister(values);
+      const { data, response } = await api.POST('/api/v1/auth/register', { body: values });
       if (!response.ok || !data?.token) {
         setError('初始化失败，请稍后重试');
         return;
@@ -80,6 +80,7 @@ export function LoginPage() {
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
         must_change_password: data.must_change_password ?? false,
+        display_name: data.display_name ?? undefined,
       };
       setAuth(data.token, user);
       authedNavigate(user);
@@ -92,7 +93,7 @@ export function LoginPage() {
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
     try {
-      const { data, response } = await postLogin(values);
+      const { data, response } = await api.POST('/api/v1/auth/login', { body: values });
       if (!response.ok || !data?.token) {
         setError('登录失败，请稍后重试');
         return;
@@ -102,6 +103,7 @@ export function LoginPage() {
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
         must_change_password: data.must_change_password ?? false,
+        display_name: data.display_name ?? undefined,
       };
       setAuth(data.token, user);
 
@@ -139,7 +141,7 @@ export function LoginPage() {
     setExchanging(true);
     void (async () => {
       try {
-        const { data, response } = await postOidcToken(code ?? '');
+        const { data, response } = await api.POST('/api/v1/auth/oidc/token', { body: { code: code ?? '' } });
         if (!response.ok || !data?.token) {
           setError('企业账号登录已过期，请重新发起登录');
           return;
@@ -149,6 +151,7 @@ export function LoginPage() {
           username: data.username ?? '',
           is_admin: data.is_admin ?? false,
           must_change_password: data.must_change_password ?? false,
+          display_name: data.display_name ?? undefined,
         };
         setAuth(data.token, user);
         navigate(user.must_change_password ? '/change-password' : '/kbs', { replace: true });
@@ -166,7 +169,7 @@ export function LoginPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const { data } = await getOidcStatus();
+        const { data } = await api.GET('/api/v1/auth/oidc/status');
         setOidcReady(data?.enabled === true);
       } catch {
         /* 后端版本不支持 SSO → 静默隐藏 */
@@ -178,7 +181,7 @@ export function LoginPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const { data } = await getBootstrapStatus();
+        const { data } = await api.GET('/api/v1/auth/bootstrap');
         const needs = data?.needs_bootstrap === true;
         setBootstrapReady(true);
         setShowBootstrap(needs);
@@ -271,11 +274,11 @@ export function LoginPage() {
           <>
             <form className="space-y-4" onSubmit={onSubmit} noValidate>
               <div className="space-y-1.5">
-                <Label htmlFor="login-username">用户名或邮箱</Label>
+                <Label htmlFor="login-username">登录名 / 邮箱 / 手机号</Label>
                 <Input
                   id="login-username"
                   autoComplete="username"
-                  placeholder="用户名或邮箱"
+                  placeholder="登录名、邮箱或手机号"
                   {...form.register('username')}
                 />
                 {form.formState.errors.username ? (

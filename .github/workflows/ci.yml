@@ -44,6 +44,10 @@ jobs:
       - run: go build ./...
       - run: go vet ./...
       - run: go test ./...
+      # 契约门禁：handler 注解与生成产物漂移即失败（阶段一；版本与 go.mod 的 swag 对齐）
+      - run: go install github.com/swaggo/swag/cmd/swag@v1.16.6
+      - run: swag init -g cmd/server/main.go -o docs --parseInternal
+      - run: git diff --exit-code -- docs/docs.go
       # 集成测试共享同一 PostgreSQL，必须 -p 1 串行（repo 直测与 HTTP 流测试互不踩数据）
       - run: go test -tags=integration -p 1 ./...
         env:
@@ -76,5 +80,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      # 契约门禁：docs/swagger.json → openapi.json/schema.d.ts 漂移即失败（阶段一）
+      - run: npm run gen:api
+      - run: git diff --exit-code -- src/api/openapi.json src/api/schema.d.ts
       - run: npm test
       - run: npm run build

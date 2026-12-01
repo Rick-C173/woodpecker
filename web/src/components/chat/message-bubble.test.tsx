@@ -56,8 +56,8 @@ describe('MessageBubble 引用接线（P0-1）', () => {
     fireEvent.click(buttons[0]);
     expect(onCitationClick).toHaveBeenCalledTimes(1);
     expect(onCitationClick).toHaveBeenCalledWith(1, [
-      { seq: 1, document_id: 1, file_path: 'a.go', line_start: 9, line_end: 16, heading_path: null, source_url: null, snippet: 'A' },
-      { seq: 2, document_id: 2, file_path: null, line_start: null, line_end: null, heading_path: 'README > 安装', source_url: null, snippet: 'B' },
+      { seq: 1, source_index: 0, document_id: 1, file_path: 'a.go', line_start: 9, line_end: 16, heading_path: null, source_url: null, snippet: 'A' },
+      { seq: 2, source_index: 0, document_id: 2, file_path: null, line_start: null, line_end: null, heading_path: 'README > 安装', source_url: null, snippet: 'B' },
     ]);
   });
 

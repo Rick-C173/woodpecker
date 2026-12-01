@@ -4,7 +4,10 @@
 //	@Title			Woodpecker API
 //	@Version		1.0
 //	@Description	AI 驱动的代码/技术文档知识库（RAG）。统一响应信封 {code,message,data,request_id}；错误码见 md/API设计.md §2。
-//	@BasePath		/api/v1
+//
+// swag 约定：不使用 @BasePath，各 handler 的 @Router 直接写完整路径（含 /api/v1 前缀）——
+// docs/swagger.json 的 paths 即最终 URL，Apifox 导入与前端类型生成无需再拼接前缀；
+// 新增接口照此书写（internal/handler/api_prefix_test.go 守卫注解与路由一致）。
 //
 //	@securityDefinitions.apikey	BearerAuth
 //	@in							header
@@ -27,6 +30,7 @@ import (
 	"syscall"
 	"time"
 
+	"woodpecker/internal/blobstore"
 	"woodpecker/internal/cache"
 	"woodpecker/internal/config"
 	"woodpecker/internal/crypto"
@@ -35,6 +39,7 @@ import (
 	"woodpecker/internal/jwt"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/mail"
+	"woodpecker/internal/middleware"
 	"woodpecker/internal/oidc"
 	"woodpecker/internal/repo"
 	"woodpecker/internal/service"
@@ -147,6 +152,8 @@ func run(mode string, cfg *config.Config) int {
 	slog.Info("配置摘要",
 		"db", maskDSN(cfg.DatabaseURL),
 		"redis", cfg.RedisAddr,
+		"redis_db", cfg.RedisDB,
+		"redis_auth", cfg.RedisPassword != "", // 只打是否配置了密码，不输出密码本身
 		"upload_dir", cfg.UploadDir,
 		"log_file", logFileForSummary(cfg),
 		"rate_limit_per_min", cfg.RateLimitPerMin,
@@ -167,6 +174,9 @@ func run(mode string, cfg *config.Config) int {
 			}
 		}()
 	}
+
+	// 队列深度指标采集（阶段一可观测性）：只读 Redis，api-only 部署也能看到积压
+	go worker.RunQueueMetrics(ctx, cfg)
 
 	if mode == "api" || mode == "all" {
 		if err := runAPI(ctx, cfg); err != nil {
@@ -218,18 +228,31 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	}
 	modelCfgRepo := repo.NewModelCfgRepo(db)
 	provider := llm.NewOpenAIProvider()
-	kvCache := cache.NewRedisCache(cfg.RedisAddr)
+	kvCache := cache.NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = kvCache.Close() }()
 	modelCfgSvc := service.NewModelConfigService(modelCfgRepo, cipher, kvCache, provider, auditSvc)
 
 	// M4：文档与摄取（FR-03/04/05/11）—— asynq 入队 + Document API
-	docQueue := worker.NewClient(cfg.RedisAddr)
+	docQueue := worker.NewClient(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = docQueue.Close() }()
 	docSvc := service.NewDocumentService(repo.NewDocumentRepo(db), settings, cipher, docQueue, auditSvc)
 	docSvc.SetUploadDir(cfg.UploadDir)
+	// 上传暂存 BlobStore（阶段三-8）：BLOB_BACKEND 选 local（默认）/s3，配置非法/缺参拒绝启动。
+	blobs, err := blobstore.FromConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("初始化上传暂存存储: %w", err)
+	}
+	docSvc.SetBlobStore(blobs)
 
 	// M5：混合检索（FR-10）—— 查询向量化 + RRF 融合 + rerank 精排
 	searchSvc := service.NewSearchService(repo.NewSearchRepo(db), modelCfgSvc, provider, provider)
+	// P1-E：查询改写（默认关闭；启用后仅中文长问句触发，超时/失败回退原查询）
+	searchSvc.SetQueryRewriter(service.NewQueryRewriteService(modelCfgSvc, provider.ChatStream, service.QueryRewriteOptions{
+		Enabled:  cfg.QueryRewriteEnabled,
+		Timeout:  time.Duration(cfg.QueryRewriteTimeoutMS) * time.Millisecond,
+		MinRunes: cfg.QueryRewriteMinRunes,
+		CacheTTL: time.Duration(cfg.QueryRewriteCacheTTLMinutes) * time.Minute,
+	}))
 
 	// M6：对话问答（FR-07/08/09/14）—— SSE 流式问答 + 会话管理 + 引用落库 + 点踩反馈
 	chatSvc := service.NewChatService(repo.NewConversationRepo(db), kbs, modelCfgSvc, provider, searchSvc)
@@ -256,6 +279,9 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	// M15：个人 API Token（FR-20）——机器访问凭证（脚本/CI/CLI，MCP 前置依赖）
 	tokenSvc := service.NewAPITokenService(repo.NewAPITokenRepo(db), auditSvc)
 
+	// 个人资料（昵称/手机号/邮箱改绑/头像）：邮件发送复用邀请制的 SMTP 配置
+	profileSvc := service.NewProfileService(users, repo.NewUserAvatarRepo(db), smtpSender, auditSvc)
+
 	router := handler.NewRouter(handler.Deps{
 		Cfg:           cfg,
 		DB:            db,
@@ -271,11 +297,18 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		Groups:        handler.NewGroupHandler(groupSvc),
 		OIDC:          handler.NewOIDCHandler(oidcSvc),
 		Tokens:        handler.NewAPITokenHandler(tokenSvc),
+		Profile:       handler.NewProfileHandler(profileSvc),
 		UserRepo:      users,
 		Issuer:        issuer,
 		KBLookup:      kbs,
-		RedisPinger:   kvCache.Ping,  // /healthz、/readyz 探测 Redis（队列与默认配置缓存，P2-27）
-		NoRoute:       web.Handler(), // 单二进制部署：内嵌前端 SPA（dist 未构建时返回指引页）
+		// 全局限流后端（阶段三）：RATE_LIMIT_BACKEND=redis → 分布式固定窗口（复用缓存连接），
+		// 默认 memory 进程内；Redis 故障 fail-open（middleware.RateLimiterFromConfig）
+		RateLimiter: middleware.NewRateLimiterFromConfig(cfg, kvCache.Client()),
+		// P1-A：公开认证端点按 IP 限流（登录/注册/邀请校验/OIDC），与全局限流共用后端类型、
+		// 独立阈值与计数桶；多副本部署时 Redis 后端共享计数。
+		PublicRateLimiter: middleware.NewRateLimiterFromConfigWithLimit(cfg, kvCache.Client(), cfg.PublicRateLimitPerMin),
+		RedisPinger:       kvCache.Ping,  // /api/v1/healthz、/api/v1/readyz 探测 Redis（队列与默认配置缓存，P2-27）
+		NoRoute:           web.Handler(), // 单二进制部署：内嵌前端 SPA（dist 未构建时返回指引页）
 		OnAdminKBAccess: func(ctx context.Context, userID, kbID int64, method, path, ip string) {
 			auditSvc.Record(ctx, &userID, "kb.admin_access", "kb", &kbID,
 				map[string]any{"method": method, "path": path}, ip)

@@ -21,7 +21,7 @@ func NewAdminSettingsHandler(settings *service.SettingsService, query *service.A
 	return &AdminSettingsHandler{settings: settings, query: query}
 }
 
-// Get GET /admin/settings
+// Get GET /api/v1/admin/settings
 //
 //	@Summary	系统设置当前值
 //	@Description	系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。
@@ -31,7 +31,7 @@ func NewAdminSettingsHandler(settings *service.SettingsService, query *service.A
 //	@Produce	json
 //	@Success	200	{object}	service.SettingsView
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN"
-//	@Router		/admin/settings [get]
+//	@Router		/api/v1/admin/settings [get]
 func (h *AdminSettingsHandler) Get(c *gin.Context) {
 	v, err := h.settings.Get(c.Request.Context())
 	if err != nil {
@@ -41,7 +41,7 @@ func (h *AdminSettingsHandler) Get(c *gin.Context) {
 	httpx.OK(c, v)
 }
 
-// Update PATCH /admin/settings
+// Update PATCH /api/v1/admin/settings
 //
 //	@Summary	更新系统设置（记审计）
 //	@Description	更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。
@@ -52,10 +52,11 @@ func (h *AdminSettingsHandler) Get(c *gin.Context) {
 //	@Tags		settings
 //	@Accept		json
 //	@Produce	json
+//	@Param		body	body	service.UpdateRequest	true	"待更新的设置（至少提供一项）"
 //	@Success	200	{object}	object{message=string}
 //	@Failure	422	{object}	httpx.ErrorBody	"请求体非法或未提供任何要更新的设置（VALIDATION_FAILED）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN"
-//	@Router		/admin/settings [patch]
+//	@Router		/api/v1/admin/settings [patch]
 func (h *AdminSettingsHandler) Update(c *gin.Context) {
 	var req service.UpdateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -86,7 +87,7 @@ func parseTimeQuery(c *gin.Context, key string) (*time.Time, error) {
 	return &t, nil
 }
 
-// ListAuditLogs GET /admin/audit-logs
+// ListAuditLogs GET /api/v1/admin/audit-logs
 //
 //	@Summary	审计日志查询（筛选分页）
 //	@Description	审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。
@@ -104,7 +105,7 @@ func parseTimeQuery(c *gin.Context, key string) (*time.Time, error) {
 //	@Param	page_size	query	integer	false	"每页条数，默认 20，最大 100"
 //	@Failure	422	{object}	httpx.ErrorBody	"from/to 不是合法 RFC3339（VALIDATION_FAILED）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN"
-//	@Router		/admin/audit-logs [get]
+//	@Router		/api/v1/admin/audit-logs [get]
 func (h *AdminSettingsHandler) ListAuditLogs(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	perPage, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
@@ -126,7 +127,7 @@ func (h *AdminSettingsHandler) ListAuditLogs(c *gin.Context) {
 	httpx.PageOK(c, items, total, page, perPage)
 }
 
-// ListFeedbacks GET /admin/feedbacks
+// ListFeedbacks GET /api/v1/admin/feedbacks
 //
 //	@Summary	反馈列表（FR-14，筛选分页）
 //	@Description	点踩反馈列表（FR-14，分页，新到旧）。联查被点踩回答与反馈人，message_text 为回答内容截断摘要。
@@ -143,7 +144,7 @@ func (h *AdminSettingsHandler) ListAuditLogs(c *gin.Context) {
 //	@Param	page_size	query	integer	false	"每页条数，默认 20，最大 100"
 //	@Failure	422	{object}	httpx.ErrorBody	"from/to 不是合法 RFC3339（VALIDATION_FAILED）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN"
-//	@Router		/admin/feedbacks [get]
+//	@Router		/api/v1/admin/feedbacks [get]
 func (h *AdminSettingsHandler) ListFeedbacks(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	perPage, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
@@ -165,7 +166,7 @@ func (h *AdminSettingsHandler) ListFeedbacks(c *gin.Context) {
 	httpx.PageOK(c, items, total, page, perPage)
 }
 
-// FeedbackStats GET /admin/feedbacks/stats
+// FeedbackStats GET /api/v1/admin/feedbacks/stats
 //
 //	@Summary	反馈统计（G5）
 //	@Description	点踩反馈聚合：总量 / 近 7 天 / 近 30 天 / 原因分布（1-4 恒定四档）+ 按知识库 Top-10。
@@ -175,7 +176,7 @@ func (h *AdminSettingsHandler) ListFeedbacks(c *gin.Context) {
 //	@Produce	json
 //	@Success	200	{object}	repo.FeedbackStats
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效；非管理员 403 FORBIDDEN"
-//	@Router		/admin/feedbacks/stats [get]
+//	@Router		/api/v1/admin/feedbacks/stats [get]
 //	@Security	BearerAuth
 func (h *AdminSettingsHandler) FeedbackStats(c *gin.Context) {
 	st, err := h.query.FeedbackStats(c.Request.Context())

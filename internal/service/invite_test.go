@@ -135,24 +135,30 @@ func (f *fakeInviteRepo) List(_ context.Context, q repo.InviteListQuery) ([]mode
 	return out, int64(len(out)), nil
 }
 
-// fakeMailSender 可配置行为的邮件发送替身。
+// fakeMailSender 可配置行为的邮件发送替身（邀请与个人资料测试共用）。
 type fakeMailSender struct {
-	mu      sync.Mutex
-	sentTo  []string
-	sendErr error
+	mu            sync.Mutex
+	sentTo        []string
+	sent          []fakeMailMessage // 完整记录（subject/body，验证码断言用）
+	sendErr       error
+	notConfigured bool // true 时 Configured() 返回 false（默认已配置，兼容邀请用例）
 }
 
-func (f *fakeMailSender) Send(_ context.Context, to, _, _ string) error {
+// fakeMailMessage 一条已发送邮件的记录。
+type fakeMailMessage struct{ to, subject, body string }
+
+func (f *fakeMailSender) Send(_ context.Context, to, subject, body string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.sendErr != nil {
 		return f.sendErr
 	}
 	f.sentTo = append(f.sentTo, to)
+	f.sent = append(f.sent, fakeMailMessage{to: to, subject: subject, body: body})
 	return nil
 }
 
-func (f *fakeMailSender) Configured() bool { return true }
+func (f *fakeMailSender) Configured() bool { return !f.notConfigured }
 
 // fakeMailStore SMTP 配置存储替身。
 type fakeMailStore struct {

@@ -32,11 +32,13 @@ func (f *fakeSearchStore) HybridSearch(_ context.Context, kbID int64, _ []float3
 }
 
 type fakeSearchEmbedder struct {
-	err   error
-	empty bool
+	err      error
+	empty    bool
+	gotTexts []string
 }
 
-func (f *fakeSearchEmbedder) Embed(context.Context, llm.ResolvedConfig, []string) ([][]float32, error) {
+func (f *fakeSearchEmbedder) Embed(_ context.Context, _ llm.ResolvedConfig, texts []string) ([][]float32, error) {
+	f.gotTexts = append([]string(nil), texts...)
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -68,24 +70,44 @@ func (f *fakeSearchResolver) GetDefault(_ context.Context, purpose int16) (llm.R
 }
 
 type fakeSearchReranker struct {
-	scores []float64
-	err    error
-	calls  int
+	scores   []float64
+	err      error
+	calls    int
+	gotQuery string
 }
 
-func (f *fakeSearchReranker) Rerank(context.Context, llm.ResolvedConfig, string, []string) ([]float64, error) {
+func (f *fakeSearchReranker) Rerank(_ context.Context, _ llm.ResolvedConfig, query string, _ []string) ([]float64, error) {
 	f.calls++
+	f.gotQuery = query
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.scores, nil
 }
 
+type fakeSearchRewriter struct {
+	out   string
+	err   error
+	calls int
+	got   string
+}
+
+func (f *fakeSearchRewriter) Rewrite(_ context.Context, q string) (string, error) {
+	f.calls++
+	f.got = q
+	if f.err != nil {
+		return q, f.err
+	}
+	return f.out, nil
+}
+
 func mkHit(id int64, content string) repo.SearchHit {
 	return repo.SearchHit{ChunkID: id, DocumentID: 100 + id, Content: content, Score: 1.0 / (60 + float64(id))}
 }
 
-func newSearchSvc(store service.SearchStore, embed *fakeSearchEmbedder, resolver *fakeSearchResolver, rerank *fakeSearchReranker) *service.SearchService {
+func newSearchSvc(store service.SearchStore, embed *fakeSearchEmbedder, resolver *fakeSearchResolver, rerank service.SearchReranker) *service.SearchService {
+	// rerank 参数为接口类型：传 nil 才是真正的「未注入 reranker」（*fakeSearchReranker(nil)
+	// 会变成持有 nil 指针的非 nil 接口，绕过 tryRerank 的 nil 判断）
 	return service.NewSearchService(store, resolver, embed, rerank)
 }
 
@@ -182,6 +204,7 @@ func TestSearchRerankReorder(t *testing.T) {
 	res, err := svc.Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err)
 	assert.Equal(t, 1, rerank.calls)
+	assert.True(t, res.Reranked, "rerank 成功 → 显式标记")
 	assert.Equal(t, int64(3), res.Items[0].ChunkID, "rerank 分数最高的排最前")
 	assert.Equal(t, int64(2), res.Items[1].ChunkID)
 	assert.Equal(t, int64(1), res.Items[2].ChunkID)
@@ -197,7 +220,18 @@ func TestSearchRerankNotConfiguredFallsBack(t *testing.T) {
 	res, err := svc.Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err)
 	assert.Equal(t, 0, rerank.calls, "未配置 rerank 时不调用")
+	assert.False(t, res.Reranked, "未配置 rerank → 降级标记（阶段一：不再静默）")
 	assert.Equal(t, int64(1), res.Items[0].ChunkID, "保持 RRF 顺序")
+}
+
+// TestSearchRerankNilDegrades reranker 未注入（最小组装/测试态）同样显式降级标记。
+func TestSearchRerankNilDegrades(t *testing.T) {
+	store := &fakeSearchStore{hits: []repo.SearchHit{mkHit(1, "a")}}
+	svc := newSearchSvc(store, &fakeSearchEmbedder{}, &fakeSearchResolver{}, nil)
+
+	res, err := svc.Search(context.Background(), 10, "q", 1, 20)
+	require.NoError(t, err)
+	assert.False(t, res.Reranked)
 }
 
 func TestSearchRerankErrorFallsBack(t *testing.T) {
@@ -207,6 +241,7 @@ func TestSearchRerankErrorFallsBack(t *testing.T) {
 
 	res, err := svc.Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err, "rerank 失败应降级而非报错")
+	assert.False(t, res.Reranked, "rerank 失败 → 降级标记（阶段一：不再静默）")
 	assert.Equal(t, int64(1), res.Items[0].ChunkID, "保持 RRF 顺序")
 }
 
@@ -221,4 +256,37 @@ func TestSearchTopN(t *testing.T) {
 	require.Len(t, items, 5, "R5：引用上限 Top-5")
 	assert.Equal(t, int64(5), items[0].ChunkID, "rerank 最高分 0.9")
 	assert.Equal(t, int64(6), items[1].ChunkID)
+}
+
+// P1-E：改写结果用于向量化与关键词两路；rerank 仍使用用户原问句。
+func TestSearchUsesRewrittenQueryForRetrieval(t *testing.T) {
+	store := &fakeSearchStore{hits: []repo.SearchHit{mkHit(1, "a")}}
+	embed := &fakeSearchEmbedder{}
+	rerank := &fakeSearchReranker{scores: []float64{0.5}}
+	rewriter := &fakeSearchRewriter{out: "数据库 连接池 默认参数"}
+	svc := newSearchSvc(store, embed, &fakeSearchResolver{}, rerank)
+	svc.SetQueryRewriter(rewriter)
+
+	original := "数据库连接池的默认参数是多少"
+	_, err := svc.Search(context.Background(), 10, original, 1, 20)
+	require.NoError(t, err)
+	require.Equal(t, original, rewriter.got)
+	assert.Equal(t, "数据库 连接池 默认参数", embed.gotTexts[0], "向量化应使用改写查询")
+	assert.Equal(t, "数据库 连接池 默认参数", store.gotKW, "关键词检索应使用改写查询")
+	assert.Equal(t, original, rerank.gotQuery, "rerank 应使用用户原问句")
+}
+
+// P1-E：改写失败不阻断检索，回退原查询。
+func TestSearchRewriteFailureFallsBack(t *testing.T) {
+	store := &fakeSearchStore{hits: []repo.SearchHit{mkHit(1, "a")}}
+	embed := &fakeSearchEmbedder{}
+	rewriter := &fakeSearchRewriter{err: errors.New("rewrite down")}
+	svc := newSearchSvc(store, embed, &fakeSearchResolver{}, &fakeSearchReranker{scores: []float64{0.5}})
+	svc.SetQueryRewriter(rewriter)
+
+	original := "数据库连接池的默认参数是多少"
+	_, err := svc.Search(context.Background(), 10, original, 1, 20)
+	require.NoError(t, err, "改写失败应回退，不影响检索")
+	assert.Equal(t, original, embed.gotTexts[0])
+	assert.Equal(t, original, store.gotKW)
 }

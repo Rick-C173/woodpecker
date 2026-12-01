@@ -6,7 +6,7 @@
  * 删库入口统一在列表页（输入库名确认），详情页不重复提供。
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -52,6 +52,7 @@ import {
 } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/errors';
 import { KB_ROLES, ROLE_LABELS } from '@/lib/role';
+import { pushRecentKb } from '@/lib/recent-kbs';
 import { fromNow } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useKbDetail } from '@/hooks/use-kbs';
@@ -227,25 +228,29 @@ function MembersTab({ kbId }: { kbId: number }) {
       >
         {(items) => (
           <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>用户名</TableHead>
-                <TableHead className="w-24">用户 ID</TableHead>
-                <TableHead className="w-32">角色</TableHead>
-                <TableHead className="w-36">加入时间</TableHead>
-                <TableHead className="w-24 text-right">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((m) => {
-                // owner 不能变更/移除自己的角色（R6 扩展保护，后端同样拦截）
-                const isSelf = user?.user_id !== undefined && m.user_id === user.user_id;
-                return (
-                <TableRow key={m.user_id}>
-                  <TableCell className="font-medium">
-                    {m.username}
-                    {isSelf ? <span className="ml-1.5 text-[10px] text-[var(--faint)]">（我）</span> : null}
-                  </TableCell>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>成员</TableHead>
+                  <TableHead className="w-24">用户 ID</TableHead>
+                  <TableHead className="w-32">角色</TableHead>
+                  <TableHead className="w-36">加入时间</TableHead>
+                  <TableHead className="w-24 text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {items.map((m) => {
+                  // owner 不能变更/移除自己的角色（R6 扩展保护，后端同样拦截）
+                  const isSelf = user?.user_id !== undefined && m.user_id === user.user_id;
+                  return (
+                  <TableRow key={m.user_id}>
+                    <TableCell className="font-medium">
+                      {/* 昵称优先，未设置回退登录名；登录名以小字保留（唯一标识） */}
+                      <span className="block">{m.display_name || m.username}</span>
+                      <span className="block font-mono text-[11px] font-normal text-[var(--faint)]">
+                        {m.username}
+                        {isSelf ? <span className="ml-1.5">（我）</span> : null}
+                      </span>
+                    </TableCell>
                   <TableCell className="tabular-nums">{m.user_id}</TableCell>
                   <TableCell>
                     <RoleSelect
@@ -538,13 +543,19 @@ export function KbDetailPage() {
   const [tab, setTab] = useState<'documents' | 'members'>('documents');
   const [wizardOpen, setWizardOpen] = useState(false);
 
+  // P1-3：记录最近访问（侧栏「最近访问」分组排序用）
+  const visitedKbId = detail.data?.id;
+  useEffect(() => {
+    if (typeof visitedKbId === 'number' && visitedKbId > 0) pushRecentKb(visitedKbId);
+  }, [visitedKbId]);
+
   // R6 非成员 404（后端不泄露库名存在性）：统一 EmptyState
   const isNotFound =
     detail.isError && detail.error instanceof ApiError && detail.error.status === 404;
 
   if (isNotFound) {
     return (
-      <div className="w-full px-8 py-7">
+      <div className="w-full px-4 py-5 sm:px-8 sm:py-7">
         <EmptyState
           icon={FolderOpen}
           title="知识库不存在或无权访问"
@@ -560,7 +571,7 @@ export function KbDetailPage() {
   }
 
   return (
-    <div className="w-full px-8 py-7">
+    <div className="w-full px-4 py-5 sm:px-8 sm:py-7">
       <QueryBoundary query={detail} skeleton={<Skeleton className="h-28 w-full" />}>
         {(data) => (
           <>

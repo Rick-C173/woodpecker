@@ -1,0 +1,144 @@
+// 本文件由 chat.go 拆分（阶段四-11）：引用提取与展示（审计 P1-16）主题。
+package service
+
+import (
+	"regexp"
+	"strconv"
+
+	"woodpecker/internal/model"
+	"woodpecker/internal/repo"
+)
+
+// CitationItem 引用条目（API设计.md §4 citations 帧）。
+type CitationItem struct {
+	// 引用序号（按回答中 [n] 首次出现顺序，从 1 开始）
+	Seq int `json:"seq"`
+	// 正文 [n] 的原始资料编号（1 基，与【资料】块编号一致）。
+	// 0 = 历史数据未知（阶段二前的落库引用无此信息）。
+	SourceIndex int `json:"source_index"`
+	// 来源文档 ID
+	DocumentID int64 `json:"document_id"`
+	// 来源分块 ID
+	ChunkID int64 `json:"chunk_id"`
+	// 代码/文件路径（url 类型文档为 null）
+	FilePath *string `json:"file_path"`
+	// 起始行（1-based，url 类型为 null）
+	LineStart *int `json:"line_start"`
+	// 结束行（含）
+	LineEnd *int `json:"line_end"`
+	// Markdown 标题路径（如 设计 > 限流），代码文件为 null
+	HeadingPath *string `json:"heading_path"`
+	// 网页原文 URL（仅 url 类型文档）
+	SourceURL *string `json:"source_url"`
+	// 来源分块内容快照
+	Snippet string `json:"snippet"`
+}
+
+// citationsOf 回答中被引用的检索命中 → 引用条目（审计 P1-16）。
+//
+// 旧实现无条件把全部命中（≤5 条）当作引用发送、Seq 按检索排名编号，
+// 与回答正文里的 [n] 完全脱钩：回答只用 [2] 时前端仍展示 5 条、且编号对不上。
+// 新语义：只取回答中标注过且未越界的编号，Seq 按「回答中首次出现顺序」从 1 重新编号，
+// 未被引用的命中一律不发（Seq 与正文 [n] 的对应关系由前端按 seq 展示，故必须重排）。
+func citationsOf(answer string, hits []SearchItem) []CitationItem {
+	refs := parseCitationRefs(answer, len(hits))
+	items := make([]CitationItem, 0, len(refs))
+	for i, ref := range refs {
+		h := hits[ref-1] // ref 是资料编号（1 基），转成 hits 下标
+		items = append(items, CitationItem{
+			Seq: i + 1, SourceIndex: ref, DocumentID: h.DocumentID, ChunkID: h.ChunkID,
+			FilePath: h.FilePath, LineStart: h.LineStart, LineEnd: h.LineEnd,
+			HeadingPath: h.HeadingPath, Snippet: h.Content,
+		})
+	}
+	return items
+}
+
+// citationModels 引用落库模型。
+func citationModels(messageID int64, items []CitationItem) []model.MessageCitation {
+	cs := make([]model.MessageCitation, 0, len(items))
+	for _, it := range items {
+		snippet := it.Snippet
+		cs = append(cs, model.MessageCitation{
+			MessageID: messageID, DocumentID: it.DocumentID, Seq: it.Seq, SourceIndex: it.SourceIndex,
+			ChunkID:  it.ChunkID,
+			FilePath: it.FilePath, LineStart: it.LineStart, LineEnd: it.LineEnd,
+			HeadingPath: it.HeadingPath, SourceURL: it.SourceURL, Snippet: &snippet,
+		})
+	}
+	return cs
+}
+
+// citationItem 引用行 → API 条目。
+func citationItem(r repo.CitationRow) CitationItem {
+	it := CitationItem{
+		Seq: r.Seq, SourceIndex: r.SourceIndex, DocumentID: r.DocumentID, ChunkID: r.ChunkID,
+		FilePath: r.FilePath, LineStart: r.LineStart, LineEnd: r.LineEnd,
+		HeadingPath: r.HeadingPath, SourceURL: r.SourceURL,
+	}
+	if r.Snippet != nil {
+		it.Snippet = *r.Snippet
+	}
+	return it
+}
+
+// citationRefRe 回答中的引用标注 [编号]。
+var citationRefRe = regexp.MustCompile(`\[(\d+)\]`)
+
+// citationRefNumbers 回答中所有 [n] 标记的编号序列（去重前，按出现顺序；非法数字丢弃）。
+func citationRefNumbers(answer string) []int {
+	matches := citationRefRe.FindAllStringSubmatch(answer, -1)
+	nums := make([]int, 0, len(matches))
+	for _, m := range matches {
+		num, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		nums = append(nums, num)
+	}
+	return nums
+}
+
+// parseCitationRefs 从回答正文提取 [n] 引用标记，按首次出现顺序去重，
+// 过滤越界编号（n < 1 || n > maxRef），返回编号序列（n 本身，不是 hits 下标）。
+// maxRef 为资料条数；maxRef <= 0 表示本次没有资料，任何编号都视为越界（返回空）。
+func parseCitationRefs(answer string, maxRef int) []int {
+	if maxRef <= 0 {
+		return nil
+	}
+	nums := citationRefNumbers(answer)
+	if len(nums) == 0 {
+		return nil
+	}
+	seen := make(map[int]struct{}, len(nums))
+	refs := make([]int, 0, len(nums))
+	for _, num := range nums {
+		if num < 1 || num > maxRef {
+			continue // 越界编号不产生引用（由输出校验触发重新生成）
+		}
+		if _, dup := seen[num]; dup {
+			continue
+		}
+		seen[num] = struct{}{}
+		refs = append(refs, num)
+	}
+	return refs
+}
+
+// hasOutOfBoundsCitation 回答中的 [编号] 是否超出资料范围（输出校验，FR-07）。
+// 复用 parseCitationRefs 的过滤规则：正文里出现过的不同编号数与过滤后的有效编号数
+// 不一致，说明模型引用了不存在的资料 → 需要重新生成一次。
+func hasOutOfBoundsCitation(answer string, n int) bool {
+	nums := citationRefNumbers(answer)
+	if len(nums) == 0 {
+		return false
+	}
+	if n == 0 {
+		return true // 无资料时不应出现任何编号引用
+	}
+	distinct := make(map[int]struct{}, len(nums))
+	for _, num := range nums {
+		distinct[num] = struct{}{}
+	}
+	return len(distinct) != len(parseCitationRefs(answer, n))
+}

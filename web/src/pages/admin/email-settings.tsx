@@ -9,12 +9,15 @@ import { PageHeader } from '@/components/shared/page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  getEmailSettings,
-  patchEmailSettings,
-  postEmailTest,
-  type EmailSettings,
-} from '@/api/manual-body';
+import { api } from '@/api/client';
+
+/** 页面表单状态（GET 响应为 mail.Config，字段全可选，加载时归一化）。 */
+interface EmailSettings {
+  host: string;
+  port: number;
+  username: string;
+  from: string;
+}
 
 function toastError(e: unknown): void {
   toast.error(e instanceof Error ? e.message : '操作失败，请稍后重试');
@@ -31,11 +34,12 @@ export function AdminEmailSettingsPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const { data, response } = await getEmailSettings();
+        const { data, response } = await api.GET('/api/v1/admin/email-settings');
         if (!response.ok) return;
-        if (data && 'configured' in data && data.configured === false) return;
+        // SMTP 未配置时后端返回 {configured: false}（契约声明为 mail.Config，不含 configured 字段）
+        if (data && 'configured' in data && (data as { configured?: boolean }).configured === false) return;
         if (data) {
-          setCfg({ host: data.host, port: data.port, username: data.username, from: data.from });
+          setCfg({ host: data.host ?? '', port: data.port ?? 587, username: data.username ?? '', from: data.from ?? '' });
           setHasPassword(true);
         }
       } catch (e) {
@@ -51,7 +55,9 @@ export function AdminEmailSettingsPage() {
     }
     setSaving(true);
     try {
-      const { response } = await patchEmailSettings({ ...cfg, password: password || undefined });
+      const { response } = await api.PATCH('/api/v1/admin/email-settings', {
+        body: { ...cfg, password: password || undefined },
+      });
       if (!response.ok) {
         toast.error('保存失败');
         return;
@@ -73,7 +79,9 @@ export function AdminEmailSettingsPage() {
     }
     setTesting(true);
     try {
-      const { response } = await postEmailTest(testTo.trim());
+      const { response } = await api.POST('/api/v1/admin/email-settings/test', {
+        body: { to: testTo.trim() },
+      });
       if (!response.ok) {
         toast.error('测试发送失败（见错误提示）');
         return;
