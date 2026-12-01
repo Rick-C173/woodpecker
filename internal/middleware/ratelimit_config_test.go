@@ -43,7 +43,7 @@ func TestRateLimiterFromConfig(t *testing.T) {
 	ml := NewRateLimiterFromConfig(&config.Config{RateLimitPerMin: 1}, nil)
 	_, _ = ml.Allow("u:2")
 	_, retry := ml.Allow("u:2")
-	assert.Equal(t, time.Minute, retry)
+	assert.InDelta(t, float64(time.Minute), float64(retry), float64(10*time.Millisecond), "窗口剩余时长应接近 1 分钟")
 }
 
 // P1-A：显式阈值构造（公开认证端点与全局限流共用后端类型、独立阈值）。

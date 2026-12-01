@@ -1,0 +1,118 @@
+name: e2e
+
+# P2-C：跨层冒烟（登录 → 建库 → 上传摄取 → 检索 → SSE 问答）。
+# 非阻塞：仅 nightly / 手动触发，不挂在 PR 门禁上；稳定后再评估是否阻塞合并。
+on:
+  schedule:
+    # UTC 18:00 = Asia/Shanghai 02:00
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: woodpecker
+          POSTGRES_PASSWORD: woodpecker
+          POSTGRES_DB: woodpecker_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U woodpecker"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+
+    env:
+      APP_ENV: e2e
+      APP_PORT: 8080
+      DATABASE_URL: postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_e2e?sslmode=disable
+      REDIS_ADDR: 127.0.0.1:6379
+      JWT_SECRET: e2e-only-jwt-secret-at-least-32-bytes!!
+      ENCRYPTION_KEY: e2e-only-encryption-key-32bytes!!
+      UPLOAD_DIR: ${{ runner.temp }}/woodpecker-e2e/uploads
+      LOG_LEVEL: debug
+      # E2E 中放宽限流，避免冒烟步骤触发 429
+      RATE_LIMIT_PER_MIN: '1000'
+      PUBLIC_RATE_LIMIT_PER_MIN: '1000'
+      E2E_USERNAME: root
+      E2E_PASSWORD: root
+      E2E_MOCK_BASE_URL: http://127.0.0.1:9999/v1
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build server + mock LLM
+        run: |
+          mkdir -p bin
+          go build -o bin/mock-llm ./cmd/mock-llm
+          go build -o bin/woodpecker-e2e ./cmd/server
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Start mock LLM
+        run: nohup ./bin/mock-llm -addr 127.0.0.1:9999 > /tmp/mock-llm.log 2>&1 &
+
+      - name: Seed E2E data
+        run: go run scripts/seed_e2e.go
+
+      - name: Start server and wait ready
+        run: |
+          mkdir -p "$UPLOAD_DIR"
+          nohup ./bin/woodpecker-e2e --mode=all > /tmp/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/api/v1/readyz >/dev/null; then
+              echo "server ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "server not ready"
+          tail -200 /tmp/server.log
+          exit 1
+
+      - name: Run Playwright smoke
+        working-directory: web
+        run: npm run test:e2e
+
+      - name: Upload E2E artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            web/test-results
+            /tmp/server.log
+            /tmp/mock-llm.log
+          if-no-files-found: ignore

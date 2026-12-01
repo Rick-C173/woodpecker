@@ -35,6 +35,7 @@ type Message struct {
 	Role             int16     `gorm:"column:role"`
 	Content          string    `gorm:"column:content"`
 	Interrupted      bool      `gorm:"column:interrupted"`
+	Continuing       bool      `gorm:"column:continuing"` // P2-A：继续生成占位（防并发重复续写）
 	PromptTokens     *int      `gorm:"column:prompt_tokens"`
 	CompletionTokens *int      `gorm:"column:completion_tokens"`
 	ModelEntryID     *int64    `gorm:"column:model_entry_id"`

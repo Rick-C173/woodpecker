@@ -30,6 +30,8 @@ export function useCreateToken() {
   return useMutation({
     mutationFn: async (body: {
       name: string;
+      /** full=读写；read=只读（P2-B） */
+      scope?: 'full' | 'read';
       /** 可空=永久；1~3650 */
       expires_in_days?: number;
     }): Promise<CreatedToken> => {

@@ -14,7 +14,7 @@ import (
 
 // TokenValidator API Token 校验所需（service.APITokenService 满足）。
 type TokenValidator interface {
-	Validate(ctx context.Context, bearer string) (int64, error)
+	ValidateToken(ctx context.Context, bearer string) (service.TokenInfo, error)
 }
 
 // APITokenHandler 个人 API Token（M15 / FR-20）：创建/列表/吊销（仅本人）。
@@ -28,6 +28,7 @@ func NewAPITokenHandler(svc *service.APITokenService) *APITokenHandler {
 
 type createTokenReq struct {
 	Name          string `json:"name"          binding:"required"`
+	Scope         string `json:"scope"`           // full（缺省）/ read
 	ExpiresInDays *int   `json:"expires_in_days"` // 可空=永久；1~3650
 }
 
@@ -53,11 +54,12 @@ func (h *APITokenHandler) List(c *gin.Context) {
 //
 //	@Summary	创建 API Token
 //	@Description	明文 `wpk_<64hex>` 仅此一次返回；每人上限 20 个有效 Token（TOK_001）。
+//	@Description	scope：full=继承用户全部权限（缺省）；read=只读，写方法返回 403 TOK_003。
 //	@Tags		tokens
 //	@Accept		json
 //	@Produce	json
 //	@Security	BearerAuth
-//	@Param		body	body	createTokenReq	true	"名称 + 可选有效天数（1~3650，缺省永久）"
+//	@Param		body	body	createTokenReq	true	"名称 + 可选 scope（full/read）+ 可选有效天数（1~3650，缺省永久）"
 //	@Success	201	{object}	service.CreatedToken
 //	@Failure	422	{object}	httpx.ErrorBody	"TOK_001 超上限 / VALIDATION_FAILED 参数非法"
 //	@Router		/api/v1/tokens [post]
@@ -67,7 +69,7 @@ func (h *APITokenHandler) Create(c *gin.Context) {
 		httpx.FailWith(c, http.StatusUnprocessableEntity, httpx.CodeValidation, "参数非法："+err.Error())
 		return
 	}
-	ct, err := h.svc.Create(c.Request.Context(), middleware.UserID(c), req.Name, req.ExpiresInDays, c.ClientIP())
+	ct, err := h.svc.CreateWithScope(c.Request.Context(), middleware.UserID(c), req.Name, req.Scope, req.ExpiresInDays, c.ClientIP())
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return

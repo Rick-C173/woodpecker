@@ -23,9 +23,9 @@ test('五步冒烟：登录 → 建库 → 上传 → 搜索 → 聊天', async 
   await expect(page.getByRole('link', { name: '知识库', exact: true })).toBeVisible();
   await expect(page.getByTestId('command-palette-trigger')).toBeVisible();
 
-  // ② 建库 → 详情
+  // ② 建库 → 详情（空态与页头可能各有一个「新建知识库」按钮）
   const kbName = `e2e-${Date.now()}`;
-  await page.getByRole('button', { name: '新建知识库' }).click();
+  await page.getByRole('button', { name: '新建知识库' }).first().click();
   await page.getByLabel('名称 *').fill(kbName);
   await page.getByRole('button', { name: '创建', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeHidden();

@@ -150,6 +150,26 @@ func (f *fakeConvStore) GetMessageByID(_ context.Context, id int64) (*model.Mess
 	return &cp, nil
 }
 
+func (f *fakeConvStore) ClaimMessageForContinuation(_ context.Context, messageID int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.msgs[messageID]
+	if !ok || m.Role != model.MsgRoleAssistant || !m.Interrupted || m.Continuing {
+		return false, nil
+	}
+	m.Continuing = true
+	return true, nil
+}
+
+func (f *fakeConvStore) ReleaseContinuation(_ context.Context, messageID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.msgs[messageID]; ok {
+		m.Continuing = false
+	}
+	return nil
+}
+
 func (f *fakeConvStore) ListMessages(_ context.Context, conversationID int64) ([]repo.MessageRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -160,6 +180,7 @@ func (f *fakeConvStore) ListMessages(_ context.Context, conversationID int64) ([
 		}
 		row := repo.MessageRow{
 			ID: m.ID, ConversationID: m.ConversationID, Role: m.Role, Content: m.Content, Interrupted: m.Interrupted,
+			Continuing:   m.Continuing,
 			PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens, ModelEntryID: m.ModelEntryID,
 			CreatedAt: m.CreatedAt,
 			Citations: []repo.CitationRow{},
@@ -189,7 +210,7 @@ func (f *fakeConvStore) LastMessages(_ context.Context, conversationID int64, n 
 	for _, r := range all {
 		out = append(out, model.Message{
 			ID: r.ID, ConversationID: conversationID, Role: r.Role, Content: r.Content,
-			Interrupted: r.Interrupted, CreatedAt: r.CreatedAt,
+			Interrupted: r.Interrupted, Continuing: r.Continuing, CreatedAt: r.CreatedAt,
 		})
 	}
 	return out, nil
@@ -638,6 +659,102 @@ func TestRegenerateValidation(t *testing.T) {
 	// 他人会话 → 404
 	_, err = svc.Regenerate(context.Background(), a.ID, 200, false)
 	requireSvcCode(t, err, service.CodeNotFound)
+}
+
+// ---- P2-A 继续生成：追加到同一条 interrupted 回答 ----
+
+func TestContinueAppendsToInterruptedAnswer(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	_ = store.message(c.ID, model.MsgRoleUser, "固定窗口限流怎么实现")
+	a := store.message(c.ID, model.MsgRoleAssistant, "固定窗口按分钟计数")
+	a.Interrupted = true
+	require.NoError(t, store.SaveMessage(context.Background(), a))
+
+	stream := &fakeChatStream{deltas: []string{"，超过阈值即拒绝 [1]。"}}
+	search := &fakeChatSearch{hits: []service.SearchItem{{
+		ChunkID: 20, DocumentID: 3, Content: "固定窗口限流资料", FilePath: strPtr6("internal/middleware/ratelimit.go"),
+	}}}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, &fakeChatResolver{}, search)
+
+	events, err := svc.Continue(context.Background(), a.ID, 100, false)
+	require.NoError(t, err)
+	got := drainEvents(t, events)
+	require.Len(t, got, 3)
+	assert.Equal(t, "delta", got[0].Type)
+	assert.Equal(t, "citations", got[1].Type)
+	assert.Equal(t, "done", got[2].Type)
+	assert.Equal(t, a.ID, got[2].MessageID, "续写更新同一条消息，不新建")
+
+	msgs, _ := store.ListMessages(context.Background(), c.ID)
+	require.Len(t, msgs, 2, "不应新增消息")
+	assert.Equal(t, "固定窗口按分钟计数，超过阈值即拒绝 [1]。", msgs[1].Content)
+	assert.False(t, msgs[1].Interrupted)
+	assert.False(t, msgs[1].Continuing)
+	require.Len(t, store.cites[a.ID], 1)
+	assert.Equal(t, int64(20), store.cites[a.ID][0].ChunkID)
+
+	req := stream.request()
+	assert.Contains(t, req.Prompt, "已生成但因连接中断的回答")
+	assert.Contains(t, req.Prompt, "固定窗口按分钟计数")
+	assert.Contains(t, req.System, "【续写任务】")
+}
+
+func TestContinueValidation(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	u := store.message(c.ID, model.MsgRoleUser, "提问")
+	a := store.message(c.ID, model.MsgRoleAssistant, "已回答")
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, &fakeChatStream{}, &fakeChatResolver{}, &fakeChatSearch{})
+
+	// 未中断 → 422
+	_, err := svc.Continue(context.Background(), a.ID, 100, false)
+	requireSvcCode(t, err, service.CodeValidation)
+
+	// 已在续写 → 422（幂等占位）
+	a.Interrupted = true
+	a.Continuing = true
+	require.NoError(t, store.SaveMessage(context.Background(), a))
+	_, err = svc.Continue(context.Background(), a.ID, 100, false)
+	requireSvcCode(t, err, service.CodeValidation)
+
+	// user 消息 → 422
+	a.Continuing = false
+	require.NoError(t, store.SaveMessage(context.Background(), a))
+	_, err = svc.Continue(context.Background(), u.ID, 100, false)
+	requireSvcCode(t, err, service.CodeValidation)
+
+	// 他人会话 → 404
+	_, err = svc.Continue(context.Background(), a.ID, 200, false)
+	requireSvcCode(t, err, service.CodeNotFound)
+}
+
+// 客户端断开：已生成的续写部分落库，仍标记 interrupted=true，可再次继续。
+func TestContinueClientDisconnectKeepsInterrupted(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	_ = store.message(c.ID, model.MsgRoleUser, "问题")
+	a := store.message(c.ID, model.MsgRoleAssistant, "前半段")
+	a.Interrupted = true
+	require.NoError(t, store.SaveMessage(context.Background(), a))
+
+	stream := &fakeChatStream{deltas: []string{"续写一", "续写二"}, delay: 30 * time.Millisecond}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, &fakeChatResolver{}, &fakeChatSearch{})
+	ctx, cancel := context.WithCancel(context.Background())
+	events, err := svc.Continue(ctx, a.ID, 100, false)
+	require.NoError(t, err)
+
+	first := <-events
+	assert.Equal(t, "delta", first.Type)
+	cancel()
+	for range events { // 排空
+	}
+
+	m, err := store.GetMessageByID(context.Background(), a.ID)
+	require.NoError(t, err)
+	assert.Contains(t, m.Content, "前半段")
+	assert.True(t, m.Interrupted, "断连后半截仍标记 interrupted")
+	assert.False(t, m.Continuing)
 }
 
 // ---- 会话 CRUD ----

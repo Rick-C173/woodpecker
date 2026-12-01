@@ -57,6 +57,8 @@ type MessageItem struct {
 	Content string `json:"content"`
 	// 回答是否被中断（客户端断开）
 	Interrupted bool `json:"interrupted"`
+	// 是否正在继续生成（P2-A 幂等占位）
+	Continuing bool `json:"continuing"`
 	// 回答生成 token 数（user 消息为 0）
 	CompletionTokens int `json:"completion_tokens"`
 	// 创建时间 RFC3339 UTC
@@ -93,6 +95,8 @@ type ConvStore interface {
 	CreateMessage(ctx context.Context, m *model.Message) error
 	SaveMessage(ctx context.Context, m *model.Message) error
 	GetMessageByID(ctx context.Context, id int64) (*model.Message, error)
+	ClaimMessageForContinuation(ctx context.Context, messageID int64) (bool, error)
+	ReleaseContinuation(ctx context.Context, messageID int64) error
 	ListMessages(ctx context.Context, conversationID int64) ([]repo.MessageRow, error)
 	LastMessages(ctx context.Context, conversationID int64, n int) ([]model.Message, error)
 	ReplaceCitations(ctx context.Context, messageID int64, cs []model.MessageCitation) error
@@ -199,7 +203,8 @@ func (s *ChatService) Get(ctx context.Context, convID, userID int64, isAdmin boo
 	for _, m := range msgRows {
 		item := MessageItem{
 			ID: m.ID, Role: msgRoleName(m.Role), Content: m.Content,
-			Interrupted: m.Interrupted, CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339),
+			Interrupted: m.Interrupted, Continuing: m.Continuing,
+			CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339),
 			Citations: []CitationItem{},
 		}
 		if m.CompletionTokens != nil {

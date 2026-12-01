@@ -40,6 +40,7 @@ func TestAPITokenCreateAndValidate(t *testing.T) {
 	hexPart := strings.TrimPrefix(ct.Token, "wpk_")
 	assert.Regexp(t, `^[0-9a-f]{64}$`, hexPart)
 	assert.Equal(t, hexPart[:8], ct.Item.Prefix)
+	assert.Equal(t, model.TokenScopeFull, ct.Item.Scope, "Create 缺省 full")
 	assert.Equal(t, 1, audit.CountAction("token.create"))
 
 	// Validate：明文 → userID；last_used_at 落库
@@ -49,6 +50,28 @@ func TestAPITokenCreateAndValidate(t *testing.T) {
 	snap := tokens.Snapshot(ct.Item.ID)
 	require.NotNil(t, snap)
 	assert.NotNil(t, snap.LastUsedAt)
+}
+
+// P2-B：scope 创建与校验（read 只读 / 缺省 full / 非法值拒绝）。
+func TestAPITokenScope(t *testing.T) {
+	svc, _, _ := newTokenSvc(t)
+	ctx := context.Background()
+
+	ct, err := svc.CreateWithScope(ctx, 1, "只读 CI", model.TokenScopeRead, nil, "")
+	require.NoError(t, err)
+	assert.Equal(t, model.TokenScopeRead, ct.Item.Scope)
+
+	info, err := svc.ValidateToken(ctx, ct.Token)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), info.UserID)
+	assert.Equal(t, model.TokenScopeRead, info.Scope)
+
+	full, err := svc.CreateWithScope(ctx, 1, "完整权限", "", nil, "")
+	require.NoError(t, err)
+	assert.Equal(t, model.TokenScopeFull, full.Item.Scope)
+
+	_, err = svc.CreateWithScope(ctx, 1, "非法", "admin", nil, "")
+	assertTokenCode(t, err, "VALIDATION_FAILED")
 }
 
 func TestAPITokenCreateValidation(t *testing.T) {

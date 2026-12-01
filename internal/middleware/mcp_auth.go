@@ -22,7 +22,7 @@ func MCPAuth(tokens TokenLookup) gin.HandlerFunc {
 				"MCP 端点仅接受个人 API Token（Authorization: Bearer wpk_...）")
 			return
 		}
-		if _, err := tokens(c, bearer); err != nil {
+		if _, _, err := tokens(c, bearer); err != nil {
 			httpx.AbortFailWith(c, http.StatusUnauthorized, httpx.CodeTokenInvalid, "API Token 无效或已吊销/过期")
 			return
 		}

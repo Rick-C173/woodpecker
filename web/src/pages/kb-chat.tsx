@@ -32,6 +32,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
+  type ConversationItem,
   useChatStream,
   useConversationDetail,
   useConversations,
@@ -40,13 +41,12 @@ import {
   useRenameConversation,
   useSetFeedback,
   useUnsetFeedback,
-  type ConversationItem,
 } from '@/hooks/use-chat';
 import type { FeedbackReason } from '@/lib/chat-events';
 import { normalizeCitations } from '@/lib/chat-events';
 import { fromNow } from '@/lib/time';
 import { cn } from '@/lib/utils';
-import { useChatStreamView, useChatStore, type Citation } from '@/stores/chat-store';
+import { type Citation, useChatStore, useChatStreamView } from '@/stores/chat-store';
 import { useUiStore } from '@/stores/ui-store';
 
 function toastError(e: unknown): void {
@@ -136,7 +136,12 @@ function ConversationListItem({
   }
 
   return (
-    <div className={cn('group relative rounded-[var(--radius)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]', active && 'ring-1 ring-[var(--border-strong)]')}>
+    <div
+      className={cn(
+        'group relative rounded-[var(--radius)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]',
+        active && 'ring-1 ring-[var(--border-strong)]',
+      )}
+    >
       <span className="absolute inset-0 rounded-[var(--radius)]" aria-hidden="true" />
       <div
         className={cn(
@@ -210,9 +215,10 @@ export function KbChatPage() {
   const [pendingDelete, setPendingDelete] = useState<ConversationItem | null>(null);
   // P0-1：<md 屏会话列表为 off-canvas 抽屉
   const [convSidebarOpen, setConvSidebarOpen] = useState(false);
-  const [feedbackTarget, setFeedbackTarget] = useState<
-    { id: number; feedback: { reason?: number; comment?: string } | null } | null
-  >(null);
+  const [feedbackTarget, setFeedbackTarget] = useState<{
+    id: number;
+    feedback: { reason?: number; comment?: string } | null;
+  } | null>(null);
   // P0-1：抽屉数据源随消息——点击行内徽标 / chip 时由消息自带引用写入（见 handleCitationClick）
   const [drawerSource, setDrawerSource] = useState<Citation[] | null>(null);
 
@@ -272,11 +278,7 @@ export function KbChatPage() {
     setEditingId(null);
   };
 
-  const handleSubmitFeedback = (
-    messageId: number,
-    reason: FeedbackReason,
-    comment: string,
-  ) => {
+  const handleSubmitFeedback = (messageId: number, reason: FeedbackReason, comment: string) => {
     setFeedback.mutate(
       { messageId, reason, comment: comment || undefined },
       {
@@ -302,9 +304,7 @@ export function KbChatPage() {
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
   const drawerCitations =
     drawerSource ??
-    (view.status !== 'idle'
-      ? view.citations
-      : normalizeCitations(lastAssistant?.citations));
+    (view.status !== 'idle' ? view.citations : normalizeCitations(lastAssistant?.citations));
 
   return (
     <div className="flex h-full min-h-0" data-testid="kb-chat-page">
@@ -400,7 +400,11 @@ export function KbChatPage() {
                           {GROUP_LABELS[g]}
                         </p>
                         {groups[g].map((c) => (
-                          <div key={c.id} role="button" tabIndex={0} className="cursor-pointer"
+                          <div
+                            key={c.id}
+                            role="button"
+                            tabIndex={0}
+                            className="cursor-pointer"
                             onClick={() => {
                               if (editingId === null) {
                                 setConvSidebarOpen(false); // 移动端选中后收起抽屉
@@ -508,6 +512,9 @@ export function KbChatPage() {
                   messages={messages}
                   onCitationClick={handleCitationClick}
                   onRegenerate={(messageId) => void send({ regenerateMessageId: messageId })}
+                  onContinue={(m) =>
+                    void send({ continueMessageId: m.id ?? 0, baseContent: m.content ?? '' })
+                  }
                   onFeedback={(m) =>
                     setFeedbackTarget({
                       id: m.id ?? 0,

@@ -96,7 +96,8 @@ export default defineConfig({
       // 后端 Gin 默认 8080；前端统一用相对路径 /api/v1，绕开 CORS
       // SSE 经 Vite http-proxy 默认对流式响应直通，无需额外缓冲配置
       '/api': {
-        target: 'http://localhost:8080',
+        // E2E/CI 可用 VITE_API_PROXY 指向独立后端端口（默认开发 8080）
+        target: process.env.VITE_API_PROXY ?? 'http://localhost:8080',
         changeOrigin: true,
       },
     },

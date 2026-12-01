@@ -43,7 +43,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Skeleton } from '@/components/ui/skeleton';
-import { fromNow, formatDateTime } from '@/lib/time';
+import { formatDateTime, fromNow } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useCreateToken, useRevokeToken, useTokensList } from '@/hooks/use-tokens';
 import type { components } from '@/api/schema';
@@ -97,11 +97,16 @@ function CreateTokenDialog({
 
   const schema = z.object({
     name: z.string().min(1, '请输入名称').max(50, '名称不超过 50 字符'),
+    scope: z.enum(['full', 'read']),
     expires: z.enum(['0', '30', '90', '365']),
   });
-  const form = useForm<{ name: string; expires: '0' | '30' | '90' | '365' }>({
+  const form = useForm<{
+    name: string;
+    scope: 'full' | 'read';
+    expires: '0' | '30' | '90' | '365';
+  }>({
     resolver: zodResolver(schema),
-    defaultValues: { name: '', expires: '0' },
+    defaultValues: { name: '', scope: 'full', expires: '90' },
   });
 
   // dialog 每次打开重置
@@ -109,7 +114,7 @@ function CreateTokenDialog({
   if (open !== lastOpen) {
     setLastOpen(open);
     if (open) {
-      form.reset({ name: '', expires: '0' });
+      form.reset({ name: '', scope: 'full', expires: '90' });
       setError(null);
     }
   }
@@ -119,6 +124,7 @@ function CreateTokenDialog({
     try {
       const ct = await createToken.mutateAsync({
         name: values.name,
+        scope: values.scope,
         expires_in_days: values.expires === '0' ? undefined : Number(values.expires),
       });
       if (!ct?.token) throw new Error('创建 Token 失败：响应缺少明文');
@@ -137,23 +143,33 @@ function CreateTokenDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>新建 API Token</DialogTitle>
-          <DialogDescription>
-            名称仅用于识别用途；每人最多 20 个有效 Token。
-          </DialogDescription>
+          <DialogDescription>名称仅用于识别用途；每人最多 20 个有效 Token。</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={onSubmit} noValidate>
           <div className="space-y-1.5">
             <Label htmlFor="token-name">名称 *</Label>
-            <Input
-              id="token-name"
-              placeholder="如：本机 MCP 客户端"
-              {...form.register('name')}
-            />
+            <Input id="token-name" placeholder="如：本机 MCP 客户端" {...form.register('name')} />
             {form.formState.errors.name ? (
               <p className="text-xs text-[var(--destructive)]">
                 {form.formState.errors.name.message}
               </p>
             ) : null}
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="token-scope">权限范围</Label>
+            <Select
+              value={form.watch('scope')}
+              onValueChange={(v) => form.setValue('scope', v as 'full' | 'read')}
+            >
+              <SelectTrigger id="token-scope" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="full">完整权限（读写）</SelectItem>
+                <SelectItem value="read">只读（推荐用于查询/CI）</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-[var(--faint)]">只读 Token 调用写接口返回 403 TOK_003。</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="token-expiry">有效期</Label>
@@ -179,7 +195,12 @@ function CreateTokenDialog({
             </p>
           ) : null}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={submitting}
+            >
               取消
             </Button>
             <Button type="submit" disabled={submitting}>
@@ -227,7 +248,10 @@ function PlaintextDialog({ plaintext, onClose }: { plaintext: string; onClose: (
             </Button>
           </div>
           <p className="text-xs text-[var(--faint)]">
-            调用方式：<code className="rounded bg-[var(--muted-bg)] px-1">Authorization: Bearer {'{token}'}</code>
+            调用方式：
+            <code className="rounded bg-[var(--muted-bg)] px-1">
+              Authorization: Bearer {'{token}'}
+            </code>
           </p>
         </div>
         <DialogFooter>
@@ -265,7 +289,10 @@ export function SettingsTokensPage() {
           接入指引
         </span>
         <span>
-          REST：<code className="rounded bg-[var(--muted-bg)] px-1 font-mono">Authorization: Bearer wpk_…</code>
+          REST：
+          <code className="rounded bg-[var(--muted-bg)] px-1 font-mono">
+            Authorization: Bearer wpk_…
+          </code>
         </span>
         <span>
           MCP：<code className="rounded bg-[var(--muted-bg)] px-1 font-mono">POST /api/v1/mcp</code>
@@ -300,6 +327,7 @@ export function SettingsTokensPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>名称</TableHead>
+                  <TableHead className="w-20">权限</TableHead>
                   <TableHead className="w-44">前缀</TableHead>
                   <TableHead className="w-24">状态</TableHead>
                   <TableHead className="w-36">最近使用</TableHead>
@@ -311,6 +339,9 @@ export function SettingsTokensPage() {
                 {items.map((t) => (
                   <TableRow key={t.id}>
                     <TableCell className="font-medium">{t.name}</TableCell>
+                    <TableCell className="text-xs text-[var(--muted)]">
+                      {t.scope === 'read' ? '只读' : '完整'}
+                    </TableCell>
                     <TableCell>
                       <code className="rounded bg-[var(--muted-bg)] px-1.5 py-0.5 font-mono text-xs text-[var(--muted)]">
                         wpk_{t.prefix}…
@@ -330,7 +361,9 @@ export function SettingsTokensPage() {
                         variant="ghost"
                         size="sm"
                         className="text-[var(--destructive)]"
-                        disabled={revoke.isPending || t.revoked_at !== null && t.revoked_at !== undefined}
+                        disabled={
+                          revoke.isPending || (t.revoked_at !== null && t.revoked_at !== undefined)
+                        }
                         onClick={() => setRevoking(t)}
                       >
                         <Trash2 aria-hidden="true" />
@@ -346,7 +379,9 @@ export function SettingsTokensPage() {
       </QueryBoundary>
 
       <CreateTokenDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={setPlaintext} />
-      {plaintext ? <PlaintextDialog plaintext={plaintext} onClose={() => setPlaintext(null)} /> : null}
+      {plaintext ? (
+        <PlaintextDialog plaintext={plaintext} onClose={() => setPlaintext(null)} />
+      ) : null}
 
       <ConfirmDialog
         open={revoking !== null}

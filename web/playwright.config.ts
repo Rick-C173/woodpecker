@@ -44,8 +44,9 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         // Windows 实测：playwright 自带 chromium（headless shell 与完整版）的
-        // worker 都会中途挂死且 timeout 失效；本机 Chrome 频道稳定（同 browser_use）
-        channel: 'chrome',
+        // worker 都会中途挂死且 timeout 失效；本机 Chrome 频道稳定（同 browser_use）。
+        // CI（Linux）没有 Chrome，使用 playwright install 的 chromium。
+        channel: process.env.CI ? undefined : 'chrome',
       },
     },
   ],

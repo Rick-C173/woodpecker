@@ -41,6 +41,10 @@ export interface StartStreamOptions {
   question?: string | null;
   /** 重演目标消息 ID（regenerate）；null = 普通提问 */
   regenerateMessageId?: number | null;
+  /** P2-A 续写目标消息 ID；null = 非续写 */
+  continueMessageId?: number | null;
+  /** 续写起点：已落库的半截回答（作为 buffer 初始内容） */
+  baseContent?: string;
 }
 
 interface ChatState {
@@ -59,6 +63,8 @@ interface ChatState {
   question: string | null;
   /** regenerate 重演目标消息 ID（非空 = 替换该回答） */
   regenerateMessageId: number | null;
+  /** P2-A 续写目标消息 ID（非空 = 在已有半截回答后追加） */
+  continueMessageId: number | null;
 
   /** 开始一次流式请求（idle/done/interrupted/error → streaming） */
   startStream: (controller: AbortController, options?: StartStreamOptions) => void;
@@ -87,17 +93,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messageId: null,
   question: null,
   regenerateMessageId: null,
+  continueMessageId: null,
 
   startStream: (controller, options) =>
     set({
       status: 'streaming',
-      buffer: '',
+      buffer: options?.baseContent ?? '',
       citations: [],
       error: null,
       messageId: null,
       controller,
       question: options?.question ?? null,
       regenerateMessageId: options?.regenerateMessageId ?? null,
+      continueMessageId: options?.continueMessageId ?? null,
     }),
 
   appendDelta: (text) => set((s) => ({ buffer: s.buffer + text })),
@@ -120,6 +128,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       controller: null,
       question: null,
       regenerateMessageId: null,
+      continueMessageId: null,
     }),
 
   stop: () => {
@@ -137,6 +146,7 @@ export interface ChatStreamView {
   error: ChatErrorBody | null;
   question: string | null;
   regenerateMessageId: number | null;
+  continueMessageId: number | null;
 }
 
 /**
@@ -165,6 +175,7 @@ export function useChatStreamView(throttleMs = 150): ChatStreamView {
   const error = useChatStore((s) => s.error);
   const question = useChatStore((s) => s.question);
   const regenerateMessageId = useChatStore((s) => s.regenerateMessageId);
+  const continueMessageId = useChatStore((s) => s.continueMessageId);
 
-  return { status, buffer, citations, error, question, regenerateMessageId };
+  return { status, buffer, citations, error, question, regenerateMessageId, continueMessageId };
 }

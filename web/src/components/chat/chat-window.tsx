@@ -11,7 +11,7 @@ import { useEffect, useRef } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { MessageBubble } from '@/components/chat/message-bubble';
 import { formatErrorMessage, formatRequestId } from '@/lib/errors';
-import { useChatStreamView, type Citation } from '@/stores/chat-store';
+import { type Citation, useChatStreamView } from '@/stores/chat-store';
 import type { MessageItem } from '@/hooks/use-chat';
 
 export interface ChatWindowProps {
@@ -21,6 +21,8 @@ export interface ChatWindowProps {
   /** 引用抽屉打开（行内 [n] / 引用 chip 点击）：随 seq 传出数据源引用列表（P0-1） */
   onCitationClick: (seq: number, citations: Citation[]) => void;
   onRegenerate: (messageId: number) => void;
+  /** P2-A：继续生成（message 为被中断的回答，content 为已落库半截） */
+  onContinue: (message: MessageItem) => void;
   onFeedback: (message: MessageItem) => void;
   onRevokeFeedback: (messageId: number) => void;
   /** 错误卡重试：以原提问内容重发 */
@@ -70,6 +72,7 @@ export function ChatWindow({
   messages,
   onCitationClick,
   onRegenerate,
+  onContinue,
   onFeedback,
   onRevokeFeedback,
   onRetry,
@@ -100,9 +103,15 @@ export function ChatWindow({
 
   const busy = view.status === 'streaming';
 
-  // 会话历史按服务端数据渲染；regenerate 重演时替换目标回答
+  // 会话历史按服务端数据渲染；regenerate/continue 重演时替换目标回答
   const rendered = messages.map((m) => {
-    if (m.role === 'assistant' && view.regenerateMessageId !== null && m.id === view.regenerateMessageId) {
+    const isRegenerate =
+      m.role === 'assistant' &&
+      view.regenerateMessageId !== null &&
+      m.id === view.regenerateMessageId;
+    const isContinue =
+      m.role === 'assistant' && view.continueMessageId !== null && m.id === view.continueMessageId;
+    if (isRegenerate || isContinue) {
       return (
         <MessageBubble
           key={m.id}
@@ -115,6 +124,7 @@ export function ChatWindow({
           }}
           onCitationClick={onCitationClick}
           onRegenerate={onRegenerate}
+          onContinue={onContinue}
           onFeedback={onFeedback}
           onRevokeFeedback={onRevokeFeedback}
           busy={busy}
@@ -128,6 +138,7 @@ export function ChatWindow({
         message={m}
         onCitationClick={onCitationClick}
         onRegenerate={onRegenerate}
+        onContinue={onContinue}
         onFeedback={onFeedback}
         onRevokeFeedback={onRevokeFeedback}
         busy={busy}
@@ -141,7 +152,9 @@ export function ChatWindow({
         {rendered}
 
         {/* 普通提问的本地 pending exchange（提问期间未落库） */}
-        {view.regenerateMessageId === null && view.question !== null ? (
+        {view.regenerateMessageId === null &&
+        view.continueMessageId === null &&
+        view.question !== null ? (
           <>
             <div className="msg flex justify-end" data-testid="message-user-pending">
               <div className="max-w-[75%] rounded-[var(--radius)] border border-[var(--user-bubble-border)] bg-[var(--user-bubble)] px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-[var(--foreground)] shadow-[var(--shadow)]">

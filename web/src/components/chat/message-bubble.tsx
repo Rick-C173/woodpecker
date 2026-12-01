@@ -9,15 +9,15 @@
 
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, Globe, ThumbsDown, Undo2 } from 'lucide-react';
+import { FileText, Globe, Play, ThumbsDown, Undo2 } from 'lucide-react';
 import { Markdown } from '@/components/shared/markdown';
 import { cn } from '@/lib/utils';
 import type { MessageItem } from '@/hooks/use-chat';
 import {
   buildCitationSeqMap,
-  normalizeCitations,
   FEEDBACK_REASON_LABELS,
   type FeedbackReason,
+  normalizeCitations,
   type PathLink,
 } from '@/lib/chat-events';
 import type { Citation } from '@/stores/chat-store';
@@ -30,6 +30,8 @@ export interface MessageBubbleProps {
   /** 点击行内徽标 / 引用 chip：随 seq 传出**本条消息**的引用列表（P0-1 抽屉数据源随消息） */
   onCitationClick: (seq: number, citations: Citation[]) => void;
   onRegenerate: (messageId: number) => void;
+  /** P2-A：从中断处继续生成 */
+  onContinue: (message: MessageItem) => void;
   /** 打开点踩 dialog（重选原因覆盖） */
   onFeedback: (message: MessageItem) => void;
   /** 撤销点踩 */
@@ -75,7 +77,11 @@ function CitationChip({
         title={label}
       >
         <span className="font-mono font-semibold">[{seq}]</span>
-        {isUrl ? <Globe className="size-3 flex-none" aria-hidden="true" /> : <FileText className="size-3 flex-none" aria-hidden="true" />}
+        {isUrl ? (
+          <Globe className="size-3 flex-none" aria-hidden="true" />
+        ) : (
+          <FileText className="size-3 flex-none" aria-hidden="true" />
+        )}
         <span className="truncate font-mono text-[11px]">{label}</span>
       </button>
       {/* 来源文档直达（document_id 存在时） */}
@@ -98,6 +104,7 @@ export function MessageBubble({
   overriding,
   onCitationClick,
   onRegenerate,
+  onContinue,
   onFeedback,
   onRevokeFeedback,
   busy,
@@ -105,6 +112,7 @@ export function MessageBubble({
   const isUser = message.role === 'user';
   const streaming = overriding?.streaming ?? false;
   const interrupted = message.interrupted === true || (overriding?.interrupted ?? false);
+  const continuing = message.continuing === true;
   // interrupted 落库无 citations；本地中断同样不展示引用区
   const citations = interrupted ? [] : (message.citations ?? []);
   // P0-1：抽屉数据源随消息——本条回答的引用归一化后随点击传出
@@ -162,7 +170,10 @@ export function MessageBubble({
                 pathLinks={pathLinks}
               />
               {interrupted ? (
-                <p className="mt-1.5 inline-flex items-center rounded-[var(--radius)] bg-[var(--muted-bg)] border border-[var(--border)] px-2 py-0.5 text-xs text-[var(--muted-foreground)]" data-testid="interrupted-tag">
+                <p
+                  className="mt-1.5 inline-flex items-center rounded-[var(--radius)] bg-[var(--muted-bg)] border border-[var(--border)] px-2 py-0.5 text-xs text-[var(--muted-foreground)]"
+                  data-testid="interrupted-tag"
+                >
                   已停止，部分回答已保留
                 </p>
               ) : null}
@@ -208,7 +219,10 @@ export function MessageBubble({
                   data-testid="feedback-active"
                 >
                   <ThumbsDown className="size-3" aria-hidden="true" />
-                  已点踩（{FEEDBACK_REASON_LABELS[(feedback.reason ?? 0) as FeedbackReason] ?? feedback.reason}）
+                  已点踩（
+                  {FEEDBACK_REASON_LABELS[(feedback.reason ?? 0) as FeedbackReason] ??
+                    feedback.reason}
+                  ）
                 </span>
                 <button
                   type="button"
@@ -240,6 +254,19 @@ export function MessageBubble({
                 点踩
               </button>
             )}
+            {interrupted ? (
+              <button
+                type="button"
+                className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={busy || continuing || (message.id ?? 0) <= 0}
+                onClick={() => onContinue(message)}
+                title="从中断处继续生成（追加到原回答）"
+                data-testid="continue-button"
+              >
+                <Play className="size-3" aria-hidden="true" />
+                {continuing ? '继续中…' : '继续生成'}
+              </button>
+            ) : null}
             <button
               type="button"
               className="inline-flex cursor-pointer items-center rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50"
