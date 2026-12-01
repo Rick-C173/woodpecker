@@ -30,6 +30,7 @@ import (
 	"syscall"
 	"time"
 
+	"woodpecker/internal/blobstore"
 	"woodpecker/internal/cache"
 	"woodpecker/internal/config"
 	"woodpecker/internal/crypto"
@@ -38,6 +39,7 @@ import (
 	"woodpecker/internal/jwt"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/mail"
+	"woodpecker/internal/middleware"
 	"woodpecker/internal/oidc"
 	"woodpecker/internal/repo"
 	"woodpecker/internal/service"
@@ -173,6 +175,9 @@ func run(mode string, cfg *config.Config) int {
 		}()
 	}
 
+	// 队列深度指标采集（阶段一可观测性）：只读 Redis，api-only 部署也能看到积压
+	go worker.RunQueueMetrics(ctx, cfg)
+
 	if mode == "api" || mode == "all" {
 		if err := runAPI(ctx, cfg); err != nil {
 			slog.Error("api 退出", "err", err)
@@ -232,6 +237,12 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	defer func() { _ = docQueue.Close() }()
 	docSvc := service.NewDocumentService(repo.NewDocumentRepo(db), settings, cipher, docQueue, auditSvc)
 	docSvc.SetUploadDir(cfg.UploadDir)
+	// 上传暂存 BlobStore（阶段三-8）：BLOB_BACKEND 选 local（默认）/s3，配置非法/缺参拒绝启动。
+	blobs, err := blobstore.FromConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("初始化上传暂存存储: %w", err)
+	}
+	docSvc.SetBlobStore(blobs)
 
 	// M5：混合检索（FR-10）—— 查询向量化 + RRF 融合 + rerank 精排
 	searchSvc := service.NewSearchService(repo.NewSearchRepo(db), modelCfgSvc, provider, provider)
@@ -283,8 +294,11 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		UserRepo:      users,
 		Issuer:        issuer,
 		KBLookup:      kbs,
-		RedisPinger:   kvCache.Ping,  // /api/v1/healthz、/api/v1/readyz 探测 Redis（队列与默认配置缓存，P2-27）
-		NoRoute:       web.Handler(), // 单二进制部署：内嵌前端 SPA（dist 未构建时返回指引页）
+		// 全局限流后端（阶段三）：RATE_LIMIT_BACKEND=redis → 分布式固定窗口（复用缓存连接），
+		// 默认 memory 进程内；Redis 故障 fail-open（middleware.RateLimiterFromConfig）
+		RateLimiter: middleware.NewRateLimiterFromConfig(cfg, kvCache.Client()),
+		RedisPinger: kvCache.Ping,  // /api/v1/healthz、/api/v1/readyz 探测 Redis（队列与默认配置缓存，P2-27）
+		NoRoute:     web.Handler(), // 单二进制部署：内嵌前端 SPA（dist 未构建时返回指引页）
 		OnAdminKBAccess: func(ctx context.Context, userID, kbID int64, method, path, ip string) {
 			auditSvc.Record(ctx, &userID, "kb.admin_access", "kb", &kbID,
 				map[string]any{"method": method, "path": path}, ip)

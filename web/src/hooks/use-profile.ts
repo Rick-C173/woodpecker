@@ -10,7 +10,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { api } from '@/api/client';
-import { putAvatar } from '@/api/manual-body';
 import { invalidateAvatar } from '@/lib/avatar';
 import { updateAuthUser } from '@/lib/auth';
 import { qk } from '@/lib/queryKeys';
@@ -128,7 +127,13 @@ export function useUploadAvatar() {
   const sync = useProfileSync();
   return useMutation({
     mutationFn: async (file: File): Promise<ProfileItem> => {
-      const { data, response } = await putAvatar(file);
+      const form = new FormData();
+      form.append('file', file, file.name);
+      const { data, response } = await api.PUT('/api/v1/auth/me/avatar', {
+        // 契约把 multipart file 声明为 { file: string }（binary），运行时传 FormData
+        // 由浏览器自动补 boundary，禁止手工设置 Content-Type
+        body: form as unknown as { file: string },
+      });
       if (!response.ok || !data) throw new Error('上传头像失败');
       return data;
     },

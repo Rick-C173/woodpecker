@@ -11,7 +11,6 @@ import { useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@/api/schema';
 import { api } from '@/api/client';
-import { patchConversation, postMessageFeedback } from '@/api/manual-body';
 import { getToken } from '@/lib/auth';
 import { ERROR_MESSAGES } from '@/lib/errors';
 import {
@@ -97,12 +96,15 @@ export function useDeleteConversation(kbId: number) {
   });
 }
 
-/** 重命名会话（PATCH /conversations/{c}，swagger 缺 requestBody 走 manual-body）。 */
+/** 重命名会话（PATCH /conversations/{c}）。 */
 export function useRenameConversation(kbId: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ cId, title }: { cId: number; title: string }): Promise<void> => {
-      const { response } = await patchConversation(cId, { title });
+      const { response } = await api.PATCH('/api/v1/conversations/{c}', {
+        params: { path: { c: cId } },
+        body: { title },
+      });
       if (!response.ok) throw new Error('重命名失败');
     },
     onSuccess: (_data, vars) => {
@@ -125,7 +127,10 @@ export function useSetFeedback(cId: number) {
       reason: number;
       comment?: string;
     }): Promise<void> => {
-      const { response } = await postMessageFeedback(messageId, { reason, comment });
+      const { response } = await api.POST('/api/v1/messages/{m}/feedback', {
+        params: { path: { m: messageId } },
+        body: { reason, comment },
+      });
       if (!response.ok) throw new Error('提交反馈失败');
     },
     onSuccess: () => {

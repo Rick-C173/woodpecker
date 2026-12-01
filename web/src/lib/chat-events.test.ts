@@ -16,6 +16,7 @@ import {
   splitPathLinks,
   type RawCitation,
 } from './chat-events';
+import type { Citation } from '@/stores/chat-store';
 
 describe('buildFeedbackPayload（点踩 payload 组装）', () => {
   it('原因 1-3 不带说明：comment 字段省略', () => {
@@ -56,11 +57,12 @@ describe('SSE 事件帧归一化', () => {
     expect(normalizeDeltaContent(null)).toBeNull();
   });
 
-  it('normalizeCitationItems：完整字段透传', () => {
+  it('normalizeCitationItems：完整字段透传（含阶段二 source_index）', () => {
     const items = normalizeCitationItems({
       items: [
         {
           seq: 1,
+          source_index: 1,
           document_id: 12,
           file_path: 'internal/handler/auth.go',
           line_start: 45,
@@ -74,6 +76,7 @@ describe('SSE 事件帧归一化', () => {
     expect(items).toEqual([
       {
         seq: 1,
+        source_index: 1,
         document_id: 12,
         file_path: 'internal/handler/auth.go',
         line_start: 45,
@@ -85,11 +88,12 @@ describe('SSE 事件帧归一化', () => {
     ]);
   });
 
-  it('normalizeCitationItems：字段缺省归一化，seq 缺省按顺序补号', () => {
+  it('normalizeCitationItems：字段缺省归一化，seq 缺省按顺序补号、source_index 缺省 0', () => {
     const items = normalizeCitationItems({ items: [{ file_path: 'a.go' }, { snippet: 'x' }] });
     expect(items[0].seq).toBe(1);
     expect(items[0].line_start).toBeNull();
     expect(items[0].document_id).toBe(0);
+    expect(items[0].source_index).toBe(0);
     expect(items[1].seq).toBe(2);
     expect(items[1].file_path).toBeNull();
   });
@@ -157,19 +161,24 @@ describe('splitInlineCitations（行内引用分段）', () => {
 });
 
 describe('normalizeCitations（落库引用 → 抽屉形状，P0-1）', () => {
-  it('字段缺省归一化：null 补齐、seq 缺省按位置补', () => {
+  it('字段缺省归一化：null 补齐、seq 缺省按位置补、source_index 缺省 0（旧数据）', () => {
     const r = normalizeCitations([
       { document_id: 7, file_path: 'a.go', line_start: 9, line_end: 16, snippet: 'x' },
       { seq: 3, document_id: 8, heading_path: '部署 > 配置' },
     ] as RawCitation[]);
     expect(r[0]).toEqual({
-      seq: 1, document_id: 7, file_path: 'a.go', line_start: 9, line_end: 16,
+      seq: 1, source_index: 0, document_id: 7, file_path: 'a.go', line_start: 9, line_end: 16,
       heading_path: null, source_url: null, snippet: 'x',
     });
     expect(r[1]).toEqual({
-      seq: 3, document_id: 8, file_path: null, line_start: null, line_end: null,
+      seq: 3, source_index: 0, document_id: 8, file_path: null, line_start: null, line_end: null,
       heading_path: '部署 > 配置', source_url: null, snippet: '',
     });
+  });
+
+  it('source_index 透传（阶段二契约）', () => {
+    const r = normalizeCitations([{ seq: 2, source_index: 4, document_id: 1 } as RawCitation]);
+    expect(r[0].source_index).toBe(4);
   });
 
   it('undefined / null / 空数组 → 空数组', () => {
@@ -179,25 +188,58 @@ describe('normalizeCitations（落库引用 → 抽屉形状，P0-1）', () => {
   });
 });
 
-describe('buildCitationSeqMap（资料编号 → Seq 重编号映射，P0-2）', () => {
-  it('非连续编号按首次出现顺序映射（正文 [2][4][5] → Seq 1/2/3）', () => {
-    const m = buildCitationSeqMap('见[2]与[4]，另见[5]。', 3);
+describe('buildCitationSeqMap（资料编号 → Seq 映射，P0-2 / 阶段二 source_index）', () => {
+  // mkCite：构造带 source_index 的引用条目
+  const mk = (seq: number, source_index: number) =>
+    ({ seq, source_index, document_id: 1, snippet: '' } as Citation);
+
+  it('快路径：全部条目有 source_index → 直接映射（无需正文解析）', () => {
+    const m = buildCitationSeqMap('见[2]与[4]，另见[5]。', [mk(1, 2), mk(2, 4), mk(3, 5)]);
     expect(m).toEqual(new Map([[2, 1], [4, 2], [5, 3]]));
   });
 
-  it('重复编号去重，首次出现定序', () => {
-    const m = buildCitationSeqMap('[3] 开头，[3] 再现，然后 [1]。', 2);
+  it('快路径：正文与 source_index 无关也能映射（后端 Seq 权威）', () => {
+    const m = buildCitationSeqMap('正文没有任何编号', [mk(1, 3), mk(2, 1)]);
     expect(m).toEqual(new Map([[3, 1], [1, 2]]));
   });
 
-  it('distinct 编号数与引用条数不符 → null（越界引用被后端过滤的兜底）', () => {
-    expect(buildCitationSeqMap('正文 [2] 与代码 s[0]', 1)).toBeNull();
-    expect(buildCitationSeqMap('正文 [1] [2] [3]', 2)).toBeNull();
+  it('慢路径（旧数据无 source_index）：非连续编号按首次出现顺序映射', () => {
+    const legacy = [
+      { seq: 1, source_index: 0, document_id: 1, snippet: '' },
+      { seq: 2, source_index: 0, document_id: 1, snippet: '' },
+      { seq: 3, source_index: 0, document_id: 1, snippet: '' },
+    ] as Citation[];
+    const m = buildCitationSeqMap('见[2]与[4]，另见[5]。', legacy);
+    expect(m).toEqual(new Map([[2, 1], [4, 2], [5, 3]]));
   });
 
-  it('无引用编号或引用条数为 0 → null', () => {
-    expect(buildCitationSeqMap('没有任何编号', 1)).toBeNull();
-    expect(buildCitationSeqMap('正文 [1]', 0)).toBeNull();
+  it('慢路径：重复编号去重，首次出现定序', () => {
+    const legacy = [
+      { seq: 1, source_index: 0, document_id: 1, snippet: '' },
+      { seq: 2, source_index: 0, document_id: 1, snippet: '' },
+    ] as Citation[];
+    const m = buildCitationSeqMap('[3] 开头，[3] 再现，然后 [1]。', legacy);
+    expect(m).toEqual(new Map([[3, 1], [1, 2]]));
+  });
+
+  it('慢路径：distinct 编号数与引用条数不符 → null（越界引用被后端过滤的兜底）', () => {
+    const legacy = [{ seq: 1, source_index: 0, document_id: 1, snippet: '' }] as Citation[];
+    expect(buildCitationSeqMap('正文 [2] 与代码 s[0]', legacy)).toBeNull();
+    expect(buildCitationSeqMap('正文 [1] [2] [3]', [...legacy, { seq: 2, source_index: 0, document_id: 1, snippet: '' } as Citation])).toBeNull();
+  });
+
+  it('慢路径：无引用编号或引用条数为 0 → null', () => {
+    const legacy = [{ seq: 1, source_index: 0, document_id: 1, snippet: '' }] as Citation[];
+    expect(buildCitationSeqMap('没有任何编号', legacy)).toBeNull();
+    expect(buildCitationSeqMap('正文 [1]', [])).toBeNull();
+    expect(buildCitationSeqMap('正文 [1]', null)).toBeNull();
+  });
+
+  it('混合（部分条目有 source_index）→ 降级慢路径，不产生错误映射', () => {
+    const mixed = [mk(1, 2), { seq: 2, source_index: 0, document_id: 1, snippet: '' } as Citation];
+    const m = buildCitationSeqMap('见[2]与[4]。', mixed);
+    // mixed 条数 2，正文 distinct 2 → 启发式映射（Seq 来自条目）
+    expect(m).toEqual(new Map([[2, 1], [4, 2]]));
   });
 });
 

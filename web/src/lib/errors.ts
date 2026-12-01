@@ -11,8 +11,8 @@ export interface ApiErrorBody {
 }
 
 /** 全局错误码表：AUTH_001~007 / AUTH_011~013 / USER_001~005 / KB_001 / DOC_001~004 / MODEL_001~004 /
- *  LLM_001~002 / SYS_001 / DOC_TASK_RUNNING / EMAIL_001 / RATE_LIMITED / NOT_FOUND / VALIDATION_FAILED
- *  / INTERNAL（非 ServiceError 的 500 兜底，见 internal/httpx/response.go） */
+ *  LLM_001~002 / RETRIEVAL_001 / SYS_001 / DOC_TASK_RUNNING / EMAIL_001 / RATE_LIMITED / NOT_FOUND /
+ *  VALIDATION_FAILED / INTERNAL（非 ServiceError 的 500 兜底，见 internal/httpx/response.go） */
 export const ERROR_MESSAGES: Record<string, string> = {
   AUTH_001: '用户名或密码错误',
   AUTH_002: '账号已锁定，请 10 分钟后重试',
@@ -41,6 +41,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   MODEL_004: '该服务持有默认条目，不可停用；请先切换默认到其他服务',
   LLM_001: '模型服务暂时不可用，请稍后重新生成，或联系管理员检查模型配置',
   LLM_002: '模型服务返回异常，请联系管理员检查模型配置',
+  RETRIEVAL_001: '检索服务暂时不可用，本次回答未生成；请稍后重试或联系管理员检查模型配置',
   SYS_001: '服务暂时不可用，请稍后重试',
   DOC_TASK_RUNNING: '该文档已有进行中的任务，请等待完成后再操作',
   RATE_LIMITED: '操作过于频繁，请稍后再试',

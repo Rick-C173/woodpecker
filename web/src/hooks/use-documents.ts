@@ -6,13 +6,18 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
-import { postUrlIngest, postUploadFiles, type UploadResult } from '@/api/manual-body';
+import type { paths } from '@/api/schema';
 import { qk } from '@/lib/queryKeys';
 import { documentsRefetchInterval } from '@/lib/poll';
 import type { components } from '@/api/schema';
 
 type DocumentItem = components['schemas']['service.DocumentItem'];
 type DocumentDetail = components['schemas']['service.DocumentDetail'];
+
+/** 上传响应：items + rejected（DOC_002 逐个报错）。 */
+type UploadResult = NonNullable<
+  paths['/api/v1/kbs/{kb}/documents/upload']['post']['responses'][201]['content']['application/json']
+>;
 
 /** 文档列表过滤条件（type/status 数字枚举见 API设计 §3.6）。 */
 export interface DocumentFilters {
@@ -106,7 +111,14 @@ export function useUploadFiles(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
     mutationFn: async (files: File[]): Promise<UploadResult> => {
-      const { data, response } = await postUploadFiles(kbId, files);
+      const form = new FormData();
+      for (const f of files) form.append('files[]', f, f.name);
+      const { data, response } = await api.POST('/api/v1/kbs/{kb}/documents/upload', {
+        params: { path: { kb: kbId } },
+        // 契约把 multipart files[] 声明为 { files: string }（binary），运行时传 FormData
+        // 让浏览器自动带 multipart boundary，禁止手工设置 Content-Type
+        body: form as unknown as { files: string },
+      });
       if (!response.ok || !data) throw new Error('文件上传失败');
       return data;
     },
@@ -119,7 +131,10 @@ export function useUrlIngest(kbId: number) {
   const invalidate = useInvalidateDocuments(kbId);
   return useMutation({
     mutationFn: async (url: string): Promise<DocumentItem> => {
-      const { data, response } = await postUrlIngest(kbId, { url });
+      const { data, response } = await api.POST('/api/v1/kbs/{kb}/documents/url', {
+        params: { path: { kb: kbId } },
+        body: { url },
+      });
       if (!response.ok || !data) throw new Error('网页接入失败');
       return data;
     },

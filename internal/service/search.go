@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"woodpecker/internal/llm"
+	"woodpecker/internal/metrics"
 	"woodpecker/internal/model"
 	"woodpecker/internal/repo"
 )
@@ -70,6 +71,9 @@ type SearchResult struct {
 	Page int `json:"page"`
 	// 每页条数（默认 20，最大 100）
 	PageSize int `json:"page_size"`
+	// 是否经过 rerank 精排（false = rerank 未配置或调用失败，结果为 RRF 融合序）。
+	// 阶段一可观测性：降级不再静默，前端可据此展示质量标记。
+	Reranked bool `json:"reranked"`
 }
 
 // SearchService 混合检索（FR-10 检索页 + M6 问答引用复用）。
@@ -87,7 +91,7 @@ func NewSearchService(store SearchStore, resolver SearchConfigResolver, embedder
 
 // Search 检索页：查询向量化 → 混合检索（RRF Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页。
 func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, perPage int) (*SearchResult, error) {
-	items, err := s.searchAll(ctx, kbID, q)
+	items, reranked, err := s.searchAll(ctx, kbID, q)
 	if err != nil {
 		return nil, err
 	}
@@ -100,13 +104,13 @@ func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, 
 	total := int64(len(items))
 	start := (page - 1) * perPage
 	if start >= len(items) {
-		return &SearchResult{Items: []SearchItem{}, Total: total, Page: page, PageSize: perPage}, nil
+		return &SearchResult{Items: []SearchItem{}, Total: total, Page: page, PageSize: perPage, Reranked: reranked}, nil
 	}
 	end := start + perPage
 	if end > len(items) {
 		end = len(items)
 	}
-	return &SearchResult{Items: items[start:end], Total: total, Page: page, PageSize: perPage}, nil
+	return &SearchResult{Items: items[start:end], Total: total, Page: page, PageSize: perPage, Reranked: reranked}, nil
 }
 
 // SearchTopN 问答引用（M6）：rerank 精排后取 Top-N（PRD R5 引用上限 5）。
@@ -114,7 +118,7 @@ func (s *SearchService) SearchTopN(ctx context.Context, kbID int64, q string, n 
 	if n <= 0 {
 		n = 5
 	}
-	items, err := s.searchAll(ctx, kbID, q)
+	items, _, err := s.searchAll(ctx, kbID, q)
 	if err != nil {
 		return nil, err
 	}
@@ -124,39 +128,43 @@ func (s *SearchService) SearchTopN(ctx context.Context, kbID int64, q string, n 
 	return items, nil
 }
 
-// searchAll 公共管道：校验 → 向量化 → 混合检索 → rerank 精排。
-func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]SearchItem, error) {
+// searchAll 公共管道：校验 → 向量化 → 混合检索 → rerank 精排；返回结果集与「是否经过精排」。
+func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]SearchItem, bool, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
-		return nil, NewServiceError(CodeValidation, "查询词 q 不能为空")
+		return nil, false, NewServiceError(CodeValidation, "查询词 q 不能为空")
 	}
 	if len([]rune(q)) > searchMaxQueryLen {
-		return nil, NewServiceError(CodeValidation, "查询词不超过 500 字符")
+		return nil, false, NewServiceError(CodeValidation, "查询词不超过 500 字符")
 	}
 
 	// 查询向量化（默认 embedding 条目；缺省 → MODEL_001）
 	cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeEmbedding)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	vecs, err := s.embedder.Embed(ctx, cfg, []string{q})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(vecs) == 0 {
-		return nil, NewServiceError("INTERNAL", "查询向量化无结果")
+		return nil, false, NewServiceError("INTERNAL", "查询向量化无结果")
 	}
 
+	// 混合检索（DB 侧耗时单独计量；向量化/精排的耗时与失败由 llm.Provider 层埋点覆盖）
+	start := time.Now()
 	hits, err := s.store.HybridSearch(ctx, kbID, vecs[0], q, searchCandidates)
+	metrics.ObserveStage("search_hybrid", time.Since(start))
 	if err != nil {
-		return nil, err
+		metrics.StageFailure("search_hybrid", "error")
+		return nil, false, err
 	}
 	if len(hits) == 0 {
-		return []SearchItem{}, nil
+		return []SearchItem{}, false, nil
 	}
 
-	// rerank 精排：无默认 rerank 条目或调用失败时降级为 RRF 排序（调参笔记 §2）
-	hits = s.tryRerank(ctx, q, hits)
+	// rerank 精排：无默认 rerank 条目或调用失败时降级为 RRF 排序（调参笔记 §2），降级显式计数
+	hits, reranked := s.tryRerank(ctx, q, hits)
 
 	items := make([]SearchItem, 0, len(hits))
 	for _, h := range hits {
@@ -171,17 +179,19 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 			Score:       h.Score,
 		})
 	}
-	return items, nil
+	return items, reranked, nil
 }
 
-// tryRerank 精排重排；rerank 未配置/失败时静默降级（不影响检索可用性）。
-func (s *SearchService) tryRerank(ctx context.Context, q string, hits []repo.SearchHit) []repo.SearchHit {
+// tryRerank 精排重排；rerank 未配置/失败时静默降级（不影响检索可用性），并记录降级指标。
+func (s *SearchService) tryRerank(ctx context.Context, q string, hits []repo.SearchHit) ([]repo.SearchHit, bool) {
 	if s.reranker == nil {
-		return hits
+		metrics.StageFailure("search_rerank", "unconfigured")
+		return hits, false
 	}
 	cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeRerank)
 	if err != nil {
-		return hits // 未配置默认 rerank：降级
+		metrics.StageFailure("search_rerank", "unconfigured") // 未配置默认 rerank：降级
+		return hits, false
 	}
 	docs := make([]string, len(hits))
 	for i, h := range hits {
@@ -189,7 +199,8 @@ func (s *SearchService) tryRerank(ctx context.Context, q string, hits []repo.Sea
 	}
 	scores, err := s.reranker.Rerank(ctx, cfg, q, docs)
 	if err != nil || len(scores) != len(hits) {
-		return hits // 精排失败：降级
+		metrics.StageFailure("search_rerank", "failed") // 精排失败：降级
+		return hits, false
 	}
 	// 稳定排序：按 rerank 分数降序，同分保持 RRF 顺序（hits 与 scores 打包后排序）
 	type scored struct {
@@ -204,5 +215,5 @@ func (s *SearchService) tryRerank(ctx context.Context, q string, hits []repo.Sea
 	for i, p := range pairs {
 		hits[i] = p.hit
 	}
-	return hits
+	return hits, true
 }

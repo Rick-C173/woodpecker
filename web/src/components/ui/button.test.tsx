@@ -7,10 +7,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { Button } from './button';
 
 describe('Button', () => {
-  it('default 变体：强调色平涂 + 默认 type=button', () => {
+  it('default 变体：强调色 action 底（白字 AA）+ 默认 type=button', () => {
     render(<Button>保存</Button>);
     const btn = screen.getByRole('button', { name: '保存' });
-    expect(btn).toHaveClass('bg-[var(--accent)]');
+    expect(btn).toHaveClass('bg-[var(--accent-action)]');
     expect(btn).toHaveAttribute('type', 'button');
     expect(btn).toBeEnabled();
   });

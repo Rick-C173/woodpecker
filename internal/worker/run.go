@@ -6,11 +6,15 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/hibiken/asynq"
+
+	"woodpecker/internal/blobstore"
 	"woodpecker/internal/cache"
 	"woodpecker/internal/config"
 	"woodpecker/internal/crypto"
 	"woodpecker/internal/database"
 	"woodpecker/internal/llm"
+	"woodpecker/internal/metrics"
 	"woodpecker/internal/repo"
 	"woodpecker/internal/service"
 )
@@ -43,6 +47,12 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	pipeline := NewPipeline(docs, settings, cipher, modelCfgSvc, llm.NewOpenAIProvider(), queue)
 	pipeline.SetUploadDir(cfg.UploadDir)
+	// 上传暂存 BlobStore（阶段三-8）：统一走 Store（local 即 UPLOAD_DIR 本地目录，重复构造无害）。
+	blobs, err := blobstore.FromConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("worker 初始化上传暂存存储: %w", err)
+	}
+	pipeline.SetBlobStore(blobs)
 	pipeline.SetWorkerID(cfg.WorkerID) // 审计 P1-8：重启恢复只清理本实例残留
 	// 验收回归 8-1：心跳超时阈值，覆盖「WORKER_ID 跨重启变化后按归属匹配不到」的僵尸任务。
 	pipeline.SetZombieTimeoutMinutes(cfg.WorkerZombieTimeoutMinutes)
@@ -87,6 +97,35 @@ func RunAutoSyncLoop(ctx context.Context, docSvc *service.DocumentService, inter
 			if enqueued > 0 {
 				slog.Info("Git 定时同步扫描完成", "enqueued", enqueued, "skipped", skipped)
 			}
+		}
+	}
+}
+
+// RunQueueMetrics asynq 队列深度周期采集（阶段一可观测性）：每 15s 只读 Redis 队列统计，
+// 回填 woodpecker_asynq_queue_tasks 指标。只读操作，api/all/worker 任意模式均可启动
+// （api-only 部署也能在 /api/v1/metrics 看到队列积压）；跟随 ctx 退出。
+func RunQueueMetrics(ctx context.Context, cfg *config.Config) {
+	inspector := asynq.NewInspector(asynq.RedisClientOpt{
+		Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB,
+	})
+	defer func() { _ = inspector.Close() }()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			info, err := inspector.GetQueueInfo("default")
+			if err != nil {
+				slog.Warn("asynq 队列指标采集失败", "err", err)
+				continue
+			}
+			metrics.SetQueueTasks("default", "pending", int64(info.Pending))
+			metrics.SetQueueTasks("default", "active", int64(info.Active))
+			metrics.SetQueueTasks("default", "scheduled", int64(info.Scheduled))
+			metrics.SetQueueTasks("default", "retry", int64(info.Retry))
+			metrics.SetQueueTasks("default", "archived", int64(info.Archived))
 		}
 	}
 }

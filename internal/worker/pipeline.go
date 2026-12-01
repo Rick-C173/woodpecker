@@ -17,6 +17,7 @@ import (
 
 	"github.com/hibiken/asynq"
 
+	"woodpecker/internal/blobstore"
 	"woodpecker/internal/config"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
@@ -124,7 +125,10 @@ type Pipeline struct {
 	embedder  Embedder
 	queue     Enqueuer
 	uploadDir string
-	workerID  string
+	// blobs 上传暂存存储（阶段三-8）。缺省 nil：fetch 直接读 uploadDir 下的本地目录
+	// （与旧行为一致）；SetUploadDir 会置为同目录的 LocalStore，SetBlobStore 可注入 S3 等。
+	blobs    blobstore.Store
+	workerID string
 	// zombieTimeoutMinutes 僵尸任务心跳超时阈值（分钟，验收回归 8-1），来自配置。
 	zombieTimeoutMinutes int
 	// sweepInterval 周期性僵尸回收间隔（验收回归 8-1 补强）；<=0 表示不启动 sweeper。
@@ -212,8 +216,15 @@ func (p *Pipeline) RunSweeper(ctx context.Context) {
 	}
 }
 
-// SetUploadDir 修改上传目录（与 service.CreateUpload 的落地规则一致）。
-func (p *Pipeline) SetUploadDir(dir string) { p.uploadDir = dir }
+// SetUploadDir 修改上传目录（与 service.CreateUpload 的落地规则一致）：
+// 同时置 blobs 为该目录的 LocalStore（fetch 走 EnsureLocal，本地实现返回同一目录）。
+func (p *Pipeline) SetUploadDir(dir string) {
+	p.uploadDir = dir
+	p.blobs = blobstore.NewLocalStore(dir)
+}
+
+// SetBlobStore 替换上传暂存存储（阶段三-8：Local/S3 等后端注入；nil 恢复直读 uploadDir）。
+func (p *Pipeline) SetBlobStore(b blobstore.Store) { p.blobs = b }
 
 // SetWorkerID 设置本实例标识（配置 WORKER_ID，缺省主机名；审计 P1-8）。
 // 空值忽略，保持缺省值——留空会让重启恢复退化为清理 worker_id IS NULL 的分支，误杀刚入队的任务。
@@ -407,6 +418,16 @@ func (p *Pipeline) fetch(ctx context.Context, d *model.Document, _ *model.Ingest
 		return rag.FetchGit(ctx, *d.RepoURL, ref, cred, maxRepoBytes, maxRepoFiles, ignore, excl)
 
 	case model.DocTypeUpload:
+		// blobs 注入（阶段三-8）：经 Store 保证内容本地可用（S3 先拉到临时目录），
+		// 内容已在内存中读入 FetchResult 后即可清理；未注入时保持直读 uploadDir 的旧行为。
+		if p.blobs != nil {
+			local, cleanup, berr := p.blobs.EnsureLocal(ctx, d.KBID, d.ID)
+			if berr != nil {
+				return nil, fmt.Errorf("拉取上传文件: %w", berr)
+			}
+			defer cleanup()
+			return rag.FetchLocalDir(ctx, local, maxRepoBytes, maxRepoFiles, ignore, excl)
+		}
 		return rag.FetchLocalDir(ctx, p.uploadPath(d), maxRepoBytes, maxRepoFiles, ignore, excl)
 
 	case model.DocTypeURL:

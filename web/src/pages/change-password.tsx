@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { clearAuth } from '@/lib/auth';
-import { postChangePassword } from '@/api/manual-body';
+import { api } from '@/api/client';
 
 const changePasswordSchema = z
   .object({
@@ -42,9 +42,11 @@ export function ChangePasswordPage() {
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
     try {
-      const { response } = await postChangePassword({
-        old_password: values.old_password,
-        new_password: values.new_password,
+      const { response } = await api.POST('/api/v1/auth/password', {
+        body: {
+          old_password: values.old_password,
+          new_password: values.new_password,
+        },
       });
       if (!response.ok) {
         setError('修改失败，请稍后重试');

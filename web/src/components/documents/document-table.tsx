@@ -255,6 +255,7 @@ export function DocumentTable({
                           variant="ghost"
                           size="icon"
                           title="手动同步"
+                          aria-label={`手动同步文档 ${doc.name ?? ''}`}
                           disabled={sync.isPending}
                           onClick={() =>
                             runTask(() => sync.mutateAsync(doc.id as number), '同步任务已排队')
@@ -268,6 +269,7 @@ export function DocumentTable({
                           variant="ghost"
                           size="icon"
                           title="重试"
+                          aria-label={`重试摄取文档 ${doc.name ?? ''}`}
                           disabled={retry.isPending}
                           onClick={() =>
                             runTask(() => retry.mutateAsync(doc.id as number), '重试任务已排队')
@@ -281,6 +283,7 @@ export function DocumentTable({
                           variant="ghost"
                           size="icon"
                           title="重建索引"
+                          aria-label={`重建文档索引 ${doc.name ?? ''}`}
                           disabled={reindex.isPending}
                           onClick={() =>
                             runTask(() => reindex.mutateAsync(doc.id as number), '重建索引已排队')
@@ -316,6 +319,7 @@ export function DocumentTable({
                           variant="ghost"
                           size="icon"
                           title="删除文档"
+                          aria-label={`删除文档 ${doc.name ?? ''}`}
                           className="text-[var(--destructive)]"
                           onClick={() => setPendingDelete(doc)}
                         >

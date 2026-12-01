@@ -229,7 +229,7 @@ type createModelEntryReq struct {
 //	@Tags		model-config
 //	@Accept		json
 //	@Produce	json
-//	@Param		body	body		object{service_id=int,purpose=string,model_name=string,params=object,is_default=bool}	true	"条目定义"
+//	@Param		body	body	createModelEntryReq	true	"条目定义"
 //	@Success	201		{object}	service.ModelEntryItem
 //	@Failure	422		{object}	object{code=string,message=string,request_id=string}
 //	@Failure	404	{object}	httpx.ErrorBody	"NOT_FOUND：服务不存在"
@@ -265,8 +265,8 @@ type patchModelEntryReq struct {
 //	@Tags		model-config
 //	@Accept		json
 //	@Produce	json
-//	@Param		id		path		int															true	"条目 ID"
-//	@Param		body	body		object{purpose=string,model_name=string,params=object,is_default=bool}	true	"待修改字段（均可缺省）"
+//	@Param		id		path		int	true	"条目 ID"
+//	@Param		body	body		patchModelEntryReq	true	"待修改字段（均可缺省）"
 //	@Success	200		{object}	service.ModelEntryItem
 //	@Failure	404		{object}	object{code=string,message=string,request_id=string}
 //	@Failure	422		{object}	object{code=string,message=string,request_id=string}

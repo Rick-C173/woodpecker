@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -76,6 +77,27 @@ func TestDocUploadEnqueueFailureRollsBack(t *testing.T) {
 	assert.Empty(t, stagingDirs(t, e.upload), "不得残留暂存目录")
 	assert.Empty(t, e.queue.IDs, "未成功入队")
 	assert.Zero(t, e.audit.CountAction("document.create"), "回滚后不记创建审计")
+}
+
+// TestDocDeleteCleansUploadDir 删除文档时清理 {uploadDir}/{kbID}/{docID}
+// （阶段三-8：补上「文档删除不清理暂存目录」的孤儿缺口）。
+func TestDocDeleteCleansUploadDir(t *testing.T) {
+	e := newDocEnv(t)
+	ctx := context.Background()
+	items, _, err := e.svc.CreateUpload(ctx, 1, 10,
+		[]service.UploadFile{{Filename: "a.md", Content: []byte("# A")}}, "ip")
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	docDir := filepath.Join(e.upload, "10", strconv.FormatInt(items[0].ID, 10))
+	assert.DirExists(t, docDir, "上传后应有落地目录")
+
+	// 无落地目录的文档（如 url）删除同样不受影响
+	urlDoc, err := e.svc.CreateURL(ctx, 1, 10, "https://example.com/x", "ip")
+	require.NoError(t, err)
+	require.NoError(t, e.svc.Delete(ctx, 1, 10, urlDoc.ID, "ip"))
+
+	require.NoError(t, e.svc.Delete(ctx, 1, 10, items[0].ID, "ip"))
+	assert.NoDirExists(t, docDir, "删除文档应清理上传落地目录")
 }
 
 // TestDocUploadWriteFailureLeavesNoDocument 落盘失败 → 库中无 document。

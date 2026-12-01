@@ -11,13 +11,21 @@ import (
 	"woodpecker/internal/httpx"
 )
 
+// Limiter 限流器统一接口（阶段三）：memory RateLimiter / 分布式 RedisLimiter 共同实现，
+// Handler 消费；NewRateLimiterFromConfig 按配置选择后端。
+type Limiter interface {
+	Allow(key string) (bool, time.Duration)
+	Handler(keyFn func(c *gin.Context) string) gin.HandlerFunc
+}
+
 type rateBucket struct {
 	start time.Time
 	count int
 }
 
 // RateLimiter 固定窗口限流器（API 设计 §1）：全局 100 req/min/用户，问答 10 req/min/用户。
-// 进程内实现，单实例部署足够；水平扩容时替换为 Redis 实现（保持 Handler/Allow 语义）。
+// 进程内实现（memory backend），单实例部署足够；多实例部署用 RedisLimiter
+// （ratelimit_redis.go，RATE_LIMIT_BACKEND=redis 启用）。
 type RateLimiter struct {
 	mu      sync.Mutex
 	limit   int
@@ -67,6 +75,17 @@ func (l *RateLimiter) Allow(key string) (bool, time.Duration) {
 
 // Handler 限流中间件：keyFn 决定限流维度（用户/接口等）。
 func (l *RateLimiter) Handler(keyFn func(c *gin.Context) string) gin.HandlerFunc {
+	return limitHandler(l, keyFn)
+}
+
+// limiter 限流判定（RateLimiter/RedisLimiter 共同实现，limitHandler 消费）。
+type limiter interface {
+	Allow(key string) (bool, time.Duration)
+}
+
+// limitHandler 限流中间件共享实现：不放行时回 429 RATE_LIMITED 并带 Retry-After
+// （整秒向上取整）。
+func limitHandler(l limiter, keyFn func(c *gin.Context) string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ok, retry := l.Allow(keyFn(c))
 		if !ok {

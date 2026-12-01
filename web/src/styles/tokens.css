@@ -35,14 +35,21 @@
 
 /* ---------- ② 强调色 HSL 派生链（三层架构核心） ----------
    只在派生链上写一次公式；5 套预设仅提供 H/S/L 三元组。
-   语义色：--success/--warning/--info 固定不随强调色变化（可预测的状态色）。 */
+   可读性派生（WCAG AA 实测，见 md/前端UI-UX评审报告.md §4.1）：
+     --accent-action       主按钮底色（白字 ≥5.2:1）
+     --accent-action-hover 主按钮 hover（加深）
+     --accent-text         链接/激活态文字（白底 ≥9:1，浅强调底 ≥9:1）
+   语义色：--success/--warning/--info 为填充用；*-text 为小字文字用（≥5:1）。 */
 :root {
-  --acc-h: 28;
-  --acc-s: 82%;
-  --acc-l: 57%;
+  --acc-h: 221;
+  --acc-s: 83%;
+  --acc-l: 53%;
 
   --accent: hsl(var(--acc-h), var(--acc-s), var(--acc-l));
   --accent-hover: hsl(var(--acc-h), var(--acc-s), calc(var(--acc-l) - 7%));
+  --accent-action: hsl(var(--acc-h), var(--acc-s), calc(var(--acc-l) - 8%));
+  --accent-action-hover: hsl(var(--acc-h), var(--acc-s), calc(var(--acc-l) - 14%));
+  --accent-text: hsl(var(--acc-h), var(--acc-s), calc(var(--acc-l) - 23%));
   --accent-subtle: hsl(var(--acc-h), var(--acc-s), calc(var(--acc-l) + 38%));
   --accent-weak: hsl(var(--acc-h), var(--acc-s), var(--acc-l) / 0.12);
   --on-accent: #ffffff;
@@ -50,13 +57,20 @@
   --success: #16a34a;
   --warning: #d97706;
   --info: #0284c7;
+  --success-text: #15803d;
+  --warning-text: #b45309;
+  --info-text: #0369a1;
   --success-weak: rgba(22, 163, 74, 0.12);
   --danger-weak: rgba(220, 38, 38, 0.1);
+
+  /* 用户消息气泡：与背景/回答卡区分（P1-2） */
+  --user-bubble: hsl(var(--acc-h), var(--acc-s), var(--acc-l) / 0.1);
+  --user-bubble-border: hsl(var(--acc-h), var(--acc-s), var(--acc-l) / 0.3);
 }
 
 /* 5 套预设强调色（p1 默认；切换 = theme-provider 写 data-palette，
    自定义取色 = 直接写内联 --acc-h/s/l，优先级高于以下所有规则） */
-html[data-palette='p1'] { --acc-h: 28;  --acc-s: 82%; --acc-l: 57%; } /* 琥珀 */
+html[data-palette='p1'] { --acc-h: 221; --acc-s: 83%; --acc-l: 53%; } /* 蓝 */
 html[data-palette='p2'] { --acc-h: 239; --acc-s: 84%; --acc-l: 60%; } /* 靛蓝 */
 html[data-palette='p3'] { --acc-h: 175; --acc-s: 77%; --acc-l: 38%; } /* 青碧 */
 html[data-palette='p4'] { --acc-h: 199; --acc-s: 89%; --acc-l: 48%; } /* 天青 */
@@ -74,14 +88,14 @@ html[data-palette='p5'] { --acc-h: 347; --acc-s: 78%; --acc-l: 51%; } /* 玫红 
   --muted: #5c6370;              /* 次要文字 */
   --muted-bg: #f4f4f5;           /* 次要背景（徽标/底色） */
   --muted-foreground: #5c6370;   /* shadcn 兼容别名 */
-  --faint: #9ca3af;              /* 三级文字/占位/图标 */
+  --faint: #6b7280;              /* 三级文字/占位/图标（白底 4.83:1，AA） */
   --accent-soft: var(--accent-weak);
   --destructive: #dc2626;
   --destructive-soft: rgba(220, 38, 38, 0.1);
   --border: #e4e7eb;
   --border-strong: #d1d5db;
-  --input: var(--border);
-  --ring: 0 0 0 3px var(--accent-weak);
+  --input: #8b94a1;              /* 输入框边界（白底 3.07:1，非文本 ≥3:1） */
+  --ring: 0 0 0 2px var(--accent-text);
   --hover-bg: rgba(0, 0, 0, 0.04);
   --code-bg: #f4f4f5;
   --code-fg: #17181c;
@@ -96,15 +110,23 @@ html[data-theme='dark'] {
   --muted: #9ba1ad;
   --muted-bg: #1c1f26;
   --muted-foreground: #9ba1ad;
-  --faint: #5e6470;
+  --faint: #8b93a1;
   --destructive: #f87171;
   --destructive-soft: rgba(248, 113, 113, 0.14);
   --border: #262932;
   --border-strong: #343845;
-  /* 暗色派生：subtle 压深作底色，on-accent 提亮保对比 */
+  /* 暗色派生：subtle 压深作底色；文字强调色提亮保对比（暗底 7.1:1）；
+     on-accent 用纯白（蓝底 5.2:1） */
   --accent-subtle: hsl(var(--acc-h), var(--acc-s), calc(var(--acc-l) * 0.28));
-  --on-accent: hsl(var(--acc-h), calc(var(--acc-s) * 0.35), calc(var(--acc-l) * 1.6));
+  --accent-text: hsl(var(--acc-h), calc(var(--acc-s) * 0.9), 70%);
+  --on-accent: #ffffff;
+  --success-text: #4ade80;
+  --warning-text: #fbbf24;
+  --info-text: #7dd3fc;
+  --user-bubble: hsl(var(--acc-h), var(--acc-s), var(--acc-l) / 0.2);
+  --user-bubble-border: hsl(var(--acc-h), var(--acc-s), var(--acc-l) / 0.45);
   --hover-bg: rgba(255, 255, 255, 0.05);
+  --input: #6b7686;              /* 卡片底 3.86:1 */
   --code-bg: #1c1f26;
   --code-fg: #e7e9ee;
 }

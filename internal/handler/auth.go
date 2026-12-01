@@ -31,6 +31,7 @@ type loginReq struct {
 //	@Tags		auth
 //	@Accept		json
 //	@Produce	json
+//	@Param		body	body	loginReq	true	"登录凭证"
 //	@Success	200	{object}	service.AuthResult
 //	@Failure	401	{object}	object{code=string,message=string,request_id=string}
 //	@Router		/api/v1/auth/login [post]
@@ -64,6 +65,7 @@ type registerReq struct {
 //	@Tags		auth
 //	@Accept		json
 //	@Produce	json
+//	@Param		body	body	registerReq	true	"用户名与密码"
 //	@Success	201	{object}	service.AuthResult	"注册成功，直接返回登录态"
 //	@Failure	403	{object}	httpx.ErrorBody	"注册未开放 AUTH_005"
 //	@Failure	409	{object}	httpx.ErrorBody	"用户名已存在 USER_001"
@@ -102,6 +104,7 @@ type changePasswordReq struct {
 //	@Accept		json
 //	@Produce	json
 //	@Security	ApiKeyAuth
+//	@Param		body	body	changePasswordReq	true	"原密码与新密码"
 //	@Success	200	{object}	service.AuthResult
 //	@Failure	401	{object}	httpx.ErrorBody	"原密码错误 AUTH_001"
 //	@Failure	422	{object}	httpx.ErrorBody	"新密码过短 AUTH_006"

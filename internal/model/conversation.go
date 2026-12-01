@@ -38,6 +38,7 @@ type Message struct {
 	PromptTokens     *int      `gorm:"column:prompt_tokens"`
 	CompletionTokens *int      `gorm:"column:completion_tokens"`
 	ModelEntryID     *int64    `gorm:"column:model_entry_id"`
+	PromptVersion    *string   `gorm:"column:prompt_version"` // prompt 模板版本（prompt.go chatPromptVersion；空=更早历史）
 	CreatedAt        time.Time `gorm:"column:created_at"`
 }
 
@@ -49,6 +50,7 @@ type MessageCitation struct {
 	MessageID   int64   `gorm:"column:message_id"`
 	DocumentID  int64   `gorm:"column:document_id"`
 	Seq         int     `gorm:"column:seq"`
+	SourceIndex int     `gorm:"column:source_index"` // 正文 [n] 的原始资料编号（1 基；0=历史数据未知）
 	ChunkID     int64   `gorm:"column:chunk_id"`
 	FilePath    *string `gorm:"column:file_path;size:1000"`
 	LineStart   *int    `gorm:"column:line_start"`

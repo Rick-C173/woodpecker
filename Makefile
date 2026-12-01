@@ -22,7 +22,7 @@ DOCS_DIR       := docs
 BACKUP_DIR     := bin/apifox-backup
 
 .DEFAULT_GOAL := help
-.PHONY: help run api worker build build-all test cover cover-html integration seed-dev seed-prod fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-sync api-sync-overwrite api-backup clean
+.PHONY: help run api worker build build-all test cover cover-html integration seed-dev seed-prod fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup clean
 
 ## ---- 帮助 ----
 help:
@@ -45,6 +45,7 @@ help:
 	@echo   make vet                       go vet ./...
 	@echo   make tidy                      go mod tidy
 	@echo   make api-docs                  swag init 生成 docs/swagger.json(OpenAPI 事实源)
+	@echo   make api-check                 契约门禁:重生成 swagger 并校验 docs/docs.go 无漂移
 	@echo   make api-sync                  生成 spec 并同步 Apifox(ignore：只新增,不动已有接口)
 	@echo   make api-sync-overwrite        生成 spec 并全量覆盖 Apifox(接口定义变更后用)
 	@echo   make api-backup                导出 Apifox 项目完整快照到 $(BACKUP_DIR)/
@@ -189,6 +190,15 @@ api-docs:
 	@-chcp 65001 >nul
 	swag init -g cmd/server/main.go -o $(DOCS_DIR) --parseInternal
 	@echo 已生成 $(DOCS_DIR)/swagger.json
+	@-chcp 936 >nul
+
+# 契约门禁（阶段一）：重生成后 docs/docs.go 必须与注解一致（docs.go 已入库，swagger.json 被
+# ignore——以 docs.go 的 diff 作为漂移信号）。前端产物（openapi.json/schema.d.ts）由 CI web
+# 任务跑 gen:api 后同样 diff 校验。
+api-check: api-docs
+	@-chcp 65001 >nul
+	@git diff --exit-code -- docs/docs.go
+	@echo swagger 与注解一致
 	@-chcp 936 >nul
 
 # 日常同步：只把新增接口导入 Apifox,已有接口(含云端精修的描述/示例)一律不动。

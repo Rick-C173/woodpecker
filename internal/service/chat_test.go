@@ -323,9 +323,13 @@ func (f *fakeChatResolver) GetDefault(_ context.Context, purpose int16) (llm.Res
 
 type fakeChatSearch struct {
 	hits []service.SearchItem
+	err  error
 }
 
 func (f *fakeChatSearch) SearchTopN(_ context.Context, _ int64, _ string, _ int) ([]service.SearchItem, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	if f.hits == nil {
 		return nil, nil
 	}
@@ -438,6 +442,45 @@ func TestAskEventSequenceWithCitations(t *testing.T) {
 	assert.Contains(t, req.System, "【资料】")
 	assert.Contains(t, req.System, "func Login")
 	assert.Contains(t, req.Prompt, "【提问】")
+}
+
+// TestAskSearchErrorExplicit 阶段一可观测性：检索基础设施失败（如 embedding 未配置）显式报错
+// 终止本次回答，不再静默无引用直答；业务错误码（MODEL_001）原样透传，仅落库 user 提问。
+func TestAskSearchErrorExplicit(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	search := &fakeChatSearch{err: service.NewServiceError("MODEL_001", "该用途缺少默认条目")}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, &fakeChatStream{}, &fakeChatResolver{}, search)
+
+	events, err := svc.Ask(context.Background(), c.ID, 100, false, "登录怎么实现的")
+	require.NoError(t, err)
+	got := drainEvents(t, events)
+
+	require.Len(t, got, 1)
+	assert.Equal(t, "error", got[0].Type)
+	assert.Equal(t, "MODEL_001", got[0].Code)
+	assert.Contains(t, got[0].Message, "检索服务暂时不可用")
+	// 仅 user 提问落库，不产生 assistant 回答与引用
+	msgs, _ := store.ListMessages(context.Background(), c.ID)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, model.MsgRoleUser, msgs[0].Role)
+	assert.Empty(t, store.cites)
+}
+
+// TestAskSearchErrorNormalized 非业务错误（DB 断连等）统一归 RETRIEVAL_001。
+func TestAskSearchErrorNormalized(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	search := &fakeChatSearch{err: fmt.Errorf("db closed")}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, &fakeChatStream{}, &fakeChatResolver{}, search)
+
+	events, err := svc.Ask(context.Background(), c.ID, 100, false, "登录怎么实现的")
+	require.NoError(t, err)
+	got := drainEvents(t, events)
+
+	require.Len(t, got, 1)
+	assert.Equal(t, "error", got[0].Type)
+	assert.Equal(t, "RETRIEVAL_001", got[0].Code)
 }
 
 func TestAskNoHitsNoCitations(t *testing.T) {

@@ -52,6 +52,7 @@ func (h *AdminSettingsHandler) Get(c *gin.Context) {
 //	@Tags		settings
 //	@Accept		json
 //	@Produce	json
+//	@Param		body	body	service.UpdateRequest	true	"待更新的设置（至少提供一项）"
 //	@Success	200	{object}	object{message=string}
 //	@Failure	422	{object}	httpx.ErrorBody	"请求体非法或未提供任何要更新的设置（VALIDATION_FAILED）"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN"

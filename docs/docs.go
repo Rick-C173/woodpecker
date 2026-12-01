@@ -947,24 +947,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "is_default": {
-                                    "type": "boolean"
-                                },
-                                "model_name": {
-                                    "type": "string"
-                                },
-                                "params": {
-                                    "type": "object"
-                                },
-                                "purpose": {
-                                    "type": "string"
-                                },
-                                "service_id": {
-                                    "type": "integer"
-                                }
-                            }
+                            "$ref": "#/definitions/handler.createModelEntryReq"
                         }
                     }
                 ],
@@ -1104,21 +1087,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "is_default": {
-                                    "type": "boolean"
-                                },
-                                "model_name": {
-                                    "type": "string"
-                                },
-                                "params": {
-                                    "type": "object"
-                                },
-                                "purpose": {
-                                    "type": "string"
-                                }
-                            }
+                            "$ref": "#/definitions/handler.patchModelEntryReq"
                         }
                     }
                 ],
@@ -1697,6 +1666,17 @@ const docTemplate = `{
                     "settings"
                 ],
                 "summary": "更新系统设置（记审计）",
+                "parameters": [
+                    {
+                        "description": "待更新的设置（至少提供一项）",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/service.UpdateRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1804,6 +1784,17 @@ const docTemplate = `{
                     "admin-users"
                 ],
                 "summary": "创建用户（返回一次性初始密码）",
+                "parameters": [
+                    {
+                        "description": "新用户信息",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.createUserReq"
+                        }
+                    }
+                ],
                 "responses": {
                     "201": {
                         "description": "Created",
@@ -1840,6 +1831,15 @@ const docTemplate = `{
                 ],
                 "summary": "禁用/启用、设/撤管理员（USER_002/003 保护）",
                 "parameters": [
+                    {
+                        "description": "待修改字段（均可缺省）",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.patchUserReq"
+                        }
+                    },
                     {
                         "type": "integer",
                         "description": "ID",
@@ -2121,6 +2121,17 @@ const docTemplate = `{
                     "auth"
                 ],
                 "summary": "登录",
+                "parameters": [
+                    {
+                        "description": "登录凭证",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.loginReq"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -2495,6 +2506,17 @@ const docTemplate = `{
                     "auth"
                 ],
                 "summary": "修改自己密码（含首登强制改密）",
+                "parameters": [
+                    {
+                        "description": "原密码与新密码",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.changePasswordReq"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -2530,6 +2552,17 @@ const docTemplate = `{
                     "auth"
                 ],
                 "summary": "自助注册（首个用户自动成为管理员；默认关闭，见 FR-01）",
+                "parameters": [
+                    {
+                        "description": "用户名与密码",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.registerReq"
+                        }
+                    }
+                ],
                 "responses": {
                     "201": {
                         "description": "注册成功，直接返回登录态",
@@ -2695,6 +2728,9 @@ const docTemplate = `{
             },
             "patch": {
                 "description": "重命名会话。字段缺省不修改；title 必填。\n\n权限：会话所属用户（管理员也只能改自己的？——与实现一致：管理员可访问任意会话，但重命名/删除按所属用户语义处理）。",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/json"
                 ],
@@ -2703,6 +2739,15 @@ const docTemplate = `{
                 ],
                 "summary": "重命名会话",
                 "parameters": [
+                    {
+                        "description": "新标题",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.renameConversationReq"
+                        }
+                    },
                     {
                         "type": "integer",
                         "description": "会话 ID",
@@ -3414,6 +3459,13 @@ const docTemplate = `{
                 "summary": "上传文件（每文件一个文档）",
                 "parameters": [
                     {
+                        "type": "file",
+                        "description": "上传文件列表，字段名 files[]，可重复（≤50 个，单文件 ≤5MB）",
+                        "name": "files",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
                         "type": "integer",
                         "description": "知识库 ID",
                         "name": "kb",
@@ -3436,7 +3488,15 @@ const docTemplate = `{
                                 "rejected": {
                                     "type": "array",
                                     "items": {
-                                        "type": "object"
+                                        "type": "object",
+                                        "properties": {
+                                            "code": {
+                                                "type": "string"
+                                            },
+                                            "message": {
+                                                "type": "string"
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3499,6 +3559,15 @@ const docTemplate = `{
                 ],
                 "summary": "接入网页",
                 "parameters": [
+                    {
+                        "description": "网页地址",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.createURLReq"
+                        }
+                    },
                     {
                         "type": "integer",
                         "description": "知识库 ID",
@@ -4731,6 +4800,15 @@ const docTemplate = `{
                 "summary": "点踩反馈",
                 "parameters": [
                     {
+                        "description": "点踩原因与补充说明",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.messageFeedbackReq"
+                        }
+                    },
+                    {
                         "type": "integer",
                         "description": "回答消息 ID",
                         "name": "m",
@@ -4857,6 +4935,26 @@ const docTemplate = `{
                         "description": "问答限流（RATE_LIMITED）",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/metrics": {
+            "get": {
+                "description": "输出 text/plain 格式的运行指标：HTTP 请求计数/耗时（method/route/status）、\n在途请求数、LLM 调用耗时与失败（llm_chat/llm_embed/llm_rerank）、\n混合检索耗时（search_hybrid）、检索降级计数、对话首 token 时延（TTFT）、\nasynq 队列深度（worker/all 模式周期采集）。\n\n无需鉴权：仅含聚合统计，不含业务数据；公网暴露时可在反代层拦截该路径。",
+                "produces": [
+                    "text/plain"
+                ],
+                "tags": [
+                    "health"
+                ],
+                "summary": "Prometheus 运行指标",
+                "responses": {
+                    "200": {
+                        "description": "Prometheus 文本格式指标",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -5101,6 +5199,21 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.changePasswordReq": {
+            "type": "object",
+            "required": [
+                "new_password",
+                "old_password"
+            ],
+            "properties": {
+                "new_password": {
+                    "type": "string"
+                },
+                "old_password": {
+                    "type": "string"
+                }
+            }
+        },
         "handler.confirmEmailChangeReq": {
             "type": "object",
             "required": [
@@ -5109,6 +5222,32 @@ const docTemplate = `{
             "properties": {
                 "code": {
                     "type": "string"
+                }
+            }
+        },
+        "handler.createModelEntryReq": {
+            "type": "object",
+            "required": [
+                "model_name",
+                "purpose",
+                "service_id"
+            ],
+            "properties": {
+                "is_default": {
+                    "type": "boolean"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "purpose": {
+                    "type": "string"
+                },
+                "service_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -5123,6 +5262,38 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.createURLReq": {
+            "type": "object",
+            "required": [
+                "url"
+            ],
+            "properties": {
+                "url": {
+                    "description": "网页地址",
+                    "type": "string"
+                }
+            }
+        },
+        "handler.createUserReq": {
+            "type": "object",
+            "required": [
+                "username"
+            ],
+            "properties": {
+                "is_admin": {
+                    "description": "是否管理员",
+                    "type": "boolean"
+                },
+                "password": {
+                    "description": "初始密码，缺省则随机生成（≥8 位，AUTH_006）",
+                    "type": "string"
+                },
+                "username": {
+                    "description": "用户名（唯一）",
                     "type": "string"
                 }
             }
@@ -5172,6 +5343,37 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.loginReq": {
+            "type": "object",
+            "required": [
+                "password",
+                "username"
+            ],
+            "properties": {
+                "password": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.messageFeedbackReq": {
+            "type": "object",
+            "required": [
+                "reason"
+            ],
+            "properties": {
+                "comment": {
+                    "description": "补充说明（reason=4 必填）",
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "1=答案不相关 2=引用错误 3=内容过时 4=其他",
+                    "type": "integer"
+                }
+            }
+        },
         "handler.oidcSettingsRequest": {
             "type": "object",
             "properties": {
@@ -5211,6 +5413,37 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.patchModelEntryReq": {
+            "type": "object",
+            "properties": {
+                "is_default": {
+                    "type": "boolean"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "purpose": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.patchUserReq": {
+            "type": "object",
+            "properties": {
+                "is_admin": {
+                    "description": "撤最后一个管理员 → USER_003",
+                    "type": "boolean"
+                },
+                "status": {
+                    "description": "1=启用 2=禁用（禁用自己 → USER_002）",
+                    "type": "integer"
+                }
+            }
+        },
         "handler.patchUserResp": {
             "type": "object",
             "properties": {
@@ -5220,6 +5453,33 @@ const docTemplate = `{
                 },
                 "message": {
                     "description": "结果说明",
+                    "type": "string"
+                }
+            }
+        },
+        "handler.registerReq": {
+            "type": "object",
+            "required": [
+                "password",
+                "username"
+            ],
+            "properties": {
+                "password": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.renameConversationReq": {
+            "type": "object",
+            "required": [
+                "title"
+            ],
+            "properties": {
+                "title": {
+                    "description": "新标题",
                     "type": "string"
                 }
             }
@@ -5588,6 +5848,10 @@ const docTemplate = `{
                 "snippet": {
                     "description": "来源分块内容快照",
                     "type": "string"
+                },
+                "source_index": {
+                    "description": "正文 [n] 的原始资料编号（1 基，与【资料】块编号一致）。\n0 = 历史数据未知（阶段二前的落库引用无此信息）。",
+                    "type": "integer"
                 },
                 "source_url": {
                     "description": "网页原文 URL（仅 url 类型文档）",
@@ -6334,6 +6598,10 @@ const docTemplate = `{
                     "description": "每页条数（默认 20，最大 100）",
                     "type": "integer"
                 },
+                "reranked": {
+                    "description": "是否经过 rerank 精排（false = rerank 未配置或调用失败，结果为 RRF 融合序）。\n阶段一可观测性：降级不再静默，前端可据此展示质量标记。",
+                    "type": "boolean"
+                },
                 "total": {
                     "description": "命中总数",
                     "type": "integer"
@@ -6356,6 +6624,20 @@ const docTemplate = `{
                 },
                 "self_register": {
                     "description": "自助注册开关（POST /auth/register 是否可用，默认关闭，FR-01）",
+                    "type": "boolean"
+                }
+            }
+        },
+        "service.UpdateRequest": {
+            "type": "object",
+            "properties": {
+                "exclusion_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "self_register": {
                     "type": "boolean"
                 }
             }

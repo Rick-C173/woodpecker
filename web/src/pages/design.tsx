@@ -137,13 +137,13 @@ export function DesignPage() {
                   'size-5 rounded-full transition-transform hover:scale-110',
                   palette === p && !custom && 'outline-2 outline-offset-2 outline-[var(--foreground)]',
                 )}
-                style={{ background: `hsl(${({ p1: '28,82%,57%', p2: '239,84%,60%', p3: '175,77%,38%', p4: '199,89%,48%', p5: '347,78%,51%' })[p]})` }}
+                style={{ background: `hsl(${({ p1: '221,83%,53%', p2: '239,84%,60%', p3: '175,77%,38%', p4: '199,89%,48%', p5: '347,78%,51%' })[p]})` }}
               />
             ))}
             <input
               type="color"
               aria-label="自定义强调色"
-              value={custom ?? '#e88b40'}
+              value={custom ?? '#2563eb'}
               onChange={(e) => pickCustom(e.target.value)}
               className="size-6 cursor-pointer rounded-full border border-dashed border-[var(--border-strong)] bg-transparent p-0"
             />

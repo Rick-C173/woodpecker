@@ -67,6 +67,9 @@ type Config struct {
 
 	// 限流（API 设计 §1）：登录态全局窗口限流，req/min/用户，<=0 关闭
 	RateLimitPerMin int
+	// 限流后端（阶段三）：memory=进程内（默认，单实例）；redis=分布式固定窗口（多实例
+	// 共享计数，Redis 故障 fail-open）。由 middleware.NewRateLimiterFromConfig 消费。
+	RateLimitBackend string
 
 	// 密码策略（PRD FR-01）
 	PasswordMinLen        int // 密码最小长度
@@ -87,6 +90,21 @@ type Config struct {
 
 	// 摄取（M4）：上传文件落地目录
 	UploadDir string
+
+	// 上传暂存 BlobStore（阶段三-8）：上传文档内容的存储后端。
+	// local=默认（本地目录 UPLOAD_DIR，多实例部署需共享卷或改 s3）；
+	// s3=minio 兼容对象存储（BlobS3* 配置）。
+	BlobBackend string
+	// BlobS3Endpoint S3 端点（host:port，不含 scheme）；backend=s3 时必填。
+	BlobS3Endpoint string
+	// BlobS3Bucket 存储桶名；backend=s3 时必填。
+	BlobS3Bucket string
+	// BlobS3AccessKey / BlobS3SecretKey 静态凭证；backend=s3 时必填。
+	BlobS3AccessKey string
+	BlobS3SecretKey string
+	// BlobS3UseSSL 是否走 HTTPS（缺省 false，即内网 HTTP）。
+	BlobS3UseSSL bool
+
 	// InviteBaseURL 站点外部访问地址（FR-16 邀请链接前缀，如 https://wp.corp.com）。
 	// 部署属性，独立于 SMTP 配置；为空时邀请降级链接为空（仅邮件路径可用）。
 	InviteBaseURL string
@@ -162,7 +180,8 @@ func Load() *Config {
 		LogToFile:     envBool("LOG_TO_FILE", false),
 		LogFilePath:   envStr("LOG_FILE_PATH", "logs/app.log"),
 
-		RateLimitPerMin: envInt("RATE_LIMIT_PER_MIN", 100),
+		RateLimitPerMin:  envInt("RATE_LIMIT_PER_MIN", 100),
+		RateLimitBackend: envStr("RATE_LIMIT_BACKEND", "memory"),
 
 		PasswordMinLen:        envInt("PASSWORD_MIN_LEN", 8),
 		PasswordLockThreshold: envInt("PASSWORD_LOCK_THRESHOLD", 5),
@@ -178,6 +197,13 @@ func Load() *Config {
 
 		UploadDir:     envStr("UPLOAD_DIR", "data/uploads"),
 		InviteBaseURL: envStr("APP_BASE_URL", ""),
+
+		BlobBackend:     envStr("BLOB_BACKEND", "local"),
+		BlobS3Endpoint:  envStr("BLOB_S3_ENDPOINT", ""),
+		BlobS3Bucket:    envStr("BLOB_S3_BUCKET", ""),
+		BlobS3AccessKey: envStr("BLOB_S3_ACCESS_KEY", ""),
+		BlobS3SecretKey: envStr("BLOB_S3_SECRET_KEY", ""),
+		BlobS3UseSSL:    envBool("BLOB_S3_USE_SSL", false),
 
 		WorkerID: envStr("WORKER_ID", DefaultWorkerID()),
 
@@ -231,6 +257,29 @@ func (c *Config) IsProduction() bool {
 //
 // 由 cmd/server/main.go 调用后 os.Exit(1)，保持本函数可测（不在此处退出进程）。
 func (c *Config) Validate() error {
+	// BlobStore 配置校验（阶段三-8）：backend=s3 时连接参数必填。
+	// 各环境均校验（配了 s3 却缺参数属于启动期配置错误，开发期也应暴露）；
+	// 校验不改变 backend 本身——blobstore.FromConfig 对未知值另行报错。
+	switch strings.ToLower(strings.TrimSpace(c.BlobBackend)) {
+	case "", "local":
+	case "s3":
+		missing := []string{}
+		if strings.TrimSpace(c.BlobS3Endpoint) == "" {
+			missing = append(missing, "BLOB_S3_ENDPOINT")
+		}
+		if strings.TrimSpace(c.BlobS3Bucket) == "" {
+			missing = append(missing, "BLOB_S3_BUCKET")
+		}
+		if strings.TrimSpace(c.BlobS3AccessKey) == "" {
+			missing = append(missing, "BLOB_S3_ACCESS_KEY")
+		}
+		if strings.TrimSpace(c.BlobS3SecretKey) == "" {
+			missing = append(missing, "BLOB_S3_SECRET_KEY")
+		}
+		if len(missing) > 0 {
+			return fmt.Errorf("BLOB_BACKEND=s3 时缺少必填配置: %s", strings.Join(missing, ", "))
+		}
+	}
 	if !c.IsProduction() {
 		return nil
 	}

@@ -10,6 +10,7 @@ import (
 	"woodpecker/internal/config"
 	"woodpecker/internal/jwt"
 	"woodpecker/internal/mcpserver"
+	"woodpecker/internal/metrics"
 	"woodpecker/internal/middleware"
 	"woodpecker/internal/model"
 )
@@ -70,6 +71,10 @@ type Deps struct {
 	Pinger Pinger // 可选：测试注入探针；为空时由 DB 派生
 	// RedisPinger 可选：Redis（asynq 队列/默认配置缓存）探针；为空时探针视为未配置该依赖（P2-27）
 	RedisPinger Pinger
+	// RateLimiter 可选：登录态全局限流器（阶段三：nil=进程内 memory 缺省；生产组合根
+	// 按 RATE_LIMIT_BACKEND 注入 memory/Redis 分布式后端）。头像上传等路由级限流
+	// 仍为 memory（防刷盘维度，单实例内语义足够，分布式由全局限流器承担）。
+	RateLimiter middleware.Limiter
 
 	// NoRoute 可选：非 API 路径兜底处理器——单二进制部署时内嵌前端 SPA
 	// （internal/web.Handler()，见 scripts/deploy 裸机方案）；为空保持 gin 默认 404。
@@ -89,6 +94,8 @@ func NewRouter(d Deps) *gin.Engine {
 	r.Use(
 		middleware.RequestID(),
 		middleware.Logger(),
+		// 指标中间件必须在 Recovery 外层：panic 路径才能以 500 计入（阶段一可观测性）
+		metrics.Middleware(),
 		middleware.CORS(cfg.CORSOrigins),
 		gin.Recovery(),
 	)
@@ -107,6 +114,8 @@ func NewRouter(d Deps) *gin.Engine {
 	v1 := r.Group("/api/v1")
 	v1.GET("/healthz", Health()) // liveness：仅进程存活，不探测依赖（根路径不再提供副本）
 	v1.GET("/readyz", Readyz(pinger, d.RedisPinger))
+	// Prometheus 指标（阶段一可观测性）：无需鉴权，仅聚合统计；公网暴露时在反代层拦截
+	v1.GET("/metrics", Metrics())
 
 	// auth（公开）
 	v1.POST("/auth/login", d.Auth.Login)
@@ -127,8 +136,12 @@ func NewRouter(d Deps) *gin.Engine {
 		v1.POST("/auth/oidc/token", d.OIDC.TokenExchange)
 	}
 
-	// auth（登录态）：全局限流（API 设计 §1，阈值可配 RATE_LIMIT_PER_MIN，<=0 关闭）
-	limiter := middleware.NewRateLimiter(cfg.RateLimitPerMin, time.Minute)
+	// auth（登录态）：全局限流（API 设计 §1，阈值可配 RATE_LIMIT_PER_MIN，<=0 关闭）。
+	// 后端按组合根注入（阶段三：memory / Redis 分布式，nil 回退 memory）。
+	limiter := d.RateLimiter
+	if limiter == nil {
+		limiter = middleware.NewRateLimiter(cfg.RateLimitPerMin, time.Minute)
+	}
 	authed := v1.Group("", middleware.Auth(d.Issuer, userLookup(d.UserRepo), apiTokenLookup(d.Tokens)), limiter.Handler(middleware.UserKey))
 	// 改密接口本身（含首登强制改密）不受强制改密拦截；成功后 token_version+1 需重新登录。
 	authed.POST("/auth/password", d.Auth.ChangePassword)

@@ -55,6 +55,9 @@ const (
 	CodeModelNoDefault  = httpx.CodeModelNoDefault  // 422 该用途缺少默认条目
 	CodeModelHasEntries = httpx.CodeModelHasEntries // 409 模型服务下存在条目
 
+	// 检索（RETRIEVAL_0xx）
+	CodeRetrievalUnavailable = httpx.CodeRetrievalUnavailable // 502 检索服务不可用
+
 	// 通用
 	CodeNotFound    = httpx.CodeNotFound    // 404 资源不存在
 	CodeValidation  = httpx.CodeValidation  // 422 参数校验失败

@@ -47,6 +47,7 @@ describe('chatStore 状态机（§4.2）', () => {
     state().setCitations([
       {
         seq: 1,
+        source_index: 1,
         document_id: 1,
         file_path: 'a.go',
         line_start: 1,
@@ -134,6 +135,7 @@ describe('chatStore 状态机（§4.2）', () => {
     state().setCitations([
       {
         seq: 1,
+        source_index: 0,
         document_id: 1,
         file_path: null,
         line_start: null,

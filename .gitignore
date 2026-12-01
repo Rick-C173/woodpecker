@@ -68,3 +68,7 @@ internal/web/dist/*
 !internal/web/dist/.gitkeep
 
 .zcode/
+
+# Python 字节码与测试 stderr 产物
+__pycache__/
+*.err

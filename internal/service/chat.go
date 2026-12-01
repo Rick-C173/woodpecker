@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -43,6 +43,9 @@ type ChatEvent struct {
 type CitationItem struct {
 	// 引用序号（按回答中 [n] 首次出现顺序，从 1 开始）
 	Seq int `json:"seq"`
+	// 正文 [n] 的原始资料编号（1 基，与【资料】块编号一致）。
+	// 0 = 历史数据未知（阶段二前的落库引用无此信息）。
+	SourceIndex int `json:"source_index"`
 	// 来源文档 ID
 	DocumentID int64 `json:"document_id"`
 	// 来源分块 ID
@@ -384,32 +387,33 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 			return
 		}
 
-		// 检索 Top-5 引用（PRD R5）；检索失败降级为无引用直答
+		// 检索 Top-5 引用（PRD R5）。基础设施失败（embedding 未配置/模型不可达/DB 错误）
+		// 显式报错终止本次回答（阶段一可观测性：不再静默无引用直答）；空命中（库内无
+		// 相关内容）仍走「依据不足」提示路径，由 buildChatSystem 的提示约束兜底。
 		var hits []SearchItem
 		if s.search != nil {
-			hits, _ = s.search.SearchTopN(ctx, c.KBID, question, chatTopN)
+			h, serr := s.search.SearchTopN(ctx, c.KBID, question, chatTopN)
+			if serr != nil {
+				emit(ChatEvent{Type: "error", Code: retrievalErrorCode(serr), Message: "检索服务暂时不可用：" + serr.Error()})
+				return
+			}
+			hits = h
 		}
 
-		// 多轮上下文（最近 N 条；重新生成时排除被替换的旧回答）
+		// 多轮上下文（最近 N 条；重新生成时排除被替换的旧回答）+ token 预算裁剪（阶段二）：
+		// 资料与提问必保，超预算时从最旧丢弃历史行（prompt.go buildChatPromptBudgeted）。
 		history, _ := s.store.LastMessages(ctx, c.ID, chatHistoryTurns+2)
-		var hist strings.Builder
-		for _, m := range history {
-			if replaceMsgID > 0 && m.ID == replaceMsgID {
-				continue
-			}
-			role := "用户"
-			if m.Role == model.MsgRoleAssistant {
-				role = "助手"
-			}
-			hist.WriteString(role + ": " + m.Content + "\n")
+		sys := buildChatSystem(hits)
+		prompt, truncated := buildChatPromptBudgeted(historyLines(history, replaceMsgID), question)
+		if truncated {
+			slog.Warn("prompt 超出预算，已从最旧丢弃历史", "conversation_id", c.ID,
+				"budget_runes", promptBudgetRunes, "prompt_version", chatPromptVersion)
 		}
 
 		// 生成回答（引用编号越界时重试一次，FR-07 输出校验）
 		var answer string
 		for attempt := 0; attempt < chatMaxAttempts; attempt++ {
-			stream, serr := s.streamer.ChatStream(ctx, cfg, llm.ChatRequest{
-				System: buildChatSystem(hits), Prompt: buildChatPrompt(hist.String(), question),
-			})
+			stream, serr := s.streamer.ChatStream(ctx, cfg, llm.ChatRequest{System: sys, Prompt: prompt})
 			if serr != nil {
 				emit(ChatEvent{Type: "error", Code: "LLM_001", Message: serr.Error()})
 				return
@@ -441,7 +445,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 		// 回答未引用任何命中（含「未找到足够依据」自述）→ cites 为空 → 不发明细帧；
 		// 落库与 SSE 使用同一份 cites，避免「库里 5 条、前端 1 条」的不一致。
 		cites := citationsOf(answer, hits)
-		promptTokens := utf8.RuneCountInString(buildChatPrompt(hist.String(), question)) + utf8.RuneCountInString(buildChatSystem(hits))
+		promptTokens := utf8.RuneCountInString(prompt) + utf8.RuneCountInString(sys)
 		completionTokens := utf8.RuneCountInString(answer)
 
 		// done 时才写库（API设计.md §4）；中断标记 interrupted。
@@ -452,6 +456,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 		defer cancelPersist()
 		now := s.now()
+		pv := chatPromptVersion // prompt 模板版本溯源（messages.prompt_version，阶段二）
 		var savedMsgID int64
 		if replaceMsgID > 0 {
 			m, gerr := s.store.GetMessageByID(persistCtx, replaceMsgID)
@@ -464,6 +469,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 			m.PromptTokens = &promptTokens
 			m.CompletionTokens = &completionTokens
 			m.ModelEntryID = modelEntryID(cfg)
+			m.PromptVersion = &pv
 			if gerr := s.store.SaveMessage(persistCtx, m); gerr != nil {
 				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
 				return
@@ -477,7 +483,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 			m := &model.Message{
 				ConversationID: c.ID, Role: model.MsgRoleAssistant, Content: answer,
 				Interrupted: interrupted, PromptTokens: &promptTokens, CompletionTokens: &completionTokens,
-				ModelEntryID: modelEntryID(cfg), CreatedAt: now,
+				ModelEntryID: modelEntryID(cfg), PromptVersion: &pv, CreatedAt: now,
 			}
 			if gerr := s.store.CreateMessage(persistCtx, m); gerr != nil {
 				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
@@ -543,49 +549,7 @@ func (s *ChatService) DeleteFeedback(ctx context.Context, messageID, userID int6
 	return nil
 }
 
-// ---- prompt 组装 ----
-
-// buildChatSystem 系统提示：仅依据资料回答 + 依据不足自述（FR-07 依据不足规则）。
-func buildChatSystem(hits []SearchItem) string {
-	var b strings.Builder
-	b.WriteString("你是企业知识库助手。仅依据下方【资料】回答用户问题；资料不足以回答时，明确说明\"知识库中未找到足够依据\"，不要编造。回答使用中文。引用资料时，必须在对应语句末尾标注该资料的编号：格式为方括号内纯数字，如 [1]、[2]（不要写成 [编号1] 或其他变体）。")
-	if len(hits) == 0 {
-		return b.String()
-	}
-	b.WriteString("\n\n【资料】\n")
-	for i, h := range hits {
-		loc := citationLoc(h)
-		fmt.Fprintf(&b, "[%d] (%s)\n%s\n\n", i+1, loc, h.Content)
-	}
-	return b.String()
-}
-
-// buildChatPrompt 对话历史 + 本轮提问。
-func buildChatPrompt(history, question string) string {
-	var b strings.Builder
-	if history != "" {
-		b.WriteString("【对话历史】\n")
-		b.WriteString(history)
-		b.WriteString("\n")
-	}
-	b.WriteString("【提问】\n")
-	b.WriteString(question)
-	return b.String()
-}
-
-// citationLoc 引用位置描述（文件路径+行号 或 标题路径）。
-func citationLoc(h SearchItem) string {
-	if h.FilePath != nil && *h.FilePath != "" {
-		if h.LineStart != nil {
-			return fmt.Sprintf("%s:%d", *h.FilePath, *h.LineStart)
-		}
-		return *h.FilePath
-	}
-	if h.HeadingPath != nil && *h.HeadingPath != "" {
-		return *h.HeadingPath
-	}
-	return "未知来源"
-}
+// ---- prompt 组装已拆至 prompt.go（阶段二：预算裁剪 + 版本化） ----
 
 // citationsOf 回答中被引用的检索命中 → 引用条目（审计 P1-16）。
 //
@@ -599,7 +563,7 @@ func citationsOf(answer string, hits []SearchItem) []CitationItem {
 	for i, ref := range refs {
 		h := hits[ref-1] // ref 是资料编号（1 基），转成 hits 下标
 		items = append(items, CitationItem{
-			Seq: i + 1, DocumentID: h.DocumentID, ChunkID: h.ChunkID,
+			Seq: i + 1, SourceIndex: ref, DocumentID: h.DocumentID, ChunkID: h.ChunkID,
 			FilePath: h.FilePath, LineStart: h.LineStart, LineEnd: h.LineEnd,
 			HeadingPath: h.HeadingPath, Snippet: h.Content,
 		})
@@ -613,7 +577,8 @@ func citationModels(messageID int64, items []CitationItem) []model.MessageCitati
 	for _, it := range items {
 		snippet := it.Snippet
 		cs = append(cs, model.MessageCitation{
-			MessageID: messageID, DocumentID: it.DocumentID, Seq: it.Seq, ChunkID: it.ChunkID,
+			MessageID: messageID, DocumentID: it.DocumentID, Seq: it.Seq, SourceIndex: it.SourceIndex,
+			ChunkID:  it.ChunkID,
 			FilePath: it.FilePath, LineStart: it.LineStart, LineEnd: it.LineEnd,
 			HeadingPath: it.HeadingPath, SourceURL: it.SourceURL, Snippet: &snippet,
 		})
@@ -624,7 +589,7 @@ func citationModels(messageID int64, items []CitationItem) []model.MessageCitati
 // citationItem 引用行 → API 条目。
 func citationItem(r repo.CitationRow) CitationItem {
 	it := CitationItem{
-		Seq: r.Seq, DocumentID: r.DocumentID, ChunkID: r.ChunkID,
+		Seq: r.Seq, SourceIndex: r.SourceIndex, DocumentID: r.DocumentID, ChunkID: r.ChunkID,
 		FilePath: r.FilePath, LineStart: r.LineStart, LineEnd: r.LineEnd,
 		HeadingPath: r.HeadingPath, SourceURL: r.SourceURL,
 	}
@@ -702,6 +667,16 @@ func codeOfModel(err error) string {
 		return se.Code
 	}
 	return "LLM_001"
+}
+
+// retrievalErrorCode 检索失败的事件错误码：业务错误（如 MODEL_001 缺默认条目）原样透传，
+// 其余（DB 错误、非业务封装错误）统一归 RETRIEVAL_001。
+func retrievalErrorCode(err error) string {
+	var se *ServiceError
+	if errors.As(err, &se) {
+		return se.Code
+	}
+	return CodeRetrievalUnavailable
 }
 
 // modelEntryID 从配置提取默认条目 ID（溯源 messages.model_entry_id）。

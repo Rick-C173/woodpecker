@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"woodpecker/internal/blobstore"
 	"woodpecker/internal/httpx"
 	"woodpecker/internal/model"
 	"woodpecker/internal/rag"
@@ -210,21 +210,28 @@ type DocumentTaskItem struct {
 
 // DocumentService 文档接入与摄取编排（FR-03/04/05/06/11、R1/R1b/R2/R3）。
 type DocumentService struct {
-	docs      DocRepo
-	settings  SettingGetter
-	cipher    ModelCipher
-	queue     Enqueuer
-	audit     *AuditService
-	now       func() time.Time
-	uploadDir string
+	docs     DocRepo
+	settings SettingGetter
+	cipher   ModelCipher
+	queue    Enqueuer
+	audit    *AuditService
+	now      func() time.Time
+	blobs    blobstore.Store
 }
 
 func NewDocumentService(docs DocRepo, settings SettingGetter, cipher ModelCipher, queue Enqueuer, audit *AuditService) *DocumentService {
-	return &DocumentService{docs: docs, settings: settings, cipher: cipher, queue: queue, audit: audit, now: time.Now, uploadDir: "data/uploads"}
+	return &DocumentService{
+		docs: docs, settings: settings, cipher: cipher, queue: queue, audit: audit,
+		now: time.Now, blobs: blobstore.NewLocalStore("data/uploads"),
+	}
 }
 
-// SetUploadDir 修改上传目录（配置注入/测试用）。
-func (s *DocumentService) SetUploadDir(dir string) { s.uploadDir = dir }
+// SetUploadDir 修改上传目录（配置注入/测试用）：即替换 blobs 为该目录的 LocalStore，
+// 语义与上传落地规则一致（{dir}/{kbID}/{docID}）。
+func (s *DocumentService) SetUploadDir(dir string) { s.blobs = blobstore.NewLocalStore(dir) }
+
+// SetBlobStore 替换上传暂存存储（BlobStore 注入用）。
+func (s *DocumentService) SetBlobStore(b blobstore.Store) { s.blobs = b }
 
 // SetClock 注入时钟（测试用）。
 func (s *DocumentService) SetClock(now func() time.Time) { s.now = now }
@@ -346,13 +353,13 @@ func (s *DocumentService) CreateGit(ctx context.Context, actorID, kbID int64, re
 //
 // 单文件处理顺序（审计 P1-9：先落盘 → 后入库 → 再入队）：
 //  1. 校验（文件名/格式/大小/路径穿越）
-//  2. 内容落盘：写到 UPLOAD_DIR 下的临时目录（写完即完整落盘，不会出现半个文件）
-//  3. CreateDocument + CreateTask 同一事务
-//  4. 临时目录 os.Rename 到 {uploadDir}/{kbID}/{docID}（同盘改名，原子）
-//  5. Enqueue
+//  2. CreateDocument + CreateTask 同一事务
+//  3. 事务回调内 blobs.SaveDoc 落盘：Local 为暂存目录 os.Rename 到 {uploadDir}/{kbID}/{docID}
+//     （同盘改名，原子；写完即完整落盘，不会出现半个文件），失败即回滚文档
+//  4. Enqueue
 //
 // 关键点：**入队在文件就位之后**——worker 并发 4，先入队会出现「任务已取到、文件还不存在」的拉取失败。
-// 任一步失败整条回滚（删文档 + 删已落盘文件），库中不留 status=待处理 的僵尸文档。
+// 任一步失败整条回滚（删文档 + blobs.DeleteDoc 清内容），库中不留 status=待处理 的僵尸文档。
 func (s *DocumentService) CreateUpload(ctx context.Context, actorID, kbID int64, files []UploadFile, ip string) ([]*DocumentItem, []ServiceError, error) {
 	if len(files) == 0 {
 		return nil, nil, NewServiceError(CodeValidation, "至少上传一个文件")
@@ -388,49 +395,24 @@ func (s *DocumentService) CreateUpload(ctx context.Context, actorID, kbID int64,
 	return items, rejected, nil
 }
 
-// createOneUpload 单个上传文件的「先落盘 → 后入库 → 再入队」，失败整条回滚。
+// createOneUpload 单个上传文件的「落盘 → 入库 → 入队」，失败整条回滚。
+// 落盘由 blobs.SaveDoc 在入库事务的回调内完成：Local 为 {uploadDir}/{kbID}/.staging-*
+// 暂存目录 → 原子改名到 {docID}（同盘目录改名，不会留半个文件）；S3 为逐对象提交。
+// 关键不变量（审计 P1-9）：回调在入队之前执行——**入队在文件就位之后**，
+// worker（并发 4）取到任务时文件必定已就位。
 func (s *DocumentService) createOneUpload(ctx context.Context, actorID, kbID int64, name string, content []byte, ip string) (*DocumentItem, error) {
-	// 1) 内容先落盘。用临时目录而非 {uploadDir}/{kbID}/{docID}：docID 尚未产生；
-	//    临时目录与目标同盘（同在 uploadDir 下），Rename 是原子的目录改名，不会留下半个文件。
-	kbDir := filepath.Join(s.uploadDir, fmt.Sprint(kbID))
-	if err := os.MkdirAll(kbDir, 0o750); err != nil {
-		return nil, fmt.Errorf("创建上传目录: %w", err)
-	}
-	staging, err := os.MkdirTemp(kbDir, ".staging-")
-	if err != nil {
-		return nil, fmt.Errorf("创建上传暂存目录: %w", err)
-	}
-	// 失败路径清理暂存目录；改名成功后该路径已不存在，RemoveAll 为无害空操作。
-	defer func() { _ = os.RemoveAll(staging) }()
-	if werr := os.WriteFile(filepath.Join(staging, name), content, 0o600); werr != nil {
-		return nil, fmt.Errorf("写入上传文件: %w", werr)
-	}
-
-	// 2) 文档 + 任务（同一事务）→ 3) 文件改名到 {docID} 目录 → 4) 入队（见 newDocAndTask）。
-	var (
-		final   string
-		renamed bool
-	)
 	d := &model.Document{KBID: kbID, Type: model.DocTypeUpload, Name: name, CreatedBy: actorID}
+	files := []blobstore.File{{Name: name, Content: content}}
 	id, err := s.newDocAndTask(ctx, d, model.TaskTypeFull, ip, func(docID int64) error {
-		final = filepath.Join(s.uploadDir, fmt.Sprint(kbID), fmt.Sprint(docID))
-		// Windows 下目标目录已存在（如上次异常落下的历史残留）时 os.Rename 报
-		// "Access is denied" → 500。docID 为本次新建文档 ID，该路径不可能有合法内容，
-		// 落地前先清除残留；路径不存在时 RemoveAll 返回 nil，无害。
-		if rerr := os.RemoveAll(final); rerr != nil {
-			return fmt.Errorf("清除上传落地目录残留: doc=%d path=%s: %w", docID, final, rerr)
-		}
-		if rerr := os.Rename(staging, final); rerr != nil {
-			return fmt.Errorf("落地上传文件: doc=%d dst=%s src=%s: %w", docID, final, staging, rerr)
-		}
-		renamed = true
-		return nil
+		return s.blobs.SaveDoc(ctx, kbID, docID, files)
 	})
 	if err != nil {
-		// 改名成功但入队失败：文档已被回滚，落盘文件也要一并清掉（不留孤儿目录）
-		if renamed {
-			if rerr := os.RemoveAll(final); rerr != nil {
-				slog.Error("回滚上传文件失败", "path", final, "err", rerr)
+		// 文档行已被回滚（rollbackNewDoc）；已落地的上传内容一并清掉（不留孤儿目录）。
+		// d.ID > 0 表示文档行曾成功创建（落盘/入队阶段失败）；0 表示建文档本身失败，
+		// 内容从未落地，无需清理。WithoutCancel：请求断连/超时也要完成补偿（与回滚同理由）。
+		if d.ID > 0 {
+			if derr := s.blobs.DeleteDoc(context.WithoutCancel(ctx), kbID, d.ID); derr != nil {
+				slog.Warn("回滚上传文件失败", "kb_id", kbID, "doc_id", d.ID, "err", derr)
 			}
 		}
 		return nil, err
@@ -513,12 +495,18 @@ func (s *DocumentService) Get(ctx context.Context, kbID, docID int64) (*Document
 }
 
 // Delete 删除文档（管理者+，R4：分块/文件清单/任务级联）。
+// 上传暂存内容（{uploadDir}/{kbID}/{docID}）best-effort 同步清理（阶段三-8：补孤儿目录缺口）：
+// 失败只记日志不阻断——文档已删除，残留可人工清理，不应让删除结果回滚。
 func (s *DocumentService) Delete(ctx context.Context, actorID, kbID, docID int64, ip string) error {
 	if _, err := s.getOwned(ctx, kbID, docID); err != nil {
 		return err
 	}
 	if err := s.docs.DeleteDocument(ctx, docID); err != nil {
 		return err
+	}
+	// WithoutCancel：请求断连/超时时也要尽量清理，避免留下孤儿目录。
+	if derr := s.blobs.DeleteDoc(context.WithoutCancel(ctx), kbID, docID); derr != nil {
+		slog.Warn("清理上传暂存内容失败", "kb_id", kbID, "doc_id", docID, "err", derr)
 	}
 	s.audit.Record(ctx, &actorID, "document.delete", "document", &docID, map[string]any{"kb_id": kbID}, ip)
 	return nil

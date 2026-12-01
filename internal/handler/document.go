@@ -176,7 +176,8 @@ var uploadBodyLimit int64 = maxUploadBodyBytes
 //	@Tags		documents
 //	@Accept		multipart/form-data
 //	@Produce	json
-//	@Success	201	{object}	object{items=[]service.DocumentItem,rejected=[]object}
+//	@Param		files	formData	file	true	"上传文件列表，字段名 files[]，可重复（≤50 个，单文件 ≤5MB）"
+//	@Success	201	{object}	object{items=[]service.DocumentItem,rejected=[]object{code=string,message=string}}
 //	@Failure	413	{object}	object{code=string,message=string,request_id=string}
 //	@Failure	422	{object}	object{code=string,message=string,request_id=string}
 //	@Param	kb	path	integer	true	"知识库 ID"
@@ -233,6 +234,11 @@ func (h *DocumentHandler) CreateUpload(c *gin.Context) {
 	httpx.Created(c, body)
 }
 
+// createURLReq 网页接入请求体。
+type createURLReq struct {
+	URL string `json:"url" binding:"required"` // 网页地址
+}
+
 // CreateURL POST /api/v1/kbs/{kb}/documents/url（编辑者+）
 //
 //	@Summary	接入网页
@@ -244,15 +250,14 @@ func (h *DocumentHandler) CreateUpload(c *gin.Context) {
 //	@Tags		documents
 //	@Accept		json
 //	@Produce	json
+//	@Param		body	body	createURLReq	true	"网页地址"
 //	@Success	201	{object}	service.DocumentItem
 //	@Param	kb	path	integer	true	"知识库 ID"
 //	@Failure	422	{object}	httpx.ErrorBody	"url 为空/非法或 DOC_003 地址不可达"
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
 //	@Router		/api/v1/kbs/{kb}/documents/url [post]
 func (h *DocumentHandler) CreateURL(c *gin.Context) {
-	var req struct {
-		URL string `json:"url" binding:"required"`
-	}
+	var req createURLReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.Fail(c, httpx.CodeValidation, "url 不能为空")
 		return

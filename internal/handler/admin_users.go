@@ -84,6 +84,7 @@ type createUserResp struct {
 //	@Tags		admin-users
 //	@Accept		json
 //	@Produce	json
+//	@Param		body	body	createUserReq	true	"新用户信息"
 //	@Success	201	{object}	createUserResp
 //	@Failure	409	{object}	httpx.ErrorBody	"重名 USER_001"
 //	@Failure	422	{object}	httpx.ErrorBody	"VALIDATION_FAILED / AUTH_006"
@@ -129,6 +130,7 @@ type patchUserResp struct {
 //	@Tags		admin-users
 //	@Accept		json
 //	@Produce	json
+//	@Param		body	body	patchUserReq	true	"待修改字段（均可缺省）"
 //	@Success	200	{object}	patchUserResp
 //	@Param	id	path	integer	true	"ID"
 //	@Failure	404	{object}	httpx.ErrorBody	"用户不存在 NOT_FOUND"

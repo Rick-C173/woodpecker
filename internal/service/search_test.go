@@ -85,7 +85,9 @@ func mkHit(id int64, content string) repo.SearchHit {
 	return repo.SearchHit{ChunkID: id, DocumentID: 100 + id, Content: content, Score: 1.0 / (60 + float64(id))}
 }
 
-func newSearchSvc(store service.SearchStore, embed *fakeSearchEmbedder, resolver *fakeSearchResolver, rerank *fakeSearchReranker) *service.SearchService {
+func newSearchSvc(store service.SearchStore, embed *fakeSearchEmbedder, resolver *fakeSearchResolver, rerank service.SearchReranker) *service.SearchService {
+	// rerank 参数为接口类型：传 nil 才是真正的「未注入 reranker」（*fakeSearchReranker(nil)
+	// 会变成持有 nil 指针的非 nil 接口，绕过 tryRerank 的 nil 判断）
 	return service.NewSearchService(store, resolver, embed, rerank)
 }
 
@@ -182,6 +184,7 @@ func TestSearchRerankReorder(t *testing.T) {
 	res, err := svc.Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err)
 	assert.Equal(t, 1, rerank.calls)
+	assert.True(t, res.Reranked, "rerank 成功 → 显式标记")
 	assert.Equal(t, int64(3), res.Items[0].ChunkID, "rerank 分数最高的排最前")
 	assert.Equal(t, int64(2), res.Items[1].ChunkID)
 	assert.Equal(t, int64(1), res.Items[2].ChunkID)
@@ -197,7 +200,18 @@ func TestSearchRerankNotConfiguredFallsBack(t *testing.T) {
 	res, err := svc.Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err)
 	assert.Equal(t, 0, rerank.calls, "未配置 rerank 时不调用")
+	assert.False(t, res.Reranked, "未配置 rerank → 降级标记（阶段一：不再静默）")
 	assert.Equal(t, int64(1), res.Items[0].ChunkID, "保持 RRF 顺序")
+}
+
+// TestSearchRerankNilDegrades reranker 未注入（最小组装/测试态）同样显式降级标记。
+func TestSearchRerankNilDegrades(t *testing.T) {
+	store := &fakeSearchStore{hits: []repo.SearchHit{mkHit(1, "a")}}
+	svc := newSearchSvc(store, &fakeSearchEmbedder{}, &fakeSearchResolver{}, nil)
+
+	res, err := svc.Search(context.Background(), 10, "q", 1, 20)
+	require.NoError(t, err)
+	assert.False(t, res.Reranked)
 }
 
 func TestSearchRerankErrorFallsBack(t *testing.T) {
@@ -207,6 +221,7 @@ func TestSearchRerankErrorFallsBack(t *testing.T) {
 
 	res, err := svc.Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err, "rerank 失败应降级而非报错")
+	assert.False(t, res.Reranked, "rerank 失败 → 降级标记（阶段一：不再静默）")
 	assert.Equal(t, int64(1), res.Items[0].ChunkID, "保持 RRF 顺序")
 }
 

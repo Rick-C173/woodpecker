@@ -57,13 +57,16 @@ const (
 	CodeModelDefaultLocked = "MODEL_002" // 422 默认条目不可删除
 	CodeModelHasEntries    = "MODEL_003" // 409 模型服务下存在条目，不可删除
 	// CodeModelHasDefaultEntry 停用持有默认条目的服务（审计 P1-6）。
-	CodeModelHasDefaultEntry = "MODEL_004"    // 422 服务下存在默认条目，不可停用
-	CodeLLMUnavailable       = "LLM_001"      // 502 模型服务不可用
-	CodeLLMBadResponse       = "LLM_002"      // 502 模型服务无有效响应
-	CodeRateLimited          = "RATE_LIMITED" // 429 请求过于频繁
-	CodeDBUnreachable        = "SYS_001"      // 503 数据库不可用
-	CodeRedisUnreachable     = "SYS_002"      // 503 Redis 不可用
-	CodeForbidden            = "FORBIDDEN"    // 403 通用越权
+	CodeModelHasDefaultEntry = "MODEL_004" // 422 服务下存在默认条目，不可停用
+	CodeLLMUnavailable       = "LLM_001"   // 502 模型服务不可用
+	CodeLLMBadResponse       = "LLM_002"   // 502 模型服务无有效响应
+	// CodeRetrievalUnavailable 检索服务不可用（问答链路检索失败显式报错，不再静默无引用直答；
+	// 业务错误如 MODEL_001 会原样透传，仅非业务错误归入此码）。
+	CodeRetrievalUnavailable = "RETRIEVAL_001" // 502 检索服务不可用
+	CodeRateLimited          = "RATE_LIMITED"  // 429 请求过于频繁
+	CodeDBUnreachable        = "SYS_001"       // 503 数据库不可用
+	CodeRedisUnreachable     = "SYS_002"       // 503 Redis 不可用
+	CodeForbidden            = "FORBIDDEN"     // 403 通用越权
 )
 
 var httpStatusByCode = map[string]int{
@@ -106,6 +109,7 @@ var httpStatusByCode = map[string]int{
 	CodeModelHasDefaultEntry:   http.StatusUnprocessableEntity,
 	CodeLLMUnavailable:         http.StatusBadGateway,
 	CodeLLMBadResponse:         http.StatusBadGateway,
+	CodeRetrievalUnavailable:   http.StatusBadGateway,
 	CodeRateLimited:            http.StatusTooManyRequests,
 	CodeDBUnreachable:          http.StatusServiceUnavailable,
 	CodeRedisUnreachable:       http.StatusServiceUnavailable,

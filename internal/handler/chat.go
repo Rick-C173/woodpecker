@@ -93,6 +93,11 @@ func (h *ChatHandler) GetConversation(c *gin.Context) {
 	httpx.OK(c, detail)
 }
 
+// renameConversationReq 重命名会话请求体。
+type renameConversationReq struct {
+	Title string `json:"title" binding:"required"` // 新标题
+}
+
 // RenameConversation PATCH /api/v1/conversations/{c}（所属用户）
 //
 //	@Summary	重命名会话
@@ -100,7 +105,9 @@ func (h *ChatHandler) GetConversation(c *gin.Context) {
 //	@Description
 //	@Description	权限：会话所属用户（管理员也只能改自己的？——与实现一致：管理员可访问任意会话，但重命名/删除按所属用户语义处理）。
 //	@Tags		conversations
+//	@Accept		json
 //	@Produce	json
+//	@Param		body	body	renameConversationReq	true	"新标题"
 //	@Success	200	{object}	object{message=string}
 //	@Param	c	path	integer	true	"会话 ID"
 //	@Failure	422	{object}	httpx.ErrorBody	"title 为空（VALIDATION_FAILED）"
@@ -108,9 +115,7 @@ func (h *ChatHandler) GetConversation(c *gin.Context) {
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
 //	@Router		/api/v1/conversations/{c} [patch]
 func (h *ChatHandler) RenameConversation(c *gin.Context) {
-	var req struct {
-		Title string `json:"title" binding:"required"`
-	}
+	var req renameConversationReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.Fail(c, httpx.CodeValidation, "title 不能为空")
 		return
@@ -208,6 +213,12 @@ func (h *ChatHandler) Regenerate(c *gin.Context) {
 	writeSSE(c, events)
 }
 
+// messageFeedbackReq 点踩反馈请求体。
+type messageFeedbackReq struct {
+	Reason  int16  `json:"reason" binding:"required"` // 1=答案不相关 2=引用错误 3=内容过时 4=其他
+	Comment string `json:"comment"`                   // 补充说明（reason=4 必填）
+}
+
 // Feedback POST /api/v1/messages/{m}/feedback（所属用户）：点踩（重复覆盖）。
 //
 //	@Summary	点踩反馈
@@ -217,6 +228,7 @@ func (h *ChatHandler) Regenerate(c *gin.Context) {
 //	@Tags		messages
 //	@Accept		json
 //	@Produce	json
+//	@Param		body	body	messageFeedbackReq	true	"点踩原因与补充说明"
 //	@Success	200	{object}	object{message=string}
 //	@Param	m	path	integer	true	"回答消息 ID"
 //	@Failure	422	{object}	httpx.ErrorBody	"reason 缺省或非法（VALIDATION_FAILED）"
@@ -224,10 +236,7 @@ func (h *ChatHandler) Regenerate(c *gin.Context) {
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
 //	@Router		/api/v1/messages/{m}/feedback [post]
 func (h *ChatHandler) Feedback(c *gin.Context) {
-	var req struct {
-		Reason  int16  `json:"reason" binding:"required"`
-		Comment string `json:"comment"`
-	}
+	var req messageFeedbackReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.Fail(c, httpx.CodeValidation, "reason 不能为空")
 		return

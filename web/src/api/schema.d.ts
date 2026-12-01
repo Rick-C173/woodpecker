@@ -868,13 +868,7 @@ export interface paths {
             /** @description 条目定义 */
             requestBody: {
                 content: {
-                    "application/json": {
-                        is_default?: boolean;
-                        model_name?: string;
-                        params?: Record<string, never>;
-                        purpose?: string;
-                        service_id?: number;
-                    };
+                    "application/json": components["schemas"]["handler.createModelEntryReq"];
                 };
             };
             responses: {
@@ -1007,12 +1001,7 @@ export interface paths {
             /** @description 待修改字段（均可缺省） */
             requestBody: {
                 content: {
-                    "application/json": {
-                        is_default?: boolean;
-                        model_name?: string;
-                        params?: Record<string, never>;
-                        purpose?: string;
-                    };
+                    "application/json": components["schemas"]["handler.patchModelEntryReq"];
                 };
             };
             responses: {
@@ -1560,7 +1549,12 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 待更新的设置（至少提供一项） */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["service.UpdateRequest"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -1667,7 +1661,12 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 新用户信息 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.createUserReq"];
+                };
+            };
             responses: {
                 /** @description Created */
                 201: {
@@ -1735,7 +1734,12 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 待修改字段（均可缺省） */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.patchUserReq"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -2099,7 +2103,12 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 登录凭证 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.loginReq"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -2600,7 +2609,12 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 原密码与新密码 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.changePasswordReq"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -2661,7 +2675,12 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 用户名与密码 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.registerReq"];
+                };
+            };
             responses: {
                 /** @description 注册成功，直接返回登录态 */
                 201: {
@@ -2889,7 +2908,12 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 新标题 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.renameConversationReq"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -3643,7 +3667,17 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /**
+                         * Format: binary
+                         * @description 上传文件列表，字段名 files[]，可重复（≤50 个，单文件 ≤5MB）
+                         */
+                        files: string;
+                    };
+                };
+            };
             responses: {
                 /** @description Created */
                 201: {
@@ -3653,7 +3687,10 @@ export interface paths {
                     content: {
                         "application/json": {
                             items?: components["schemas"]["service.DocumentItem"][];
-                            rejected?: Record<string, never>[];
+                            rejected?: {
+                                code?: string;
+                                message?: string;
+                            }[];
                         };
                     };
                 };
@@ -3727,7 +3764,12 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 网页地址 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.createURLReq"];
+                };
+            };
             responses: {
                 /** @description Created */
                 201: {
@@ -4970,7 +5012,12 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 点踩原因与补充说明 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.messageFeedbackReq"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -5131,6 +5178,50 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Prometheus 运行指标
+         * @description 输出 text/plain 格式的运行指标：HTTP 请求计数/耗时（method/route/status）、
+         *     在途请求数、LLM 调用耗时与失败（llm_chat/llm_embed/llm_rerank）、
+         *     混合检索耗时（search_hybrid）、检索降级计数、对话首 token 时延（TTFT）、
+         *     asynq 队列深度（worker/all 模式周期采集）。
+         *
+         *     无需鉴权：仅含聚合统计，不含业务数据；公网暴露时可在反代层拦截该路径。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Prometheus 文本格式指标 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5392,13 +5483,38 @@ export interface components {
             kind: "token" | "ssh";
             secret: string;
         };
+        "handler.changePasswordReq": {
+            new_password: string;
+            old_password: string;
+        };
         "handler.confirmEmailChangeReq": {
             code: string;
+        };
+        "handler.createModelEntryReq": {
+            is_default?: boolean;
+            model_name: string;
+            params?: {
+                [key: string]: unknown;
+            };
+            purpose: string;
+            service_id: number;
         };
         "handler.createTokenReq": {
             /** @description 可空=永久；1~3650 */
             expires_in_days?: number;
             name: string;
+        };
+        "handler.createURLReq": {
+            /** @description 网页地址 */
+            url: string;
+        };
+        "handler.createUserReq": {
+            /** @description 是否管理员 */
+            is_admin?: boolean;
+            /** @description 初始密码，缺省则随机生成（≥8 位，AUTH_006） */
+            password?: string;
+            /** @description 用户名（唯一） */
+            username: string;
         };
         "handler.createUserResp": {
             /** @description 新用户 ID */
@@ -5419,6 +5535,16 @@ export interface components {
             port?: number;
             username?: string;
         };
+        "handler.loginReq": {
+            password: string;
+            username: string;
+        };
+        "handler.messageFeedbackReq": {
+            /** @description 补充说明（reason=4 必填） */
+            comment?: string;
+            /** @description 1=答案不相关 2=引用错误 3=内容过时 4=其他 */
+            reason: number;
+        };
         "handler.oidcSettingsRequest": {
             admin_claim?: string;
             admin_claim_value?: string;
@@ -5432,11 +5558,33 @@ export interface components {
             redirect_uri?: string;
             scopes?: string[];
         };
+        "handler.patchModelEntryReq": {
+            is_default?: boolean;
+            model_name?: string;
+            params?: {
+                [key: string]: unknown;
+            };
+            purpose?: string;
+        };
+        "handler.patchUserReq": {
+            /** @description 撤最后一个管理员 → USER_003 */
+            is_admin?: boolean;
+            /** @description 1=启用 2=禁用（禁用自己 → USER_002） */
+            status?: number;
+        };
         "handler.patchUserResp": {
             /** @description 用户 ID */
             id?: number;
             /** @description 结果说明 */
             message?: string;
+        };
+        "handler.registerReq": {
+            password: string;
+            username: string;
+        };
+        "handler.renameConversationReq": {
+            /** @description 新标题 */
+            title: string;
         };
         "handler.requestEmailChangeReq": {
             email: string;
@@ -5603,6 +5751,11 @@ export interface components {
             seq?: number;
             /** @description 来源分块内容快照 */
             snippet?: string;
+            /**
+             * @description 正文 [n] 的原始资料编号（1 基，与【资料】块编号一致）。
+             *     0 = 历史数据未知（阶段二前的落库引用无此信息）。
+             */
+            source_index?: number;
             /** @description 网页原文 URL（仅 url 类型文档） */
             source_url?: string;
         };
@@ -5940,6 +6093,11 @@ export interface components {
             page?: number;
             /** @description 每页条数（默认 20，最大 100） */
             page_size?: number;
+            /**
+             * @description 是否经过 rerank 精排（false = rerank 未配置或调用失败，结果为 RRF 融合序）。
+             *     阶段一可观测性：降级不再静默，前端可据此展示质量标记。
+             */
+            reranked?: boolean;
             /** @description 命中总数 */
             total?: number;
         };
@@ -5949,6 +6107,10 @@ export interface components {
             /** @description 排除规则是否已自定义 */
             exclusion_rules_customized?: boolean;
             /** @description 自助注册开关（POST /auth/register 是否可用，默认关闭，FR-01） */
+            self_register?: boolean;
+        };
+        "service.UpdateRequest": {
+            exclusion_rules?: string[];
             self_register?: boolean;
         };
     };

@@ -3,13 +3,14 @@
  * + 自助注册开关 toggle。保存走 PATCH（记审计 setting.update），成功后 invalidate。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RotateCcw, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { QueryBoundary } from '@/components/states/query-boundary';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PageHeader } from '@/components/shared/page-header';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { useAdminSettings, usePatchSettings } from '@/hooks/use-admin';
 import { ThemeSettingsSection } from '@/components/theme/theme-controls';
@@ -21,15 +22,22 @@ export function AdminSettingsPage() {
   const [rulesText, setRulesText] = useState('');
   const [selfRegister, setSelfRegister] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  // P1-5：载入时快照基线，用于「未保存更改」提示
+  const baselineRef = useRef('');
 
   // 数据到达后同步一次表单（后续以本地编辑态为准，避免保存后被 refetch 覆盖输入）
   useEffect(() => {
     if (settings.data && !loaded) {
-      setRulesText((settings.data.exclusion_rules ?? []).join('\n'));
-      setSelfRegister(settings.data.self_register === true);
+      const rulesTextNext = (settings.data.exclusion_rules ?? []).join('\n');
+      const selfRegisterNext = settings.data.self_register === true;
+      setRulesText(rulesTextNext);
+      setSelfRegister(selfRegisterNext);
+      baselineRef.current = JSON.stringify({ rulesText: rulesTextNext, selfRegister: selfRegisterNext });
       setLoaded(true);
     }
   }, [settings.data, loaded]);
+
+  const dirty = loaded && JSON.stringify({ rulesText, selfRegister }) !== baselineRef.current;
 
   const handleSave = () => {
     const rules = rulesText
@@ -39,7 +47,10 @@ export function AdminSettingsPage() {
     patchSettings.mutate(
       { exclusion_rules: rules, self_register: selfRegister },
       {
-        onSuccess: () => toast.success('设置已保存（已记入审计）'),
+        onSuccess: () => {
+          toast.success('设置已保存（已记入审计）');
+          baselineRef.current = JSON.stringify({ rulesText, selfRegister });
+        },
         onError: (e) => toast.error(e instanceof Error ? e.message : '保存失败'),
       },
     );
@@ -139,20 +150,29 @@ export function AdminSettingsPage() {
                     开启后登录页允许自助创建账号（默认关闭，FR-01）。
                   </p>
                 </div>
-                <label className="flex cursor-pointer items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
+                <div className="flex items-center gap-2">
+                  <Switch
                     checked={selfRegister}
-                    onChange={(e) => setSelfRegister(e.target.checked)}
-                    className="accent-[var(--primary)]"
+                    onCheckedChange={setSelfRegister}
+                    aria-label="自助注册开关"
                     data-testid="self-register-toggle"
                   />
-                  {selfRegister ? '已开启' : '已关闭'}
-                </label>
+                  <span className="text-sm text-[var(--muted)]">{selfRegister ? '已开启' : '已关闭'}</span>
+                </div>
               </div>
             </section>
 
-            <div className="flex justify-end">
+            {/* 粘性保存栏（P1-5）：含未保存更改提示 */}
+            <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-end gap-3 border-t border-[var(--border)] bg-[var(--card)] px-4 py-3 sm:-mx-4">
+              {dirty ? (
+                <span
+                  className="mr-auto inline-flex items-center gap-1.5 text-xs text-[var(--warning-text)]"
+                  data-testid="settings-dirty-hint"
+                >
+                  <span className="size-1.5 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+                  有未保存的更改
+                </span>
+              ) : null}
               <Button onClick={handleSave} disabled={patchSettings.isPending} data-testid="save-settings">
                 <Save aria-hidden="true" />
                 {patchSettings.isPending ? '保存中…' : '保存设置'}

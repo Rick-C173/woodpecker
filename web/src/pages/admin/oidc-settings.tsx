@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import { api } from '@/api/client';
 
 type OidcSettingsReq = Partial<{
@@ -66,21 +67,40 @@ export function AdminOidcSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<OidcTestResult | null>(null);
+  // P1-5：表单基线快照（载入完成/保存成功后同步），用于「未保存更改」提示
+  const [baseline, setBaseline] = useState<string | null>(null);
+  const [baselinePending, setBaselinePending] = useState(false);
 
   useEffect(() => {
     void (async () => {
       try {
         const { data, response } = await api.GET('/api/v1/admin/oidc-settings');
         if (!response.ok || !data) return;
-        if (data.configured === false) return; // 从未配置过 → 保持表单默认值
+        if (data.configured === false) {
+          // 从未配置过 → 保持表单默认值为基线
+          setBaselinePending(true);
+          return;
+        }
         setCfg(data);
         setHasSecret(true);
         setScopesText((data.scopes ?? []).join(' '));
+        setBaselinePending(true);
       } catch (e) {
         toastError(e);
       }
     })();
   }, []);
+
+  // P1-5：未保存更改 = 表单与基线快照不一致（secret 单独判断）
+  const snapshot = JSON.stringify({ ...cfg, scopes: scopesText, has_secret: hasSecret });
+  const dirty = baseline !== null && (snapshot !== baseline || secret.trim() !== '');
+
+  // 状态提交渲染后同步基线（载入完成 / 保存成功时触发）
+  useEffect(() => {
+    if (!baselinePending) return;
+    setBaseline(snapshot);
+    setBaselinePending(false);
+  }, [baselinePending, snapshot]);
 
   const handleSave = async () => {
     if (!cfg.issuer?.trim() || !cfg.client_id?.trim()) {
@@ -122,6 +142,7 @@ export function AdminOidcSettingsPage() {
       toast.success('SSO 配置已保存');
       setSecret('');
       setHasSecret(true);
+      setBaselinePending(true); // 以保存后的表单为新基线
     } catch (e) {
       toastError(e);
     } finally {
@@ -165,16 +186,15 @@ export function AdminOidcSettingsPage() {
               关闭后登录页隐藏 SSO 入口；配置保留不清空。
             </p>
           </div>
-          <label className="flex cursor-pointer items-center gap-2 text-sm">
-            <input
-              type="checkbox"
+          <div className="flex items-center gap-2">
+            <Switch
               checked={cfg.enabled === true}
-              onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })}
-              className="accent-[var(--primary)]"
+              onCheckedChange={(checked) => setCfg({ ...cfg, enabled: checked })}
+              aria-label="启用 SSO 登录"
               data-testid="oidc-enabled-toggle"
             />
-            {cfg.enabled ? '已启用' : '已关闭'}
-          </label>
+            <span className="text-sm text-[var(--muted)]">{cfg.enabled ? '已启用' : '已关闭'}</span>
+          </div>
         </div>
 
         <div className="grid gap-2">
@@ -288,7 +308,17 @@ export function AdminOidcSettingsPage() {
           管理员映射仅对 SSO 首次建号的用户生效；已有账号绑定后角色不变。
         </p>
 
-        <div className="flex justify-end">
+        {/* 粘性保存栏（P1-5）：长表单滚动到底部也能保存，含未保存提示 */}
+        <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-end gap-3 border-t border-[var(--border)] bg-[var(--card)] px-4 py-3 sm:-mx-4">
+          {dirty ? (
+            <span
+              className="mr-auto inline-flex items-center gap-1.5 text-xs text-[var(--warning-text)]"
+              data-testid="oidc-dirty-hint"
+            >
+              <span className="size-1.5 rounded-full bg-[var(--warning)]" aria-hidden="true" />
+              有未保存的更改
+            </span>
+          ) : null}
           <Button onClick={handleSave} disabled={saving} data-testid="save-oidc">
             {saving ? '保存中…' : '保存配置'}
           </Button>

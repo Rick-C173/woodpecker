@@ -6,9 +6,12 @@
 import { create } from 'zustand';
 
 interface UiState {
-  /** 知识库侧栏折叠 */
+  /** 知识库侧栏折叠（桌面 ≥lg；1024–1279 默认折叠，见初始值） */
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
+  /** 移动端导航抽屉（<lg 屏侧栏为 off-canvas） */
+  mobileNavOpen: boolean;
+  setMobileNavOpen: (open: boolean) => void;
   /** 命令面板（Ctrl+K）开关 */
   commandOpen: boolean;
   setCommandOpen: (open: boolean) => void;
@@ -23,8 +26,12 @@ interface UiState {
 }
 
 export const useUiStore = create<UiState>((set) => ({
-  sidebarCollapsed: false,
+  // 1024–1279 视口默认折叠为图标栏（评审 P0-1 断点策略）；≥1280 展开
+  sidebarCollapsed: typeof window !== 'undefined' && window.innerWidth < 1280,
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+
+  mobileNavOpen: false,
+  setMobileNavOpen: (open) => set({ mobileNavOpen: open }),
 
   commandOpen: false,
   setCommandOpen: (open) => set({ commandOpen: open }),

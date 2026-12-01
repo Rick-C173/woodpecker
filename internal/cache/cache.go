@@ -48,6 +48,9 @@ func (c *RedisCache) Get(ctx context.Context, key string) (val string, ok bool, 
 	return val, true, nil
 }
 
+// Client 暴露底层 Redis 客户端（组合根复用同一连接：分布式限流器等，阶段三）。
+func (c *RedisCache) Client() redis.UniversalClient { return c.rdb }
+
 func (c *RedisCache) Set(ctx context.Context, key, val string, ttl time.Duration) error {
 	return c.rdb.Set(ctx, key, val, ttl).Err()
 }
