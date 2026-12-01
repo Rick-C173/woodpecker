@@ -1,0 +1,264 @@
+// 本文件由 chat.go 拆分（阶段四-11）：问答 SSE 编排（FR-07）主题。
+package service
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"woodpecker/internal/llm"
+	"woodpecker/internal/model"
+	"woodpecker/internal/repo"
+)
+
+// persistTimeout 落库超时：客户端断开后 ctx 已取消，落库必须脱离该取消信号（P0-2）。
+const persistTimeout = 5 * time.Second
+
+// Ask 提问（FR-07）：返回事件通道（delta* → citations? → done；异常 error；ctx 取消=停止生成）。
+// 调用返回即完成校验与 user 消息落库；SSE 流式与 assistant 落库在后台进行。
+func (s *ChatService) Ask(ctx context.Context, convID, userID int64, isAdmin bool, content string) (<-chan ChatEvent, error) {
+	c, err := s.canAccess(ctx, convID, userID, isAdmin)
+	if err != nil {
+		return nil, err
+	}
+	if c.UserID != userID {
+		return nil, NewServiceError(CodeNotFound, "会话不存在")
+	}
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return nil, NewServiceError(CodeValidation, "提问内容不能为空")
+	}
+	if utf8.RuneCountInString(content) > chatMaxContentLen {
+		return nil, NewServiceError(CodeValidation, "提问不超过 4000 字符")
+	}
+
+	// user 消息先落库（提问已发生；停止生成也保留提问）
+	now := s.now()
+	msg := &model.Message{
+		ConversationID: convID, Role: model.MsgRoleUser, Content: content, CreatedAt: now,
+	}
+	if err := s.store.CreateMessage(ctx, msg); err != nil {
+		return nil, err
+	}
+	// 会话标题缺省取首条提问摘要（FR-09）
+	if c.Title == nil {
+		title := truncateRunes(content, titleMaxRunes)
+		c.Title = &title
+	}
+	c.UpdatedAt = now
+	if err := s.store.SaveConversation(ctx, c); err != nil {
+		return nil, err
+	}
+	return s.askCore(ctx, c, content, 0), nil
+}
+
+// Regenerate 重新生成（FR-07 例外）：替换指定回答内容（保留原提问）。
+func (s *ChatService) Regenerate(ctx context.Context, messageID, userID int64, isAdmin bool) (<-chan ChatEvent, error) {
+	m, err := s.store.GetMessageByID(ctx, messageID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return nil, NewServiceError(CodeNotFound, "消息不存在")
+		}
+		return nil, err
+	}
+	if m.Role != model.MsgRoleAssistant {
+		return nil, NewServiceError(CodeValidation, "仅回答消息可重新生成")
+	}
+	c, err := s.canAccess(ctx, m.ConversationID, userID, isAdmin)
+	if err != nil {
+		return nil, err
+	}
+	if c.UserID != userID {
+		return nil, NewServiceError(CodeNotFound, "会话不存在")
+	}
+	// 该回答前最近一条 user 消息为原提问
+	history, err := s.store.LastMessages(ctx, m.ConversationID, chatHistoryTurns+2)
+	if err != nil {
+		return nil, err
+	}
+	var question string
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].ID == messageID {
+			continue // 跳过被替换的回答本身
+		}
+		if history[i].Role == model.MsgRoleUser {
+			question = history[i].Content
+			break
+		}
+	}
+	if question == "" {
+		return nil, NewServiceError(CodeValidation, "未找到原提问")
+	}
+	return s.askCore(ctx, c, question, messageID), nil
+}
+
+// askCore 问答编排核心（SSE 事件流后台推进）。
+// replaceMsgID > 0 表示重新生成：更新该消息而非新建。
+func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, question string, replaceMsgID int64) <-chan ChatEvent {
+	ch := make(chan ChatEvent, 16)
+	go func() {
+		defer close(ch)
+		emit := func(e ChatEvent) bool {
+			select {
+			case ch <- e:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+
+		// 默认对话模型（缺省 → LLM 场景映射 MODEL_001）
+		cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeChat)
+		if err != nil {
+			emit(ChatEvent{Type: "error", Code: codeOfModel(err), Message: err.Error()})
+			return
+		}
+
+		// 检索 Top-5 引用（PRD R5）。基础设施失败（embedding 未配置/模型不可达/DB 错误）
+		// 显式报错终止本次回答（阶段一可观测性：不再静默无引用直答）；空命中（库内无
+		// 相关内容）仍走「依据不足」提示路径，由 buildChatSystem 的提示约束兜底。
+		var hits []SearchItem
+		if s.search != nil {
+			h, serr := s.search.SearchTopN(ctx, c.KBID, question, chatTopN)
+			if serr != nil {
+				emit(ChatEvent{Type: "error", Code: retrievalErrorCode(serr), Message: "检索服务暂时不可用：" + serr.Error()})
+				return
+			}
+			hits = h
+		}
+
+		// 多轮上下文（最近 N 条；重新生成时排除被替换的旧回答）+ token 预算裁剪（阶段二）：
+		// 资料与提问必保，超预算时从最旧丢弃历史行（prompt.go buildChatPromptBudgeted）。
+		history, _ := s.store.LastMessages(ctx, c.ID, chatHistoryTurns+2)
+		sys := buildChatSystem(hits)
+		prompt, truncated := buildChatPromptBudgeted(historyLines(history, replaceMsgID), question)
+		if truncated {
+			slog.Warn("prompt 超出预算，已从最旧丢弃历史", "conversation_id", c.ID,
+				"budget_runes", promptBudgetRunes, "prompt_version", chatPromptVersion)
+		}
+
+		// 生成回答（引用编号越界时重试一次，FR-07 输出校验）
+		var answer string
+		for attempt := 0; attempt < chatMaxAttempts; attempt++ {
+			stream, serr := s.streamer.ChatStream(ctx, cfg, llm.ChatRequest{System: sys, Prompt: prompt})
+			if serr != nil {
+				emit(ChatEvent{Type: "error", Code: "LLM_001", Message: serr.Error()})
+				return
+			}
+			var sb strings.Builder
+			generated := false
+			for delta := range stream {
+				sb.WriteString(delta.Content)
+				generated = true
+				if !emit(ChatEvent{Type: "delta", Content: delta.Content}) {
+					break // 客户端断开：中断生成，走下方落库（保留已生成部分）
+				}
+			}
+			if !generated && ctx.Err() == nil {
+				emit(ChatEvent{Type: "error", Code: "LLM_002", Message: "模型服务无有效响应"})
+				return
+			}
+			answer = strings.TrimSpace(sb.String())
+			if answer == "" {
+				answer = "（未生成内容）"
+			}
+			if ctx.Err() != nil || attempt == chatMaxAttempts-1 || !hasOutOfBoundsCitation(answer, len(hits)) {
+				break
+			}
+			// 回答引用了超出资料范围的编号 → 重新生成一次
+		}
+
+		// 引用事件：只发回答里真正标注过的 [n]（审计 P1-16）。
+		// 回答未引用任何命中（含「未找到足够依据」自述）→ cites 为空 → 不发明细帧；
+		// 落库与 SSE 使用同一份 cites，避免「库里 5 条、前端 1 条」的不一致。
+		cites := citationsOf(answer, hits)
+		promptTokens := utf8.RuneCountInString(prompt) + utf8.RuneCountInString(sys)
+		completionTokens := utf8.RuneCountInString(answer)
+
+		// done 时才写库（API设计.md §4）；中断标记 interrupted。
+		// 客户端断开后入参 ctx 已被取消，若沿用同一个 ctx 落库，database/sql 会立即返回
+		// context canceled，「已生成部分保留 + interrupted=true」就永远不成立（P0-2）。
+		// 故落库走脱离取消信号的 persistCtx（保留 ctx 的 value/trace，仅去掉取消与超时）。
+		interrupted := ctx.Err() != nil
+		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+		defer cancelPersist()
+		now := s.now()
+		pv := chatPromptVersion // prompt 模板版本溯源（messages.prompt_version，阶段二）
+		var savedMsgID int64
+		if replaceMsgID > 0 {
+			m, gerr := s.store.GetMessageByID(persistCtx, replaceMsgID)
+			if gerr != nil {
+				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
+				return
+			}
+			m.Content = answer
+			m.Interrupted = interrupted
+			m.PromptTokens = &promptTokens
+			m.CompletionTokens = &completionTokens
+			m.ModelEntryID = modelEntryID(cfg)
+			m.PromptVersion = &pv
+			if gerr := s.store.SaveMessage(persistCtx, m); gerr != nil {
+				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
+				return
+			}
+			if gerr := s.store.ReplaceCitations(persistCtx, replaceMsgID, citationModels(replaceMsgID, cites)); gerr != nil {
+				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
+				return
+			}
+			savedMsgID = replaceMsgID
+		} else {
+			m := &model.Message{
+				ConversationID: c.ID, Role: model.MsgRoleAssistant, Content: answer,
+				Interrupted: interrupted, PromptTokens: &promptTokens, CompletionTokens: &completionTokens,
+				ModelEntryID: modelEntryID(cfg), PromptVersion: &pv, CreatedAt: now,
+			}
+			if gerr := s.store.CreateMessage(persistCtx, m); gerr != nil {
+				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
+				return
+			}
+			if gerr := s.store.ReplaceCitations(persistCtx, m.ID, citationModels(m.ID, cites)); gerr != nil {
+				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
+				return
+			}
+			savedMsgID = m.ID
+		}
+		if len(cites) > 0 {
+			emit(ChatEvent{Type: "citations", Items: cites})
+		}
+		emit(ChatEvent{Type: "done", MessageID: savedMsgID, PromptTokens: promptTokens, CompletionTokens: completionTokens})
+	}()
+	return ch
+}
+
+// ---- prompt 组装已拆至 prompt.go（阶段二：预算裁剪 + 版本化） ----
+
+// codeOfModel 模型配置错误码映射（MODEL_001 等透传，其余 LLM_001）。
+func codeOfModel(err error) string {
+	var se *ServiceError
+	if errors.As(err, &se) {
+		return se.Code
+	}
+	return "LLM_001"
+}
+
+// retrievalErrorCode 检索失败的事件错误码：业务错误（如 MODEL_001 缺默认条目）原样透传，
+// 其余（DB 错误、非业务封装错误）统一归 RETRIEVAL_001。
+func retrievalErrorCode(err error) string {
+	var se *ServiceError
+	if errors.As(err, &se) {
+		return se.Code
+	}
+	return CodeRetrievalUnavailable
+}
+
+// modelEntryID 从配置提取默认条目 ID（溯源 messages.model_entry_id）。
+func modelEntryID(cfg llm.ResolvedConfig) *int64 {
+	if cfg.EntryID == 0 {
+		return nil
+	}
+	id := cfg.EntryID
+	return &id
+}

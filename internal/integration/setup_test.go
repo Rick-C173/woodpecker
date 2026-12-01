@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm"
 
 	"woodpecker/internal/database"
+	"woodpecker/internal/testdb"
 )
 
 type gormDB = gorm.DB
@@ -52,7 +53,9 @@ func truncateAll(db *gorm.DB) {
 	// 容器用户为超级用户可直接装扩展；本地库已装则跳过
 	_ = db.Exec("CREATE EXTENSION IF NOT EXISTS vector").Error
 	_ = db.Exec("CREATE EXTENSION IF NOT EXISTS pg_trgm").Error
-	// 清单须与 internal/repo/it_setup_test.go 的 itTruncate 保持一致（共 21 张），
-	// 否则文档/分块用例的脏数据会跨用例累积（审计 §3.4）。
-	_ = db.Exec("TRUNCATE users, audit_logs, settings, model_services, model_entries, knowledge_bases, kb_members, documents, document_files, ingest_tasks, chunks, conversations, messages, message_citations, feedbacks, invites, user_groups, group_members, kb_group_roles, api_tokens, user_avatars RESTART IDENTITY CASCADE").Error
+	// 阶段四-14：动态清表（information_schema 生成清单，排除 applied_migrations），
+	// 替代原硬编码 21 张表清单——新增表不再需要同步此处与 it_setup_test.go
+	if err := testdb.TruncateAll(db); err != nil {
+		panic(err) // 清表失败：用例数据不可信，直接终止（与 t.Fatalf 同效）
+	}
 }

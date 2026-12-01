@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"woodpecker/internal/database"
+	"woodpecker/internal/testdb"
 )
 
 var itDB *gorm.DB
@@ -50,14 +51,11 @@ func TestMain(m *testing.M) {
 }
 
 // itTruncate 清空业务表（每测试独立数据）。
-// 清单须与 internal/integration/setup_test.go 的 truncateAll 保持一致（共 21 张）。
+// 阶段四-14：清单由 information_schema 动态生成（testutil.TruncateAll），替代原硬编码
+// 21 张表清单——新增表不再需要同步此处与 internal/integration/setup_test.go。
 func itTruncate(t *testing.T) {
 	t.Helper()
-	err := itDB.Exec(`TRUNCATE users, audit_logs, settings, model_services, model_entries,
-		knowledge_bases, kb_members, documents, document_files, ingest_tasks, chunks,
-		conversations, messages, message_citations, feedbacks, invites,
-		user_groups, group_members, kb_group_roles, api_tokens, user_avatars RESTART IDENTITY CASCADE`).Error
-	if err != nil {
+	if err := testdb.TruncateAll(itDB); err != nil {
 		t.Fatalf("清空表失败: %v", err)
 	}
 }
