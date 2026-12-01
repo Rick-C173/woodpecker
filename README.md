@@ -15,7 +15,7 @@ AI 驱动的代码/技术文档知识库：把仓库、文档与网页摄取为�
 
 ## 技术栈
 
-Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（vector(1024)）· Redis · golang-migrate · golangci-lint
+Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（vector(1024)）· Redis · 自研迁移 runner（嵌入 SQL）· golangci-lint
 
 ## 快速开始
 
