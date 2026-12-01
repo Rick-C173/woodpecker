@@ -71,6 +71,11 @@ type Deps struct {
 	// 仍为 memory（防刷盘维度，单实例内语义足够，分布式由全局限流器承担）。
 	RateLimiter middleware.Limiter
 
+	// PublicRateLimiter 可选：公开认证端点 IP 限流器（P1-A：登录/注册/邀请校验/OIDC）。
+	// nil=按 PUBLIC_RATE_LIMIT_PER_MIN 进程内缺省；生产组合根按 RATE_LIMIT_BACKEND
+	// 注入 Redis 后端，使多副本共享计数。
+	PublicRateLimiter middleware.Limiter
+
 	// NoRoute 可选：非 API 路径兜底处理器——单二进制部署时内嵌前端 SPA
 	// （internal/web.Handler()，见 scripts/deploy 裸机方案）；为空保持 gin 默认 404。
 	NoRoute gin.HandlerFunc
@@ -108,8 +113,9 @@ func NewRouter(d Deps) *gin.Engine {
 	v1 := r.Group("/api/v1")
 	v1.GET("/healthz", Health()) // liveness：仅进程存活，不探测依赖（根路径不再提供副本）
 	v1.GET("/readyz", Readyz(pinger, d.RedisPinger))
-	// Prometheus 指标（阶段一可观测性）：无需鉴权，仅聚合统计；公网暴露时在反代层拦截
-	v1.GET("/metrics", Metrics())
+	// Prometheus 指标（阶段一可观测性）：仅聚合统计；公网部署时配置
+	// METRICS_ALLOW_CIDRS 做来源 IP 白名单（P1-C），为空保持旧行为（不限制）。
+	v1.GET("/metrics", middleware.IPAllowlist(cfg.MetricsAllowCIDRs), Metrics())
 
 	// 登录态全局限流（API 设计 §1，阈值可配 RATE_LIMIT_PER_MIN，<=0 关闭）：
 	// 后端按组合根注入（阶段三：memory / Redis 分布式，nil 回退 memory）
@@ -117,9 +123,13 @@ func NewRouter(d Deps) *gin.Engine {
 	if limiter == nil {
 		limiter = middleware.NewRateLimiter(cfg.RateLimitPerMin, time.Minute)
 	}
+	publicLimiter := d.PublicRateLimiter
+	if publicLimiter == nil {
+		publicLimiter = middleware.NewRateLimiter(cfg.PublicRateLimitPerMin, time.Minute)
+	}
 
 	// 各业务域（注册顺序与拆分前逐行等价）
-	registerAuth(v1, d)
+	registerAuth(v1, d, publicLimiter)
 	mustChangeOK := registerUserScope(v1, d, limiter)
 	registerKB(v1, mustChangeOK, d)
 	registerConversations(mustChangeOK, d)

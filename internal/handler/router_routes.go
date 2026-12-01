@@ -16,23 +16,25 @@ import (
 
 // registerAuth 认证公开端点：账密/自助注册/首管理员引导（P0-3）、邀请校验与持邀注册
 // （FR-16）、SSO / OIDC 全流程（FR-19；未启用时 login 404、前端按钮隐藏）。
-func registerAuth(v1 *gin.RouterGroup, d Deps) {
-	v1.POST("/auth/login", d.Auth.Login)
-	v1.POST("/auth/register", d.Auth.Register)
+// P1-A：全部公开端点按来源 IP 限流（无登录态可用的用户维度；Redis 后端时多副本共享）。
+func registerAuth(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
+	pub := v1.Group("", limiter.Handler(middleware.IPKey))
+	pub.POST("/auth/login", d.Auth.Login)
+	pub.POST("/auth/register", d.Auth.Register)
 	// 首管理员引导（P0-3）：公开端点，前端登录页据此显隐「初始化管理员」表单
-	v1.GET("/auth/bootstrap", d.Auth.BootstrapStatus)
+	pub.GET("/auth/bootstrap", d.Auth.BootstrapStatus)
 	// M10：邮箱邀请制（FR-16）公开端点
 	if d.Invite != nil {
-		v1.GET("/auth/invitations/:token", d.Invite.ValidateInvitation)
-		v1.POST("/auth/register/invited", d.Invite.RegisterInvited)
+		pub.GET("/auth/invitations/:token", d.Invite.ValidateInvitation)
+		pub.POST("/auth/register/invited", d.Invite.RegisterInvited)
 	}
 
 	// M13：SSO / OIDC（FR-19，公开）
 	if d.OIDC != nil {
-		v1.GET("/auth/oidc/status", d.OIDC.Status)
-		v1.GET("/auth/oidc/login", d.OIDC.Login)
-		v1.GET("/auth/oidc/callback", d.OIDC.Callback)
-		v1.POST("/auth/oidc/token", d.OIDC.TokenExchange)
+		pub.GET("/auth/oidc/status", d.OIDC.Status)
+		pub.GET("/auth/oidc/login", d.OIDC.Login)
+		pub.GET("/auth/oidc/callback", d.OIDC.Callback)
+		pub.POST("/auth/oidc/token", d.OIDC.TokenExchange)
 	}
 }
 

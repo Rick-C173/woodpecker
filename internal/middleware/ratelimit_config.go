@@ -23,7 +23,12 @@ const (
 // （backend=redis 时必须非 nil，复用 main 组合根的连接）；否则回退 memory。
 // backend 取值大小写不敏感；未知值按 memory（宽松处理，Validate 阶段报错更早）。
 func NewRateLimiterFromConfig(cfg *config.Config, rdb redis.UniversalClient) Limiter {
-	limit := cfg.RateLimitPerMin
+	return NewRateLimiterFromConfigWithLimit(cfg, rdb, cfg.RateLimitPerMin)
+}
+
+// NewRateLimiterFromConfigWithLimit 与 NewRateLimiterFromConfig 相同，但使用显式阈值
+// （P1-A 公开认证端点：同一后端类型、独立计数桶）。
+func NewRateLimiterFromConfigWithLimit(cfg *config.Config, rdb redis.UniversalClient, limit int) Limiter {
 	if strings.EqualFold(cfg.RateLimitBackend, RateLimitBackendRedis) && rdb != nil && limit > 0 {
 		return NewRedisLimiter(rdb, limit, time.Minute)
 	}

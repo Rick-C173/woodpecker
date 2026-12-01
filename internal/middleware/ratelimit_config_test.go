@@ -45,3 +45,22 @@ func TestRateLimiterFromConfig(t *testing.T) {
 	_, retry := ml.Allow("u:2")
 	assert.Equal(t, time.Minute, retry)
 }
+
+// P1-A：显式阈值构造（公开认证端点与全局限流共用后端类型、独立阈值）。
+func TestRateLimiterFromConfigWithLimit(t *testing.T) {
+	l := NewRateLimiterFromConfigWithLimit(&config.Config{}, nil, 2)
+	assert.IsType(t, &RateLimiter{}, l)
+	ok, _ := l.Allow("ip:192.0.2.1")
+	assert.True(t, ok)
+	ok, _ = l.Allow("ip:192.0.2.1")
+	assert.True(t, ok)
+	ok, _ = l.Allow("ip:192.0.2.1")
+	assert.False(t, ok, "显式阈值 2：第三次应拒绝")
+
+	// limit<=0 恒放行
+	unlimited := NewRateLimiterFromConfigWithLimit(&config.Config{}, nil, 0)
+	for i := 0; i < 5; i++ {
+		ok, _ := unlimited.Allow("ip:x")
+		assert.True(t, ok)
+	}
+}

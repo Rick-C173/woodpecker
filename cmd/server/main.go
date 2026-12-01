@@ -246,6 +246,13 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 
 	// M5：混合检索（FR-10）—— 查询向量化 + RRF 融合 + rerank 精排
 	searchSvc := service.NewSearchService(repo.NewSearchRepo(db), modelCfgSvc, provider, provider)
+	// P1-E：查询改写（默认关闭；启用后仅中文长问句触发，超时/失败回退原查询）
+	searchSvc.SetQueryRewriter(service.NewQueryRewriteService(modelCfgSvc, provider.ChatStream, service.QueryRewriteOptions{
+		Enabled:  cfg.QueryRewriteEnabled,
+		Timeout:  time.Duration(cfg.QueryRewriteTimeoutMS) * time.Millisecond,
+		MinRunes: cfg.QueryRewriteMinRunes,
+		CacheTTL: time.Duration(cfg.QueryRewriteCacheTTLMinutes) * time.Minute,
+	}))
 
 	// M6：对话问答（FR-07/08/09/14）—— SSE 流式问答 + 会话管理 + 引用落库 + 点踩反馈
 	chatSvc := service.NewChatService(repo.NewConversationRepo(db), kbs, modelCfgSvc, provider, searchSvc)
@@ -297,8 +304,11 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		// 全局限流后端（阶段三）：RATE_LIMIT_BACKEND=redis → 分布式固定窗口（复用缓存连接），
 		// 默认 memory 进程内；Redis 故障 fail-open（middleware.RateLimiterFromConfig）
 		RateLimiter: middleware.NewRateLimiterFromConfig(cfg, kvCache.Client()),
-		RedisPinger: kvCache.Ping,  // /api/v1/healthz、/api/v1/readyz 探测 Redis（队列与默认配置缓存，P2-27）
-		NoRoute:     web.Handler(), // 单二进制部署：内嵌前端 SPA（dist 未构建时返回指引页）
+		// P1-A：公开认证端点按 IP 限流（登录/注册/邀请校验/OIDC），与全局限流共用后端类型、
+		// 独立阈值与计数桶；多副本部署时 Redis 后端共享计数。
+		PublicRateLimiter: middleware.NewRateLimiterFromConfigWithLimit(cfg, kvCache.Client(), cfg.PublicRateLimitPerMin),
+		RedisPinger:       kvCache.Ping,  // /api/v1/healthz、/api/v1/readyz 探测 Redis（队列与默认配置缓存，P2-27）
+		NoRoute:           web.Handler(), // 单二进制部署：内嵌前端 SPA（dist 未构建时返回指引页）
 		OnAdminKBAccess: func(ctx context.Context, userID, kbID int64, method, path, ip string) {
 			auditSvc.Record(ctx, &userID, "kb.admin_access", "kb", &kbID,
 				map[string]any{"method": method, "path": path}, ip)

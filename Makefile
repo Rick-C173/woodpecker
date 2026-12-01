@@ -22,7 +22,7 @@ DOCS_DIR       := docs
 BACKUP_DIR     := bin/apifox-backup
 
 .DEFAULT_GOAL := help
-.PHONY: help run api worker build build-all test cover cover-html integration seed-dev seed-prod fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup clean
+.PHONY: help run api worker build build-all test cover cover-html integration seed-dev seed-prod fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup docker-build docker-up docker-down monitoring-up monitoring-down clean
 
 ## ---- 帮助 ----
 help:
@@ -52,6 +52,8 @@ help:
 	@echo   make docker-build              构建生产镜像(server + web)
 	@echo   make docker-up                 生产编排启动(需先配置 .env,见 deploy/.env.production.example)
 	@echo   make docker-down               停止生产编排
+	@echo   make monitoring-up             启动 Prometheus + Grafana(可选监控栈)
+	@echo   make monitoring-down           停止 Prometheus + Grafana
 	@echo   make web-install               前端安装依赖(npm ci)
 	@echo   make web                       前端开发服务器(Vite,5173,/api 代理 8080)
 	@echo   make web-test                  前端单元测试(vitest)
@@ -151,6 +153,16 @@ docker-up:
 
 docker-down:
 	docker compose down
+
+## 可选监控栈（P1-C）：Prometheus + Grafana，独立 compose 文件，不影响默认启动
+monitoring-up:
+	@-chcp 65001 >nul
+	docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
+	@echo Prometheus: http://localhost:$${PROMETHEUS_PORT:-9090}  Grafana: http://localhost:$${GRAFANA_PORT:-3000}
+	@-chcp 936 >nul
+
+monitoring-down:
+	docker compose -f docker-compose.yml -f docker-compose.monitoring.yml stop prometheus grafana
 
 ## ---- 前端(web/,Node 22+)----
 

@@ -84,6 +84,14 @@ func TestUserKey(t *testing.T) {
 	assert.Contains(t, UserKey(c2), "ip:")
 }
 
+// P1-A：公开认证端点没有登录用户，IPKey 只按来源 IP 计数，不受 CtxUserID 影响。
+func TestIPKey(t *testing.T) {
+	c := testCtx()
+	c.Request.RemoteAddr = "192.0.2.7:54321"
+	c.Set(CtxUserID, int64(42))
+	assert.Equal(t, "ip:192.0.2.7", IPKey(c))
+}
+
 // Retry-After 精确语义：retry = 窗口剩余时长（Allow）与整秒向上取整（Handler 头）。
 func TestRateLimiterRetryAfterValues(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

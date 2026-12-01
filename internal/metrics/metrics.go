@@ -6,7 +6,8 @@
 //   - HTTP 路由标签取 gin 路由模板（FullPath），未匹配路径（SPA 静态资源/404）计为
 //     "unmatched"，标签基数有界，不会随 URL 参数膨胀；
 //   - stage 维度：llm_chat（对话流式）/ llm_embed（向量化）/ llm_rerank（精排）/
-//     search_hybrid（混合检索 SQL）；失败原因以 reason 标签区分（error/unconfigured）；
+//     search_hybrid（混合检索 SQL）/ query_rewrite（P1-E 查询改写）；失败原因以 reason
+//     标签区分（error/unconfigured/timeout）；
 //   - 队列深度由 worker 包的采集循环周期性 Set（RunQueueMetrics），非拉取时为上次值。
 package metrics
 

@@ -82,12 +82,16 @@ type SearchService struct {
 	resolver SearchConfigResolver
 	embedder SearchEmbedder
 	reranker SearchReranker
+	rewriter QueryRewriter
 	now      func() time.Time
 }
 
 func NewSearchService(store SearchStore, resolver SearchConfigResolver, embedder SearchEmbedder, reranker SearchReranker) *SearchService {
 	return &SearchService{store: store, resolver: resolver, embedder: embedder, reranker: reranker, now: time.Now}
 }
+
+// SetQueryRewriter 注入查询改写器（P1-E；nil=不改写，保持原行为）。
+func (s *SearchService) SetQueryRewriter(r QueryRewriter) { s.rewriter = r }
 
 // Search 检索页：查询向量化 → 混合检索（RRF Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页。
 func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, perPage int) (*SearchResult, error) {
@@ -138,12 +142,22 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 		return nil, false, NewServiceError(CodeValidation, "查询词不超过 500 字符")
 	}
 
+	// 查询改写（P1-E）：仅对中文长问句按需触发；失败/超时静默回退原查询，
+	// 不阻断检索。改写结果用于向量化与关键词两路；rerank 仍用用户原问句。
+	retrievalQuery := q
+	if s.rewriter != nil {
+		rewritten, rerr := s.rewriter.Rewrite(ctx, q)
+		if rerr == nil && rewritten != "" {
+			retrievalQuery = rewritten
+		}
+	}
+
 	// 查询向量化（默认 embedding 条目；缺省 → MODEL_001）
 	cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeEmbedding)
 	if err != nil {
 		return nil, false, err
 	}
-	vecs, err := s.embedder.Embed(ctx, cfg, []string{q})
+	vecs, err := s.embedder.Embed(ctx, cfg, []string{retrievalQuery})
 	if err != nil {
 		return nil, false, err
 	}
@@ -153,7 +167,7 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 
 	// 混合检索（DB 侧耗时单独计量；向量化/精排的耗时与失败由 llm.Provider 层埋点覆盖）
 	start := time.Now()
-	hits, err := s.store.HybridSearch(ctx, kbID, vecs[0], q, searchCandidates)
+	hits, err := s.store.HybridSearch(ctx, kbID, vecs[0], retrievalQuery, searchCandidates)
 	metrics.ObserveStage("search_hybrid", time.Since(start))
 	if err != nil {
 		metrics.StageFailure("search_hybrid", "error")

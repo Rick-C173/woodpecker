@@ -3,27 +3,25 @@
 // 阶段二评测集（md/核心架构与痛点.md §7 阶段二-4）：**真实语料**上的混合检索回归。
 //
 // 与 TestRetrievalEvalIT（G10 合成语料）互补：
-//   - 语料 = 仓库 md/ 目录的真实中文技术文档（rag.Chunk 真实切块器入库），
-//     而非手写的 8 段合成文本——切块行为（标题路径/行号/块长）参与评测；
+//   - 语料 = testdata/real_corpus 的 15 篇真实中文技术文档快照（P1-B 冻结；rag.Chunk
+//     真实切块入库），快照缺失时回退仓库 md/；快照随仓库提交，CI 可复跑；
 //   - 向量 = 确定性基向量模拟 embedding 语义锚定（真实 embedding 需外部 API，集成测试
 //     不出网；调参笔记 §4 预留的扩展路径）；关键词侧 pg_trgm 对真实内容真实匹配；
-//   - 问题 = 面向真实文档内容编写的自然语言问题（关键词类查询词取自文档原文）。
+//   - 问题 = 34 个关键词类 + 5 个锚定类自然语言问题。
 //
 // 评测口径：recall@1（引用准确率的检索侧代理——Top1 即期望来源的比例）、
 // recall@5、MRR。
 //
-// 分组判定（阶段二实测结论，见调参笔记 §4）：
+// 分组判定（阶段二/P1-B 实测结论，见调参笔记 §4）：
 //   - 锚定类（exact/noisy，向量语义可预言）：切块/阈值/融合/排序的回归门禁，recall@5 ≥ 0.9；
-//   - 关键词类（向量侧噪声，纯靠 pg_trgm 对真实中文长问句匹配）：**现状记录**，不设
-//     通过阈值——真实中文长问句的 trigram 相似度普遍 ≤ 0.05（痛点 C1 的量化证据，
-//     zhparser/查询改写的立项依据），跌破当前实测基线时以 WARN 提示而非 FAIL。
-//
-// 前提：md/ 目录存在（本地开发与沙箱环境；CI 不提交 md/，该评测在 CI 跳过——
-// 管道回归兜底由合成语料 TestRetrievalEvalIT 承担）。
+//   - 关键词类（向量侧噪声，纯靠 pg_trgm 对真实中文长问句匹配）：冻结基线 2/34
+//     （recall@5=0.06），跌破即 FAIL；EVAL_REWRITE=1 时用 testdata/eval_rewrites.json
+//     做改写 A/B（当前夹具 9/34，recall@5=0.26）。
 package repo
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +38,11 @@ import (
 
 // realEvalVecStride 每篇文档基向量在 1024 维中的占位间隔（容量 1024/32=32 篇）。
 const realEvalVecStride = 32
+
+// keywordHitAt5Floor 关键词类 recall@5 冻结基线（P1-B，2026-12-01 实测）：
+// 34 题命中 2 题（recall@5=0.06）。用命中数而非浮点数做门禁，避免 2/34 的精度误差。
+// 改写/分词实验以本值为对照；跌破即回退。
+const keywordHitAt5Floor = 2
 
 // realEvalUnitVec 第 idx 篇文档的基向量（占位 1.0 + 抖动 0.1，位置互不重叠 → 严格正交）。
 func realEvalUnitVec(idx int) []float32 {
@@ -71,12 +74,20 @@ type realEvalCase struct {
 }
 
 func TestRealCorpusRetrievalEvalIT(t *testing.T) {
-	// 语料源：仓库 md/ 目录（真实中文技术文档；不入 git，缺失环境跳过）
+	// 语料源（P1-B 冻结基线）：优先 testdata/real_corpus 快照（入库、CI 可跑），
+	// 快照缺失时回退仓库 md/（本地开发）。
+	snapshotDir := filepath.Join("testdata", "real_corpus")
 	mdDir := filepath.Join("..", "..", "md")
-	entries, err := os.ReadDir(mdDir)
-	if err != nil {
-		t.Skipf("md/ 目录不可读（CI 或非仓库根环境），真实语料评测跳过: %v", err)
+	corpusDir := snapshotDir
+	entries, err := os.ReadDir(corpusDir)
+	if err != nil || len(entries) == 0 {
+		corpusDir = mdDir
+		entries, err = os.ReadDir(corpusDir)
 	}
+	if err != nil {
+		t.Skipf("评测语料不可读（快照与 md/ 均缺失），真实语料评测跳过: %v", err)
+	}
+	t.Logf("语料源：%s", corpusDir)
 	var files []string
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
@@ -84,9 +95,9 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 		}
 	}
 	if cap := evalDims / realEvalVecStride; len(files) > cap {
-		files = files[:cap] // 超容量截断（当前 md/ 17 篇 < 32）
+		files = files[:cap] // 超容量截断（当前快照 15 篇 < 32）
 	}
-	require.NotEmpty(t, files, "md/ 目录无评测语料")
+	require.NotEmpty(t, files, "评测语料为空")
 
 	itTruncate(t)
 	ctx := context.Background()
@@ -101,7 +112,7 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 
 	totalChunks := 0
 	for i, name := range files {
-		raw, rerr := os.ReadFile(filepath.Join(mdDir, name))
+		raw, rerr := os.ReadFile(filepath.Join(corpusDir, name))
 		require.NoError(t, rerr, "读取语料 %s", name)
 		blocks := rag.Chunk("markdown", string(raw))
 		require.NotEmpty(t, blocks, "%s 切块不应为空", name)
@@ -127,7 +138,8 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 	}
 	t.Logf("语料：%d 篇真实 md 文档，%d 个真实切块", len(files), totalChunks)
 
-	// 问题清单（面向真实文档内容编写；keyword 类查询词取自文档原文，测真实 trigram 召回）
+	// 问题清单（面向真实文档内容编写；keyword 类查询词取自文档原文，测真实 trigram 召回）。
+	// P1-B：keyword 题集扩到 30+，基线以本文件与调参笔记 §4 的单一数字为准。
 	cases := []realEvalCase{
 		{"关键词-限流阈值", "限流的全局阈值是每分钟多少次请求", "keyword", "md/API设计.md"},
 		{"关键词-trgm阈值", "pg_trgm 相似度阈值为什么调低", "keyword", "md/调参笔记.md"},
@@ -135,15 +147,50 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 		{"关键词-连接池", "数据库连接池的默认参数是多少", "keyword", "md/数据库设计.md"},
 		{"关键词-心跳间隔", "SSE 心跳是多少秒发一次", "keyword", "md/API设计.md"},
 		{"关键词-点踩原因", "点踩反馈的原因有哪几个档位", "keyword", "md/PRD.md"},
-		{"关键词-引用抽屉", "引用抽屉打开错位的缺陷怎么修复", "keyword", "md/P0修复方案.md"},
+		{"关键词-页面拆分", "前端超长页面按什么思路拆分", "keyword", "md/前端体验改进方案.md"},
 		{"关键词-MCP形态", "MCP 有哪两种接入形态", "keyword", "md/MCP接入指南.md"},
 		{"关键词-数据库备份", "如何备份 PostgreSQL 数据库", "keyword", "md/运行手册.md"},
 		{"关键词-OIDC防护", "OIDC 登录用哪些机制防攻击", "keyword", "md/技术选型.md"},
+		{"关键词-库可见性", "知识库可见性私有和全员可见怎么区分", "keyword", "md/PRD.md"},
+		{"关键词-用户组授权", "用户组授权与直接授权的角色怎么取", "keyword", "md/开发计划.md"},
+		{"关键词-审计动作数", "审计动作枚举一共覆盖了多少项", "keyword", "md/开发计划.md"},
+		{"关键词-上传大小", "单个上传文件的大小上限是多少", "keyword", "md/PRD.md"},
+		{"关键词-仓库文件上限", "单个 Git 仓库最多允许多少个文件", "keyword", "md/PRD.md"},
+		{"关键词-切块长度", "切块的最大长度是多少 rune", "keyword", "md/调参笔记.md"},
+		{"关键词-切块重叠", "递归字符切块的重叠窗口是多少", "keyword", "md/调参笔记.md"},
+		{"关键词-向量阈值", "向量余弦距离阈值取多少", "keyword", "md/调参笔记.md"},
+		{"关键词-rerank降级", "rerank 未配置或失败时怎么降级", "keyword", "md/调参笔记.md"},
+		{"关键词-引用条数", "问答引用最多返回几条依据", "keyword", "md/核心架构与痛点.md"},
+		{"关键词-Token上限", "每个用户最多可以创建多少个 API Token", "keyword", "md/开发计划.md"},
+		{"关键词-邀请有效期", "邮箱邀请的 token 有效期是多少天", "keyword", "md/PRD.md"},
+		{"关键词-改密失效", "修改密码后旧的 JWT 是否立即失效", "keyword", "md/API设计.md"},
+		{"关键词-僵尸超时", "worker 僵尸任务的心跳超时默认几分钟", "keyword", "md/运行手册.md"},
+		{"关键词-密度模式", "前端普通用户和管理端的密度模式怎么区分", "keyword", "md/前端架构设计.md"},
+		{"关键词-命令面板", "命令面板的全局快捷键是什么", "keyword", "md/前端架构设计.md"},
+		{"关键词-历史条数", "多轮问答固定携带最近多少条历史消息", "keyword", "md/核心架构与痛点.md"},
+		{"关键词-source_index", "引用契约里的 source_index 是什么含义", "keyword", "md/API设计.md"},
+		{"关键词-迁移回滚", "迁移没有 down 脚本时如何回滚", "keyword", "md/运行手册.md"},
+		{"关键词-Redis高可用", "Redis 单点有哪些高可用建议", "keyword", "md/运行手册.md"},
+		{"关键词-WORKER_ID", "多副本 worker 为什么必须设置唯一标识", "keyword", "md/运行手册.md"},
+		{"关键词-反馈统计", "反馈统计接口按哪些维度聚合", "keyword", "md/API设计.md"},
+		{"关键词-多租户", "系统是否支持多租户和计费配额", "keyword", "md/PRD.md"},
+		{"关键词-PDF", "PDF 和 Office 文档接入是否已支持", "keyword", "md/PRD.md"},
 		{"融合-检索算法", "混合检索用的是什么融合算法", "noisy", "md/技术选型.md"},
 		{"权限-角色分级", "知识库成员角色有哪几级权限", "exact", "md/PRD.md"},
-		{"前端-密度模式", "前端两套密度模式怎么设计", "noisy", "md/前端整体重构规划.md"},
+		{"前端-密度模式", "前端两套密度模式怎么设计", "noisy", "md/前端架构设计.md"},
 		{"摄取-重试上限", "文档摄取任务失败重试几次", "noisy", "md/PRD.md"},
 		{"邀请-有效期", "邮箱邀请的 token 有效期是多少天", "exact", "md/PRD.md"},
+	}
+
+	// P1-B 改写对照：EVAL_REWRITE=1/on 时用 testdata/eval_rewrites.json 的改写结果
+	// 替换 keyword 参数（向量侧保持合成噪声），用于改写前后 A/B；默认关闭。
+	useRewrites := strings.EqualFold(os.Getenv("EVAL_REWRITE"), "on") || os.Getenv("EVAL_REWRITE") == "1"
+	rewrites := loadEvalRewrites(t)
+	if useRewrites {
+		t.Logf("改写对照已启用：%d 条 fixture", len(rewrites))
+	}
+	for _, tc := range cases {
+		require.Contains(t, files, strings.TrimPrefix(tc.expected, "md/"), "评测期望文件不在语料快照中：%s", tc.expected)
 	}
 
 	search := NewSearchRepo(itDB)
@@ -161,7 +208,13 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 		default:
 			qvec = evalKeywordVec()
 		}
-		hits, err := search.HybridSearch(ctx, kb.ID, qvec, tc.query, 50)
+		query := tc.query
+		if useRewrites {
+			if rw, ok := rewrites[tc.name]; ok && strings.TrimSpace(rw) != "" {
+				query = strings.TrimSpace(rw)
+			}
+		}
+		hits, err := search.HybridSearch(ctx, kb.ID, qvec, query, 50)
 		require.NoError(t, err, tc.name)
 
 		rank := -1
@@ -208,10 +261,15 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 	if kwN > 0 {
 		kwRecall5 = float64(kwHitAt5) / float64(kwN)
 	}
-	t.Logf("关键词类现状（%d 题，不断言）：recall@5=%.2f——真实中文长问句 trigram 召回短板的量化记录（zhparser/查询改写立项依据）",
-		kwN, kwRecall5)
+	t.Logf("关键词类现状（%d 题，基线 %d/%d）：recall@5=%.2f——真实中文长问句 trigram 召回短板的量化记录（zhparser/查询改写立项依据）",
+		kwN, keywordHitAt5Floor, kwN, kwRecall5)
 	assert.GreaterOrEqual(t, recall5, 0.90, "锚定类 recall@5 跌破基线即切块/阈值/融合/排序回归（基线见调参笔记 §4）")
 	assert.GreaterOrEqual(t, mrr, 0.75, "锚定类 MRR 基线（调参笔记 §4）")
+	if useRewrites {
+		assert.Greater(t, kwHitAt5, keywordHitAt5Floor, "改写夹具应优于未改写基线；否则说明 fixture 或评测口径失效")
+	} else {
+		assert.GreaterOrEqual(t, kwHitAt5, keywordHitAt5Floor, "关键词类命中数跌破 P1-B 冻结基线（改写 A/B 以本值为对照）")
+	}
 }
 
 // indexOfFile 文件名在语料清单中的下标（决定基向量槽位）。
@@ -223,4 +281,16 @@ func indexOfFile(files []string, path string) int {
 		}
 	}
 	return 0
+}
+
+// loadEvalRewrites 读取改写夹具（P1-B；文件缺失返回空，不阻断默认评测）。
+func loadEvalRewrites(t *testing.T) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "eval_rewrites.json"))
+	if err != nil {
+		return nil
+	}
+	var m map[string]string
+	require.NoError(t, json.Unmarshal(raw, &m), "解析 testdata/eval_rewrites.json")
+	return m
 }

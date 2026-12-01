@@ -103,5 +103,10 @@ func UserKey(c *gin.Context) string {
 	if id := UserID(c); id > 0 {
 		return "u:" + strconv.FormatInt(id, 10)
 	}
+	return IPKey(c)
+}
+
+// IPKey 按客户端 IP 限流（P1-A：公开认证端点无登录态，按来源 IP 防撞库/刷接口）。
+func IPKey(c *gin.Context) string {
 	return "ip:" + c.ClientIP()
 }

@@ -144,13 +144,14 @@ func TestRetrievalEvalIT(t *testing.T) {
 	search := NewSearchRepo(itDB)
 	hitAt5, mrr := 0, 0.0
 	t.Logf("%-24s %-8s %-42s %s", "case", "kind", "expected", "top1")
-	for i, tc := range cases {
+	for _, tc := range cases {
 		var qvec []float32
 		switch tc.kind {
 		case "exact":
-			qvec = evalExactVec(i)
+			qvec = evalExactVec(indexOfEvalDoc(corpus, tc.expected))
 		case "noisy":
-			qvec = evalNoisyVec(i, (i+1)%len(corpus))
+			self := indexOfEvalDoc(corpus, tc.expected)
+			qvec = evalNoisyVec(self, (self+1)%len(corpus))
 		default:
 			qvec = evalKeywordVec()
 		}
@@ -184,6 +185,16 @@ func fileOf(h SearchHit) string {
 		return fmt.Sprintf("%s:%d", *h.FilePath, derefInt(h.LineStart))
 	}
 	return "(nil)"
+}
+
+// indexOfEvalDoc 期望文件在合成语料中的下标（向量槽位按文档绑定，不按用例序号）。
+func indexOfEvalDoc(corpus []evalDoc, path string) int {
+	for i, d := range corpus {
+		if d.path == path {
+			return i
+		}
+	}
+	return 0
 }
 
 func derefInt(p *int) int {

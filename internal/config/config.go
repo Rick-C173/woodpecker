@@ -67,9 +67,15 @@ type Config struct {
 
 	// 限流（API 设计 §1）：登录态全局窗口限流，req/min/用户，<=0 关闭
 	RateLimitPerMin int
-	// 限流后端（阶段三）：memory=进程内（默认，单实例）；redis=分布式固定窗口（多实例
-	// 共享计数，Redis 故障 fail-open）。由 middleware.NewRateLimiterFromConfig 消费。
+	// PublicRateLimitPerMin 公开认证端点 IP 限流（P1-A：登录/注册/邀请校验/OIDC），
+	// req/min/IP，<=0 关闭。默认 60，避免正常登录与邀请流程被误伤。
+	PublicRateLimitPerMin int
+	// RateLimitBackend 限流后端（阶段三）：memory=进程内（默认，单实例）；redis=分布式固定窗口
+	// （多实例共享计数，Redis 故障 fail-open）。由 middleware.NewRateLimiterFromConfig 消费。
 	RateLimitBackend string
+	// MetricsAllowCIDRs Prometheus 指标端点的来源 IP 白名单（P1-C）：逗号分隔的 IP/CIDR。
+	// 空=不限制（向后兼容；公网部署建议配置）。非空但无有效条目时拒绝所有来源（fail-closed）。
+	MetricsAllowCIDRs string
 
 	// 密码策略（PRD FR-01）
 	PasswordMinLen        int // 密码最小长度
@@ -130,6 +136,16 @@ type Config struct {
 	// <=0 关闭定时同步（webhook 触发不受影响）。默认 30。
 	GitAutoSyncMinutes int
 
+	// QueryRewriteEnabled 查询改写开关（P1-E）：对中文长问句用 LLM 改写检索词。
+	// 默认关闭，避免默认增加每问一次 LLM 调用与 TTFT；启用后失败/超时自动回退原查询。
+	QueryRewriteEnabled bool
+	// QueryRewriteTimeoutMS 单次改写超时（毫秒，默认 800）。
+	QueryRewriteTimeoutMS int
+	// QueryRewriteMinRunes 触发改写的最小查询长度（rune，默认 10）。
+	QueryRewriteMinRunes int
+	// QueryRewriteCacheTTLMinutes 改写结果缓存 TTL（分钟，默认 10；<=0 不缓存）。
+	QueryRewriteCacheTTLMinutes int
+
 	// MCPSelfURL Streamable HTTP MCP 端点（/api/v1/mcp，M17）回环调用本进程 REST API 的
 	// 自访问地址。工具层回环调用 /api/v1 走完整鉴权链，权限 = 调用者本人；
 	// 缺省由 APP_PORT 推导（http://127.0.0.1:{Port}）。仅当 server 监听地址与
@@ -180,8 +196,10 @@ func Load() *Config {
 		LogToFile:     envBool("LOG_TO_FILE", false),
 		LogFilePath:   envStr("LOG_FILE_PATH", "logs/app.log"),
 
-		RateLimitPerMin:  envInt("RATE_LIMIT_PER_MIN", 100),
-		RateLimitBackend: envStr("RATE_LIMIT_BACKEND", "memory"),
+		RateLimitPerMin:       envInt("RATE_LIMIT_PER_MIN", 100),
+		PublicRateLimitPerMin: envInt("PUBLIC_RATE_LIMIT_PER_MIN", 60),
+		RateLimitBackend:      envStr("RATE_LIMIT_BACKEND", "memory"),
+		MetricsAllowCIDRs:     envStr("METRICS_ALLOW_CIDRS", ""),
 
 		PasswordMinLen:        envInt("PASSWORD_MIN_LEN", 8),
 		PasswordLockThreshold: envInt("PASSWORD_LOCK_THRESHOLD", 5),
@@ -210,6 +228,11 @@ func Load() *Config {
 		WorkerZombieTimeoutMinutes: envInt("WORKER_ZOMBIE_TIMEOUT_MINUTES", DefaultWorkerZombieTimeoutMinutes),
 		WorkerZombieSweepMinutes:   envInt("WORKER_ZOMBIE_SWEEP_MINUTES", DefaultWorkerZombieSweepMinutes),
 		GitAutoSyncMinutes:         envInt("GIT_AUTO_SYNC_MINUTES", DefaultGitAutoSyncMinutes),
+
+		QueryRewriteEnabled:         envBool("QUERY_REWRITE_ENABLED", false),
+		QueryRewriteTimeoutMS:       envInt("QUERY_REWRITE_TIMEOUT_MS", 800),
+		QueryRewriteMinRunes:        envInt("QUERY_REWRITE_MIN_RUNES", 10),
+		QueryRewriteCacheTTLMinutes: envInt("QUERY_REWRITE_CACHE_TTL_MINUTES", 10),
 
 		MCPDisableLocalhostProtection: envBool("MCP_DISABLE_LOCALHOST_PROTECTION", false),
 	}
