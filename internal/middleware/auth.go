@@ -8,6 +8,7 @@ import (
 
 	"woodpecker/internal/httpx"
 	"woodpecker/internal/jwt"
+	"woodpecker/internal/model"
 )
 
 // M15（FR-20）双凭证：JWT 服务交互式会话；个人 API Token（wpk_ 前缀）服务机器客户端
@@ -17,6 +18,8 @@ const (
 	CtxIsAdmin = "is_admin"
 	// CtxMustChangePassword 当前会话是否被标记「首次登录必须修改初始密码」。
 	CtxMustChangePassword = "must_change_password"
+	// CtxTokenScope API Token 的权限范围（P2-B；JWT 会话固定 full）。
+	CtxTokenScope = "token_scope"
 )
 
 // UserState Auth 中间件所需的用户状态快照。
@@ -32,9 +35,9 @@ type UserState struct {
 // UserLookup 按 user_id 取用户状态；找不到/出错视为登录状态失效。
 type UserLookup func(c *gin.Context, userID int64) (UserState, error)
 
-// TokenLookup 校验 API Token 明文（wpk_ 前缀），返回所属用户 ID；
+// TokenLookup 校验 API Token 明文（wpk_ 前缀），返回所属用户 ID 与 scope；
 // 无效/吊销/过期由实现返回 *service.ServiceError（TOK_002）。
-type TokenLookup func(c *gin.Context, bearer string) (int64, error)
+type TokenLookup func(c *gin.Context, bearer string) (int64, string, error)
 
 // Auth 双凭证鉴权（API 设计 §1）：
 //   - Bearer 串带 wpk_ 前缀 → API Token 路径：token 校验（TOK_002）→ 用户状态回查
@@ -53,7 +56,7 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 			return
 		}
 		if strings.HasPrefix(tokenStr, httpx.TokenPrefix) && tokens != nil {
-			userID, err := tokens(c, tokenStr)
+			userID, scope, err := tokens(c, tokenStr)
 			if err != nil {
 				httpx.AbortFailWith(c, http.StatusUnauthorized, httpx.CodeTokenInvalid, "API Token 无效或已吊销/过期")
 				return
@@ -70,6 +73,7 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 			c.Set(CtxUserID, userID)
 			c.Set(CtxIsAdmin, state.IsAdmin)
 			c.Set(CtxMustChangePassword, false)
+			c.Set(CtxTokenScope, scope)
 			c.Next()
 			return
 		}
@@ -94,6 +98,7 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 		c.Set(CtxUserID, claims.UserID)
 		c.Set(CtxIsAdmin, claims.IsAdmin)
 		c.Set(CtxMustChangePassword, state.MustChangePassword)
+		c.Set(CtxTokenScope, model.TokenScopeFull)
 		c.Next()
 	}
 }
@@ -155,4 +160,32 @@ func UserID(c *gin.Context) int64 {
 func IsAdmin(c *gin.Context) bool {
 	v, ok := c.Get(CtxIsAdmin)
 	return ok && v == true
+}
+
+// TokenScope 当前凭证的 API Token scope；JWT 会话返回 full。
+func TokenScope(c *gin.Context) string {
+	v, ok := c.Get(CtxTokenScope)
+	if !ok {
+		return model.TokenScopeFull
+	}
+	if s, ok := v.(string); ok && s != "" {
+		return s
+	}
+	return model.TokenScopeFull
+}
+
+// RequireTokenWrite API Token 只读 scope 的写方法拦截（P2-B）：read token 仅允许
+// GET/HEAD/OPTIONS，其余方法返回 403 TOK_003。必须挂在 Auth 之后。
+func RequireTokenWrite() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if TokenScope(c) == model.TokenScopeRead {
+			switch c.Request.Method {
+			case http.MethodGet, http.MethodHead, http.MethodOptions:
+			default:
+				httpx.AbortFailWith(c, http.StatusForbidden, httpx.CodeTokenScope, "API Token 为只读权限，不可执行写操作")
+				return
+			}
+		}
+		c.Next()
+	}
 }

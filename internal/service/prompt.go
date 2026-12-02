@@ -16,6 +16,13 @@ import (
 // 预算裁剪（历史从最旧丢弃）；v1 = M6 初版（无预算控制，历史固定 8 条全量拼接）。
 const chatPromptVersion = "v2"
 
+// chatContinuationPromptVersion 续写模板版本（P2-A）：与普通回答区分，便于质量回溯。
+const chatContinuationPromptVersion = "v3-continue"
+
+// promptContinueTailRunes 续写时携带的「已生成回答末尾」上限：
+// 模型只需看到中断处附近的上下文，过长部分从头部截断（前缀标注"前略"）。
+const promptContinueTailRunes = 2000
+
 // 预算参数（rune 粗算 ≈ token 上限：中文 1 rune 约 0.6~1 token，按 1:1 保守估算）。
 const (
 	// promptBudgetRunes system + 历史 + 提问的总预算。
@@ -97,6 +104,77 @@ func renderPrompt(history []string, question string) string {
 	b.WriteString("【提问】\n")
 	b.WriteString(question)
 	return b.String()
+}
+
+// buildChatContinueSystem 续写系统提示：在普通系统提示后追加「只输出续写部分」约束。
+func buildChatContinueSystem(hits []SearchItem) string {
+	return buildChatSystem(hits) + "\n\n【续写任务】上一轮回答因连接中断未完成。请仅输出续写部分，紧接中断处继续；不要重复已有内容，不要重新开头；继续遵守引用编号规则。"
+}
+
+// buildChatContinuePromptBudgeted 续写 prompt：历史按预算裁剪；已生成回答只带末尾
+// promptContinueTailRunes，避免重复占用预算。返回是否发生裁剪（历史或回答尾部）。
+func buildChatContinuePromptBudgeted(history []string, question, partial string) (string, bool) {
+	qRunes := utf8.RuneCountInString(question)
+	// 已生成回答的尾部预算：至少给提问与框架留出空间，剩余给尾部。
+	tailBudget := promptBudgetRunes - qRunes - promptOverheadRunes
+	if tailBudget < 0 {
+		tailBudget = 0
+	}
+	if tailBudget > promptContinueTailRunes {
+		tailBudget = promptContinueTailRunes
+	}
+	tail, partialTruncated := lastRunes(partial, tailBudget)
+
+	avail := promptBudgetRunes - qRunes - utf8.RuneCountInString(tail) - promptOverheadRunes
+	if avail < 0 {
+		avail = 0
+	}
+	keep := 0
+	used := 0
+	for i := len(history) - 1; i >= 0; i-- {
+		cost := utf8.RuneCountInString(history[i]) + 1
+		minKeep := len(history)-i <= promptMinHistoryLines
+		if used+cost > avail && !minKeep {
+			break
+		}
+		used += cost
+		keep = i
+	}
+	truncated := keep > 0 || partialTruncated
+	return renderContinuePrompt(history[keep:], question, tail, partialTruncated), truncated
+}
+
+// renderContinuePrompt 续写模板：历史 + 原提问 + 已生成回答末尾 + 续写要求。
+func renderContinuePrompt(history []string, question, tail string, tailTruncated bool) string {
+	var b strings.Builder
+	if len(history) > 0 {
+		b.WriteString("【对话历史】\n")
+		for _, l := range history {
+			b.WriteString(l)
+			b.WriteString("\n")
+		}
+	}
+	b.WriteString("【提问】\n")
+	b.WriteString(question)
+	b.WriteString("\n【已生成但因连接中断的回答（末尾）】\n")
+	if tailTruncated {
+		b.WriteString("（前略）")
+	}
+	b.WriteString(tail)
+	b.WriteString("\n【续写要求】紧接上述回答的中断处继续输出，不要重复已有内容，不要重新开头。")
+	return b.String()
+}
+
+// lastRunes 取字符串末尾至多 n 个 rune；返回内容与被截断标记。
+func lastRunes(s string, n int) (string, bool) {
+	if n <= 0 {
+		return "", s != ""
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s, false
+	}
+	return string(r[len(r)-n:]), true
 }
 
 // citationLoc 引用位置描述（文件路径+行号 或 标题路径）。

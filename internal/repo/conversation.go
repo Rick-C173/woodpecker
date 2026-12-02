@@ -42,6 +42,7 @@ type MessageRow struct {
 	Role             int16
 	Content          string
 	Interrupted      bool
+	Continuing       bool
 	PromptTokens     *int
 	CompletionTokens *int
 	ModelEntryID     *int64
@@ -121,6 +122,24 @@ func (r *ConversationRepo) GetMessageByID(ctx context.Context, id int64) (*model
 	return &m, nil
 }
 
+// ClaimMessageForContinuation 原子抢占「继续生成」资格（P2-A 幂等）：
+// 仅当消息是 assistant、interrupted=true 且当前未在续写时成功；并发请求只有一个拿到 true。
+func (r *ConversationRepo) ClaimMessageForContinuation(ctx context.Context, messageID int64) (bool, error) {
+	res := r.dbx(ctx).Model(&model.Message{}).
+		Where("id = ? AND role = ? AND interrupted = ? AND continuing = ?", messageID, model.MsgRoleAssistant, true, false).
+		Update("continuing", true)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// ReleaseContinuation 释放续写占位（失败/客户端断开后保持 interrupted=true，可再次续写）。
+func (r *ConversationRepo) ReleaseContinuation(ctx context.Context, messageID int64) error {
+	return r.dbx(ctx).Model(&model.Message{}).Where("id = ?", messageID).
+		Update("continuing", false).Error
+}
+
 // ListMessages 会话全部消息（按时间正序）。
 func (r *ConversationRepo) ListMessages(ctx context.Context, conversationID int64) ([]MessageRow, error) {
 	var msgs []model.Message
@@ -151,7 +170,7 @@ func (r *ConversationRepo) ListMessages(ctx context.Context, conversationID int6
 	for _, m := range msgs {
 		rows = append(rows, MessageRow{
 			ID: m.ID, ConversationID: m.ConversationID, Role: m.Role, Content: m.Content,
-			Interrupted: m.Interrupted, PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens,
+			Interrupted: m.Interrupted, Continuing: m.Continuing, PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens,
 			ModelEntryID: m.ModelEntryID, CreatedAt: m.CreatedAt, Citations: cites[m.ID],
 		})
 	}

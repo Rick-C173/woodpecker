@@ -108,3 +108,40 @@ func TestPromptVersionSemantics(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// ---- P2-A 续写 prompt ----
+
+func TestContinuePromptStructure(t *testing.T) {
+	history := []string{"用户: 第一问", "助手: 第一答"}
+	prompt, truncated := buildChatContinuePromptBudgeted(history, "第二问", "已生成的前半段")
+	assert.False(t, truncated)
+	assert.Contains(t, prompt, "【对话历史】")
+	assert.Contains(t, prompt, "【提问】\n第二问")
+	assert.Contains(t, prompt, "【已生成但因连接中断的回答（末尾）】\n已生成的前半段")
+	assert.Contains(t, prompt, "【续写要求】")
+}
+
+func TestContinuePromptTruncatesPartialTail(t *testing.T) {
+	partial := strings.Repeat("旧", promptContinueTailRunes+500) + "中断处"
+	prompt, truncated := buildChatContinuePromptBudgeted(nil, "问题", partial)
+	assert.True(t, truncated)
+	assert.Contains(t, prompt, "（前略）")
+	assert.Contains(t, prompt, "中断处")
+	assert.NotContains(t, prompt, strings.Repeat("旧", promptContinueTailRunes+1), "超出尾部长度的部分应被截断")
+}
+
+func TestContinuePromptQuestionEatsBudget(t *testing.T) {
+	question := strings.Repeat("问", promptBudgetRunes+100)
+	prompt, truncated := buildChatContinuePromptBudgeted([]string{"用户: 历史"}, question, "半截回答")
+	assert.True(t, truncated)
+	assert.Contains(t, prompt, question)
+	assert.Contains(t, prompt, "【续写要求】")
+}
+
+func TestContinueSystemInstruction(t *testing.T) {
+	sys := buildChatContinueSystem([]SearchItem{{Content: "资料", FilePath: strPtr("a.go")}})
+	assert.Contains(t, sys, "【续写任务】")
+	assert.Contains(t, sys, "不要重复已有内容")
+	assert.Contains(t, sys, "[1] (a.go)")
+	assert.Equal(t, "v3-continue", chatContinuationPromptVersion)
+}

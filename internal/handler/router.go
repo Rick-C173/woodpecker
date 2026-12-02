@@ -161,15 +161,19 @@ func userLookup(users UserLookupRepo) middleware.UserLookup {
 }
 
 // apiTokenLookup Auth 中间件的 API Token 校验闭包（M15 / FR-20）：
-// 明文 wpk_ 串 → service 校验（无效/吊销/过期统一 TOK_002）→ 返回所属用户 ID。
+// 明文 wpk_ 串 → service 校验（无效/吊销/过期统一 TOK_002）→ 返回所属用户 ID 与 scope。
 // 用户状态（禁用即时失效 / CtxIsAdmin）由 Auth 内既有 lookup 回查覆盖。
 // handler 为 nil 时返回 nil（Auth 跳过 token 分流，最小组装兼容）。
 func apiTokenLookup(h *APITokenHandler) middleware.TokenLookup {
 	if h == nil {
 		return nil
 	}
-	return func(c *gin.Context, bearer string) (int64, error) {
-		return h.svc.Validate(c.Request.Context(), bearer)
+	return func(c *gin.Context, bearer string) (int64, string, error) {
+		info, err := h.svc.ValidateToken(c.Request.Context(), bearer)
+		if err != nil {
+			return 0, "", err
+		}
+		return info.UserID, info.Scope, nil
 	}
 }
 

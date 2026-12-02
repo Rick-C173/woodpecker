@@ -74,25 +74,171 @@ func (s *ChatService) Regenerate(ctx context.Context, messageID, userID int64, i
 	if c.UserID != userID {
 		return nil, NewServiceError(CodeNotFound, "会话不存在")
 	}
-	// 该回答前最近一条 user 消息为原提问
-	history, err := s.store.LastMessages(ctx, m.ConversationID, chatHistoryTurns+2)
+	question, err := s.questionBeforeMessage(ctx, m.ConversationID, messageID)
 	if err != nil {
 		return nil, err
 	}
-	var question string
+	return s.askCore(ctx, c, question, messageID), nil
+}
+
+// Continue 继续生成（P2-A）：对 interrupted=true 的回答，从中断处续写并更新同一条消息。
+// 不做 SSE 字节级续传（服务端无 delta 日志）；只支持「基于已落库半截回答继续生成」。
+func (s *ChatService) Continue(ctx context.Context, messageID, userID int64, isAdmin bool) (<-chan ChatEvent, error) {
+	m, err := s.store.GetMessageByID(ctx, messageID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return nil, NewServiceError(CodeNotFound, "消息不存在")
+		}
+		return nil, err
+	}
+	if m.Role != model.MsgRoleAssistant {
+		return nil, NewServiceError(CodeValidation, "仅回答消息可继续生成")
+	}
+	if !m.Interrupted {
+		return nil, NewServiceError(CodeValidation, "该回答未中断，无需继续生成")
+	}
+	c, err := s.canAccess(ctx, m.ConversationID, userID, isAdmin)
+	if err != nil {
+		return nil, err
+	}
+	if c.UserID != userID {
+		return nil, NewServiceError(CodeNotFound, "会话不存在")
+	}
+	question, err := s.questionBeforeMessage(ctx, m.ConversationID, messageID)
+	if err != nil {
+		return nil, err
+	}
+	claimed, err := s.store.ClaimMessageForContinuation(ctx, messageID)
+	if err != nil {
+		return nil, err
+	}
+	if !claimed {
+		return nil, NewServiceError(CodeValidation, "该回答正在继续生成，请稍后重试")
+	}
+	return s.continueCore(ctx, c, question, m), nil
+}
+
+// questionBeforeMessage 取某条回答之前最近一条 user 消息作为原提问。
+func (s *ChatService) questionBeforeMessage(ctx context.Context, convID, messageID int64) (string, error) {
+	history, err := s.store.LastMessages(ctx, convID, chatHistoryTurns+2)
+	if err != nil {
+		return "", err
+	}
 	for i := len(history) - 1; i >= 0; i-- {
 		if history[i].ID == messageID {
-			continue // 跳过被替换的回答本身
+			continue // 跳过回答本身
 		}
 		if history[i].Role == model.MsgRoleUser {
-			question = history[i].Content
-			break
+			return history[i].Content, nil
 		}
 	}
-	if question == "" {
-		return nil, NewServiceError(CodeValidation, "未找到原提问")
-	}
-	return s.askCore(ctx, c, question, messageID), nil
+	return "", NewServiceError(CodeValidation, "未找到原提问")
+}
+
+// continueCore 续写编排：检索 → 续写 prompt → 流式生成 → 合并落库（同一条消息）。
+// 任何失败/断连都保留已生成部分并保持 interrupted=true，可再次继续。
+func (s *ChatService) continueCore(ctx context.Context, c *model.Conversation, question string, m *model.Message) <-chan ChatEvent {
+	ch := make(chan ChatEvent, 16)
+	go func() {
+		defer close(ch)
+		emit := func(e ChatEvent) bool {
+			select {
+			case ch <- e:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+
+		// 落库脱离取消信号（同 askCore P0-2）；释放占位也走该 ctx。
+		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+		defer cancelPersist()
+		finalized := false
+		defer func() {
+			if !finalized {
+				_ = s.store.ReleaseContinuation(persistCtx, m.ID)
+			}
+		}()
+
+		cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeChat)
+		if err != nil {
+			emit(ChatEvent{Type: "error", Code: codeOfModel(err), Message: err.Error()})
+			return
+		}
+
+		var hits []SearchItem
+		if s.search != nil {
+			h, serr := s.search.SearchTopN(ctx, c.KBID, question, chatTopN)
+			if serr != nil {
+				emit(ChatEvent{Type: "error", Code: retrievalErrorCode(serr), Message: "检索服务暂时不可用：" + serr.Error()})
+				return
+			}
+			hits = h
+		}
+
+		history, _ := s.store.LastMessages(ctx, c.ID, chatHistoryTurns+2)
+		sys := buildChatContinueSystem(hits)
+		prompt, truncated := buildChatContinuePromptBudgeted(historyLines(history, m.ID), question, m.Content)
+		if truncated {
+			slog.Warn("续写 prompt 超出预算，已裁剪历史/回答尾部", "conversation_id", c.ID,
+				"message_id", m.ID, "budget_runes", promptBudgetRunes, "prompt_version", chatContinuationPromptVersion)
+		}
+
+		stream, serr := s.streamer.ChatStream(ctx, cfg, llm.ChatRequest{System: sys, Prompt: prompt})
+		if serr != nil {
+			emit(ChatEvent{Type: "error", Code: "LLM_001", Message: serr.Error()})
+			return
+		}
+		var sb strings.Builder
+		generated := false
+		for delta := range stream {
+			sb.WriteString(delta.Content)
+			generated = true
+			if !emit(ChatEvent{Type: "delta", Content: delta.Content}) {
+				break // 客户端断开：保留半截续写，interrupted=true
+			}
+		}
+
+		continuation := strings.TrimLeft(sb.String(), " \t\r\n")
+		if !generated && ctx.Err() == nil {
+			emit(ChatEvent{Type: "error", Code: "LLM_002", Message: "模型服务无有效响应"})
+			return
+		}
+		combined := m.Content + continuation
+		if strings.TrimSpace(continuation) == "" {
+			combined = m.Content
+		}
+		if strings.TrimSpace(combined) == "" {
+			combined = "（未生成内容）"
+		}
+		cites := citationsOf(combined, hits)
+		promptTokens := utf8.RuneCountInString(prompt) + utf8.RuneCountInString(sys)
+		completionTokens := utf8.RuneCountInString(combined)
+		interrupted := ctx.Err() != nil || strings.TrimSpace(continuation) == ""
+
+		m.Content = combined
+		m.Interrupted = interrupted
+		m.Continuing = false
+		m.PromptTokens = &promptTokens
+		m.CompletionTokens = &completionTokens
+		m.ModelEntryID = modelEntryID(cfg)
+		pv := chatContinuationPromptVersion
+		m.PromptVersion = &pv
+		if gerr := s.store.SaveMessage(persistCtx, m); gerr != nil {
+			emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
+			return
+		}
+		if gerr := s.store.ReplaceCitations(persistCtx, m.ID, citationModels(m.ID, cites)); gerr != nil {
+			emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
+			return
+		}
+		finalized = true
+		if len(cites) > 0 {
+			emit(ChatEvent{Type: "citations", Items: cites})
+		}
+		emit(ChatEvent{Type: "done", MessageID: m.ID, PromptTokens: promptTokens, CompletionTokens: completionTokens})
+	}()
+	return ch
 }
 
 // askCore 问答编排核心（SSE 事件流后台推进）。

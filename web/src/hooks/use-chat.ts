@@ -20,7 +20,7 @@ import {
   normalizeErrorBody,
 } from '@/lib/chat-events';
 import { qk } from '@/lib/queryKeys';
-import { consumeSSE, SSEAbortError, SSETimeoutError, type SSEEvent } from '@/lib/sse';
+import { consumeSSE, SSEAbortError, type SSEEvent, SSETimeoutError } from '@/lib/sse';
 import { useChatStore } from '@/stores/chat-store';
 
 export type ConversationItem = components['schemas']['service.ConversationItem'];
@@ -179,17 +179,26 @@ export function useChatStream(kbId: number, cId: number) {
   const qc = useQueryClient();
 
   const send = useCallback(
-    async (options: { content?: string; regenerateMessageId?: number }): Promise<void> => {
+    async (options: {
+      content?: string;
+      regenerateMessageId?: number;
+      continueMessageId?: number;
+      baseContent?: string;
+    }): Promise<void> => {
       const controller = new AbortController();
       useChatStore.getState().startStream(controller, {
         question: options.content ?? null,
         regenerateMessageId: options.regenerateMessageId ?? null,
+        continueMessageId: options.continueMessageId ?? null,
+        baseContent: options.baseContent,
       });
 
       const url =
         options.regenerateMessageId !== undefined
           ? `/api/v1/messages/${options.regenerateMessageId}/regenerate`
-          : `/api/v1/conversations/${cId}/messages`;
+          : options.continueMessageId !== undefined
+            ? `/api/v1/messages/${options.continueMessageId}/continue`
+            : `/api/v1/conversations/${cId}/messages`;
 
       try {
         await consumeSSE(
@@ -245,7 +254,14 @@ export function useChatStream(kbId: number, cId: number) {
       }
 
       const status = useChatStore.getState().status;
-      if (status === 'done' || status === 'interrupted') {
+      const baseLen = options.baseContent?.length ?? 0;
+      const gotContinuation = useChatStore.getState().buffer.length > baseLen;
+      if (
+        status === 'done' ||
+        status === 'interrupted' ||
+        // 续写中途失败但已产生增量：后端会保留半截并标记 interrupted，换权威数据
+        (options.continueMessageId !== undefined && status === 'error' && gotContinuation)
+      ) {
         // 后端已落库（interrupted 亦落库 detail 标记）：换服务端权威数据
         await finishAndSync(qc, kbId, cId);
       }

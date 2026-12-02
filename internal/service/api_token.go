@@ -55,10 +55,17 @@ type APITokenItem struct {
 	ID         int64      `json:"id"`
 	Name       string     `json:"name"`
 	Prefix     string     `json:"prefix"` // 展示用：客户端按 "wpk_"+prefix 拼接前 12 字符
+	Scope      string     `json:"scope"`  // full=全部权限；read=只读
 	LastUsedAt *time.Time `json:"last_used_at"`
 	ExpiresAt  *time.Time `json:"expires_at"`
 	CreatedAt  time.Time  `json:"created_at"`
 	RevokedAt  *time.Time `json:"revoked_at"`
+}
+
+// TokenInfo API Token 校验结果（用户 + 权限范围）。
+type TokenInfo struct {
+	UserID int64
+	Scope  string
 }
 
 // CreatedToken 创建成功响应：明文 token 仅本次返回，此后不可再取。
@@ -84,9 +91,22 @@ func genPlainToken() (string, error) {
 
 // Create 创建 token；plain 明文仅通过返回值交给 handler 一次性下发。
 func (s *APITokenService) Create(ctx context.Context, userID int64, name string, expiresDays *int, ip string) (*CreatedToken, error) {
+	return s.CreateWithScope(ctx, userID, name, model.TokenScopeFull, expiresDays, ip)
+}
+
+// CreateWithScope 创建带 scope 的 token（P2-B）：scope 为空=full（向后兼容）；
+// 非法 scope 返回 VALIDATION_FAILED。
+func (s *APITokenService) CreateWithScope(ctx context.Context, userID int64, name, scope string, expiresDays *int, ip string) (*CreatedToken, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
 		return nil, NewServiceError(CodeValidation, "名称不能为空且不超过 100 字符")
+	}
+	scope = strings.TrimSpace(scope)
+	if scope == "" {
+		scope = model.TokenScopeFull
+	}
+	if scope != model.TokenScopeFull && scope != model.TokenScopeRead {
+		return nil, NewServiceError(CodeValidation, "scope 仅支持 full 或 read")
 	}
 	var expiresAt *time.Time
 	if expiresDays != nil {
@@ -112,13 +132,14 @@ func (s *APITokenService) Create(ctx context.Context, userID int64, name string,
 		Name:      name,
 		TokenHash: HashToken(plain),
 		Prefix:    strings.TrimPrefix(plain, TokenPrefix)[:8],
+		Scope:     scope,
 		ExpiresAt: expiresAt,
 	}
 	if err := s.tokens.Create(ctx, m); err != nil {
 		return nil, err
 	}
 	s.audit.Record(ctx, &userID, "token.create", "api_token", &m.ID,
-		map[string]any{"name": name}, ip)
+		map[string]any{"name": name, "scope": scope}, ip)
 	return &CreatedToken{Item: itemOf(m), Token: plain}, nil
 }
 
@@ -150,30 +171,48 @@ func (s *APITokenService) Revoke(ctx context.Context, userID, tokenID int64, ip 
 // Validate 供 Auth 中间件闭包调用：校验明文 token（含 wpk_ 前缀），返回所属用户 ID。
 // 失配/已吊销/已过期统一 TOK_002；last_used_at 距上次 >1min 才刷新（best-effort，失败不阻断）。
 func (s *APITokenService) Validate(ctx context.Context, plain string) (int64, error) {
+	info, err := s.ValidateToken(ctx, plain)
+	if err != nil {
+		return 0, err
+	}
+	return info.UserID, nil
+}
+
+// ValidateToken 校验明文 token 并返回用户与 scope（P2-B）；旧 token 的 scope 为空按 full 处理。
+func (s *APITokenService) ValidateToken(ctx context.Context, plain string) (TokenInfo, error) {
 	if !strings.HasPrefix(plain, TokenPrefix) {
-		return 0, NewServiceError(CodeTokenInvalid, "API Token 无效")
+		return TokenInfo{}, NewServiceError(CodeTokenInvalid, "API Token 无效")
 	}
 	m, err := s.tokens.GetByHash(ctx, HashToken(plain))
 	if err != nil {
-		return 0, NewServiceError(CodeTokenInvalid, "API Token 无效")
+		return TokenInfo{}, NewServiceError(CodeTokenInvalid, "API Token 无效")
 	}
 	if m.RevokedAt != nil {
-		return 0, NewServiceError(CodeTokenInvalid, "API Token 已吊销")
+		return TokenInfo{}, NewServiceError(CodeTokenInvalid, "API Token 已吊销")
 	}
 	if m.ExpiresAt != nil && s.now().After(*m.ExpiresAt) {
-		return 0, NewServiceError(CodeTokenInvalid, "API Token 已过期")
+		return TokenInfo{}, NewServiceError(CodeTokenInvalid, "API Token 已过期")
 	}
 	if m.LastUsedAt == nil || s.now().Sub(*m.LastUsedAt) > time.Minute {
 		_ = s.tokens.TouchLastUsed(ctx, m.ID)
 	}
-	return m.UserID, nil
+	scope := m.Scope
+	if scope == "" {
+		scope = model.TokenScopeFull
+	}
+	return TokenInfo{UserID: m.UserID, Scope: scope}, nil
 }
 
 func itemOf(m *model.APIToken) APITokenItem {
+	scope := m.Scope
+	if scope == "" {
+		scope = model.TokenScopeFull
+	}
 	return APITokenItem{
 		ID:         m.ID,
 		Name:       m.Name,
 		Prefix:     m.Prefix,
+		Scope:      scope,
 		LastUsedAt: m.LastUsedAt,
 		ExpiresAt:  m.ExpiresAt,
 		CreatedAt:  m.CreatedAt,

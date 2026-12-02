@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"woodpecker/internal/middleware"
+	"woodpecker/internal/model"
 )
 
 // bearerRT 模拟 MCP 客户端的自定义 header 能力：为所有请求注入 Authorization
@@ -136,11 +137,11 @@ func TestTokenPerRequest(t *testing.T) {
 func TestHTTPAuthRejects(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	lookup := func(_ *gin.Context, bearer string) (int64, error) {
+	lookup := func(_ *gin.Context, bearer string) (int64, string, error) {
 		if bearer == "wpk_good" {
-			return 42, nil
+			return 42, model.TokenScopeFull, nil
 		}
-		return 0, fmt.Errorf("invalid token")
+		return 0, "", fmt.Errorf("invalid token")
 	}
 	// 挂载路径与生产一致（router.go：v1 组下的 /api/v1/mcp）
 	r.Any("/api/v1/mcp", middleware.MCPAuth(lookup), gin.WrapH(NewHTTPHandler("http://127.0.0.1:1", false)))

@@ -36,7 +36,22 @@ describe('chatStore 状态机（§4.2）', () => {
     expect(s.controller).toBe(controller);
     expect(s.question).toBe('限流怎么实现的？');
     expect(s.regenerateMessageId).toBeNull();
+    expect(s.continueMessageId).toBeNull();
     expect(s.buffer).toBe('');
+  });
+
+  it('P2-A 续写：以已落库半截为初始 buffer，记录 continueMessageId', () => {
+    state().startStream(new AbortController(), {
+      continueMessageId: 42,
+      baseContent: '已生成的前半段',
+    });
+    const s = state();
+    expect(s.status).toBe('streaming');
+    expect(s.continueMessageId).toBe(42);
+    expect(s.regenerateMessageId).toBeNull();
+    expect(s.buffer).toBe('已生成的前半段');
+    state().appendDelta('，续写部分');
+    expect(state().buffer).toBe('已生成的前半段，续写部分');
   });
 
   it('streaming --delta--> 累加缓冲；citations 一次性设置', () => {

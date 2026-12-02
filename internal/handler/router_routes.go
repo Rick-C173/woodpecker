@@ -42,7 +42,7 @@ func registerAuth(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 // 首登强制改密拦截（PRD FR-01 / 审计 P1-4）→ 资料修改与个人 API Token。
 // 返回 mustChangeOK 组（与 authed 权限一致，仅多一层状态拦截）供后续域继续挂载。
 func registerUserScope(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) *gin.RouterGroup {
-	authed := v1.Group("", middleware.Auth(d.Issuer, userLookup(d.UserRepo), apiTokenLookup(d.Tokens)), limiter.Handler(middleware.UserKey))
+	authed := v1.Group("", middleware.Auth(d.Issuer, userLookup(d.UserRepo), apiTokenLookup(d.Tokens)), limiter.Handler(middleware.UserKey), middleware.RequireTokenWrite())
 	// 改密接口本身（含首登强制改密）不受强制改密拦截；成功后 token_version+1 需重新登录。
 	authed.POST("/auth/password", d.Auth.ChangePassword)
 	// 个人资料读取（昵称/邮箱/手机号/头像标记）：与改密同列强制改密白名单——
@@ -163,6 +163,8 @@ func registerConversations(mustChangeOK *gin.RouterGroup, d Deps) {
 	convs.DELETE("/:c", d.Chat.DeleteConversation)
 	convs.POST("/:c/messages", middleware.NewRateLimiter(10, time.Minute).Handler(middleware.UserKey), d.Chat.Ask)
 	mustChangeOK.POST("/messages/:m/regenerate", d.Chat.Regenerate)
+	// P2-A 继续生成：与重新生成同档限流（SSE 生成类端点）
+	mustChangeOK.POST("/messages/:m/continue", middleware.NewRateLimiter(10, time.Minute).Handler(middleware.UserKey), d.Chat.Continue)
 	mustChangeOK.POST("/messages/:m/feedback", d.Chat.Feedback)
 	mustChangeOK.DELETE("/messages/:m/feedback", d.Chat.DeleteFeedback)
 }
@@ -174,6 +176,7 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 	admin := v1.Group("/admin",
 		middleware.Auth(d.Issuer, userLookup(d.UserRepo), apiTokenLookup(d.Tokens)),
 		limiter.Handler(middleware.UserKey),
+		middleware.RequireTokenWrite(),
 		middleware.Admin(),
 		middleware.RequirePasswordChanged(),
 	)

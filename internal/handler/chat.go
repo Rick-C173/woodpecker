@@ -213,6 +213,33 @@ func (h *ChatHandler) Regenerate(c *gin.Context) {
 	writeSSE(c, events)
 }
 
+// Continue POST /api/v1/messages/{m}/continue（所属用户）：SSE；从中断处续写同一条回答。
+//
+//	@Summary	继续生成（SSE）
+//	@Description	对 `interrupted=true` 的回答继续生成：SSE 事件协议同提问接口，服务端把续写内容追加到原回答并更新同一条消息（不新建重复消息）。
+//	@Description
+//	@Description	仅支持「基于已落库半截回答继续生成」，不做字节级断点续传；并发重复请求返回 422（该回答正在继续生成）。
+//	@Description
+//	@Description	权限：会话所属用户；同样受问答限流 10 req/min → 429。
+//	@Tags		messages
+//	@Produce	text/event-stream
+//	@Param		m	path	integer	true	"回答消息 ID（须为 assistant 且 interrupted=true）"
+//	@Success	200	{string}	string	"SSE 事件流：delta* → citations? → done；异常 error"
+//	@Failure	404	{object}	httpx.ErrorBody	"消息不存在或无权访问"
+//	@Failure	422	{object}	httpx.ErrorBody	"回答未中断 / 正在继续生成（VALIDATION_FAILED）"
+//	@Failure	429	{object}	httpx.ErrorBody	"问答限流（RATE_LIMITED）"
+//	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
+//	@Router		/api/v1/messages/{m}/continue [post]
+func (h *ChatHandler) Continue(c *gin.Context) {
+	id, _ := strconv.ParseInt(c.Param("m"), 10, 64)
+	events, err := h.svc.Continue(c.Request.Context(), id, middleware.UserID(c), middleware.IsAdmin(c))
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	writeSSE(c, events)
+}
+
 // messageFeedbackReq 点踩反馈请求体。
 type messageFeedbackReq struct {
 	Reason  int16  `json:"reason" binding:"required"` // 1=答案不相关 2=引用错误 3=内容过时 4=其他

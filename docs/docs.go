@@ -4785,6 +4785,59 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/messages/{m}/continue": {
+            "post": {
+                "description": "对 ` + "`" + `interrupted=true` + "`" + ` 的回答继续生成：SSE 事件协议同提问接口，服务端把续写内容追加到原回答并更新同一条消息（不新建重复消息）。\n\n仅支持「基于已落库半截回答继续生成」，不做字节级断点续传；并发重复请求返回 422（该回答正在继续生成）。\n\n权限：会话所属用户；同样受问答限流 10 req/min → 429。",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "messages"
+                ],
+                "summary": "继续生成（SSE）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "回答消息 ID（须为 assistant 且 interrupted=true）",
+                        "name": "m",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE 事件流：delta* → citations? → done；异常 error",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "404": {
+                        "description": "消息不存在或无权访问",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "回答未中断 / 正在继续生成（VALIDATION_FAILED）",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "429": {
+                        "description": "问答限流（RATE_LIMITED）",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/messages/{m}/feedback": {
             "post": {
                 "description": "对回答点踩（FR-14）。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。\n\n权限：会话所属用户。",
@@ -5055,7 +5108,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "明文 ` + "`" + `wpk_\u003c64hex\u003e` + "`" + ` 仅此一次返回；每人上限 20 个有效 Token（TOK_001）。",
+                "description": "明文 ` + "`" + `wpk_\u003c64hex\u003e` + "`" + ` 仅此一次返回；每人上限 20 个有效 Token（TOK_001）。\nscope：full=继承用户全部权限（缺省）；read=只读，写方法返回 403 TOK_003。",
                 "consumes": [
                     "application/json"
                 ],
@@ -5068,7 +5121,7 @@ const docTemplate = `{
                 "summary": "创建 API Token",
                 "parameters": [
                     {
-                        "description": "名称 + 可选有效天数（1~3650，缺省永久）",
+                        "description": "名称 + 可选 scope（full/read）+ 可选有效天数（1~3650，缺省永久）",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -5262,6 +5315,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "name": {
+                    "type": "string"
+                },
+                "scope": {
+                    "description": "full（缺省）/ read",
                     "type": "string"
                 }
             }
@@ -5736,6 +5793,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "revoked_at": {
+                    "type": "string"
+                },
+                "scope": {
+                    "description": "full=全部权限；read=只读",
                     "type": "string"
                 }
             }
@@ -6389,6 +6450,10 @@ const docTemplate = `{
                 "content": {
                     "description": "消息内容（回答中的引用以 [n] 形式内嵌）",
                     "type": "string"
+                },
+                "continuing": {
+                    "description": "是否正在继续生成（P2-A 幂等占位）",
+                    "type": "boolean"
                 },
                 "created_at": {
                     "description": "创建时间 RFC3339 UTC",

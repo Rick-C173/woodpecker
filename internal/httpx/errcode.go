@@ -52,7 +52,9 @@ const (
 	// CodeTokenLimit 个人 API Token 数量超出上限（M15 / FR-20）。
 	CodeTokenLimit = "TOK_001" // 422 API Token 数量超出上限
 	// CodeTokenInvalid API Token 无效/已吊销/已过期（仅机器凭证路径产生）。
-	CodeTokenInvalid       = "TOK_002"   // 401 API Token 无效或已吊销/过期
+	CodeTokenInvalid = "TOK_002" // 401 API Token 无效或已吊销/过期
+	// CodeTokenScope API Token scope 不足（P2-B：read 只读 token 调用写方法）。
+	CodeTokenScope         = "TOK_003"   // 403 API Token 权限范围不足
 	CodeModelNoDefault     = "MODEL_001" // 422 该用途缺少默认条目
 	CodeModelDefaultLocked = "MODEL_002" // 422 默认条目不可删除
 	CodeModelHasEntries    = "MODEL_003" // 409 模型服务下存在条目，不可删除
@@ -103,6 +105,7 @@ var httpStatusByCode = map[string]int{
 	CodeDocTaskRunning:         http.StatusConflict,
 	CodeTokenLimit:             http.StatusUnprocessableEntity,
 	CodeTokenInvalid:           http.StatusUnauthorized,
+	CodeTokenScope:             http.StatusForbidden,
 	CodeModelNoDefault:         http.StatusUnprocessableEntity,
 	CodeModelDefaultLocked:     http.StatusUnprocessableEntity,
 	CodeModelHasEntries:        http.StatusConflict,

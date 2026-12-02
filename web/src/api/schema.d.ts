@@ -4987,6 +4987,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/messages/{m}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 继续生成（SSE）
+         * @description 对 `interrupted=true` 的回答继续生成：SSE 事件协议同提问接口，服务端把续写内容追加到原回答并更新同一条消息（不新建重复消息）。
+         *
+         *     仅支持「基于已落库半截回答继续生成」，不做字节级断点续传；并发重复请求返回 422（该回答正在继续生成）。
+         *
+         *     权限：会话所属用户；同样受问答限流 10 req/min → 429。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 回答消息 ID（须为 assistant 且 interrupted=true） */
+                    m: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description SSE 事件流：delta* → citations? → done；异常 error */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": string;
+                    };
+                };
+                /** @description 未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003） */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 消息不存在或无权访问 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 回答未中断 / 正在继续生成（VALIDATION_FAILED） */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 问答限流（RATE_LIMITED） */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/messages/{m}/feedback": {
         parameters: {
             query?: never;
@@ -5328,6 +5410,7 @@ export interface paths {
         /**
          * 创建 API Token
          * @description 明文 `wpk_<64hex>` 仅此一次返回；每人上限 20 个有效 Token（TOK_001）。
+         *     scope：full=继承用户全部权限（缺省）；read=只读，写方法返回 403 TOK_003。
          */
         post: {
             parameters: {
@@ -5336,7 +5419,7 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            /** @description 名称 + 可选有效天数（1~3650，缺省永久） */
+            /** @description 名称 + 可选 scope（full/read）+ 可选有效天数（1~3650，缺省永久） */
             requestBody: {
                 content: {
                     "application/json": components["schemas"]["handler.createTokenReq"];
@@ -5503,6 +5586,8 @@ export interface components {
             /** @description 可空=永久；1~3650 */
             expires_in_days?: number;
             name: string;
+            /** @description full（缺省）/ read */
+            scope?: string;
         };
         "handler.createURLReq": {
             /** @description 网页地址 */
@@ -5697,6 +5782,8 @@ export interface components {
             /** @description 展示用：客户端按 "wpk_"+prefix 拼接前 12 字符 */
             prefix?: string;
             revoked_at?: string;
+            /** @description full=全部权限；read=只读 */
+            scope?: string;
         };
         "service.AdminUserItem": {
             /** @description 创建时间 RFC3339 UTC */
@@ -5997,6 +6084,8 @@ export interface components {
             completion_tokens?: number;
             /** @description 消息内容（回答中的引用以 [n] 形式内嵌） */
             content?: string;
+            /** @description 是否正在继续生成（P2-A 幂等占位） */
+            continuing?: boolean;
             /** @description 创建时间 RFC3339 UTC */
             created_at?: string;
             /** @description 我（当前请求者）对该回答的点踩，未点踩为 null */

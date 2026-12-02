@@ -137,6 +137,26 @@ func (f *fakeChatStore) GetMessageByID(_ context.Context, id int64) (*model.Mess
 	return &cp, nil
 }
 
+func (f *fakeChatStore) ClaimMessageForContinuation(_ context.Context, messageID int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.msgs[messageID]
+	if !ok || m.Role != model.MsgRoleAssistant || !m.Interrupted || m.Continuing {
+		return false, nil
+	}
+	m.Continuing = true
+	return true, nil
+}
+
+func (f *fakeChatStore) ReleaseContinuation(_ context.Context, messageID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.msgs[messageID]; ok {
+		m.Continuing = false
+	}
+	return nil
+}
+
 func (f *fakeChatStore) ListMessages(_ context.Context, conversationID int64) ([]repo.MessageRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -147,7 +167,7 @@ func (f *fakeChatStore) ListMessages(_ context.Context, conversationID int64) ([
 		}
 		row := repo.MessageRow{
 			ID: m.ID, ConversationID: m.ConversationID, Role: m.Role, Content: m.Content,
-			Interrupted: m.Interrupted, PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens,
+			Interrupted: m.Interrupted, Continuing: m.Continuing, PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens,
 			ModelEntryID: m.ModelEntryID, CreatedAt: m.CreatedAt, Citations: []repo.CitationRow{},
 		}
 		for _, ct := range f.cites[m.ID] {
@@ -365,6 +385,51 @@ func TestChatSSEFlow(t *testing.T) {
 	assert.Equal(t, 200, sc, body)
 	sc, _ = get(t, h.ts, "/api/v1/conversations/"+i64(convID), token)
 	assert.Equal(t, 404, sc)
+}
+
+// ---- P2-A 继续生成 ----
+
+func TestChatContinueAPI(t *testing.T) {
+	h, token, kbID := newChatEnv(t)
+	h.chatSearch.hits = []service.SearchItem{
+		{ChunkID: 31, DocumentID: 12, FilePath: strPtrChat("internal/handler/auth.go"), LineStart: intptrH(45), LineEnd: intptrH(62), Content: "func Login"},
+	}
+	sc, body := post(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/conversations", token, nil)
+	require.Equal(t, 201, sc, body)
+	convID := int64(body["id"].(float64))
+
+	// 先产生一条回答，再把它改成 interrupted（模拟断连落库）
+	h.chatStream.deltas = []string{"前半段"}
+	sc, _, raw := postSSE(t, h.ts, "/api/v1/conversations/"+i64(convID)+"/messages", token, `{"content":"登录怎么实现"}`)
+	require.Equal(t, 200, sc, raw)
+	sc, body = get(t, h.ts, "/api/v1/conversations/"+i64(convID), token)
+	require.Equal(t, 200, sc)
+	msgs, _ := body["messages"].([]any)
+	require.Len(t, msgs, 2)
+	ans, _ := msgs[1].(map[string]any)
+	msgID := int64(ans["id"].(float64))
+	h.chatStore.mu.Lock()
+	h.chatStore.msgs[msgID].Interrupted = true
+	h.chatStore.msgs[msgID].Content = "前半段"
+	h.chatStore.mu.Unlock()
+
+	// 继续生成：追加到同一条消息
+	h.chatStream.deltas = []string{"，后半段 [1]"}
+	sc, ct, raw := postSSE(t, h.ts, "/api/v1/messages/"+i64(msgID)+"/continue", token, "")
+	require.Equal(t, 200, sc, raw)
+	assert.Equal(t, "text/event-stream", ct)
+	events := parseSSE(t, raw)
+	require.Len(t, events, 3, raw)
+	assert.Equal(t, []string{"delta", "citations", "done"}, []string{events[0].event, events[1].event, events[2].event})
+
+	sc, body = get(t, h.ts, "/api/v1/conversations/"+i64(convID), token)
+	require.Equal(t, 200, sc)
+	msgs, _ = body["messages"].([]any)
+	require.Len(t, msgs, 2, "续写不新增消息")
+	ans, _ = msgs[1].(map[string]any)
+	assert.Equal(t, "前半段，后半段 [1]", ans["content"])
+	assert.Equal(t, false, ans["interrupted"])
+	assert.Equal(t, false, ans["continuing"])
 }
 
 // ---- 访问规则 ----
