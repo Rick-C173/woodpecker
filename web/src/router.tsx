@@ -7,7 +7,7 @@
  * 双保险：client 中间件对 AUTH_007 全局广播跳改密（AuthEventBridge 统一导航）。
  */
 
-import { Navigate, createBrowserRouter, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, createBrowserRouter, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect } from 'react';
 import { AppShell } from '@/components/layout/app-shell';
@@ -18,6 +18,7 @@ import { onAuthEvent } from '@/lib/auth';
 
 import { LoginPage } from '@/pages/login';
 import { RegisterPage } from '@/pages/register';
+import { ChatHomePage } from '@/pages/chat-home';
 import { ChangePasswordPage } from '@/pages/change-password';
 import { KbsPage } from '@/pages/kbs';
 import { KbDetailPage } from '@/pages/kb-detail';
@@ -53,11 +54,11 @@ function AuthGuard({ children }: { children: ReactElement }) {
   return children;
 }
 
-/** 已登录访问 /login → /kbs（LoginGuard）。 */
+/** 已登录访问 /login → 问答首页（LoginGuard）。 */
 function LoginGuard({ children }: { children: ReactElement }) {
   const { loggedIn } = useAuth();
   if (loggedIn) {
-    return <Navigate replace to="/kbs" />;
+    return <Navigate replace to="/" />;
   }
   return children;
 }
@@ -72,8 +73,9 @@ function AdminGuard({ children }: { children: ReactElement }) {
 }
 
 /**
- * M13（FR-19）：根路径 SSO 回跳中转——后端回调 302 到 `/?oidc=<code>`（或 `/?oidc_error=`），
- * index 路由原样透传到 /login（登录页负责兑换/提示）；无参数时回 /kbs。
+ * 根路径：SSO 回跳中转 + 问答首页。
+ * - 后端回调 302 到 `/?oidc=<code>`（或 `/?oidc_error=`）→ 透传 /login（登录页负责兑换/提示）；
+ * - 无参数时渲染问答首页（核心任务首屏），不再默认跳知识库列表。
  */
 function RootRedirect() {
   const params = new URLSearchParams(window.location.search);
@@ -85,7 +87,23 @@ function RootRedirect() {
   if (oidcError) {
     return <Navigate replace to={`/login?oidc_error=${encodeURIComponent(oidcError)}`} />;
   }
-  return <Navigate replace to="/kbs" />;
+  return (
+    <AuthGuard>
+      <ChatHomePage />
+    </AuthGuard>
+  );
+}
+
+/** 旧链接兼容：/kbs/:kbId/chat → /chat?kb=:kbId（知识库作为查询属性）。 */
+function LegacyKbChatRedirect() {
+  const { kbId } = useParams();
+  return <Navigate replace to={`/chat?kb=${encodeURIComponent(kbId ?? '')}`} />;
+}
+
+/** 旧链接兼容：/kbs/:kbId/chat/:cId → /chat/:cId。 */
+function LegacyConversationRedirect() {
+  const { cId } = useParams();
+  return <Navigate replace to={`/chat/${encodeURIComponent(cId ?? '')}`} />;
 }
 
 /** 全局认证事件桥：client 中间件广播 401 / AUTH_007 → 统一导航。 */
@@ -126,8 +144,17 @@ export const router = createBrowserRouter([
         element: <AuthGuard><KbDocumentDetailPage /></AuthGuard>,
       },
       { path: 'kbs/:kbId/search', element: <AuthGuard><KbSearchPage /></AuthGuard> },
-      { path: 'kbs/:kbId/chat', element: <AuthGuard><KbChatPage /></AuthGuard> },
-      { path: 'kbs/:kbId/chat/:cId', element: <AuthGuard><KbChatPage /></AuthGuard> },
+      // 问答路由收敛：会话为顶层资源，知识库通过 ?kb= 或会话详情派生
+      { path: 'chat', element: <AuthGuard><KbChatPage /></AuthGuard> },
+      { path: 'chat/:cId', element: <AuthGuard><KbChatPage /></AuthGuard> },
+      {
+        path: 'kbs/:kbId/chat',
+        element: <AuthGuard><LegacyKbChatRedirect /></AuthGuard>,
+      },
+      {
+        path: 'kbs/:kbId/chat/:cId',
+        element: <AuthGuard><LegacyConversationRedirect /></AuthGuard>,
+      },
       {
         path: 'settings/profile',
         element: (

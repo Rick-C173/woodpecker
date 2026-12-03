@@ -9,7 +9,7 @@
  */
 
 import { Fragment, useEffect, useMemo } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Bird,
@@ -19,6 +19,7 @@ import {
   LibraryBig,
   LogOut,
   Menu,
+  MessageCircle,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -90,37 +91,65 @@ function CollapsibleSpan({
   );
 }
 
-/** 侧栏导航行：行高/内距/图标位两态恒定，激活态 = accent 弱底 + 强调色文字。 */
+/**
+ * 侧栏导航行：行高/内距/图标位两态恒定，激活态 = accent 弱底 + 强调色文字。
+ * quickTo：库条目的「直接提问」快捷入口（hover/focus 显示，桌面折叠态隐藏）。
+ */
 function NavRow({
   to,
   icon: Icon,
   label,
   collapsed,
   end,
+  quickTo,
+  quickLabel,
+  activeWhen,
 }: {
   to: string;
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
   label: string;
   collapsed: boolean;
   end?: boolean;
+  quickTo?: string;
+  quickLabel?: string;
+  /** 额外的激活路径判定（如「问答」在 /chat 下也保持高亮） */
+  activeWhen?: (pathname: string) => boolean;
 }) {
+  const { pathname } = useLocation();
   return (
-    <NavLink
-      to={to}
-      end={end}
-      title={label}
-      className={({ isActive }) =>
-        cn(
-          'flex h-[34px] items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 text-[13px] transition-colors',
-          isActive
-            ? 'bg-[var(--accent-weak)] font-semibold text-[var(--accent)]'
-            : 'text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)]',
-        )
-      }
-    >
-      <Icon className="size-4 shrink-0" aria-hidden={true} />
-      <CollapsibleSpan collapsed={collapsed}>{label}</CollapsibleSpan>
-    </NavLink>
+    <div className="group/nav relative">
+      <NavLink
+        to={to}
+        end={end}
+        title={label}
+        className={({ isActive }) =>
+          cn(
+            'flex h-[34px] items-center gap-2.5 rounded-[var(--radius-sm)] px-2.5 text-[13px] transition-colors',
+            (activeWhen ? activeWhen(pathname) : isActive)
+              ? 'bg-[var(--accent-weak)] font-semibold text-[var(--accent)]'
+              : 'text-[var(--muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)]',
+            quickTo && (collapsed ? 'pr-8 lg:pr-2.5' : 'pr-8'),
+          )
+        }
+      >
+        <Icon className="size-4 shrink-0" aria-hidden={true} />
+        <CollapsibleSpan collapsed={collapsed}>{label}</CollapsibleSpan>
+      </NavLink>
+      {quickTo && quickLabel ? (
+        <Link
+          to={quickTo}
+          title={quickLabel}
+          aria-label={`${quickLabel}：${label}`}
+          onClick={(e) => e.stopPropagation()}
+          className={cn(
+            'absolute right-1.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-[var(--radius-sm)] text-[var(--faint)] opacity-0 transition-opacity hover:bg-[var(--hover-bg)] hover:text-[var(--accent-text)] focus-visible:opacity-100 group-hover/nav:opacity-100 max-lg:opacity-100',
+            collapsed && 'lg:hidden',
+          )}
+        >
+          <MessageCircle className="size-3.5" aria-hidden="true" />
+        </Link>
+      ) : null}
+    </div>
   );
 }
 
@@ -155,6 +184,9 @@ function breadcrumbsFor(
   if (m) return [{ label: '知识库', to: '/kbs' }, { label: '搜索' }];
   m = /^\/kbs\/([^/]+)\/chat/.exec(pathname);
   if (m) return [{ label: '知识库', to: '/kbs' }, { label: '问答' }];
+  if (pathname === '/chat' || pathname.startsWith('/chat/')) {
+    return [{ label: '知识库', to: '/kbs' }, { label: '问答' }];
+  }
   m = /^\/kbs\/([^/]+)/.exec(pathname);
   if (m) return [{ label: '知识库', to: '/kbs' }, { label: '知识库详情' }];
   if (pathname.startsWith('/admin')) {
@@ -316,6 +348,14 @@ function ShellInner() {
             </>
           ) : (
             <>
+              <NavRow
+                to="/"
+                icon={MessageCircle}
+                label="问答"
+                collapsed={collapsed}
+                end
+                activeWhen={(p) => p === '/' || p === '/chat' || p.startsWith('/chat/')}
+              />
               <NavRow to="/kbs" icon={LibraryBig} label="知识库" collapsed={collapsed} end />
               {sidebarKbs.length > 0 && (
                 <>
@@ -330,6 +370,8 @@ function ShellInner() {
                         icon={BookMarked}
                         label={kb.name ?? ''}
                         collapsed={collapsed}
+                        quickTo={`/chat?kb=${kb.id}`}
+                        quickLabel="向该库提问"
                       />
                     ))
                   )}

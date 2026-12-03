@@ -595,16 +595,20 @@ export function KbDetailPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Link to={`/kbs/${kbIdNum}/search`} className={buttonVariants({ variant: 'outline' })}>
-                    <Search aria-hidden="true" />
-                    检索
-                  </Link>
-                  <Link to={`/kbs/${kbIdNum}/chat`} className={buttonVariants({ variant: 'outline' })}>
+                  {/* 核心任务优先：问答是唯一主按钮，检索/接入降为次级 */}
+                  <Link to={`/chat?kb=${kbIdNum}`} className={buttonVariants()}>
                     <MessageCircle aria-hidden="true" />
                     问答
                   </Link>
+                  <Link
+                    to={`/kbs/${kbIdNum}/search`}
+                    className={buttonVariants({ variant: 'outline' })}
+                  >
+                    <Search aria-hidden="true" />
+                    检索
+                  </Link>
                   {mayIngest ? (
-                    <Button onClick={() => setWizardOpen(true)}>
+                    <Button variant="outline" onClick={() => setWizardOpen(true)}>
                       <Plus aria-hidden="true" />
                       接入知识源
                     </Button>

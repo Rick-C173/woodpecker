@@ -63,7 +63,7 @@ export function LoginPage() {
         ? '/change-password'
         : from && from.startsWith('/') && !from.startsWith('//')
           ? from
-          : '/kbs';
+          : '/';
     navigate(target, { replace: true });
   };
 
@@ -114,7 +114,7 @@ export function LoginPage() {
           ? '/change-password'
           : from && from.startsWith('/') && !from.startsWith('//')
             ? from
-            : '/kbs';
+            : '/';
       navigate(target, { replace: true });
     } catch (e) {
       // AUTH_001/002/003 等已知码走 errors.ts 文案；未知兜底后端 message
@@ -154,7 +154,7 @@ export function LoginPage() {
           display_name: data.display_name ?? undefined,
         };
         setAuth(data.token, user);
-        navigate(user.must_change_password ? '/change-password' : '/kbs', { replace: true });
+        navigate(user.must_change_password ? '/change-password' : '/', { replace: true });
       } catch (e) {
         setError(e instanceof Error ? e.message : '企业账号登录失败，请重新发起登录');
       } finally {
