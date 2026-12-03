@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"woodpecker/internal/model"
 )
 
 func jsonOf(v any) string {
@@ -68,6 +70,59 @@ func TestMCKBRerankConfig(t *testing.T) {
 	chatEntryID := int64(body["id"].(float64))
 	sc, _ = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"rerank_entry_id": chatEntryID})
 	assert.Equal(t, 422, sc)
+}
+
+// TestMCKBEmbeddingConfig 知识库级向量模型配置与全库重建索引（三期）。
+func TestMCKBEmbeddingConfig(t *testing.T) {
+	h := mcSetupHandler(t)
+	token := h.rootToken
+
+	sc, body := post(t, h.ts, "/api/v1/kbs", token, map[string]any{"name": "向量配置库"})
+	require.Equal(t, 201, sc, body)
+	kbID := int64(body["id"].(float64))
+
+	sc, body = post(t, h.ts, "/api/v1/admin/model-services", token, map[string]any{
+		"name": "embed-svc", "base_url": "https://8.8.8.8/v1", "api_key": "sk-e",
+	})
+	require.Equal(t, 201, sc, body)
+	svcID := int64(body["id"].(float64))
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "embedding", "model_name": "bge-m3", "is_default": true,
+		"params": map[string]any{"dimensions": 1024},
+	})
+	require.Equal(t, 201, sc, body)
+	entryID := int64(body["id"].(float64))
+
+	base := "/api/v1/kbs/" + i64(kbID) + "/embedding-config"
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Nil(t, body["embedding_entry_id"])
+	items, _ := body["items"].([]any)
+	require.Len(t, items, 1)
+
+	sc, body = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"embedding_entry_id": entryID})
+	require.Equal(t, 200, sc, body)
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Equal(t, float64(entryID), body["embedding_entry_id"])
+
+	// 维度非法 → 422
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "embedding", "model_name": "bad-dim",
+		"params": map[string]any{"dimensions": 768},
+	})
+	require.Equal(t, 201, sc, body)
+	badID := int64(body["id"].(float64))
+	sc, _ = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"embedding_entry_id": badID})
+	assert.Equal(t, 422, sc)
+
+	// 全库重建：仅 ready 文档入队
+	h.docDocs.SeedDoc(kbID, model.DocTypeGit, model.DocStatusReady)
+	h.docDocs.SeedDoc(kbID, model.DocTypeUpload, model.DocStatusReady)
+	h.docDocs.SeedDoc(kbID, model.DocTypeUpload, model.DocStatusFailed)
+	sc, body = post(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/reindex", token, nil)
+	require.Equal(t, 202, sc, body)
+	assert.Equal(t, float64(2), body["enqueued"])
 }
 
 // TestMCChatModelsUserFlow 对话模型目录 + 我的模型 CRUD（一期）。

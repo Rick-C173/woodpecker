@@ -387,6 +387,70 @@ func (h *ModelCfgHandler) UpdateKBRerankConfig(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已保存"})
 }
 
+// ================= 知识库级向量模型配置（三期） =================
+
+// GetKBEmbeddingConfig GET /api/v1/kbs/{kb}/embedding-config
+//
+//	@Summary	知识库向量模型配置（管理员）
+//	@Description	返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。
+//	@Description
+//	@Description	chunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。
+//	@Description
+//	@Description	权限：管理员。
+//	@Tags		model-config
+//	@Produce	json
+//	@Param		kb	path		integer	true	"知识库 ID"
+//	@Success	200	{object}	service.KBEmbeddingConfig
+//	@Failure	404	{object}	httpx.ErrorBody	"知识库不存在"
+//	@Router		/api/v1/kbs/{kb}/embedding-config [get]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) GetKBEmbeddingConfig(c *gin.Context) {
+	cfg, err := h.svc.GetKBEmbeddingConfig(c.Request.Context(), middleware.KBID(c))
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, cfg)
+}
+
+type updateKBEmbeddingConfigReq struct {
+	// EmbeddingEntryID null/缺省 = 清空覆盖，跟随全局默认
+	EmbeddingEntryID *int64 `json:"embedding_entry_id"`
+}
+
+// UpdateKBEmbeddingConfig PATCH /api/v1/kbs/{kb}/embedding-config
+//
+//	@Summary	设置知识库向量模型（管理员）
+//	@Description	设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。
+//	@Description
+//	@Description	仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。
+//	@Description
+//	@Description	权限：管理员。
+//	@Tags		model-config
+//	@Accept		json
+//	@Produce	json
+//	@Param		kb		path	integer							true	"知识库 ID"
+//	@Param		body	body	updateKBEmbeddingConfigReq		true	"向量条目 ID（null=清空）"
+//	@Success	200		{object}	object{message=string}
+//	@Failure	404		{object}	httpx.ErrorBody	"知识库或模型条目不存在"
+//	@Failure	422		{object}	httpx.ErrorBody	"用途非 embedding / 服务未启用 / 维度非 1024"
+//	@Router		/api/v1/kbs/{kb}/embedding-config [patch]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) UpdateKBEmbeddingConfig(c *gin.Context) {
+	var req updateKBEmbeddingConfigReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.Fail(c, httpx.CodeValidation, "请求体非法")
+		return
+	}
+	if err := h.svc.UpdateKBEmbeddingConfig(
+		c.Request.Context(), middleware.UserID(c), middleware.KBID(c), req.EmbeddingEntryID, c.ClientIP(),
+	); err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"message": "已保存"})
+}
+
 // ================= 对话模型选择（一期）：系统 + 我的模型 =================
 
 // ListChatModels GET /api/v1/chat-models

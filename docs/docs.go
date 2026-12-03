@@ -4231,6 +4231,107 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/kbs/{kb}/embedding-config": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。\n\nchunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。\n\n权限：管理员。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "知识库向量模型配置（管理员）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.KBEmbeddingConfig"
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。\n\n仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。\n\n权限：管理员。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "设置知识库向量模型（管理员）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "向量条目 ID（null=清空）",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.updateKBEmbeddingConfigReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库或模型条目不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "用途非 embedding / 服务未启用 / 维度非 1024",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/kbs/{kb}/group-roles": {
             "get": {
                 "security": [
@@ -4895,6 +4996,51 @@ const docTemplate = `{
                     },
                     "422": {
                         "description": "条目用途非 rerank / 服务未启用",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/kbs/{kb}/reindex": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "对库内全部已就绪文档入队全量重建索引；已有运行中任务的文档跳过。返回入队数量。\n\n三期：切换知识库 embedding 模型后，旧向量不参与向量检索，需重建索引恢复完整召回。\n\n权限：管理员。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "summary": "全库重建索引（切换向量模型后使用）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "enqueued": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorBody"
                         }
@@ -6063,6 +6209,15 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.updateKBEmbeddingConfigReq": {
+            "type": "object",
+            "properties": {
+                "embedding_entry_id": {
+                    "description": "EmbeddingEntryID null/缺省 = 清空覆盖，跟随全局默认",
+                    "type": "integer"
+                }
+            }
+        },
         "handler.updateKBRerankConfigReq": {
             "type": "object",
             "properties": {
@@ -6872,6 +7027,26 @@ const docTemplate = `{
                 "sent": {
                     "description": "邮件是否已发出（false=SMTP 未配置/发送失败，链接可手动转发）",
                     "type": "boolean"
+                }
+            }
+        },
+        "service.KBEmbeddingConfig": {
+            "type": "object",
+            "properties": {
+                "embedding_entry_id": {
+                    "description": "EmbeddingEntryID 当前覆盖；nil = 跟随全局默认",
+                    "type": "integer"
+                },
+                "items": {
+                    "description": "Items 可选的 embedding 条目（含启用状态，仅系统模型）",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.ModelEntryItem"
+                    }
+                },
+                "pending_chunks": {
+                    "description": "PendingChunks 尚未使用当前生效向量模型的分块数（\u003e0 表示需要重建索引）",
+                    "type": "integer"
                 }
             }
         },

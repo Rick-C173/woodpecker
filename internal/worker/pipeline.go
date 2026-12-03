@@ -39,9 +39,14 @@ type Embedder interface {
 	Embed(ctx context.Context, cfg llm.ResolvedConfig, texts []string) ([][]float32, error)
 }
 
-// ConfigResolver 默认 embedding 模型配置（service.ModelConfigService 满足）。
+// ConfigResolver 模型配置解析（service.ModelConfigService 满足）。
 type ConfigResolver interface {
 	GetDefault(ctx context.Context, purpose int16) (llm.ResolvedConfig, error)
+}
+
+// kbEmbeddingResolver 可选能力：按知识库解析向量模型（三期库级覆盖）。
+type kbEmbeddingResolver interface {
+	ResolveEmbedding(ctx context.Context, kbID int64) (llm.ResolvedConfig, error)
 }
 
 // CredentialCipher 凭证解密（crypto.AESGCM 满足）。

@@ -32,11 +32,16 @@ func NewSearchRepo(db *gorm.DB) *SearchRepo { return &SearchRepo{db: db} }
 //     无阈值则任何查询都有结果，空态（无命中）永远不会出现；
 //   - 关键词侧 similarity > 0.05 而非 % 运算符默认 0.3：中文短词（2 字）的 trigram
 //     similarity 上限低，默认阈值会导致关键词兜底几乎不命中。
+//
+// 三期：向量侧只比较同模型的分块（embedding_entry_id）；@embedding_entry_id=0 表示不过滤
+// （旧测试/未配置场景）。关键词侧不过滤，保证重建索引期间仍可文本检索。
 const hybridSearchSQL = `
 WITH vec AS (
     SELECT id, row_number() OVER (ORDER BY embedding <=> @vec) AS rank
     FROM chunks
-    WHERE kb_id = @kb AND embedding <=> @vec < 0.85
+    WHERE kb_id = @kb
+      AND (@embedding_entry_id = 0 OR embedding_entry_id = @embedding_entry_id)
+      AND embedding <=> @vec < 0.85
     ORDER BY embedding <=> @vec
     LIMIT @candidate
 ), kw AS (
@@ -58,22 +63,39 @@ ORDER BY score DESC
 LIMIT @candidate`
 
 // HybridSearch 执行混合检索，返回按 RRF 分数降序的候选集（≤50 条）。
-// queryVec 为查询向量；keyword 为原始查询词（trigram 模糊兜底）。
-func (r *SearchRepo) HybridSearch(ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int) ([]SearchHit, error) {
+// queryVec 为查询向量；keyword 为原始查询词（trigram 模糊兜底）；
+// embeddingEntryID 为查询向量所属模型（0=不过滤，兼容旧装配）。
+func (r *SearchRepo) HybridSearch(
+	ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int, embeddingEntryID int64,
+) ([]SearchHit, error) {
 	if candidates <= 0 || candidates > 100 {
 		candidates = 50
 	}
 	var rows []SearchHit
 	err := r.db.WithContext(ctx).Raw(hybridSearchSQL, map[string]any{
-		"kb":        kbID,
-		"vec":       pgvector.NewVector(queryVec),
-		"keyword":   keyword,
-		"candidate": candidates,
+		"kb":                 kbID,
+		"vec":                pgvector.NewVector(queryVec),
+		"keyword":            keyword,
+		"candidate":          candidates,
+		"embedding_entry_id": embeddingEntryID,
 	}).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	return rows, nil
+}
+
+// CountChunksNotUsingEntry 库内尚未使用指定向量模型的分块数（含 NULL）；
+// entryID<=0 时不统计（返回 0），用于重建索引进度提示。
+func (r *SearchRepo) CountChunksNotUsingEntry(ctx context.Context, kbID, entryID int64) (int64, error) {
+	if entryID <= 0 {
+		return 0, nil
+	}
+	var n int64
+	err := r.db.WithContext(ctx).Model(&model.Chunk{}).
+		Where("kb_id = ? AND embedding_entry_id IS DISTINCT FROM ?", kbID, entryID).
+		Count(&n).Error
+	return n, err
 }
 
 // CountReadyChunks 库内已就绪分块数（空态判定/监控用）。

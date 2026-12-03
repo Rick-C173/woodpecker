@@ -78,6 +78,36 @@ func (s *DocumentService) Reindex(ctx context.Context, actorID, kbID, docID int6
 	return s.enqueueNewTask(ctx, &actorID, d, model.TaskTypeFull, ip)
 }
 
+// ReindexAll 全库重建索引（管理员；三期切换向量模型后使用）。
+// 仅对已就绪文档入队全量重建；已有运行中任务的文档跳过。返回入队数量。
+func (s *DocumentService) ReindexAll(ctx context.Context, actorID, kbID int64, ip string) (int, error) {
+	ids, err := s.docs.ListReadyIDsByKB(ctx, kbID)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, id := range ids {
+		d, derr := s.docs.GetDocumentByID(ctx, id)
+		if derr != nil {
+			return n, derr
+		}
+		running, rerr := s.docs.HasRunningTask(ctx, id)
+		if rerr != nil {
+			return n, rerr
+		}
+		if running {
+			continue
+		}
+		if eerr := s.enqueueNewTask(ctx, &actorID, d, model.TaskTypeFull, ip); eerr != nil {
+			return n, eerr
+		}
+		n++
+	}
+	s.audit.Record(ctx, &actorID, "kb.reindex_all", "kb", &kbID,
+		map[string]any{"enqueued": n}, ip)
+	return n, nil
+}
+
 // SetAutoSync 开关定时同步（编辑者+，仅 git 类型）：true=worker 按
 // GIT_AUTO_SYNC_MINUTES 周期扫描并入队增量 sync（文档内容以 last_commit diff 判定）。
 func (s *DocumentService) SetAutoSync(ctx context.Context, actorID, kbID, docID int64, enabled bool, ip string) error {

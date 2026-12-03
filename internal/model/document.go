@@ -129,8 +129,10 @@ type Chunk struct {
 	LineEnd     *int      `gorm:"column:line_end"`
 	HeadingPath *string   `gorm:"column:heading_path"`
 	Embedding   []float32 `gorm:"column:embedding;type:vector(1024)"`
-	CreatedAt   time.Time `gorm:"column:created_at"`
-	UpdatedAt   time.Time `gorm:"column:updated_at"`
+	// EmbeddingEntryID 生成本块向量所用的模型条目（三期：库级 embedding 切换后仅同模型向量参与检索）。
+	EmbeddingEntryID *int64    `gorm:"column:embedding_entry_id"`
+	CreatedAt        time.Time `gorm:"column:created_at"`
+	UpdatedAt        time.Time `gorm:"column:updated_at"`
 }
 
 func (Chunk) TableName() string { return "chunks" }

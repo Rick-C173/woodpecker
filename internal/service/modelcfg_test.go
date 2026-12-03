@@ -605,6 +605,61 @@ func TestUserChatModelLimit(t *testing.T) {
 	assert.Equal(t, service.CodeModelUserLimit, svcErr(t, err).Code)
 }
 
+// fakeChunkStats 三期：待重建分块数固定返回值。
+type fakeChunkStats struct{ pending int64 }
+
+func (f fakeChunkStats) CountChunksNotUsingEntry(context.Context, int64, int64) (int64, error) {
+	return f.pending, nil
+}
+
+// TestKBEmbeddingOverrideAndResolve 三期：知识库级向量覆盖、维度校验与解析回退。
+func TestKBEmbeddingOverrideAndResolve(t *testing.T) {
+	e := mcSetup(t)
+	e.svc.SetChunkEmbeddingStats(fakeChunkStats{pending: 7})
+	ctx := context.Background()
+	kb := &model.KnowledgeBase{Name: "embed-kb", Visibility: 1, CreatedBy: 1}
+	require.NoError(t, e.env.KBs.Create(ctx, kb))
+
+	svcID := e.repo.SeedModelService("embed-svc", "https://8.8.8.8/v1", "k", true)
+	def := e.repo.SeedModelEntry(svcID, model.ModelPurposeEmbedding, "bge-m3", true)
+	alt := e.repo.SeedModelEntry(svcID, model.ModelPurposeEmbedding, "bge-large", false)
+
+	cfg, err := e.svc.ResolveEmbedding(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Equal(t, def, cfg.EntryID)
+
+	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip"))
+	cfg, err = e.svc.ResolveEmbedding(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Equal(t, alt, cfg.EntryID)
+
+	conf, err := e.svc.GetKBEmbeddingConfig(ctx, kb.ID)
+	require.NoError(t, err)
+	require.NotNil(t, conf.EmbeddingEntryID)
+	assert.Equal(t, alt, *conf.EmbeddingEntryID)
+	assert.Len(t, conf.Items, 2)
+	assert.Equal(t, int64(7), conf.PendingChunks)
+
+	// 维度非法（显式 dimensions != 1024）→ 422
+	entry, err := e.repo.GetEntryByID(ctx, alt)
+	require.NoError(t, err)
+	entry.Params = []byte(`{"dimensions":768}`)
+	require.NoError(t, e.repo.SaveEntry(ctx, entry))
+	err = e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+
+	// 清空 → 回退默认
+	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, nil, "ip"))
+	cfg, err = e.svc.ResolveEmbedding(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Equal(t, def, cfg.EntryID)
+
+	// 非 embedding 条目 → 422
+	chatEntry := e.repo.SeedModelEntry(svcID, model.ModelPurposeChat, "chat-x", false)
+	err = e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &chatEntry, "ip")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+}
+
 // TestKBRerankOverrideAndResolve 二期：知识库级重排覆盖与解析回退。
 func TestKBRerankOverrideAndResolve(t *testing.T) {
 	e := mcSetup(t)

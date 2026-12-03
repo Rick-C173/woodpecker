@@ -17,17 +17,19 @@ import (
 // ---- 检索测试替身 ----
 
 type fakeSearchStore struct {
-	hits  []repo.SearchHit
-	err   error
-	gotKB int64
-	gotKW string
+	hits                []repo.SearchHit
+	err                 error
+	gotKB               int64
+	gotKW               string
+	gotEmbeddingEntryID int64
 }
 
-func (f *fakeSearchStore) HybridSearch(_ context.Context, kbID int64, _ []float32, keyword string, _ int) ([]repo.SearchHit, error) {
+func (f *fakeSearchStore) HybridSearch(_ context.Context, kbID int64, _ []float32, keyword string, _ int, embeddingEntryID int64) ([]repo.SearchHit, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	f.gotKB, f.gotKW = kbID, keyword
+	f.gotEmbeddingEntryID = embeddingEntryID
 	return f.hits, nil
 }
 
@@ -90,9 +92,10 @@ func (f *fakeSearchReranker) Rerank(_ context.Context, cfg llm.ResolvedConfig, q
 // fakeKBRerankResolver 同时支持默认解析与知识库级重排解析（二期）。
 type fakeKBRerankResolver struct {
 	fakeSearchResolver
-	cfg   llm.ResolvedConfig
-	err   error
-	gotKB int64
+	cfg          llm.ResolvedConfig
+	embeddingCfg llm.ResolvedConfig
+	err          error
+	gotKB        int64
 }
 
 func (f *fakeKBRerankResolver) ResolveRerank(_ context.Context, kbID int64) (llm.ResolvedConfig, error) {
@@ -101,6 +104,10 @@ func (f *fakeKBRerankResolver) ResolveRerank(_ context.Context, kbID int64) (llm
 		return llm.ResolvedConfig{}, f.err
 	}
 	return f.cfg, nil
+}
+
+func (f *fakeKBRerankResolver) ResolveEmbedding(context.Context, int64) (llm.ResolvedConfig, error) {
+	return f.embeddingCfg, nil
 }
 
 type fakeSearchRewriter struct {
@@ -134,7 +141,10 @@ func newSearchSvc(store service.SearchStore, embed *fakeSearchEmbedder, resolver
 // TestSearchUsesKBRerankOverride 二期：检索按知识库解析 rerank 覆盖。
 func TestSearchUsesKBRerankOverride(t *testing.T) {
 	store := &fakeSearchStore{hits: []repo.SearchHit{mkHit(1, "a"), mkHit(2, "b")}}
-	resolver := &fakeKBRerankResolver{cfg: llm.ResolvedConfig{EntryID: 42, ModelName: "kb-reranker"}}
+	resolver := &fakeKBRerankResolver{
+		cfg:          llm.ResolvedConfig{EntryID: 42, ModelName: "kb-reranker"},
+		embeddingCfg: llm.ResolvedConfig{EntryID: 55, ModelName: "kb-embed"},
+	}
 	reranker := &fakeSearchReranker{scores: []float64{0.1, 0.9}}
 	svc := service.NewSearchService(store, resolver, &fakeSearchEmbedder{}, reranker)
 
@@ -142,6 +152,7 @@ func TestSearchUsesKBRerankOverride(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(77), resolver.gotKB, "应按知识库解析 rerank")
 	assert.Equal(t, "kb-reranker", reranker.gotCfg.ModelName)
+	assert.Equal(t, int64(55), store.gotEmbeddingEntryID, "查询向量模型 ID 应下推给检索过滤")
 }
 
 func TestSearchNormalAndPaging(t *testing.T) {

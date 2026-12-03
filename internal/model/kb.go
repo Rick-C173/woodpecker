@@ -50,9 +50,11 @@ type KnowledgeBase struct {
 	Visibility  int16  `gorm:"column:visibility"` // 1=私有 2=全员可见（FR-17）
 	CreatedBy   int64  `gorm:"column:created_by"`
 	// RerankEntryID 知识库级重排模型覆盖：NULL = 跟随全局默认（二期，仅管理员可设）。
-	RerankEntryID *int64    `gorm:"column:rerank_entry_id"`
-	CreatedAt     time.Time `gorm:"column:created_at"`
-	UpdatedAt     time.Time `gorm:"column:updated_at"`
+	RerankEntryID *int64 `gorm:"column:rerank_entry_id"`
+	// EmbeddingEntryID 知识库级向量模型覆盖：NULL = 跟随全局默认（三期，仅管理员可设）。
+	EmbeddingEntryID *int64    `gorm:"column:embedding_entry_id"`
+	CreatedAt        time.Time `gorm:"column:created_at"`
+	UpdatedAt        time.Time `gorm:"column:updated_at"`
 }
 
 func (KnowledgeBase) TableName() string { return "knowledge_bases" }

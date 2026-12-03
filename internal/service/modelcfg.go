@@ -36,10 +36,17 @@ type ModelCipher interface {
 	Decrypt(ciphertext []byte) ([]byte, error)
 }
 
-// KBModelCfgRepo 知识库级模型配置存储（*repo.KBRepo 满足；二期重排覆盖）。
+// KBModelCfgRepo 知识库级模型配置存储（*repo.KBRepo 满足；二期重排 / 三期向量覆盖）。
 type KBModelCfgRepo interface {
 	GetRerankEntryID(ctx context.Context, kbID int64) (*int64, error)
 	SetRerankEntryID(ctx context.Context, kbID int64, entryID *int64) error
+	GetEmbeddingEntryID(ctx context.Context, kbID int64) (*int64, error)
+	SetEmbeddingEntryID(ctx context.Context, kbID int64, entryID *int64) error
+}
+
+// ChunkEmbeddingStats 分块向量归属统计（三期：重建索引进度提示）。
+type ChunkEmbeddingStats interface {
+	CountChunksNotUsingEntry(ctx context.Context, kbID, entryID int64) (int64, error)
 }
 
 // ModelCfgRepo 模型配置存储接口（实现在 internal/repo）。
@@ -77,8 +84,10 @@ type ModelConfigService struct {
 	cacheTTL time.Duration
 	// validateUserURL 用户私有模型的 Base URL 校验（默认禁止内网/回环；测试可注入）。
 	validateUserURL func(string) error
-	// kbRepo 知识库级模型配置（二期重排覆盖；可为 nil，表示未启用）。
+	// kbRepo 知识库级模型配置（二期重排 / 三期向量覆盖；可为 nil，表示未启用）。
 	kbRepo KBModelCfgRepo
+	// chunkStats 分块向量归属统计（可选；用于展示待重建分块数）。
+	chunkStats ChunkEmbeddingStats
 }
 
 func NewModelConfigService(cfgRepo ModelCfgRepo, cipher ModelCipher, kv cache.KVCache, tester llm.Tester, audit *AuditService) *ModelConfigService {
@@ -88,8 +97,11 @@ func NewModelConfigService(cfgRepo ModelCfgRepo, cipher ModelCipher, kv cache.KV
 	}
 }
 
-// SetKBModelConfigRepo 注入知识库级模型配置存储（二期重排覆盖；生产环境必须注入）。
+// SetKBModelConfigRepo 注入知识库级模型配置存储（二期重排 / 三期向量覆盖；生产环境必须注入）。
 func (s *ModelConfigService) SetKBModelConfigRepo(r KBModelCfgRepo) { s.kbRepo = r }
+
+// SetChunkEmbeddingStats 注入分块向量归属统计（三期重建索引进度提示；可选）。
+func (s *ModelConfigService) SetChunkEmbeddingStats(r ChunkEmbeddingStats) { s.chunkStats = r }
 
 // SetUserBaseURLValidator 注入用户模型 Base URL 校验（测试用；默认拒绝内网/回环）。
 func (s *ModelConfigService) SetUserBaseURLValidator(fn func(string) error) {
@@ -988,6 +1000,150 @@ func (s *ModelConfigService) ResolveRerank(ctx context.Context, kbID int64) (llm
 		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
 		ModelName: entry.ModelName, Params: string(entry.Params),
 	}, nil
+}
+
+// ================= 知识库级向量模型配置（三期：embedding 覆盖） =================
+
+// KBEmbeddingConfig 知识库向量模型配置（当前覆盖 + 可选条目 + 待重建分块数）。
+type KBEmbeddingConfig struct {
+	// EmbeddingEntryID 当前覆盖；nil = 跟随全局默认
+	EmbeddingEntryID *int64 `json:"embedding_entry_id"`
+	// Items 可选的 embedding 条目（含启用状态，仅系统模型）
+	Items []ModelEntryItem `json:"items"`
+	// PendingChunks 尚未使用当前生效向量模型的分块数（>0 表示需要重建索引）
+	PendingChunks int64 `json:"pending_chunks"`
+}
+
+// GetKBEmbeddingConfig 知识库向量模型配置（管理员）。
+func (s *ModelConfigService) GetKBEmbeddingConfig(ctx context.Context, kbID int64) (*KBEmbeddingConfig, error) {
+	if s.kbRepo == nil {
+		return nil, NewServiceError(CodeValidation, "知识库模型配置未启用")
+	}
+	entryID, err := s.kbRepo.GetEmbeddingEntryID(ctx, kbID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return nil, NewServiceError(CodeNotFound, "知识库不存在")
+		}
+		return nil, err
+	}
+	rows, err := s.repo.ListEntries(ctx, 0, model.ModelPurposeEmbedding)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]ModelEntryItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, s.toEntryItem(r))
+	}
+	// 当前生效模型：覆盖优先，否则全局默认
+	effectiveID := int64(0)
+	if entryID != nil {
+		effectiveID = *entryID
+	} else if cfg, derr := s.GetDefault(ctx, model.ModelPurposeEmbedding); derr == nil {
+		effectiveID = cfg.EntryID
+	}
+	pending := int64(0)
+	if s.chunkStats != nil && effectiveID > 0 {
+		if n, cerr := s.chunkStats.CountChunksNotUsingEntry(ctx, kbID, effectiveID); cerr == nil {
+			pending = n
+		}
+	}
+	return &KBEmbeddingConfig{
+		EmbeddingEntryID: entryID,
+		Items:            items,
+		PendingChunks:    pending,
+	}, nil
+}
+
+// UpdateKBEmbeddingConfig 设置/清空知识库向量模型覆盖（仅管理员）。
+// 切换后旧向量不会参与向量检索，需要重建索引才会恢复完整召回。
+func (s *ModelConfigService) UpdateKBEmbeddingConfig(
+	ctx context.Context, actorID, kbID int64, entryID *int64, ip string,
+) error {
+	if s.kbRepo == nil {
+		return NewServiceError(CodeValidation, "知识库模型配置未启用")
+	}
+	if entryID != nil {
+		entry, svc, err := s.repo.GetEntryWithService(ctx, *entryID)
+		if err != nil {
+			if errors.Is(err, repo.ErrNotFound) {
+				return NewServiceError(CodeNotFound, "模型条目不存在")
+			}
+			return err
+		}
+		if entry.Purpose != model.ModelPurposeEmbedding {
+			return NewServiceError(CodeValidation, "仅向量（embedding）模型可用于知识库配置")
+		}
+		if !svc.Enabled {
+			return NewServiceError(CodeValidation, "模型服务未启用")
+		}
+		if svc.OwnerUserID != nil {
+			return NewServiceError(CodeValidation, "用户自定义模型不能用于知识库配置")
+		}
+		if err := validateEmbeddingDimensions(entry); err != nil {
+			return err
+		}
+	}
+	if err := s.kbRepo.SetEmbeddingEntryID(ctx, kbID, entryID); err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return NewServiceError(CodeNotFound, "知识库不存在")
+		}
+		return err
+	}
+	var value any
+	if entryID != nil {
+		value = *entryID
+	}
+	s.audit.Record(ctx, &actorID, "kb.model_config_update", "kb", &kbID,
+		map[string]any{"embedding_entry_id": value}, ip)
+	return nil
+}
+
+// ResolveEmbedding 解析知识库使用的向量模型：库级覆盖（可用时）> 全局默认。
+func (s *ModelConfigService) ResolveEmbedding(ctx context.Context, kbID int64) (llm.ResolvedConfig, error) {
+	if s.kbRepo == nil {
+		return s.GetDefault(ctx, model.ModelPurposeEmbedding)
+	}
+	entryID, err := s.kbRepo.GetEmbeddingEntryID(ctx, kbID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return s.GetDefault(ctx, model.ModelPurposeEmbedding)
+		}
+		return llm.ResolvedConfig{}, err
+	}
+	if entryID == nil {
+		return s.GetDefault(ctx, model.ModelPurposeEmbedding)
+	}
+	entry, svc, err := s.repo.GetEntryWithService(ctx, *entryID)
+	if err != nil || entry.Purpose != model.ModelPurposeEmbedding ||
+		!svc.Enabled || svc.OwnerUserID != nil {
+		return s.GetDefault(ctx, model.ModelPurposeEmbedding)
+	}
+	key, err := s.cipher.Decrypt(svc.APIKeyEnc)
+	if err != nil {
+		return llm.ResolvedConfig{}, fmt.Errorf("解密 API Key: %w", err)
+	}
+	return llm.ResolvedConfig{
+		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
+		ModelName: entry.ModelName, Params: string(entry.Params),
+	}, nil
+}
+
+// validateEmbeddingDimensions 当前 chunks.embedding 固定 vector(1024)；
+// 条目参数显式声明 dimensions 时必须为 1024（未声明时运行期由数据库校验）。
+func validateEmbeddingDimensions(entry *model.ModelEntry) error {
+	if len(entry.Params) == 0 {
+		return nil
+	}
+	var p struct {
+		Dimensions *float64 `json:"dimensions"`
+	}
+	if err := json.Unmarshal(entry.Params, &p); err != nil || p.Dimensions == nil {
+		return nil
+	}
+	if int(*p.Dimensions) != 1024 {
+		return NewServiceError(CodeValidation, "向量维度必须为 1024（与 chunks.embedding 一致）")
+	}
+	return nil
 }
 
 // blockedIP 判断回环/私网/链路本地/组播/未指定/CGNAT 地址。

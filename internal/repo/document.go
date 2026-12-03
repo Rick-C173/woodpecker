@@ -221,6 +221,15 @@ func (r *DocumentRepo) InsertChunks(ctx context.Context, documentID int64, chunk
 }
 
 // insertChunks 事务内批量 INSERT（调用方负责事务与「先删旧块」）。
+// ListReadyIDsByKB 库内已就绪文档 ID（三期：切换向量模型后全库重建索引用）。
+func (r *DocumentRepo) ListReadyIDsByKB(ctx context.Context, kbID int64) ([]int64, error) {
+	var ids []int64
+	err := r.dbx(ctx).Model(&model.Document{}).
+		Where("kb_id = ? AND status = ?", kbID, model.DocStatusReady).
+		Pluck("id", &ids).Error
+	return ids, err
+}
+
 func insertChunks(tx *gorm.DB, documentID int64, chunks []model.Chunk) error {
 	now := time.Now()
 	for i := range chunks {
@@ -233,10 +242,11 @@ func insertChunks(tx *gorm.DB, documentID int64, chunks []model.Chunk) error {
 		}
 		c.UpdatedAt = now
 		if err := tx.Exec(`INSERT INTO chunks
-			(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?)`,
+			(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_entry_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?, ?)`,
 			c.DocumentID, c.KBID, c.FileID, c.Content, c.ChunkIndex, c.TokenCount, c.FilePath,
-			c.LineStart, c.LineEnd, c.HeadingPath, pgvector.NewVector(c.Embedding), c.CreatedAt, c.UpdatedAt).Error; err != nil {
+			c.LineStart, c.LineEnd, c.HeadingPath, pgvector.NewVector(c.Embedding), c.EmbeddingEntryID,
+			c.CreatedAt, c.UpdatedAt).Error; err != nil {
 			return err
 		}
 	}

@@ -134,10 +134,16 @@ func registerKB(v1, mustChangeOK *gin.RouterGroup, d Deps) {
 		kb.GET("/search", d.Search.Search)
 	}
 
-	// 知识库级模型配置（二期）：仅管理员；重排覆盖查询期生效
+	// 知识库级模型配置（二期重排 / 三期向量）：仅管理员
 	if d.ModelCfg != nil {
 		kb.GET("/model-config", middleware.Admin(), d.ModelCfg.GetKBRerankConfig)
 		kb.PATCH("/model-config", middleware.Admin(), d.ModelCfg.UpdateKBRerankConfig)
+		kb.GET("/embedding-config", middleware.Admin(), d.ModelCfg.GetKBEmbeddingConfig)
+		kb.PATCH("/embedding-config", middleware.Admin(), d.ModelCfg.UpdateKBEmbeddingConfig)
+	}
+	// 三期：切换向量模型后全库重建索引（管理员）
+	if d.Document != nil {
+		kb.POST("/reindex", middleware.Admin(), d.Document.ReindexAll)
 	}
 
 	// 会话（FR-09，API设计.md §3.7）：库内建/列（成员），详情/问答在顶层 /conversations 组

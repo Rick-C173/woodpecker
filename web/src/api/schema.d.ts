@@ -4567,6 +4567,116 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/kbs/{kb}/embedding-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 知识库向量模型配置（管理员）
+         * @description 返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。
+         *
+         *     chunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。
+         *
+         *     权限：管理员。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.KBEmbeddingConfig"];
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 设置知识库向量模型（管理员）
+         * @description 设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。
+         *
+         *     仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。
+         *
+         *     权限：管理员。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            /** @description 向量条目 ID（null=清空） */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.updateKBEmbeddingConfigReq"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 知识库或模型条目不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 用途非 embedding / 服务未启用 / 维度非 1024 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/kbs/{kb}/group-roles": {
         parameters: {
             query?: never;
@@ -5128,6 +5238,63 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/v1/kbs/{kb}/reindex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 全库重建索引（切换向量模型后使用）
+         * @description 对库内全部已就绪文档入队全量重建索引；已有运行中任务的文档跳过。返回入队数量。
+         *
+         *     三期：切换知识库 embedding 模型后，旧向量不参与向量检索，需重建索引恢复完整召回。
+         *
+         *     权限：管理员。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enqueued?: number;
+                        };
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/kbs/{kb}/search": {
@@ -6183,6 +6350,10 @@ export interface components {
         "handler.updateDisplayNameReq": {
             display_name?: string;
         };
+        "handler.updateKBEmbeddingConfigReq": {
+            /** @description EmbeddingEntryID null/缺省 = 清空覆盖，跟随全局默认 */
+            embedding_entry_id?: number;
+        };
         "handler.updateKBRerankConfigReq": {
             /** @description RerankEntryID null/缺省 = 清空覆盖，跟随全局默认 */
             rerank_entry_id?: number;
@@ -6551,6 +6722,14 @@ export interface components {
             ok?: boolean;
             /** @description 邮件是否已发出（false=SMTP 未配置/发送失败，链接可手动转发） */
             sent?: boolean;
+        };
+        "service.KBEmbeddingConfig": {
+            /** @description EmbeddingEntryID 当前覆盖；nil = 跟随全局默认 */
+            embedding_entry_id?: number;
+            /** @description Items 可选的 embedding 条目（含启用状态，仅系统模型） */
+            items?: components["schemas"]["service.ModelEntryItem"][];
+            /** @description PendingChunks 尚未使用当前生效向量模型的分块数（>0 表示需要重建索引） */
+            pending_chunks?: number;
         };
         "service.KBGroupRoleItem": {
             created_at?: string;

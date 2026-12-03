@@ -23,7 +23,7 @@ const (
 
 // SearchStore 混合检索存储（repo.SearchRepo 满足）。
 type SearchStore interface {
-	HybridSearch(ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int) ([]repo.SearchHit, error)
+	HybridSearch(ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int, embeddingEntryID int64) ([]repo.SearchHit, error)
 }
 
 // SearchConfigResolver 模型配置解析（*ModelConfigService 满足）。
@@ -34,6 +34,11 @@ type SearchConfigResolver interface {
 // kbRerankResolver 可选能力：按知识库解析重排模型（二期库级覆盖）。
 type kbRerankResolver interface {
 	ResolveRerank(ctx context.Context, kbID int64) (llm.ResolvedConfig, error)
+}
+
+// kbEmbeddingResolver 可选能力：按知识库解析向量模型（三期库级覆盖）。
+type kbEmbeddingResolver interface {
+	ResolveEmbedding(ctx context.Context, kbID int64) (llm.ResolvedConfig, error)
 }
 
 // SearchEmbedder 查询向量化（llm.Provider 满足）。
@@ -157,8 +162,14 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 		}
 	}
 
-	// 查询向量化（默认 embedding 条目；缺省 → MODEL_001）
-	cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeEmbedding)
+	// 查询向量化（库级 embedding 覆盖 > 全局默认；缺省 → MODEL_001）
+	var cfg llm.ResolvedConfig
+	var err error
+	if r, ok := s.resolver.(kbEmbeddingResolver); ok {
+		cfg, err = r.ResolveEmbedding(ctx, kbID)
+	} else {
+		cfg, err = s.resolver.GetDefault(ctx, model.ModelPurposeEmbedding)
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -172,7 +183,9 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 
 	// 混合检索（DB 侧耗时单独计量；向量化/精排的耗时与失败由 llm.Provider 层埋点覆盖）
 	start := time.Now()
-	hits, err := s.store.HybridSearch(ctx, kbID, vecs[0], retrievalQuery, searchCandidates)
+	hits, err := s.store.HybridSearch(
+		ctx, kbID, vecs[0], retrievalQuery, searchCandidates, cfg.EntryID,
+	)
 	metrics.ObserveStage("search_hybrid", time.Since(start))
 	if err != nil {
 		metrics.StageFailure("search_hybrid", "error")

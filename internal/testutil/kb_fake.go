@@ -128,6 +128,29 @@ func (f *FakeKBRepo) SetRerankEntryID(_ context.Context, kbID int64, entryID *in
 	return nil
 }
 
+// GetEmbeddingEntryID 知识库级向量覆盖（三期）。
+func (f *FakeKBRepo) GetEmbeddingEntryID(_ context.Context, kbID int64) (*int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kb, ok := f.kbs[kbID]
+	if !ok {
+		return nil, repo.ErrNotFound
+	}
+	return kb.EmbeddingEntryID, nil
+}
+
+// SetEmbeddingEntryID 设置/清空知识库级向量覆盖（三期）。
+func (f *FakeKBRepo) SetEmbeddingEntryID(_ context.Context, kbID int64, entryID *int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kb, ok := f.kbs[kbID]
+	if !ok {
+		return repo.ErrNotFound
+	}
+	kb.EmbeddingEntryID = entryID
+	return nil
+}
+
 func (f *FakeKBRepo) Delete(_ context.Context, id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

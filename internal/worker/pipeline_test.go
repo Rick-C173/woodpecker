@@ -185,7 +185,7 @@ func TestPipelineEmbedNoDefaultModel(t *testing.T) {
 	doc := e.docs.DocByID(d.ID)
 	assert.Equal(t, model.DocStatusFailed, doc.Status)
 	require.NotNil(t, doc.Error)
-	assert.Contains(t, *doc.Error, "获取默认向量化模型")
+	assert.Contains(t, *doc.Error, "获取向量化模型")
 }
 
 func TestPipelineURLSuccess(t *testing.T) {

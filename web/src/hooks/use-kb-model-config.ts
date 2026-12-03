@@ -26,6 +26,59 @@ export function useKBRerankConfig(kbId: number) {
   });
 }
 
+// ================= 三期：知识库级向量模型 =================
+
+export type KBEmbeddingConfig = components['schemas']['service.KBEmbeddingConfig'];
+
+export function useKBEmbeddingConfig(kbId: number) {
+  return useQuery({
+    queryKey: qk.kbs.embeddingConfig(kbId),
+    queryFn: async (): Promise<KBEmbeddingConfig> => {
+      const { data } = await api.GET('/api/v1/kbs/{kb}/embedding-config', {
+        params: { path: { kb: kbId } },
+      });
+      return data ?? { items: [], pending_chunks: 0 };
+    },
+    enabled: Number.isFinite(kbId) && kbId > 0,
+    staleTime: 30_000,
+  });
+}
+
+export function useUpdateKBEmbeddingConfig(kbId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (embeddingEntryId: number | null): Promise<void> => {
+      const body: { embedding_entry_id?: number } = {};
+      if (embeddingEntryId !== null) body.embedding_entry_id = embeddingEntryId;
+      const { response } = await api.PATCH('/api/v1/kbs/{kb}/embedding-config', {
+        params: { path: { kb: kbId } },
+        body,
+      });
+      if (!response.ok) throw new Error('保存失败，请稍后重试');
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.kbs.embeddingConfig(kbId) });
+    },
+  });
+}
+
+/** 全库重建索引（切换向量模型后使用），返回入队文档数。 */
+export function useReindexKB(kbId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (): Promise<number> => {
+      const { data, response } = await api.POST('/api/v1/kbs/{kb}/reindex', {
+        params: { path: { kb: kbId } },
+      });
+      if (!response.ok) throw new Error('重建索引失败，请稍后重试');
+      return data?.enqueued ?? 0;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.kbs.embeddingConfig(kbId) });
+    },
+  });
+}
+
 export function useUpdateKBRerankConfig(kbId: number) {
   const qc = useQueryClient();
   return useMutation({
