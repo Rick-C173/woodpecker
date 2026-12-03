@@ -19,6 +19,9 @@ const (
 	chatTopN          = 5    // 引用上限（PRD R5）
 	titleMaxRunes     = 50   // 会话标题截断（FR-09 首条提问摘要）
 	chatMaxAttempts   = 2    // 回答生成次数上限（引用编号越界时重试一次）
+
+	recentConvDefaultLimit = 10 // 最近会话默认条数
+	recentConvMaxLimit     = 50 // 最近会话最大条数
 )
 
 // ChatEvent SSE 事件（handler 序列化为 event/data 帧）。
@@ -40,6 +43,22 @@ type ConversationItem struct {
 	// 所属知识库 ID
 	KBID int64 `json:"kb_id"`
 	// 标题（默认取首条提问摘要，不超过 50 字）
+	Title string `json:"title"`
+	// 消息条数
+	MessageCount int64 `json:"message_count"`
+	// 最近活跃时间 RFC3339 UTC
+	UpdatedAt string `json:"updated_at"`
+}
+
+// RecentConversationItem 跨库最近会话条目（首页「继续上次提问」）。
+type RecentConversationItem struct {
+	// 会话 ID
+	ID int64 `json:"id"`
+	// 所属知识库 ID
+	KBID int64 `json:"kb_id"`
+	// 知识库名称
+	KBName string `json:"kb_name"`
+	// 标题（默认取首条提问摘要）
 	Title string `json:"title"`
 	// 消息条数
 	MessageCount int64 `json:"message_count"`
@@ -91,6 +110,7 @@ type ConvStore interface {
 	SaveConversation(ctx context.Context, c *model.Conversation) error
 	GetConversationByID(ctx context.Context, id int64) (*model.Conversation, error)
 	ListMine(ctx context.Context, kbID, userID int64) ([]repo.ConversationRow, error)
+	ListRecentByUser(ctx context.Context, userID int64, limit int, isAdmin bool) ([]repo.RecentConversationRow, error)
 	DeleteConversation(ctx context.Context, id int64) error
 	CreateMessage(ctx context.Context, m *model.Message) error
 	SaveMessage(ctx context.Context, m *model.Message) error
@@ -183,6 +203,29 @@ func (s *ChatService) ListMine(ctx context.Context, kbID, userID int64) ([]Conve
 	for _, r := range rows {
 		items = append(items, ConversationItem{
 			ID: r.ID, KBID: r.KBID, Title: derefTitle(r.Title),
+			MessageCount: r.MessageCount, UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return items, nil
+}
+
+// ListRecent 跨库最近会话（当前用户；首页「继续上次提问」）。
+// limit 缺省 10，最大 50；非管理员隐藏已失去访问权限的私有库会话。
+func (s *ChatService) ListRecent(ctx context.Context, userID int64, isAdmin bool, limit int) ([]RecentConversationItem, error) {
+	if limit <= 0 {
+		limit = recentConvDefaultLimit
+	}
+	if limit > recentConvMaxLimit {
+		limit = recentConvMaxLimit
+	}
+	rows, err := s.store.ListRecentByUser(ctx, userID, limit, isAdmin)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]RecentConversationItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, RecentConversationItem{
+			ID: r.ID, KBID: r.KBID, KBName: r.KBName, Title: derefTitle(r.Title),
 			MessageCount: r.MessageCount, UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
 		})
 	}

@@ -24,6 +24,7 @@ import { consumeSSE, SSEAbortError, type SSEEvent, SSETimeoutError } from '@/lib
 import { useChatStore } from '@/stores/chat-store';
 
 export type ConversationItem = components['schemas']['service.ConversationItem'];
+export type RecentConversationItem = components['schemas']['service.RecentConversationItem'];
 export type ConversationDetail = components['schemas']['service.ConversationDetail'];
 export type MessageItem = components['schemas']['service.MessageItem'];
 export type CitationItem = components['schemas']['service.CitationItem'];
@@ -42,6 +43,20 @@ export function useConversations(kbId: number, enabled = true) {
     },
     staleTime: 30_000,
     enabled: enabled && Number.isFinite(kbId) && kbId > 0,
+  });
+}
+
+/** 跨库最近会话（GET /conversations?limit=，首页「继续上次提问」）。 */
+export function useRecentConversations(limit = 5) {
+  return useQuery({
+    queryKey: qk.conversations.recent(limit),
+    queryFn: async (): Promise<RecentConversationItem[]> => {
+      const { data } = await api.GET('/api/v1/conversations', {
+        params: { query: { limit } },
+      });
+      return data?.items ?? [];
+    },
+    staleTime: 0,
   });
 }
 

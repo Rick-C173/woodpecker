@@ -2943,6 +2943,55 @@
                 }
             }
         },
+        "/api/v1/conversations": {
+            "get": {
+                "description": "当前用户跨知识库的最近会话，按最近活跃倒序；limit 缺省 10、最大 50。\n\n非管理员仅返回仍可访问的库（成员，或全员可见库）；管理员不限制。",
+                "tags": [
+                    "conversations"
+                ],
+                "summary": "我的最近会话（跨知识库）",
+                "parameters": [
+                    {
+                        "description": "返回条数（默认 10，最大 50）",
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "items": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/service.RecentConversationItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/conversations/{c}": {
             "get": {
                 "description": "会话详情：基础信息 + 全部消息（含每条回答的 citations 引用与我（当前请求者）的 feedback 点踩）。\n\n访问规则：先校验会话所属知识库的成员资格（R6 非成员 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可访问任意会话。被移除的成员立即失去历史会话访问。\n\n权限：会话所属用户或管理员。",
@@ -7398,6 +7447,35 @@
                     },
                     "username": {
                         "description": "登录名（不可修改）",
+                        "type": "string"
+                    }
+                }
+            },
+            "service.RecentConversationItem": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "description": "会话 ID",
+                        "type": "integer"
+                    },
+                    "kb_id": {
+                        "description": "所属知识库 ID",
+                        "type": "integer"
+                    },
+                    "kb_name": {
+                        "description": "知识库名称",
+                        "type": "string"
+                    },
+                    "message_count": {
+                        "description": "消息条数",
+                        "type": "integer"
+                    },
+                    "title": {
+                        "description": "标题（默认取首条提问摘要）",
+                        "type": "string"
+                    },
+                    "updated_at": {
+                        "description": "最近活跃时间 RFC3339 UTC",
                         "type": "string"
                     }
                 }

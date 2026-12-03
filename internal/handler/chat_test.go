@@ -89,6 +89,26 @@ func (f *fakeChatStore) ListMine(_ context.Context, kbID, userID int64) ([]repo.
 	return rows, nil
 }
 
+func (f *fakeChatStore) ListRecentByUser(_ context.Context, userID int64, limit int, _ bool) ([]repo.RecentConversationRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rows := make([]repo.RecentConversationRow, 0)
+	for _, c := range f.convs {
+		if c.UserID != userID {
+			continue
+		}
+		rows = append(rows, repo.RecentConversationRow{
+			ID: c.ID, KBID: c.KBID, KBName: fmt.Sprintf("kb-%d", c.KBID),
+			Title: c.Title, UpdatedAt: c.UpdatedAt,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].UpdatedAt.After(rows[j].UpdatedAt) })
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows, nil
+}
+
 func (f *fakeChatStore) DeleteConversation(_ context.Context, id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -344,6 +364,16 @@ func TestChatSSEFlow(t *testing.T) {
 	require.Equal(t, 200, sc)
 	items, _ := body["items"].([]any)
 	require.Len(t, items, 1)
+
+	// 跨库最近会话（首页「继续上次提问」）
+	sc, body = get(t, h.ts, "/api/v1/conversations?limit=5", token)
+	require.Equal(t, 200, sc, body)
+	recent, _ := body["items"].([]any)
+	require.Len(t, recent, 1)
+	first, _ := recent[0].(map[string]any)
+	assert.Equal(t, float64(convID), first["id"])
+	assert.Equal(t, float64(kbID), first["kb_id"])
+	assert.NotEmpty(t, first["kb_name"])
 
 	// 提问（SSE）
 	sc, ct, raw := postSSE(t, h.ts, "/api/v1/conversations/"+i64(convID)+"/messages", token, `{"content":"登录怎么实现"}`)

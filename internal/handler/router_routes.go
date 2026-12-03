@@ -158,6 +158,7 @@ func registerConversations(mustChangeOK *gin.RouterGroup, d Deps) {
 		return
 	}
 	convs := mustChangeOK.Group("/conversations", chatAccess(d.Chat, d.KBLookup))
+	convs.GET("", d.Chat.ListRecent)
 	convs.GET("/:c", d.Chat.GetConversation)
 	convs.PATCH("/:c", d.Chat.RenameConversation)
 	convs.DELETE("/:c", d.Chat.DeleteConversation)

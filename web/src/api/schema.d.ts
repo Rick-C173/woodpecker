@@ -2783,6 +2783,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的最近会话（跨知识库）
+         * @description 当前用户跨知识库的最近会话，按最近活跃倒序；limit 缺省 10、最大 50。
+         *
+         *     非管理员仅返回仍可访问的库（成员，或全员可见库）；管理员不限制。
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description 返回条数（默认 10，最大 50） */
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["service.RecentConversationItem"][];
+                        };
+                    };
+                };
+                /** @description 未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003） */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/conversations/{c}": {
         parameters: {
             query?: never;
@@ -6156,6 +6211,20 @@ export interface components {
             user_id?: number;
             /** @description 登录名（不可修改） */
             username?: string;
+        };
+        "service.RecentConversationItem": {
+            /** @description 会话 ID */
+            id?: number;
+            /** @description 所属知识库 ID */
+            kb_id?: number;
+            /** @description 知识库名称 */
+            kb_name?: string;
+            /** @description 消息条数 */
+            message_count?: number;
+            /** @description 标题（默认取首条提问摘要） */
+            title?: string;
+            /** @description 最近活跃时间 RFC3339 UTC */
+            updated_at?: string;
         };
         "service.SearchItem": {
             /** @description 分块 ID */

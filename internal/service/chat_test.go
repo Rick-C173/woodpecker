@@ -91,6 +91,26 @@ func (f *fakeConvStore) ListMine(_ context.Context, kbID, userID int64) ([]repo.
 	return rows, nil
 }
 
+func (f *fakeConvStore) ListRecentByUser(_ context.Context, userID int64, limit int, _ bool) ([]repo.RecentConversationRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rows := make([]repo.RecentConversationRow, 0)
+	for _, c := range f.convs {
+		if c.UserID != userID {
+			continue
+		}
+		rows = append(rows, repo.RecentConversationRow{
+			ID: c.ID, KBID: c.KBID, KBName: fmt.Sprintf("kb-%d", c.KBID),
+			Title: c.Title, UpdatedAt: c.UpdatedAt,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].UpdatedAt.After(rows[j].UpdatedAt) })
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows, nil
+}
+
 func (f *fakeConvStore) DeleteConversation(_ context.Context, id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -758,6 +778,23 @@ func TestContinueClientDisconnectKeepsInterrupted(t *testing.T) {
 }
 
 // ---- 会话 CRUD ----
+
+func TestListRecentConversations(t *testing.T) {
+	store := newFakeConvStore()
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, &fakeChatStream{}, &fakeChatResolver{}, &fakeChatSearch{})
+	ctx := context.Background()
+
+	mine := store.conv(100)
+	store.conv(200) // 他人的不返回
+
+	items, err := svc.ListRecent(ctx, 100, false, 0)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, mine.ID, items[0].ID)
+	assert.Equal(t, int64(1), items[0].KBID)
+	assert.Equal(t, "kb-1", items[0].KBName)
+	assert.NotEmpty(t, items[0].UpdatedAt)
+}
 
 func TestConversationCRUD(t *testing.T) {
 	store := newFakeConvStore()

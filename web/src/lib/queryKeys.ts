@@ -24,6 +24,7 @@ export const qk = {
   },
   conversations: {
     detail: (cId: number) => ['conversations', cId] as const, // 消息历史
+    recent: (limit: number) => ['conversations', 'recent', limit] as const, // 跨库最近会话
   },
   tokens: {
     list: ['tokens'] as const,

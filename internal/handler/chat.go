@@ -48,6 +48,28 @@ func (h *ChatHandler) ListConversations(c *gin.Context) {
 	httpx.OK(c, gin.H{"items": items})
 }
 
+// ListRecent GET /api/v1/conversations（跨库最近会话）
+//
+//	@Summary	我的最近会话（跨知识库）
+//	@Description	当前用户跨知识库的最近会话，按最近活跃倒序；limit 缺省 10、最大 50。
+//	@Description
+//	@Description	非管理员仅返回仍可访问的库（成员，或全员可见库）；管理员不限制。
+//	@Tags		conversations
+//	@Produce	json
+//	@Success	200	{object}	object{items=[]service.RecentConversationItem}
+//	@Param		limit	query	integer	false	"返回条数（默认 10，最大 50）"
+//	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）"
+//	@Router		/api/v1/conversations [get]
+func (h *ChatHandler) ListRecent(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	items, err := h.svc.ListRecent(c.Request.Context(), middleware.UserID(c), middleware.IsAdmin(c), limit)
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"items": items})
+}
+
 // CreateConversation POST /api/v1/kbs/{kb}/conversations（成员）
 //
 //	@Summary	新建会话
