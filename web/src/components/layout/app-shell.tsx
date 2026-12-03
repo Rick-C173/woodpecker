@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Bird,
   BookMarked,
+  Bot,
   ChevronUp,
   KeyRound,
   LibraryBig,
@@ -435,6 +436,10 @@ function ShellInner() {
               <DropdownMenuItem onSelect={() => navigate('/settings/tokens')}>
                 <KeyRound aria-hidden />
                 API Token
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate('/settings/models')}>
+                <Bot aria-hidden />
+                我的模型
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => navigate('/change-password')}>
                 <KeyRound aria-hidden />

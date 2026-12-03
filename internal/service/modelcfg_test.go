@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -465,4 +466,140 @@ func TestMCCreateEntryValidation(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, item.IsDefault)
 	assert.Equal(t, "rerank", item.Purpose)
+}
+
+// TestUserChatModelCRUD 用户私有对话模型：创建/目录/更新/测试/删除。
+func TestUserChatModelCRUD(t *testing.T) {
+	e := mcSetup(t)
+	ctx := context.Background()
+
+	item, err := e.svc.CreateUserChatModel(ctx, 100, "我的 GLM", "https://8.8.8.8/v1", "sk-user", "glm-4-flash", `{"temperature":0.2}`, "ip")
+	require.NoError(t, err)
+	require.NotZero(t, item.ID)
+	require.NotZero(t, item.ServiceID)
+	assert.True(t, item.HasKey)
+	raw, _ := json.Marshal(item)
+	assert.NotContains(t, string(raw), "sk-user", "API Key 不得回显")
+
+	storedSvc, err := e.repo.GetServiceByID(ctx, item.ServiceID)
+	require.NoError(t, err)
+	require.NotNil(t, storedSvc.OwnerUserID)
+	assert.Equal(t, int64(100), *storedSvc.OwnerUserID)
+	assert.Equal(t, "enc:sk-user", string(storedSvc.APIKeyEnc))
+	storedEntry, err := e.repo.GetEntryByID(ctx, item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ModelPurposeChat, storedEntry.Purpose)
+	assert.False(t, storedEntry.IsDefault, "用户模型不参与系统默认")
+
+	catalog, err := e.svc.ListChatModels(ctx, 100)
+	require.NoError(t, err)
+	assert.Empty(t, catalog.System)
+	require.Len(t, catalog.Mine, 1)
+	assert.Equal(t, "user", catalog.Mine[0].Owner)
+	assert.Equal(t, item.ID, catalog.Mine[0].ID)
+
+	newName, newKey := "改名", "sk-user-2"
+	updated, err := e.svc.UpdateUserChatModel(ctx, 100, item.ID, &newName, nil, &newKey, nil, nil, "ip")
+	require.NoError(t, err)
+	assert.Equal(t, newName, updated.ServiceName)
+	storedSvc, _ = e.repo.GetServiceByID(ctx, item.ServiceID)
+	assert.Equal(t, "enc:sk-user-2", string(storedSvc.APIKeyEnc))
+
+	ok, err := e.svc.TestUserChatModel(ctx, 100, item.ID, "ip")
+	require.NoError(t, err)
+	assert.Equal(t, "ok", ok)
+
+	require.NoError(t, e.svc.DeleteUserChatModel(ctx, 100, item.ID, "ip"))
+	_, _, err = e.repo.GetEntryWithService(ctx, item.ID)
+	assert.ErrorIs(t, err, repo.ErrNotFound)
+	assert.GreaterOrEqual(t, e.env.Audit.CountAction("model.user_update"), 4)
+}
+
+// TestUserChatModelOwnershipAndResolve 归属隔离与模型解析。
+func TestUserChatModelOwnershipAndResolve(t *testing.T) {
+	e := mcSetup(t)
+	ctx := context.Background()
+	mine, err := e.svc.CreateUserChatModel(ctx, 100, "mine", "https://8.8.8.8/v1", "sk-mine", "m", "", "")
+	require.NoError(t, err)
+
+	// 他人不可见、不可改/删/测/解析
+	cat, err := e.svc.ListChatModels(ctx, 200)
+	require.NoError(t, err)
+	assert.Empty(t, cat.Mine)
+	newName := "hack"
+	_, err = e.svc.UpdateUserChatModel(ctx, 200, mine.ID, &newName, nil, nil, nil, nil, "")
+	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
+	assert.Equal(t, service.CodeNotFound, svcErr(t, e.svc.DeleteUserChatModel(ctx, 200, mine.ID, "")).Code)
+	_, err = e.svc.TestUserChatModel(ctx, 200, mine.ID, "")
+	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
+	_, err = e.svc.ResolveChatEntry(ctx, 200, mine.ID)
+	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
+
+	// 本人可解析，带条目 ID 与解密后的 Key
+	cfg, err := e.svc.ResolveChatEntry(ctx, 100, mine.ID)
+	require.NoError(t, err)
+	assert.Equal(t, mine.ID, cfg.EntryID)
+	assert.Equal(t, "sk-mine", cfg.APIKey)
+
+	// 系统条目：任意用户可解析；目录归入 system
+	sysSvc := e.repo.SeedModelService("sys", "https://8.8.8.8/v1", "sys-key", true)
+	sysEntry := e.repo.SeedModelEntry(sysSvc, model.ModelPurposeChat, "sys-chat", true)
+	cfg2, err := e.svc.ResolveChatEntry(ctx, 200, sysEntry)
+	require.NoError(t, err)
+	assert.Equal(t, sysEntry, cfg2.EntryID)
+	cat, err = e.svc.ListChatModels(ctx, 200)
+	require.NoError(t, err)
+	require.Len(t, cat.System, 1)
+	assert.Equal(t, "system", cat.System[0].Owner)
+	assert.True(t, cat.System[0].IsDefault)
+
+	// 非对话用途拒绝
+	emb := e.repo.SeedModelEntry(sysSvc, model.ModelPurposeEmbedding, "bge", false)
+	_, err = e.svc.ResolveChatEntry(ctx, 100, emb)
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+
+	// 停用服务的条目不可解析
+	offSvc := e.repo.SeedModelService("off", "https://8.8.8.8/v1", "k", false)
+	offEntry := e.repo.SeedModelEntry(offSvc, model.ModelPurposeChat, "off-chat", false)
+	_, err = e.svc.ResolveChatEntry(ctx, 100, offEntry)
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+}
+
+// TestUserChatModelBaseURLGuard 用户模型 Base URL 的 SSRF 防护。
+func TestUserChatModelBaseURLGuard(t *testing.T) {
+	blocked := []string{
+		"http://localhost:8080/v1",
+		"http://127.0.0.1:8080/v1",
+		"http://[::1]:8080/v1",
+		"http://10.1.2.3/v1",
+		"http://172.16.0.1/v1",
+		"http://192.168.1.1/v1",
+		"http://169.254.169.254/latest/meta-data",
+		"http://100.64.0.1/v1",
+		"http://0.0.0.0/v1",
+		"ftp://8.8.8.8/v1",
+	}
+	e := mcSetup(t)
+	for _, raw := range blocked {
+		t.Run(raw, func(t *testing.T) {
+			_, err := e.svc.CreateUserChatModel(context.Background(), 100, "n", raw, "k", "m", "", "")
+			require.Error(t, err)
+			assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+		})
+	}
+	// 公网 IP 字面量允许（不依赖 DNS）
+	_, err := e.svc.CreateUserChatModel(context.Background(), 100, "ok", "https://8.8.8.8/v1", "k", "m", "", "")
+	require.NoError(t, err)
+}
+
+// TestUserChatModelLimit 单用户模型数量上限。
+func TestUserChatModelLimit(t *testing.T) {
+	e := mcSetup(t)
+	ctx := context.Background()
+	for i := 0; i < 10; i++ {
+		_, err := e.svc.CreateUserChatModel(ctx, 100, "m"+strconv.Itoa(i), "https://8.8.8.8/v1", "k", "model", "", "")
+		require.NoError(t, err)
+	}
+	_, err := e.svc.CreateUserChatModel(ctx, 100, "overflow", "https://8.8.8.8/v1", "k", "model", "", "")
+	assert.Equal(t, service.CodeModelUserLimit, svcErr(t, err).Code)
 }

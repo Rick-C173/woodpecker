@@ -325,6 +325,193 @@ func (h *ModelCfgHandler) DeleteEntry(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已删除"})
 }
 
+// ================= 对话模型选择（一期）：系统 + 我的模型 =================
+
+// ListChatModels GET /api/v1/chat-models
+//
+//	@Summary	对话模型目录（系统 + 我的）
+//	@Description	当前用户可选的对话模型：system=管理员配置且启用的对话条目；mine=用户自己添加的模型。
+//	@Description
+//	@Description	权限：登录用户。
+//	@Tags		model-config
+//	@Produce	json
+//	@Success	200	{object}	service.ChatModelCatalog
+//	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效"
+//	@Router		/api/v1/chat-models [get]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) ListChatModels(c *gin.Context) {
+	catalog, err := h.svc.ListChatModels(c.Request.Context(), middleware.UserID(c))
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, catalog)
+}
+
+// ListMyChatModels GET /api/v1/me/chat-models
+//
+//	@Summary	我的对话模型列表
+//	@Description	当前用户创建的对话模型（管理页用，含 Base URL / 参数 / 时间；API Key 永不回显）。
+//	@Description
+//	@Description	权限：登录用户。
+//	@Tags		model-config
+//	@Produce	json
+//	@Success	200	{object}	object{items=[]service.UserChatModelItem}
+//	@Router		/api/v1/me/chat-models [get]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) ListMyChatModels(c *gin.Context) {
+	items, err := h.svc.ListUserChatModels(c.Request.Context(), middleware.UserID(c))
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"items": items})
+}
+
+type createMyChatModelReq struct {
+	Name      string         `json:"name" binding:"required"`
+	BaseURL   string         `json:"base_url" binding:"required"`
+	APIKey    string         `json:"api_key" binding:"required"`
+	ModelName string         `json:"model_name" binding:"required"`
+	Params    map[string]any `json:"params"`
+}
+
+// CreateMyChatModel POST /api/v1/me/chat-models
+//
+//	@Summary	添加我的对话模型
+//	@Description	创建用户私有对话模型（服务 + chat 条目）。API Key 加密落库、永不回显；Base URL 禁止内网/本机地址。
+//	@Description
+//	@Description	权限：登录用户；单用户最多 10 个。
+//	@Tags		model-config
+//	@Accept		json
+//	@Produce	json
+//	@Param		body	body	createMyChatModelReq	true	"模型定义"
+//	@Success	201		{object}	service.UserChatModelItem
+//	@Failure	422		{object}	httpx.ErrorBody	"字段非法 / Base URL 被拒绝"
+//	@Failure	409		{object}	httpx.ErrorBody	"自定义模型数量超限（MODEL_005）"
+//	@Router		/api/v1/me/chat-models [post]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) CreateMyChatModel(c *gin.Context) {
+	var req createMyChatModelReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.Fail(c, httpx.CodeValidation, "name、base_url、api_key 与 model_name 不能为空")
+		return
+	}
+	item, err := h.svc.CreateUserChatModel(
+		c.Request.Context(), middleware.UserID(c), req.Name, req.BaseURL,
+		req.APIKey, req.ModelName, marshalParams(req.Params), c.ClientIP(),
+	)
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.Created(c, item)
+}
+
+type patchMyChatModelReq struct {
+	Name      *string        `json:"name"`
+	BaseURL   *string        `json:"base_url"`
+	APIKey    *string        `json:"api_key"`
+	ModelName *string        `json:"model_name"`
+	Params    map[string]any `json:"params"`
+}
+
+// UpdateMyChatModel PATCH /api/v1/me/chat-models/{id}
+//
+//	@Summary	修改我的对话模型
+//	@Description	字段缺省不修改；api_key 缺省不修改。
+//	@Description
+//	@Description	权限：模型所有者；他人模型统一 404。
+//	@Tags		model-config
+//	@Accept		json
+//	@Produce	json
+//	@Param		id		path		int						true	"模型条目 ID"
+//	@Param		body	body		patchMyChatModelReq		true	"待修改字段"
+//	@Success	200		{object}	service.UserChatModelItem
+//	@Failure	404		{object}	httpx.ErrorBody	"模型不存在或不属于当前用户"
+//	@Failure	422		{object}	httpx.ErrorBody	"字段非法"
+//	@Router		/api/v1/me/chat-models/{id} [patch]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) UpdateMyChatModel(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpx.FailWith(c, http.StatusNotFound, httpx.CodeNotFound, "模型不存在")
+		return
+	}
+	var req patchMyChatModelReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.Fail(c, httpx.CodeValidation, "请求体非法")
+		return
+	}
+	var paramsPtr *string
+	if req.Params != nil {
+		p := marshalParams(req.Params)
+		paramsPtr = &p
+	}
+	item, err := h.svc.UpdateUserChatModel(
+		c.Request.Context(), middleware.UserID(c), id,
+		req.Name, req.BaseURL, req.APIKey, req.ModelName, paramsPtr, c.ClientIP(),
+	)
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, item)
+}
+
+// DeleteMyChatModel DELETE /api/v1/me/chat-models/{id}
+//
+//	@Summary	删除我的对话模型
+//	@Description	删除模型服务（条目级联）。历史回答保留，模型条目外键置空。
+//	@Description
+//	@Description	权限：模型所有者；他人模型统一 404。
+//	@Tags		model-config
+//	@Produce	json
+//	@Param		id	path		int	true	"模型条目 ID"
+//	@Success	200	{object}	object{message=string}
+//	@Failure	404	{object}	httpx.ErrorBody	"模型不存在或不属于当前用户"
+//	@Router		/api/v1/me/chat-models/{id} [delete]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) DeleteMyChatModel(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpx.FailWith(c, http.StatusNotFound, httpx.CodeNotFound, "模型不存在")
+		return
+	}
+	if err := h.svc.DeleteUserChatModel(c.Request.Context(), middleware.UserID(c), id, c.ClientIP()); err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"message": "已删除"})
+}
+
+// TestMyChatModel POST /api/v1/me/chat-models/{id}/test
+//
+//	@Summary	测试我的对话模型
+//	@Description	对用户私有模型发一次最小对话请求，返回 {"chat":"ok"} 或 {"chat":"err: 原因"}。
+//	@Description
+//	@Description	权限：模型所有者；他人模型统一 404。
+//	@Tags		model-config
+//	@Produce	json
+//	@Param		id	path		int	true	"模型条目 ID"
+//	@Success	200	{object}	object{chat=string}
+//	@Failure	404	{object}	httpx.ErrorBody	"模型不存在或不属于当前用户"
+//	@Router		/api/v1/me/chat-models/{id}/test [post]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) TestMyChatModel(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpx.FailWith(c, http.StatusNotFound, httpx.CodeNotFound, "模型不存在")
+		return
+	}
+	result, err := h.svc.TestUserChatModel(c.Request.Context(), middleware.UserID(c), id, c.ClientIP())
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"chat": result})
+}
+
 func parsePurpose(s string) (int16, bool) {
 	return model.ParseModelPurpose(s)
 }

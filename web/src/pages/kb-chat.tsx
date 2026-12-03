@@ -21,10 +21,12 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ChatInput } from '@/components/chat/chat-input';
+import { ModelSelector } from '@/components/chat/model-selector';
 import { ChatWindow } from '@/components/chat/chat-window';
 import { CitationsDrawer } from '@/components/chat/citations-drawer';
 import { FeedbackDialog } from '@/components/chat/feedback-dialog';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
+import { useChatModelSelection } from '@/hooks/use-chat-models';
 import { useKbDetail, useKbsList } from '@/hooks/use-kbs';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { QueryBoundary } from '@/components/states/query-boundary';
@@ -203,6 +205,18 @@ export function KbChatPage() {
   const kbFromPath = Number(kbId ?? 0);
   const kbFromQuery = Number(searchParams.get('kb') ?? 0);
 
+  // 首页首问可携带模型；0/未携带时使用本地记录或系统默认
+  const pendingModelEntryId =
+    (location.state as { modelEntryId?: number } | null)?.modelEntryId ?? null;
+  const {
+    catalog: modelCatalog,
+    selectedId: modelEntryId,
+    selected: selectedModel,
+    select: selectModel,
+  } = useChatModelSelection(pendingModelEntryId);
+  const systemDefaultModel =
+    modelCatalog.data?.system?.find((m) => m.is_default) ?? modelCatalog.data?.system?.[0] ?? null;
+
   const view = useChatStreamView();
   const drawerOpen = useUiStore((s) => s.citationsDrawerOpen);
   const drawerSeq = useUiStore((s) => s.citationsSeq);
@@ -269,9 +283,14 @@ export function KbChatPage() {
     if (!detail.isSuccess || detail.data?.id !== cIdNum) return;
     consumedPrompt.current = true;
     navigate(location.pathname, { replace: true, state: null });
-    void send({ content: pendingPrompt });
+    void send({
+      content: pendingPrompt,
+      modelEntryId: pendingModelEntryId ?? modelEntryId ?? undefined,
+    });
   }, [
     pendingPrompt,
+    pendingModelEntryId,
+    modelEntryId,
     detail.isSuccess,
     detail.data?.id,
     cIdNum,
@@ -302,7 +321,9 @@ export function KbChatPage() {
     setStartingConversation(true);
     createConv.mutate(undefined, {
       onSuccess: (item) => {
-        navigate(`/chat/${item.id}`, { state: { prompt: content } });
+        navigate(`/chat/${item.id}`, {
+          state: { prompt: content, modelEntryId: modelEntryId ?? undefined },
+        });
       },
       onError: toastError,
       onSettled: () => setStartingConversation(false),
@@ -600,9 +621,15 @@ export function KbChatPage() {
                   conversationId={cIdNum}
                   messages={messages}
                   onCitationClick={handleCitationClick}
-                  onRegenerate={(messageId) => void send({ regenerateMessageId: messageId })}
+                  onRegenerate={(messageId) =>
+                    void send({ regenerateMessageId: messageId, modelEntryId: modelEntryId ?? undefined })
+                  }
                   onContinue={(m) =>
-                    void send({ continueMessageId: m.id ?? 0, baseContent: m.content ?? '' })
+                    void send({
+                      continueMessageId: m.id ?? 0,
+                      baseContent: m.content ?? '',
+                      modelEntryId: modelEntryId ?? undefined,
+                    })
                   }
                   onFeedback={(m) =>
                     setFeedbackTarget({
@@ -613,7 +640,17 @@ export function KbChatPage() {
                     })
                   }
                   onRevokeFeedback={handleRevokeFeedback}
-                  onRetry={(content) => void send({ content })}
+                  onRetry={(content) =>
+                    void send({ content, modelEntryId: modelEntryId ?? undefined })
+                  }
+                  onUseSystemModel={
+                    systemDefaultModel?.id !== undefined
+                      ? (content) => {
+                          selectModel(systemDefaultModel.id ?? null);
+                          void send({ content, modelEntryId: systemDefaultModel.id });
+                        }
+                      : undefined
+                  }
                 />
               )}
             </QueryBoundary>
@@ -645,10 +682,19 @@ export function KbChatPage() {
           autoFocus={!convSelected}
           placeholder={!convSelected ? '输入问题开始新的对话…' : undefined}
           onSend={(content) => {
-            if (convSelected) void send({ content });
+            if (convSelected) void send({ content, modelEntryId: modelEntryId ?? undefined });
             else handleSendWithoutConversation(content);
           }}
           onStop={stop}
+          toolbar={
+            <ModelSelector
+              catalog={modelCatalog}
+              selectedId={modelEntryId}
+              selected={selectedModel}
+              onChange={selectModel}
+              disabled={view.status === 'streaming' || startingConversation}
+            />
+          }
         />
 
         {convSelected ? (

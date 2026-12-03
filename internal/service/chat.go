@@ -159,6 +159,33 @@ func NewChatService(store ConvStore, members ChatMemberChecker, resolver ChatCon
 	return &ChatService{store: store, members: members, resolver: resolver, streamer: streamer, search: search, now: time.Now}
 }
 
+// chatEntryResolver 可选能力：按条目解析用户可用的对话模型（对话模型选择一期）。
+type chatEntryResolver interface {
+	ResolveChatEntry(ctx context.Context, userID, entryID int64) (llm.ResolvedConfig, error)
+}
+
+// resolveChatConfig 对话模型解析：显式选择 > 原回答记录 > 全局默认。
+// 显式选择严格报错；记录模型不可用时静默回退默认（删除/停用后重新生成不阻断）。
+func (s *ChatService) resolveChatConfig(
+	ctx context.Context, userID int64, explicit, recorded *int64,
+) (llm.ResolvedConfig, error) {
+	if explicit != nil && *explicit > 0 {
+		r, ok := s.resolver.(chatEntryResolver)
+		if !ok {
+			return llm.ResolvedConfig{}, NewServiceError(CodeValidation, "当前配置不支持选择模型")
+		}
+		return r.ResolveChatEntry(ctx, userID, *explicit)
+	}
+	if recorded != nil && *recorded > 0 {
+		if r, ok := s.resolver.(chatEntryResolver); ok {
+			if cfg, err := r.ResolveChatEntry(ctx, userID, *recorded); err == nil {
+				return cfg, nil
+			}
+		}
+	}
+	return s.resolver.GetDefault(ctx, model.ModelPurposeChat)
+}
+
 // canAccess 会话访问规则（API设计.md §3.7）：非成员 404（不泄露库名）→ 他人会话 404 → 管理员放行。
 func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdmin bool) (*model.Conversation, error) {
 	c, err := s.store.GetConversationByID(ctx, convID)

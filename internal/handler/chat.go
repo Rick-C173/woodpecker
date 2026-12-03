@@ -188,7 +188,7 @@ func (h *ChatHandler) DeleteConversation(c *gin.Context) {
 //	@Accept		json
 //	@Produce	text/event-stream
 //	@Param	c	path	integer	true	"会话 ID"
-//	@Param	body	body	object{content=string}	true	"提问内容（≤4000 字符）"
+//	@Param	body	body	object{content=string,model_entry_id=integer}	true	"提问内容（≤4000 字符）与可选对话模型条目 ID"
 //	@Success	200	{string}	string	"SSE 事件流：delta*（回答增量）→ citations?（引用，仅回答中实际标注 [n] 时）→ done（message_id/prompt_tokens/completion_tokens）；异常 error；每 15s 心跳 ping；停止生成=客户端断开"
 //	@Failure	422	{object}	httpx.ErrorBody	"content 为空或超长（VALIDATION_FAILED）"
 //	@Failure	404	{object}	httpx.ErrorBody	"会话不存在或无权访问"
@@ -197,13 +197,17 @@ func (h *ChatHandler) DeleteConversation(c *gin.Context) {
 //	@Router		/api/v1/conversations/{c}/messages [post]
 func (h *ChatHandler) Ask(c *gin.Context) {
 	var req struct {
-		Content string `json:"content" binding:"required"`
+		Content      string `json:"content" binding:"required"`
+		ModelEntryID *int64 `json:"model_entry_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.Fail(c, httpx.CodeValidation, "提问内容不能为空")
 		return
 	}
-	events, err := h.svc.Ask(c.Request.Context(), convID(c), middleware.UserID(c), middleware.IsAdmin(c), req.Content)
+	events, err := h.svc.AskWithModel(
+		c.Request.Context(), convID(c), middleware.UserID(c), middleware.IsAdmin(c),
+		req.Content, req.ModelEntryID,
+	)
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return
@@ -220,6 +224,7 @@ func (h *ChatHandler) Ask(c *gin.Context) {
 //	@Tags		messages
 //	@Produce	text/event-stream
 //	@Param	m	path	integer	true	"回答消息 ID（须为 assistant 消息）"
+//	@Param	body	body	object{model_entry_id=integer}	false	"可选：本次重新生成使用的对话模型条目 ID"
 //	@Success	200	{string}	string	"SSE 事件流：协议同提问接口；成功后替换该回答内容与引用"
 //	@Failure	404	{object}	httpx.ErrorBody	"消息不存在或无权访问"
 //	@Failure	429	{object}	httpx.ErrorBody	"问答限流（RATE_LIMITED）"
@@ -227,7 +232,14 @@ func (h *ChatHandler) Ask(c *gin.Context) {
 //	@Router		/api/v1/messages/{m}/regenerate [post]
 func (h *ChatHandler) Regenerate(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("m"), 10, 64)
-	events, err := h.svc.Regenerate(c.Request.Context(), id, middleware.UserID(c), middleware.IsAdmin(c))
+	modelID, ok := optionalModelEntryID(c)
+	if !ok {
+		httpx.Fail(c, httpx.CodeValidation, "model_entry_id 非法")
+		return
+	}
+	events, err := h.svc.RegenerateWithModel(
+		c.Request.Context(), id, middleware.UserID(c), middleware.IsAdmin(c), modelID,
+	)
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return
@@ -246,6 +258,7 @@ func (h *ChatHandler) Regenerate(c *gin.Context) {
 //	@Tags		messages
 //	@Produce	text/event-stream
 //	@Param		m	path	integer	true	"回答消息 ID（须为 assistant 且 interrupted=true）"
+//	@Param		body	body	object{model_entry_id=integer}	false	"可选：本次继续生成使用的对话模型条目 ID"
 //	@Success	200	{string}	string	"SSE 事件流：delta* → citations? → done；异常 error"
 //	@Failure	404	{object}	httpx.ErrorBody	"消息不存在或无权访问"
 //	@Failure	422	{object}	httpx.ErrorBody	"回答未中断 / 正在继续生成（VALIDATION_FAILED）"
@@ -254,7 +267,14 @@ func (h *ChatHandler) Regenerate(c *gin.Context) {
 //	@Router		/api/v1/messages/{m}/continue [post]
 func (h *ChatHandler) Continue(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.Param("m"), 10, 64)
-	events, err := h.svc.Continue(c.Request.Context(), id, middleware.UserID(c), middleware.IsAdmin(c))
+	modelID, ok := optionalModelEntryID(c)
+	if !ok {
+		httpx.Fail(c, httpx.CodeValidation, "model_entry_id 非法")
+		return
+	}
+	events, err := h.svc.ContinueWithModel(
+		c.Request.Context(), id, middleware.UserID(c), middleware.IsAdmin(c), modelID,
+	)
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return
@@ -318,6 +338,20 @@ func (h *ChatHandler) DeleteFeedback(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, gin.H{"message": "已撤销"})
+}
+
+// optionalModelEntryID 解析 SSE 端点可选的 model_entry_id；无请求体视为未指定。
+func optionalModelEntryID(c *gin.Context) (*int64, bool) {
+	if c.Request.Body == nil || c.Request.ContentLength <= 0 {
+		return nil, true
+	}
+	var req struct {
+		ModelEntryID *int64 `json:"model_entry_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		return nil, false
+	}
+	return req.ModelEntryID, true
 }
 
 // writeSSE 按 SSE 协议写出事件流（API设计.md §4）：

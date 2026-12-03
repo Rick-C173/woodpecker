@@ -1051,3 +1051,81 @@ func requireSvcCode(t *testing.T, err error, code string) {
 	require.ErrorAs(t, err, &se)
 	assert.Equal(t, code, se.Code)
 }
+
+// ---- 对话模型选择（一期） ----
+
+// fakeChatEntryResolver 同时实现默认解析与按条目解析。
+type fakeChatEntryResolver struct {
+	fakeChatResolver
+	entries map[int64]llm.ResolvedConfig
+	err     error
+}
+
+func (f *fakeChatEntryResolver) ResolveChatEntry(_ context.Context, _ int64, entryID int64) (llm.ResolvedConfig, error) {
+	if f.err != nil {
+		return llm.ResolvedConfig{}, f.err
+	}
+	cfg, ok := f.entries[entryID]
+	if !ok {
+		return llm.ResolvedConfig{}, service.NewServiceError(service.CodeNotFound, "模型不存在")
+	}
+	return cfg, nil
+}
+
+func int64Ptr(v int64) *int64 { return &v }
+
+func TestAskWithModelEntry(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	resolver := &fakeChatEntryResolver{entries: map[int64]llm.ResolvedConfig{
+		17: {EntryID: 17, ModelName: "my-model", BaseURL: "https://x/v1", APIKey: "k"},
+	}}
+	stream := &fakeChatStream{deltas: []string{"回答"}}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, resolver, &fakeChatSearch{})
+
+	events, err := svc.AskWithModel(context.Background(), c.ID, 100, false, "问题", int64Ptr(17))
+	require.NoError(t, err)
+	drainEvents(t, events)
+
+	msgs, _ := store.ListMessages(context.Background(), c.ID)
+	require.Len(t, msgs, 2)
+	require.NotNil(t, msgs[1].ModelEntryID)
+	assert.Equal(t, int64(17), *msgs[1].ModelEntryID, "回答须记录所选模型条目")
+}
+
+func TestAskWithInvalidModelDoesNotPersist(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	resolver := &fakeChatEntryResolver{err: service.NewServiceError(service.CodeNotFound, "模型不存在")}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, &fakeChatStream{}, resolver, &fakeChatSearch{})
+
+	_, err := svc.AskWithModel(context.Background(), c.ID, 100, false, "问题", int64Ptr(99))
+	requireSvcCode(t, err, service.CodeNotFound)
+	msgs, _ := store.ListMessages(context.Background(), c.ID)
+	assert.Empty(t, msgs, "非法模型不得产生提问消息")
+}
+
+func TestRegenerateUsesRecordedModel(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	_ = store.message(c.ID, model.MsgRoleUser, "问题")
+	a := store.message(c.ID, model.MsgRoleAssistant, "旧回答")
+	recorded := int64(8)
+	a.ModelEntryID = &recorded
+	require.NoError(t, store.SaveMessage(context.Background(), a))
+
+	resolver := &fakeChatEntryResolver{entries: map[int64]llm.ResolvedConfig{
+		8: {EntryID: 8, ModelName: "recorded-model"},
+	}}
+	stream := &fakeChatStream{deltas: []string{"新回答"}}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, resolver, &fakeChatSearch{})
+
+	events, err := svc.Regenerate(context.Background(), a.ID, 100, false)
+	require.NoError(t, err)
+	drainEvents(t, events)
+
+	msgs, _ := store.ListMessages(context.Background(), c.ID)
+	require.Len(t, msgs, 2)
+	require.NotNil(t, msgs[1].ModelEntryID)
+	assert.Equal(t, int64(8), *msgs[1].ModelEntryID, "未显式指定时沿用原回答模型")
+}

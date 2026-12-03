@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -51,6 +53,11 @@ type ModelCfgRepo interface {
 	DeleteEntry(ctx context.Context, id int64) error
 	GetDefaultEntry(ctx context.Context, purpose int16) (*model.ModelEntry, *model.ModelService, error)
 	SetDefaultEntry(ctx context.Context, purpose int16, entryID int64) error
+	// 用户私有对话模型（一期）
+	ListChatModelRows(ctx context.Context, userID int64) ([]repo.ChatModelRow, error)
+	GetEntryWithService(ctx context.Context, entryID int64) (*model.ModelEntry, *model.ModelService, error)
+	CreateServiceWithEntry(ctx context.Context, s *model.ModelService, e *model.ModelEntry) error
+	CountServicesByOwner(ctx context.Context, userID int64) (int64, error)
 }
 
 // ModelConfigService 模型服务配置（PRD FR-12）。
@@ -62,10 +69,22 @@ type ModelConfigService struct {
 	audit    *AuditService
 	now      func() time.Time
 	cacheTTL time.Duration
+	// validateUserURL 用户私有模型的 Base URL 校验（默认禁止内网/回环；测试可注入）。
+	validateUserURL func(string) error
 }
 
 func NewModelConfigService(cfgRepo ModelCfgRepo, cipher ModelCipher, kv cache.KVCache, tester llm.Tester, audit *AuditService) *ModelConfigService {
-	return &ModelConfigService{repo: cfgRepo, cipher: cipher, cache: kv, tester: tester, audit: audit, now: time.Now, cacheTTL: modelCacheTTL}
+	return &ModelConfigService{
+		repo: cfgRepo, cipher: cipher, cache: kv, tester: tester, audit: audit,
+		now: time.Now, cacheTTL: modelCacheTTL, validateUserURL: validateUserModelBaseURL,
+	}
+}
+
+// SetUserBaseURLValidator 注入用户模型 Base URL 校验（测试用；默认拒绝内网/回环）。
+func (s *ModelConfigService) SetUserBaseURLValidator(fn func(string) error) {
+	if fn != nil {
+		s.validateUserURL = fn
+	}
 }
 
 // SetClock 注入时钟（测试用）。
@@ -540,4 +559,330 @@ func validateBaseURL(u string) error {
 		return NewServiceError(CodeValidation, "Base URL 必须以 http:// 或 https:// 开头")
 	}
 	return nil
+}
+
+// ================= 对话模型选择（一期）：用户私有模型 =================
+
+// maxUserChatModels 单用户私有模型数量上限。
+const maxUserChatModels = 10
+
+// ChatModelItem 对话模型目录条目。
+type ChatModelItem struct {
+	ID          int64  `json:"id"`
+	ServiceName string `json:"service_name"`
+	ModelName   string `json:"model_name"`
+	IsDefault   bool   `json:"is_default"`
+	Owner       string `json:"owner"` // system|user
+}
+
+// ChatModelCatalog 对话模型目录（系统 + 我的）。
+type ChatModelCatalog struct {
+	System []ChatModelItem `json:"system"`
+	Mine   []ChatModelItem `json:"mine"`
+}
+
+// UserChatModelItem 用户私有对话模型（API Key 不回显）。
+type UserChatModelItem struct {
+	ID          int64  `json:"id"`
+	ServiceID   int64  `json:"service_id"`
+	ServiceName string `json:"service_name"`
+	ModelName   string `json:"model_name"`
+	BaseURL     string `json:"base_url"`
+	HasKey      bool   `json:"has_key"`
+	Params      string `json:"params"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+// ListChatModels 当前用户可用的对话模型目录（系统 + 本人私有，仅启用服务）。
+func (s *ModelConfigService) ListChatModels(ctx context.Context, userID int64) (*ChatModelCatalog, error) {
+	rows, err := s.repo.ListChatModelRows(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := &ChatModelCatalog{System: []ChatModelItem{}, Mine: []ChatModelItem{}}
+	for _, r := range rows {
+		item := ChatModelItem{ID: r.ID, ServiceName: r.ServiceName, ModelName: r.ModelName, IsDefault: r.IsDefault}
+		if r.OwnerUserID == nil {
+			item.Owner = "system"
+			out.System = append(out.System, item)
+		} else {
+			item.Owner = "user"
+			out.Mine = append(out.Mine, item)
+		}
+	}
+	return out, nil
+}
+
+// ListUserChatModels 我的对话模型（管理页：含 Base URL / 参数 / 时间）。
+func (s *ModelConfigService) ListUserChatModels(ctx context.Context, userID int64) ([]UserChatModelItem, error) {
+	rows, err := s.repo.ListChatModelRows(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]UserChatModelItem, 0)
+	for _, r := range rows {
+		if r.OwnerUserID == nil {
+			continue // 系统模型不在管理页展示
+		}
+		items = append(items, UserChatModelItem{
+			ID: r.ID, ServiceID: r.ServiceID, ServiceName: r.ServiceName,
+			ModelName: r.ModelName, BaseURL: r.BaseURL, HasKey: true,
+			Params:    string(r.Params),
+			CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339),
+			UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return items, nil
+}
+
+// CreateUserChatModel 创建用户私有对话模型（服务 + chat 条目，事务）。
+func (s *ModelConfigService) CreateUserChatModel(
+	ctx context.Context, userID int64, name, baseURL, apiKey, modelName, params, ip string,
+) (*UserChatModelItem, error) {
+	name, baseURL = strings.TrimSpace(name), strings.TrimSpace(baseURL)
+	modelName = strings.TrimSpace(modelName)
+	if name == "" || len(name) > maxModelServiceName {
+		return nil, NewServiceError(CodeValidation, "模型名称不能为空且不超过 100 字符")
+	}
+	if err := s.validateUserURL(baseURL); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, NewServiceError(CodeValidation, "API Key 不能为空")
+	}
+	if err := validateEntryInput(model.ModelPurposeChat, modelName, params); err != nil {
+		return nil, err
+	}
+	n, err := s.repo.CountServicesByOwner(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if n >= maxUserChatModels {
+		return nil, NewServiceError(httpx.CodeModelUserLimit, "自定义模型数量已达上限（10 个）")
+	}
+	enc, err := s.cipher.Encrypt([]byte(apiKey))
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(params) == "" {
+		params = "{}"
+	}
+	now := s.now()
+	owner := userID
+	svc := &model.ModelService{
+		Name: name, BaseURL: baseURL, APIKeyEnc: enc, Enabled: true,
+		OwnerUserID: &owner, CreatedAt: now, UpdatedAt: now,
+	}
+	entry := &model.ModelEntry{
+		Purpose: model.ModelPurposeChat, ModelName: modelName,
+		Params: []byte(params), IsDefault: false, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.CreateServiceWithEntry(ctx, svc, entry); err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entry.ID,
+		map[string]any{"action": "create", "service": name, "model": modelName}, ip)
+	return userChatModelItem(entry, svc), nil
+}
+
+// UpdateUserChatModel 修改用户私有模型；字段缺省不修改，api_key 缺省不修改。
+func (s *ModelConfigService) UpdateUserChatModel(
+	ctx context.Context, userID, entryID int64, name, baseURL, apiKey, modelName, params *string, ip string,
+) (*UserChatModelItem, error) {
+	entry, svc, err := s.ownedChatEntry(ctx, userID, entryID)
+	if err != nil {
+		return nil, err
+	}
+	detail := map[string]any{}
+	if name != nil {
+		n := strings.TrimSpace(*name)
+		if n == "" || len(n) > maxModelServiceName {
+			return nil, NewServiceError(CodeValidation, "模型名称不能为空且不超过 100 字符")
+		}
+		svc.Name, detail["name"] = n, n
+	}
+	if baseURL != nil {
+		b := strings.TrimSpace(*baseURL)
+		if err := s.validateUserURL(b); err != nil {
+			return nil, err
+		}
+		svc.BaseURL, detail["base_url"] = b, b
+	}
+	if apiKey != nil && strings.TrimSpace(*apiKey) != "" {
+		enc, err := s.cipher.Encrypt([]byte(*apiKey))
+		if err != nil {
+			return nil, err
+		}
+		svc.APIKeyEnc = enc
+		detail["api_key"] = "replaced"
+	}
+	if modelName != nil {
+		if err := validateEntryInput(model.ModelPurposeChat, *modelName, "{}"); err != nil {
+			return nil, err
+		}
+		entry.ModelName, detail["model"] = strings.TrimSpace(*modelName), *modelName
+	}
+	if params != nil {
+		if err := validateEntryInput(model.ModelPurposeChat, "x", *params); err != nil {
+			return nil, err
+		}
+		p := strings.TrimSpace(*params)
+		if p == "" {
+			p = "{}"
+		}
+		entry.Params, detail["params"] = []byte(p), p
+	}
+	now := s.now()
+	svc.UpdatedAt, entry.UpdatedAt = now, now
+	if err := s.repo.SaveService(ctx, svc); err != nil {
+		return nil, err
+	}
+	if err := s.repo.SaveEntry(ctx, entry); err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entryID, detail, ip)
+	return userChatModelItem(entry, svc), nil
+}
+
+// DeleteUserChatModel 删除用户私有模型（删除服务，条目级联）。
+func (s *ModelConfigService) DeleteUserChatModel(ctx context.Context, userID, entryID int64, ip string) error {
+	entry, svc, err := s.ownedChatEntry(ctx, userID, entryID)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.DeleteService(ctx, svc.ID); err != nil {
+		return err
+	}
+	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entryID,
+		map[string]any{"action": "delete", "service": svc.Name, "model": entry.ModelName}, ip)
+	return nil
+}
+
+// TestUserChatModel 用户模型对话连通性测试，返回 "ok" 或 "err: 原因"。
+func (s *ModelConfigService) TestUserChatModel(ctx context.Context, userID, entryID int64, ip string) (string, error) {
+	entry, svc, err := s.ownedChatEntry(ctx, userID, entryID)
+	if err != nil {
+		return "", err
+	}
+	key, err := s.cipher.Decrypt(svc.APIKeyEnc)
+	if err != nil {
+		return "", fmt.Errorf("解密 API Key: %w", err)
+	}
+	cfg := llm.ResolvedConfig{
+		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
+		ModelName: entry.ModelName, Params: string(entry.Params),
+	}
+	result := "ok"
+	if terr := s.tester.TestChat(ctx, cfg); terr != nil {
+		result = "err: " + terr.Error()
+	}
+	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entryID,
+		map[string]any{"action": "test_connection", "result": result}, ip)
+	return result, nil
+}
+
+// ResolveChatEntry 解析用户显式选择的对话模型条目（系统条目或本人私有）。
+func (s *ModelConfigService) ResolveChatEntry(ctx context.Context, userID, entryID int64) (llm.ResolvedConfig, error) {
+	entry, svc, err := s.repo.GetEntryWithService(ctx, entryID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return llm.ResolvedConfig{}, NewServiceError(CodeNotFound, "模型不存在")
+		}
+		return llm.ResolvedConfig{}, err
+	}
+	if entry.Purpose != model.ModelPurposeChat {
+		return llm.ResolvedConfig{}, NewServiceError(CodeValidation, "仅支持对话模型")
+	}
+	if !svc.Enabled {
+		return llm.ResolvedConfig{}, NewServiceError(CodeValidation, "模型未启用")
+	}
+	if svc.OwnerUserID != nil && *svc.OwnerUserID != userID {
+		return llm.ResolvedConfig{}, NewServiceError(CodeNotFound, "模型不存在")
+	}
+	key, err := s.cipher.Decrypt(svc.APIKeyEnc)
+	if err != nil {
+		return llm.ResolvedConfig{}, fmt.Errorf("解密 API Key: %w", err)
+	}
+	return llm.ResolvedConfig{
+		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
+		ModelName: entry.ModelName, Params: string(entry.Params),
+	}, nil
+}
+
+// ownedChatEntry 取本人私有的 chat 条目；不存在/非本人/非对话用途均按不存在处理。
+func (s *ModelConfigService) ownedChatEntry(ctx context.Context, userID, entryID int64) (*model.ModelEntry, *model.ModelService, error) {
+	entry, svc, err := s.repo.GetEntryWithService(ctx, entryID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return nil, nil, NewServiceError(CodeNotFound, "模型不存在")
+		}
+		return nil, nil, err
+	}
+	if svc.OwnerUserID == nil || *svc.OwnerUserID != userID {
+		return nil, nil, NewServiceError(CodeNotFound, "模型不存在")
+	}
+	if entry.Purpose != model.ModelPurposeChat {
+		return nil, nil, NewServiceError(CodeValidation, "仅支持对话模型")
+	}
+	return entry, svc, nil
+}
+
+func userChatModelItem(entry *model.ModelEntry, svc *model.ModelService) *UserChatModelItem {
+	return &UserChatModelItem{
+		ID: entry.ID, ServiceID: svc.ID, ServiceName: svc.Name, ModelName: entry.ModelName,
+		BaseURL: svc.BaseURL, HasKey: true, Params: string(entry.Params),
+		CreatedAt: entry.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: entry.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+// validateUserModelBaseURL 用户模型 Base URL：仅 http/https，禁止回环/私网/链路本地/云元数据地址。
+// 域名会做一次 DNS 解析校验；DNS rebinding 无法完全消除，运行手册需注明。
+func validateUserModelBaseURL(raw string) error {
+	if err := validateBaseURL(raw); err != nil {
+		return err
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return NewServiceError(CodeValidation, "Base URL 非法")
+	}
+	if u.User != nil {
+		return NewServiceError(CodeValidation, "Base URL 不能包含用户信息")
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return NewServiceError(CodeValidation, "Base URL 不能指向内网或本机地址")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if blockedIP(ip) {
+			return NewServiceError(CodeValidation, "Base URL 不能指向内网或本机地址")
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return NewServiceError(CodeValidation, "Base URL 域名无法解析")
+	}
+	for _, a := range addrs {
+		if blockedIP(a.IP) {
+			return NewServiceError(CodeValidation, "Base URL 不能指向内网或本机地址")
+		}
+	}
+	return nil
+}
+
+// blockedIP 判断回环/私网/链路本地/组播/未指定/CGNAT 地址。
+func blockedIP(ip net.IP) bool {
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+		return true
+	}
+	return false
 }

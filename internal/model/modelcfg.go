@@ -38,13 +38,15 @@ func ParseModelPurpose(s string) (int16, bool) {
 }
 
 type ModelService struct {
-	ID        int64     `gorm:"primaryKey;column:id"`
-	Name      string    `gorm:"column:name;size:100"`
-	BaseURL   string    `gorm:"column:base_url;size:500"`
-	APIKeyEnc []byte    `gorm:"column:api_key_enc"`
-	Enabled   bool      `gorm:"column:enabled"`
-	CreatedAt time.Time `gorm:"column:created_at"`
-	UpdatedAt time.Time `gorm:"column:updated_at"`
+	ID        int64  `gorm:"primaryKey;column:id"`
+	Name      string `gorm:"column:name;size:100"`
+	BaseURL   string `gorm:"column:base_url;size:500"`
+	APIKeyEnc []byte `gorm:"column:api_key_enc"`
+	Enabled   bool   `gorm:"column:enabled"`
+	// OwnerUserID 归属用户：NULL = 管理员全局服务；非空 = 用户私有服务（仅对话用途）。
+	OwnerUserID *int64    `gorm:"column:owner_user_id"`
+	CreatedAt   time.Time `gorm:"column:created_at"`
+	UpdatedAt   time.Time `gorm:"column:updated_at"`
 }
 
 func (ModelService) TableName() string { return "model_services" }

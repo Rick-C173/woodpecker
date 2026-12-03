@@ -3,7 +3,7 @@
  * - 首屏即可输入问题，不再经过「列表 → 详情 → 问答 → 新建会话」；
  * - 发送时自动创建会话并带初始问题跳转聊天页（kb-chat 负责消费 prompt）；
  * - 知识库选择器默认最近访问/第一个可访问库，仅一个库时省略下拉；
- * - 模型选择为产品待定项（PRD 当前仅管理员配置），此处不渲染假控件。
+ * - 模型选择：系统模型 + 我的模型（仅对话），选择随首问带入聊天页。
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -11,6 +11,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { FolderKanban, LibraryBig, MessageCircle } from 'lucide-react';
 import { ChatInput } from '@/components/chat/chat-input';
+import { ModelSelector } from '@/components/chat/model-selector';
 import { EmptyState } from '@/components/states/empty-state';
 import { QueryBoundary } from '@/components/states/query-boundary';
 import { Button } from '@/components/ui/button';
@@ -24,6 +25,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/hooks/use-auth';
 import { useCreateConversation, useRecentConversations } from '@/hooks/use-chat';
+import { useChatModelSelection } from '@/hooks/use-chat-models';
 import { useKbsList } from '@/hooks/use-kbs';
 import { getRecentKbIds } from '@/lib/recent-kbs';
 import { fromNow } from '@/lib/time';
@@ -33,6 +35,12 @@ export function ChatHomePage() {
   const { user } = useAuth();
   const kbs = useKbsList();
   const items = useMemo(() => kbs.data ?? [], [kbs.data]);
+  const {
+    catalog,
+    selectedId,
+    selected: selectedModel,
+    select,
+  } = useChatModelSelection();
   const recent = useRecentConversations(5);
   const recentItems = recent.data ?? [];
 
@@ -58,7 +66,7 @@ export function ChatHomePage() {
     createConv.mutate(undefined, {
       onSuccess: (item) => {
         // 会话创建成功后再进入聊天页，由页面消费 prompt 并发起首轮提问
-        navigate(`/chat/${item.id}`, { state: { prompt: content } });
+        navigate(`/chat/${item.id}`, { state: { prompt: content, modelEntryId: selectedId } });
       },
       onError: (e) => toast.error(e instanceof Error ? e.message : '创建会话失败，请稍后重试'),
       onSettled: () => setStarting(false),
@@ -116,6 +124,15 @@ export function ChatHomePage() {
                 placeholder={starting ? '正在创建会话…' : '输入问题，Enter 发送…'}
                 onSend={submit}
                 onStop={() => {}}
+                toolbar={
+                  <ModelSelector
+                    catalog={catalog}
+                    selectedId={selectedId}
+                    selected={selectedModel}
+                    onChange={select}
+                    disabled={starting}
+                  />
+                }
               />
               <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm">
                 <LibraryBig className="size-4 text-[var(--faint)]" aria-hidden="true" />

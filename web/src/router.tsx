@@ -39,6 +39,7 @@ import { ForbiddenPage } from '@/pages/forbidden';
 import { DesignPage } from '@/pages/design';
 import { SettingsTokensPage } from '@/pages/settings/tokens';
 import { SettingsProfilePage } from '@/pages/settings/profile';
+import { SettingsModelsPage } from '@/pages/settings/models';
 
 /** 未登录 → /login?from=当前路径（AuthGuard）。 */
 function AuthGuard({ children }: { children: ReactElement }) {
@@ -160,6 +161,14 @@ export const router = createBrowserRouter([
         element: (
           <AuthGuard>
             <SettingsProfilePage />
+          </AuthGuard>
+        ),
+      },
+      {
+        path: 'settings/models',
+        element: (
+          <AuthGuard>
+            <SettingsModelsPage />
           </AuthGuard>
         ),
       },

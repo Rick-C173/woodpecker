@@ -199,6 +199,8 @@ export function useChatStream(kbId: number, cId: number) {
       regenerateMessageId?: number;
       continueMessageId?: number;
       baseContent?: string;
+      /** 显式选择的对话模型条目 ID（缺省 = 服务端默认/原回答记录的模型） */
+      modelEntryId?: number;
     }): Promise<void> => {
       const controller = new AbortController();
       useChatStore.getState().startStream(controller, {
@@ -215,11 +217,21 @@ export function useChatStream(kbId: number, cId: number) {
             ? `/api/v1/messages/${options.continueMessageId}/continue`
             : `/api/v1/conversations/${cId}/messages`;
 
+      const body =
+        options.content !== undefined || options.modelEntryId !== undefined
+          ? {
+              ...(options.content !== undefined ? { content: options.content } : {}),
+              ...(options.modelEntryId !== undefined
+                ? { model_entry_id: options.modelEntryId }
+                : {}),
+            }
+          : undefined;
+
       try {
         await consumeSSE(
           url,
           {
-            body: options.content !== undefined ? { content: options.content } : undefined,
+            body,
             headers: { Authorization: `Bearer ${getToken() ?? ''}` },
             signal: controller.signal,
           },

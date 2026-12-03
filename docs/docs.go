@@ -2642,6 +2642,37 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/chat-models": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "当前用户可选的对话模型：system=管理员配置且启用的对话条目；mine=用户自己添加的模型。\n\n权限：登录用户。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "对话模型目录（系统 + 我的）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.ChatModelCatalog"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/conversations": {
             "get": {
                 "description": "当前用户跨知识库的最近会话，按最近活跃倒序；limit 缺省 10、最大 50。\n\n非管理员仅返回仍可访问的库（成员，或全员可见库）；管理员不限制。",
@@ -2853,7 +2884,7 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "提问内容（≤4000 字符）",
+                        "description": "提问内容（≤4000 字符）与可选对话模型条目 ID",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -2862,6 +2893,9 @@ const docTemplate = `{
                             "properties": {
                                 "content": {
                                     "type": "string"
+                                },
+                                "model_entry_id": {
+                                    "type": "integer"
                                 }
                             }
                         }
@@ -4827,6 +4861,234 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/me/chat-models": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "当前用户创建的对话模型（管理页用，含 Base URL / 参数 / 时间；API Key 永不回显）。\n\n权限：登录用户。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "我的对话模型列表",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/service.UserChatModelItem"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "创建用户私有对话模型（服务 + chat 条目）。API Key 加密落库、永不回显；Base URL 禁止内网/本机地址。\n\n权限：登录用户；单用户最多 10 个。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "添加我的对话模型",
+                "parameters": [
+                    {
+                        "description": "模型定义",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.createMyChatModelReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/service.UserChatModelItem"
+                        }
+                    },
+                    "409": {
+                        "description": "自定义模型数量超限（MODEL_005）",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "字段非法 / Base URL 被拒绝",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/chat-models/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "删除模型服务（条目级联）。历史回答保留，模型条目外键置空。\n\n权限：模型所有者；他人模型统一 404。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "删除我的对话模型",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "模型条目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "模型不存在或不属于当前用户",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "字段缺省不修改；api_key 缺省不修改。\n\n权限：模型所有者；他人模型统一 404。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "修改我的对话模型",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "模型条目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "待修改字段",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.patchMyChatModelReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.UserChatModelItem"
+                        }
+                    },
+                    "404": {
+                        "description": "模型不存在或不属于当前用户",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "字段非法",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/chat-models/{id}/test": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "对用户私有模型发一次最小对话请求，返回 {\"chat\":\"ok\"} 或 {\"chat\":\"err: 原因\"}。\n\n权限：模型所有者；他人模型统一 404。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "测试我的对话模型",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "模型条目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "chat": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "模型不存在或不属于当前用户",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/messages/{m}/continue": {
             "post": {
                 "description": "对 ` + "`" + `interrupted=true` + "`" + ` 的回答继续生成：SSE 事件协议同提问接口，服务端把续写内容追加到原回答并更新同一条消息（不新建重复消息）。\n\n仅支持「基于已落库半截回答继续生成」，不做字节级断点续传；并发重复请求返回 422（该回答正在继续生成）。\n\n权限：会话所属用户；同样受问答限流 10 req/min → 429。",
@@ -4844,6 +5106,19 @@ const docTemplate = `{
                         "name": "m",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "可选：本次继续生成使用的对话模型条目 ID",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "model_entry_id": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
                     }
                 ],
                 "responses": {
@@ -5005,6 +5280,19 @@ const docTemplate = `{
                         "name": "m",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "可选：本次重新生成使用的对话模型条目 ID",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "model_entry_id": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
                     }
                 ],
                 "responses": {
@@ -5346,6 +5634,33 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.createMyChatModelReq": {
+            "type": "object",
+            "required": [
+                "api_key",
+                "base_url",
+                "model_name",
+                "name"
+            ],
+            "properties": {
+                "api_key": {
+                    "type": "string"
+                },
+                "base_url": {
+                    "type": "string"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
+                }
+            }
+        },
         "handler.createTokenReq": {
             "type": "object",
             "required": [
@@ -5527,6 +5842,27 @@ const docTemplate = `{
                 },
                 "purpose": {
                     "type": "string"
+                }
+            }
+        },
+        "handler.patchMyChatModelReq": {
+            "type": "object",
+            "properties": {
+                "api_key": {
+                    "type": "string"
+                },
+                "base_url": {
+                    "type": "string"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": {}
                 }
             }
         },
@@ -5913,6 +6249,44 @@ const docTemplate = `{
                 },
                 "username": {
                     "description": "用户名",
+                    "type": "string"
+                }
+            }
+        },
+        "service.ChatModelCatalog": {
+            "type": "object",
+            "properties": {
+                "mine": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.ChatModelItem"
+                    }
+                },
+                "system": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.ChatModelItem"
+                    }
+                }
+            }
+        },
+        "service.ChatModelItem": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "is_default": {
+                    "type": "boolean"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "owner": {
+                    "description": "system|user",
+                    "type": "string"
+                },
+                "service_name": {
                     "type": "string"
                 }
             }
@@ -6775,6 +7149,38 @@ const docTemplate = `{
                 },
                 "self_register": {
                     "type": "boolean"
+                }
+            }
+        },
+        "service.UserChatModelItem": {
+            "type": "object",
+            "properties": {
+                "base_url": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "has_key": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "model_name": {
+                    "type": "string"
+                },
+                "params": {
+                    "type": "string"
+                },
+                "service_id": {
+                    "type": "integer"
+                },
+                "service_name": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
                 }
             }
         }

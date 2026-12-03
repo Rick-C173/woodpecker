@@ -80,6 +80,18 @@ func registerUserScope(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) 
 		mustChangeOK.POST("/tokens", d.Tokens.Create)
 		mustChangeOK.DELETE("/tokens/:id", d.Tokens.Revoke)
 	}
+
+	// 对话模型选择（一期）：系统 + 我的模型。目录只读；我的模型增删改与测试仅本人。
+	if d.ModelCfg != nil {
+		mustChangeOK.GET("/chat-models", d.ModelCfg.ListChatModels)
+		my := mustChangeOK.Group("/me/chat-models")
+		my.GET("", d.ModelCfg.ListMyChatModels)
+		my.POST("", d.ModelCfg.CreateMyChatModel)
+		my.PATCH("/:id", d.ModelCfg.UpdateMyChatModel)
+		my.DELETE("/:id", d.ModelCfg.DeleteMyChatModel)
+		testLimiter := middleware.NewRateLimiter(10, time.Minute)
+		my.POST("/:id/test", testLimiter.Handler(middleware.UserKey), d.ModelCfg.TestMyChatModel)
+	}
 	return mustChangeOK
 }
 

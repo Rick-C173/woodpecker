@@ -29,6 +29,10 @@ export const qk = {
   tokens: {
     list: ['tokens'] as const,
   },
+  chatModels: {
+    catalog: ['chat-models'] as const,
+    mine: ['chat-models', 'mine'] as const,
+  },
   admin: {
     users: ['admin', 'users'] as const,
     models: ['admin', 'models'] as const,
