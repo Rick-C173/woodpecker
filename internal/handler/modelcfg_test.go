@@ -15,6 +15,61 @@ func jsonOf(v any) string {
 	return string(b)
 }
 
+// TestMCKBRerankConfig 知识库级重排模型配置（二期）。
+func TestMCKBRerankConfig(t *testing.T) {
+	h := mcSetupHandler(t)
+	token := h.rootToken
+
+	// 建库
+	sc, body := post(t, h.ts, "/api/v1/kbs", token, map[string]any{"name": "重排配置库"})
+	require.Equal(t, 201, sc, body)
+	kbID := int64(body["id"].(float64))
+
+	// 建 rerank 服务与条目
+	sc, body = post(t, h.ts, "/api/v1/admin/model-services", token, map[string]any{
+		"name": "rerank-svc", "base_url": "https://8.8.8.8/v1", "api_key": "sk-r",
+	})
+	require.Equal(t, 201, sc, body)
+	svcID := int64(body["id"].(float64))
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "rerank", "model_name": "bge-reranker", "is_default": true,
+	})
+	require.Equal(t, 201, sc, body)
+	entryID := int64(body["id"].(float64))
+
+	base := "/api/v1/kbs/" + i64(kbID) + "/model-config"
+
+	// 初始：跟随全局默认
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Nil(t, body["rerank_entry_id"])
+	items, _ := body["items"].([]any)
+	require.Len(t, items, 1)
+
+	// 设置覆盖
+	sc, body = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"rerank_entry_id": entryID})
+	require.Equal(t, 200, sc, body)
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Equal(t, float64(entryID), body["rerank_entry_id"])
+
+	// 清空覆盖
+	sc, body = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"rerank_entry_id": nil})
+	require.Equal(t, 200, sc, body)
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Nil(t, body["rerank_entry_id"])
+
+	// 非 rerank 条目 → 422
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "chat", "model_name": "chat-x",
+	})
+	require.Equal(t, 201, sc, body)
+	chatEntryID := int64(body["id"].(float64))
+	sc, _ = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"rerank_entry_id": chatEntryID})
+	assert.Equal(t, 422, sc)
+}
+
 // TestMCChatModelsUserFlow 对话模型目录 + 我的模型 CRUD（一期）。
 func TestMCChatModelsUserFlow(t *testing.T) {
 	h := mcSetupHandler(t)

@@ -231,6 +231,8 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	kvCache := cache.NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = kvCache.Close() }()
 	modelCfgSvc := service.NewModelConfigService(modelCfgRepo, cipher, kvCache, provider, auditSvc)
+	// 二期：知识库级重排模型覆盖（查询期生效，无需重建索引）
+	modelCfgSvc.SetKBModelConfigRepo(kbs)
 
 	// M4：文档与摄取（FR-03/04/05/11）—— asynq 入队 + Document API
 	docQueue := worker.NewClient(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)

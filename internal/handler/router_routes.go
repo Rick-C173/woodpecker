@@ -134,6 +134,12 @@ func registerKB(v1, mustChangeOK *gin.RouterGroup, d Deps) {
 		kb.GET("/search", d.Search.Search)
 	}
 
+	// 知识库级模型配置（二期）：仅管理员；重排覆盖查询期生效
+	if d.ModelCfg != nil {
+		kb.GET("/model-config", middleware.Admin(), d.ModelCfg.GetKBRerankConfig)
+		kb.PATCH("/model-config", middleware.Admin(), d.ModelCfg.UpdateKBRerankConfig)
+	}
+
 	// 会话（FR-09，API设计.md §3.7）：库内建/列（成员），详情/问答在顶层 /conversations 组
 	if d.Chat != nil {
 		kb.GET("/conversations", d.Chat.ListConversations)

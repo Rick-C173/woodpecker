@@ -31,6 +31,11 @@ type SearchConfigResolver interface {
 	GetDefault(ctx context.Context, purpose int16) (llm.ResolvedConfig, error)
 }
 
+// kbRerankResolver 可选能力：按知识库解析重排模型（二期库级覆盖）。
+type kbRerankResolver interface {
+	ResolveRerank(ctx context.Context, kbID int64) (llm.ResolvedConfig, error)
+}
+
 // SearchEmbedder 查询向量化（llm.Provider 满足）。
 type SearchEmbedder interface {
 	Embed(ctx context.Context, cfg llm.ResolvedConfig, texts []string) ([][]float32, error)
@@ -177,8 +182,8 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 		return []SearchItem{}, false, nil
 	}
 
-	// rerank 精排：无默认 rerank 条目或调用失败时降级为 RRF 排序（调参笔记 §2），降级显式计数
-	hits, reranked := s.tryRerank(ctx, q, hits)
+	// rerank 精排：库级覆盖 > 全局默认；未配置或调用失败时降级为 RRF 排序（调参笔记 §2）
+	hits, reranked := s.tryRerank(ctx, kbID, q, hits)
 
 	items := make([]SearchItem, 0, len(hits))
 	for _, h := range hits {
@@ -197,12 +202,20 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 }
 
 // tryRerank 精排重排；rerank 未配置/失败时静默降级（不影响检索可用性），并记录降级指标。
-func (s *SearchService) tryRerank(ctx context.Context, q string, hits []repo.SearchHit) ([]repo.SearchHit, bool) {
+func (s *SearchService) tryRerank(
+	ctx context.Context, kbID int64, q string, hits []repo.SearchHit,
+) ([]repo.SearchHit, bool) {
 	if s.reranker == nil {
 		metrics.StageFailure("search_rerank", "unconfigured")
 		return hits, false
 	}
-	cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeRerank)
+	var cfg llm.ResolvedConfig
+	var err error
+	if r, ok := s.resolver.(kbRerankResolver); ok {
+		cfg, err = r.ResolveRerank(ctx, kbID)
+	} else {
+		cfg, err = s.resolver.GetDefault(ctx, model.ModelPurposeRerank)
+	}
 	if err != nil {
 		metrics.StageFailure("search_rerank", "unconfigured") // 未配置默认 rerank：降级
 		return hits, false

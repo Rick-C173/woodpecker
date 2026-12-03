@@ -4801,6 +4801,107 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/kbs/{kb}/model-config": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回知识库当前 rerank 覆盖（null=跟随全局默认）与可选的 rerank 条目列表。\n\n权限：管理员。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "知识库重排模型配置（管理员）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.KBRerankConfig"
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "设置/清空知识库级 rerank 覆盖：rerank_entry_id=null 表示跟随全局默认。\n\n仅允许启用中的系统 rerank 条目；查询期生效，无需重建索引。\n\n权限：管理员。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "设置知识库重排模型（管理员）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "重排条目 ID（null=清空）",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.updateKBRerankConfigReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库或模型条目不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "条目用途非 rerank / 服务未启用",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/kbs/{kb}/search": {
             "get": {
                 "description": "纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。\n\nscore 为融合得分，越小越相关。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。\n\n权限：库成员。",
@@ -5962,6 +6063,15 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.updateKBRerankConfigReq": {
+            "type": "object",
+            "properties": {
+                "rerank_entry_id": {
+                    "description": "RerankEntryID null/缺省 = 清空覆盖，跟随全局默认",
+                    "type": "integer"
+                }
+            }
+        },
         "httpx.ErrorBody": {
             "type": "object",
             "properties": {
@@ -6846,6 +6956,22 @@ const docTemplate = `{
                 "username": {
                     "description": "登录名",
                     "type": "string"
+                }
+            }
+        },
+        "service.KBRerankConfig": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "description": "Items 可选的 rerank 条目（含启用状态，仅系统模型）",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.ModelEntryItem"
+                    }
+                },
+                "rerank_entry_id": {
+                    "description": "RerankEntryID 当前覆盖；nil = 跟随全局默认",
+                    "type": "integer"
                 }
             }
         },

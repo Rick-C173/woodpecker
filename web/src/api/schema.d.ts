@@ -5022,6 +5022,114 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/kbs/{kb}/model-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 知识库重排模型配置（管理员）
+         * @description 返回知识库当前 rerank 覆盖（null=跟随全局默认）与可选的 rerank 条目列表。
+         *
+         *     权限：管理员。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.KBRerankConfig"];
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 设置知识库重排模型（管理员）
+         * @description 设置/清空知识库级 rerank 覆盖：rerank_entry_id=null 表示跟随全局默认。
+         *
+         *     仅允许启用中的系统 rerank 条目；查询期生效，无需重建索引。
+         *
+         *     权限：管理员。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            /** @description 重排条目 ID（null=清空） */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.updateKBRerankConfigReq"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 知识库或模型条目不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 条目用途非 rerank / 服务未启用 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/kbs/{kb}/search": {
         parameters: {
             query?: never;
@@ -6075,6 +6183,10 @@ export interface components {
         "handler.updateDisplayNameReq": {
             display_name?: string;
         };
+        "handler.updateKBRerankConfigReq": {
+            /** @description RerankEntryID null/缺省 = 清空覆盖，跟随全局默认 */
+            rerank_entry_id?: number;
+        };
         "httpx.ErrorBody": {
             /** @example KB_001 */
             code?: string;
@@ -6478,6 +6590,12 @@ export interface components {
             user_id?: number;
             /** @description 登录名 */
             username?: string;
+        };
+        "service.KBRerankConfig": {
+            /** @description Items 可选的 rerank 条目（含启用状态，仅系统模型） */
+            items?: components["schemas"]["service.ModelEntryItem"][];
+            /** @description RerankEntryID 当前覆盖；nil = 跟随全局默认 */
+            rerank_entry_id?: number;
         };
         "service.MessageItem": {
             /** @description 引用列表（仅 assistant 且回答中有 [n] 标注时非空） */

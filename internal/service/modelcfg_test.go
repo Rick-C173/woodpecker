@@ -35,6 +35,7 @@ func mcSetup(t *testing.T) *mcEnv {
 	cacheF := testutil.NewFakeCache()
 	tester := &testutil.FakeTester{}
 	svc := service.NewModelConfigService(repoF, cipher, cacheF, tester, env.AuditSvc)
+	svc.SetKBModelConfigRepo(env.KBs)
 	return &mcEnv{env: env, repo: repoF, cipher: cipher, cache: cacheF, tester: tester, svc: svc}
 }
 
@@ -602,4 +603,61 @@ func TestUserChatModelLimit(t *testing.T) {
 	}
 	_, err := e.svc.CreateUserChatModel(ctx, 100, "overflow", "https://8.8.8.8/v1", "k", "model", "", "")
 	assert.Equal(t, service.CodeModelUserLimit, svcErr(t, err).Code)
+}
+
+// TestKBRerankOverrideAndResolve 二期：知识库级重排覆盖与解析回退。
+func TestKBRerankOverrideAndResolve(t *testing.T) {
+	e := mcSetup(t)
+	ctx := context.Background()
+	kb := &model.KnowledgeBase{Name: "rerank-kb", Visibility: 1, CreatedBy: 1}
+	require.NoError(t, e.env.KBs.Create(ctx, kb))
+
+	svcID := e.repo.SeedModelService("rerank-svc", "https://8.8.8.8/v1", "k", true)
+	def := e.repo.SeedModelEntry(svcID, model.ModelPurposeRerank, "bge-a", true)
+	alt := e.repo.SeedModelEntry(svcID, model.ModelPurposeRerank, "bge-b", false)
+
+	// 未覆盖 → 全局默认
+	cfg, err := e.svc.ResolveRerank(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Equal(t, def, cfg.EntryID)
+
+	// 设置覆盖 → 使用库级条目
+	require.NoError(t, e.svc.UpdateKBRerankConfig(ctx, 1, kb.ID, &alt, "ip"))
+	cfg, err = e.svc.ResolveRerank(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Equal(t, alt, cfg.EntryID)
+	assert.Equal(t, 1, e.env.Audit.CountAction("kb.model_config_update"))
+
+	conf, err := e.svc.GetKBRerankConfig(ctx, kb.ID)
+	require.NoError(t, err)
+	require.NotNil(t, conf.RerankEntryID)
+	assert.Equal(t, alt, *conf.RerankEntryID)
+	assert.Len(t, conf.Items, 2)
+
+	// 清空 → 回退默认
+	require.NoError(t, e.svc.UpdateKBRerankConfig(ctx, 1, kb.ID, nil, "ip"))
+	cfg, err = e.svc.ResolveRerank(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Equal(t, def, cfg.EntryID)
+	conf, err = e.svc.GetKBRerankConfig(ctx, kb.ID)
+	require.NoError(t, err)
+	assert.Nil(t, conf.RerankEntryID)
+
+	// 非 rerank 条目 / 停用服务 / 不存在：拒绝
+	chatEntry := e.repo.SeedModelEntry(svcID, model.ModelPurposeChat, "chat-x", false)
+	err = e.svc.UpdateKBRerankConfig(ctx, 1, kb.ID, &chatEntry, "ip")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+	offSvc := e.repo.SeedModelService("off", "https://8.8.8.8/v1", "k", false)
+	offEntry := e.repo.SeedModelEntry(offSvc, model.ModelPurposeRerank, "off-rerank", false)
+	err = e.svc.UpdateKBRerankConfig(ctx, 1, kb.ID, &offEntry, "ip")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+	missing := int64(99999)
+	err = e.svc.UpdateKBRerankConfig(ctx, 1, kb.ID, &missing, "ip")
+	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
+
+	// 库不存在 → 404
+	err = e.svc.UpdateKBRerankConfig(ctx, 1, 99999, &alt, "ip")
+	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
+	_, err = e.svc.GetKBRerankConfig(ctx, 99999)
+	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
 }

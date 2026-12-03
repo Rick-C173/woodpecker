@@ -36,6 +36,12 @@ type ModelCipher interface {
 	Decrypt(ciphertext []byte) ([]byte, error)
 }
 
+// KBModelCfgRepo 知识库级模型配置存储（*repo.KBRepo 满足；二期重排覆盖）。
+type KBModelCfgRepo interface {
+	GetRerankEntryID(ctx context.Context, kbID int64) (*int64, error)
+	SetRerankEntryID(ctx context.Context, kbID int64, entryID *int64) error
+}
+
 // ModelCfgRepo 模型配置存储接口（实现在 internal/repo）。
 type ModelCfgRepo interface {
 	CreateService(ctx context.Context, s *model.ModelService) error
@@ -71,6 +77,8 @@ type ModelConfigService struct {
 	cacheTTL time.Duration
 	// validateUserURL 用户私有模型的 Base URL 校验（默认禁止内网/回环；测试可注入）。
 	validateUserURL func(string) error
+	// kbRepo 知识库级模型配置（二期重排覆盖；可为 nil，表示未启用）。
+	kbRepo KBModelCfgRepo
 }
 
 func NewModelConfigService(cfgRepo ModelCfgRepo, cipher ModelCipher, kv cache.KVCache, tester llm.Tester, audit *AuditService) *ModelConfigService {
@@ -79,6 +87,9 @@ func NewModelConfigService(cfgRepo ModelCfgRepo, cipher ModelCipher, kv cache.KV
 		now: time.Now, cacheTTL: modelCacheTTL, validateUserURL: validateUserModelBaseURL,
 	}
 }
+
+// SetKBModelConfigRepo 注入知识库级模型配置存储（二期重排覆盖；生产环境必须注入）。
+func (s *ModelConfigService) SetKBModelConfigRepo(r KBModelCfgRepo) { s.kbRepo = r }
 
 // SetUserBaseURLValidator 注入用户模型 Base URL 校验（测试用；默认拒绝内网/回环）。
 func (s *ModelConfigService) SetUserBaseURLValidator(fn func(string) error) {
@@ -873,6 +884,110 @@ func validateUserModelBaseURL(raw string) error {
 		}
 	}
 	return nil
+}
+
+// ================= 知识库级模型配置（二期：重排覆盖） =================
+
+// KBRerankConfig 知识库重排配置（当前覆盖 + 可选条目）。
+type KBRerankConfig struct {
+	// RerankEntryID 当前覆盖；nil = 跟随全局默认
+	RerankEntryID *int64 `json:"rerank_entry_id"`
+	// Items 可选的 rerank 条目（含启用状态，仅系统模型）
+	Items []ModelEntryItem `json:"items"`
+}
+
+// GetKBRerankConfig 知识库重排配置（管理员）。
+func (s *ModelConfigService) GetKBRerankConfig(ctx context.Context, kbID int64) (*KBRerankConfig, error) {
+	if s.kbRepo == nil {
+		return nil, NewServiceError(CodeValidation, "知识库模型配置未启用")
+	}
+	entryID, err := s.kbRepo.GetRerankEntryID(ctx, kbID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return nil, NewServiceError(CodeNotFound, "知识库不存在")
+		}
+		return nil, err
+	}
+	rows, err := s.repo.ListEntries(ctx, 0, model.ModelPurposeRerank)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]ModelEntryItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, s.toEntryItem(r))
+	}
+	return &KBRerankConfig{RerankEntryID: entryID, Items: items}, nil
+}
+
+// UpdateKBRerankConfig 设置/清空知识库重排覆盖（仅管理员；查询期生效，无需重建索引）。
+func (s *ModelConfigService) UpdateKBRerankConfig(
+	ctx context.Context, actorID, kbID int64, entryID *int64, ip string,
+) error {
+	if s.kbRepo == nil {
+		return NewServiceError(CodeValidation, "知识库模型配置未启用")
+	}
+	if entryID != nil {
+		entry, svc, err := s.repo.GetEntryWithService(ctx, *entryID)
+		if err != nil {
+			if errors.Is(err, repo.ErrNotFound) {
+				return NewServiceError(CodeNotFound, "模型条目不存在")
+			}
+			return err
+		}
+		if entry.Purpose != model.ModelPurposeRerank {
+			return NewServiceError(CodeValidation, "仅重排（rerank）模型可用于知识库配置")
+		}
+		if !svc.Enabled {
+			return NewServiceError(CodeValidation, "模型服务未启用")
+		}
+		if svc.OwnerUserID != nil {
+			return NewServiceError(CodeValidation, "用户自定义模型不能用于知识库配置")
+		}
+	}
+	if err := s.kbRepo.SetRerankEntryID(ctx, kbID, entryID); err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return NewServiceError(CodeNotFound, "知识库不存在")
+		}
+		return err
+	}
+	var value any
+	if entryID != nil {
+		value = *entryID
+	}
+	s.audit.Record(ctx, &actorID, "kb.model_config_update", "kb", &kbID,
+		map[string]any{"rerank_entry_id": value}, ip)
+	return nil
+}
+
+// ResolveRerank 解析知识库使用的重排模型：库级覆盖（可用时）> 全局默认。
+// 覆盖失效（条目删除/服务停用/非系统模型）时回退默认，避免管理员误配置打断检索。
+func (s *ModelConfigService) ResolveRerank(ctx context.Context, kbID int64) (llm.ResolvedConfig, error) {
+	if s.kbRepo == nil {
+		return s.GetDefault(ctx, model.ModelPurposeRerank)
+	}
+	entryID, err := s.kbRepo.GetRerankEntryID(ctx, kbID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return s.GetDefault(ctx, model.ModelPurposeRerank)
+		}
+		return llm.ResolvedConfig{}, err
+	}
+	if entryID == nil {
+		return s.GetDefault(ctx, model.ModelPurposeRerank)
+	}
+	entry, svc, err := s.repo.GetEntryWithService(ctx, *entryID)
+	if err != nil || entry.Purpose != model.ModelPurposeRerank ||
+		!svc.Enabled || svc.OwnerUserID != nil {
+		return s.GetDefault(ctx, model.ModelPurposeRerank)
+	}
+	key, err := s.cipher.Decrypt(svc.APIKeyEnc)
+	if err != nil {
+		return llm.ResolvedConfig{}, fmt.Errorf("解密 API Key: %w", err)
+	}
+	return llm.ResolvedConfig{
+		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
+		ModelName: entry.ModelName, Params: string(entry.Params),
+	}, nil
 }
 
 // blockedIP 判断回环/私网/链路本地/组播/未指定/CGNAT 地址。

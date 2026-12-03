@@ -21,6 +21,7 @@ export const qk = {
     document: (kbId: number, docId: number) => ['kbs', kbId, 'documents', docId] as const,
     search: (kbId: number, query: string) => ['kbs', kbId, 'search', query] as const,
     conversations: (kbId: number) => ['kbs', kbId, 'conversations'] as const,
+    modelConfig: (kbId: number) => ['kbs', kbId, 'model-config'] as const,
   },
   conversations: {
     detail: (cId: number) => ['conversations', cId] as const, // 消息历史

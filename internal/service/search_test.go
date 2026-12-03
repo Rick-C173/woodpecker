@@ -74,15 +74,33 @@ type fakeSearchReranker struct {
 	err      error
 	calls    int
 	gotQuery string
+	gotCfg   llm.ResolvedConfig
 }
 
-func (f *fakeSearchReranker) Rerank(_ context.Context, _ llm.ResolvedConfig, query string, _ []string) ([]float64, error) {
+func (f *fakeSearchReranker) Rerank(_ context.Context, cfg llm.ResolvedConfig, query string, _ []string) ([]float64, error) {
 	f.calls++
 	f.gotQuery = query
+	f.gotCfg = cfg
 	if f.err != nil {
 		return nil, f.err
 	}
 	return f.scores, nil
+}
+
+// fakeKBRerankResolver 同时支持默认解析与知识库级重排解析（二期）。
+type fakeKBRerankResolver struct {
+	fakeSearchResolver
+	cfg   llm.ResolvedConfig
+	err   error
+	gotKB int64
+}
+
+func (f *fakeKBRerankResolver) ResolveRerank(_ context.Context, kbID int64) (llm.ResolvedConfig, error) {
+	f.gotKB = kbID
+	if f.err != nil {
+		return llm.ResolvedConfig{}, f.err
+	}
+	return f.cfg, nil
 }
 
 type fakeSearchRewriter struct {
@@ -112,6 +130,19 @@ func newSearchSvc(store service.SearchStore, embed *fakeSearchEmbedder, resolver
 }
 
 // ---- 用例 ----
+
+// TestSearchUsesKBRerankOverride 二期：检索按知识库解析 rerank 覆盖。
+func TestSearchUsesKBRerankOverride(t *testing.T) {
+	store := &fakeSearchStore{hits: []repo.SearchHit{mkHit(1, "a"), mkHit(2, "b")}}
+	resolver := &fakeKBRerankResolver{cfg: llm.ResolvedConfig{EntryID: 42, ModelName: "kb-reranker"}}
+	reranker := &fakeSearchReranker{scores: []float64{0.1, 0.9}}
+	svc := service.NewSearchService(store, resolver, &fakeSearchEmbedder{}, reranker)
+
+	_, err := svc.Search(context.Background(), 77, "限流", 1, 20)
+	require.NoError(t, err)
+	assert.Equal(t, int64(77), resolver.gotKB, "应按知识库解析 rerank")
+	assert.Equal(t, "kb-reranker", reranker.gotCfg.ModelName)
+}
 
 func TestSearchNormalAndPaging(t *testing.T) {
 	store := &fakeSearchStore{hits: []repo.SearchHit{mkHit(1, "限流实现"), mkHit(2, "限流配置"), mkHit(3, "无关")}}

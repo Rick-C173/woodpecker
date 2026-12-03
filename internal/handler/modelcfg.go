@@ -325,6 +325,68 @@ func (h *ModelCfgHandler) DeleteEntry(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "已删除"})
 }
 
+// ================= 知识库级模型配置（二期：重排覆盖） =================
+
+// GetKBRerankConfig GET /api/v1/kbs/{kb}/model-config
+//
+//	@Summary	知识库重排模型配置（管理员）
+//	@Description	返回知识库当前 rerank 覆盖（null=跟随全局默认）与可选的 rerank 条目列表。
+//	@Description
+//	@Description	权限：管理员。
+//	@Tags		model-config
+//	@Produce	json
+//	@Param		kb	path		integer	true	"知识库 ID"
+//	@Success	200	{object}	service.KBRerankConfig
+//	@Failure	404	{object}	httpx.ErrorBody	"知识库不存在"
+//	@Router		/api/v1/kbs/{kb}/model-config [get]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) GetKBRerankConfig(c *gin.Context) {
+	cfg, err := h.svc.GetKBRerankConfig(c.Request.Context(), middleware.KBID(c))
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, cfg)
+}
+
+type updateKBRerankConfigReq struct {
+	// RerankEntryID null/缺省 = 清空覆盖，跟随全局默认
+	RerankEntryID *int64 `json:"rerank_entry_id"`
+}
+
+// UpdateKBRerankConfig PATCH /api/v1/kbs/{kb}/model-config
+//
+//	@Summary	设置知识库重排模型（管理员）
+//	@Description	设置/清空知识库级 rerank 覆盖：rerank_entry_id=null 表示跟随全局默认。
+//	@Description
+//	@Description	仅允许启用中的系统 rerank 条目；查询期生效，无需重建索引。
+//	@Description
+//	@Description	权限：管理员。
+//	@Tags		model-config
+//	@Accept		json
+//	@Produce	json
+//	@Param		kb		path	integer						true	"知识库 ID"
+//	@Param		body	body	updateKBRerankConfigReq		true	"重排条目 ID（null=清空）"
+//	@Success	200		{object}	object{message=string}
+//	@Failure	404		{object}	httpx.ErrorBody	"知识库或模型条目不存在"
+//	@Failure	422		{object}	httpx.ErrorBody	"条目用途非 rerank / 服务未启用"
+//	@Router		/api/v1/kbs/{kb}/model-config [patch]
+//	@Security	BearerAuth
+func (h *ModelCfgHandler) UpdateKBRerankConfig(c *gin.Context) {
+	var req updateKBRerankConfigReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.Fail(c, httpx.CodeValidation, "请求体非法")
+		return
+	}
+	if err := h.svc.UpdateKBRerankConfig(
+		c.Request.Context(), middleware.UserID(c), middleware.KBID(c), req.RerankEntryID, c.ClientIP(),
+	); err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, gin.H{"message": "已保存"})
+}
+
 // ================= 对话模型选择（一期）：系统 + 我的模型 =================
 
 // ListChatModels GET /api/v1/chat-models
