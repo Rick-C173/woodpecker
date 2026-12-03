@@ -623,6 +623,18 @@ func TestKBEmbeddingOverrideAndResolve(t *testing.T) {
 	svcID := e.repo.SeedModelService("embed-svc", "https://8.8.8.8/v1", "k", true)
 	def := e.repo.SeedModelEntry(svcID, model.ModelPurposeEmbedding, "bge-m3", true)
 	alt := e.repo.SeedModelEntry(svcID, model.ModelPurposeEmbedding, "bge-large", false)
+	altEntry, err := e.repo.GetEntryByID(ctx, alt)
+	require.NoError(t, err)
+	altEntry.Params = []byte(`{"dimensions":1024}`)
+	require.NoError(t, e.repo.SaveEntry(ctx, altEntry))
+
+	// 缺少 dimensions 声明的条目不可用于库级覆盖
+	noDim := e.repo.SeedModelEntry(svcID, model.ModelPurposeEmbedding, "no-dim", false)
+	err = e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &noDim, "ip")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+	// 向量条目不可原地改模型名（避免同 ID 混入不同模型的向量）
+	_, err = e.svc.UpdateEntry(ctx, 1, alt, nil, strPtr("bge-new"), nil, nil, "ip")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
 
 	cfg, err := e.svc.ResolveEmbedding(ctx, kb.ID)
 	require.NoError(t, err)
@@ -637,7 +649,7 @@ func TestKBEmbeddingOverrideAndResolve(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, conf.EmbeddingEntryID)
 	assert.Equal(t, alt, *conf.EmbeddingEntryID)
-	assert.Len(t, conf.Items, 2)
+	assert.Len(t, conf.Items, 3)
 	assert.Equal(t, int64(7), conf.PendingChunks)
 
 	// 维度非法（显式 dimensions != 1024）→ 422

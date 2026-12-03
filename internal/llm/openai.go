@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	openai "github.com/sashabaranov/go-openai"
 
 	"woodpecker/internal/metrics"
+	"woodpecker/internal/netguard"
 )
 
 // 分类错误：网络层不可达 → ErrUnavailable；API 返回异常 → ErrBadResponse。
@@ -37,12 +39,49 @@ func NewOpenAIProvider() *OpenAIProvider {
 func (p *OpenAIProvider) client(cfg ResolvedConfig) *openai.Client {
 	cc := openai.DefaultConfig(cfg.APIKey)
 	cc.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/")
-	httpClient := &http.Client{}
-	if p.Timeout > 0 {
-		httpClient.Timeout = p.Timeout
-	}
-	cc.HTTPClient = httpClient
+	cc.HTTPClient = p.httpClient(cfg, p.Timeout)
 	return openai.NewClientWithConfig(cc)
+}
+
+// httpClient 构造 HTTP 客户端；用户自带模型在 DialContext 中对解析后的 IP 做私网拦截，
+// 防止保存时 DNS 校验后发生 rebinding。管理员自有模型不受限（允许内网部署）。
+func (p *OpenAIProvider) httpClient(cfg ResolvedConfig, timeout time.Duration) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if cfg.PublicEgressOnly {
+		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			for _, a := range addrs {
+				if netguard.BlockedIP(a.IP) {
+					return nil, fmt.Errorf("用户模型地址解析到受限 IP：%s", a.IP)
+				}
+			}
+			var lastErr error
+			for _, a := range addrs {
+				conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(a.IP.String(), port))
+				if derr == nil {
+					return conn, nil
+				}
+				lastErr = derr
+			}
+			if lastErr == nil {
+				lastErr = fmt.Errorf("用户模型地址无可用 IP")
+			}
+			return nil, lastErr
+		}
+	}
+	httpClient := &http.Client{Transport: transport}
+	if timeout > 0 {
+		httpClient.Timeout = timeout
+	}
+	return httpClient
 }
 
 // streamClient 流式调用专用客户端：**不设** http.Client.Timeout。
@@ -52,7 +91,7 @@ func (p *OpenAIProvider) client(cfg ResolvedConfig) *openai.Client {
 func (p *OpenAIProvider) streamClient(cfg ResolvedConfig) *openai.Client {
 	cc := openai.DefaultConfig(cfg.APIKey)
 	cc.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/")
-	cc.HTTPClient = &http.Client{}
+	cc.HTTPClient = p.httpClient(cfg, 0)
 	return openai.NewClientWithConfig(cc)
 }
 

@@ -187,6 +187,10 @@ export function AdminModelServicesPage() {
   const [entryIsDefault, setEntryIsDefault] = useState(false);
   // 删除条目确认
   const [pendingDeleteEntry, setPendingDeleteEntry] = useState<ModelEntryItem | null>(null);
+  // 切换默认向量模型确认（三期：会导致旧分块向量暂不参与检索）
+  const [pendingEmbeddingDefault, setPendingEmbeddingDefault] = useState<ModelEntryItem | null>(
+    null,
+  );
 
   const openServiceDialog = (
     mode: 'create' | 'edit',
@@ -327,6 +331,10 @@ export function AdminModelServicesPage() {
   };
 
   const handleSetDefault = (entry: ModelEntryItem) => {
+    if (entry.purpose === 'embedding') {
+      setPendingEmbeddingDefault(entry); // 三期：先确认，再切换
+      return;
+    }
     patchEntry.mutate(
       { id: entry.id ?? 0, body: { is_default: true } },
       {
@@ -585,6 +593,12 @@ export function AdminModelServicesPage() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            disabled={entry.purpose === 'embedding'}
+                            title={
+                              entry.purpose === 'embedding'
+                                ? '向量模型条目不可原地修改，请新建条目后切换'
+                                : undefined
+                            }
                             onClick={() => openEntryDialog('edit', { entry })}
                           >
                             编辑
@@ -752,6 +766,11 @@ export function AdminModelServicesPage() {
               />
               设为该用途默认
             </label>
+            {entryPurpose === 'embedding' && entryIsDefault ? (
+              <p className="rounded-[var(--radius)] bg-[var(--primary-soft)] px-3 py-2 text-xs text-[var(--muted)]">
+                保存后将成为全局默认向量模型。已入库分块需要逐库重建索引，才会使用新模型向量参与检索。
+              </p>
+            ) : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setEntryDialog(null)} disabled={createEntry.isPending || patchEntry.isPending}>
@@ -763,6 +782,31 @@ export function AdminModelServicesPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* 切换默认向量模型确认（三期：旧分块需重建索引） */}
+      <ConfirmDialog
+        open={pendingEmbeddingDefault !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingEmbeddingDefault(null);
+        }}
+        title="切换全局默认向量模型"
+        description={`将「${pendingEmbeddingDefault?.model_name ?? ''}」设为全局默认向量模型。已入库分块的向量由旧模型生成，切换后不会参与向量检索；需要为每个知识库重建索引才能恢复完整召回。`}
+        confirmLabel="仍然切换"
+        busy={patchEntry.isPending}
+        onConfirm={() => {
+          if (pendingEmbeddingDefault?.id === undefined) return;
+          patchEntry.mutate(
+            { id: pendingEmbeddingDefault.id, body: { is_default: true } },
+            {
+              onSuccess: () => {
+                toast.success('已切换默认向量模型，请尽快重建各知识库索引');
+                setPendingEmbeddingDefault(null);
+              },
+              onError: toastError,
+            },
+          );
+        }}
+      />
 
       {/* 删除条目确认（MODEL_002 由后端拦截 → toast） */}
       <ConfirmDialog

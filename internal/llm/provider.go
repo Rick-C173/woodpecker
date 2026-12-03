@@ -19,6 +19,8 @@ type ResolvedConfig struct {
 	APIKey    string
 	ModelName string
 	Params    string // 原始 JSON 参数（temperature 等），实现自行解析
+	// PublicEgressOnly 用户自带模型：运行时禁止连接内网/回环/云元数据地址（SSRF 防护）。
+	PublicEgressOnly bool
 }
 
 // ChatDelta 流式增量。

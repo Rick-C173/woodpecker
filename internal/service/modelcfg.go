@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"strings"
 	"time"
 
@@ -15,6 +13,7 @@ import (
 	"woodpecker/internal/httpx"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/repo"
 )
 
@@ -440,6 +439,11 @@ func (s *ModelConfigService) UpdateEntry(ctx context.Context, actorID, id int64,
 		}
 		return nil, err
 	}
+	// 三期：向量条目 ID 即分块向量归属，原地改模型会造成旧向量与新查询向量混比；
+	// 必须新建条目后切换，并重建索引。
+	if e.Purpose == model.ModelPurposeEmbedding && (purposeStr != nil || modelName != nil || params != nil) {
+		return nil, NewServiceError(CodeValidation, "向量模型条目不可原地修改；请新建条目并切换后重建索引")
+	}
 	detail := map[string]any{}
 	if purposeStr != nil {
 		p, ok := model.ParseModelPurpose(*purposeStr)
@@ -794,7 +798,7 @@ func (s *ModelConfigService) TestUserChatModel(ctx context.Context, userID, entr
 	}
 	cfg := llm.ResolvedConfig{
 		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
-		ModelName: entry.ModelName, Params: string(entry.Params),
+		ModelName: entry.ModelName, Params: string(entry.Params), PublicEgressOnly: true,
 	}
 	result := "ok"
 	if terr := s.tester.TestChat(ctx, cfg); terr != nil {
@@ -830,6 +834,7 @@ func (s *ModelConfigService) ResolveChatEntry(ctx context.Context, userID, entry
 	return llm.ResolvedConfig{
 		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
 		ModelName: entry.ModelName, Params: string(entry.Params),
+		PublicEgressOnly: svc.OwnerUserID != nil,
 	}, nil
 }
 
@@ -860,40 +865,14 @@ func userChatModelItem(entry *model.ModelEntry, svc *model.ModelService) *UserCh
 	}
 }
 
-// validateUserModelBaseURL 用户模型 Base URL：仅 http/https，禁止回环/私网/链路本地/云元数据地址。
-// 域名会做一次 DNS 解析校验；DNS rebinding 无法完全消除，运行手册需注明。
+// validateUserModelBaseURL 用户模型 Base URL：仅 https，禁止回环/私网/链路本地/云元数据地址。
+// 保存时做一次 DNS 校验；运行时由 llm 的 DialContext 再次校验解析后的 IP，防 DNS rebinding。
 func validateUserModelBaseURL(raw string) error {
 	if err := validateBaseURL(raw); err != nil {
 		return err
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" {
-		return NewServiceError(CodeValidation, "Base URL 非法")
-	}
-	if u.User != nil {
-		return NewServiceError(CodeValidation, "Base URL 不能包含用户信息")
-	}
-	host := strings.ToLower(u.Hostname())
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
-		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return NewServiceError(CodeValidation, "Base URL 不能指向内网或本机地址")
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		if blockedIP(ip) {
-			return NewServiceError(CodeValidation, "Base URL 不能指向内网或本机地址")
-		}
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(addrs) == 0 {
-		return NewServiceError(CodeValidation, "Base URL 域名无法解析")
-	}
-	for _, a := range addrs {
-		if blockedIP(a.IP) {
-			return NewServiceError(CodeValidation, "Base URL 不能指向内网或本机地址")
-		}
+	if err := netguard.ValidatePublicBaseURL(raw); err != nil {
+		return NewServiceError(CodeValidation, err.Error())
 	}
 	return nil
 }
@@ -1141,22 +1120,10 @@ func validateEmbeddingDimensions(entry *model.ModelEntry) error {
 		return NewServiceError(CodeValidation, "params 必须是合法的 JSON 对象")
 	}
 	if p.Dimensions == nil {
-		return nil
+		return NewServiceError(CodeValidation, "请先在模型条目参数中设置 dimensions=1024（chunks.embedding 固定 1024 维）")
 	}
 	if int(*p.Dimensions) != 1024 {
 		return NewServiceError(CodeValidation, "向量维度必须为 1024（与 chunks.embedding 一致）")
 	}
 	return nil
-}
-
-// blockedIP 判断回环/私网/链路本地/组播/未指定/CGNAT 地址。
-func blockedIP(ip net.IP) bool {
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
-		return true
-	}
-	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
-		return true
-	}
-	return false
 }

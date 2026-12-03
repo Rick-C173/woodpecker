@@ -33,29 +33,33 @@ export function useChatModels() {
  */
 export function useChatModelSelection(preferredId?: number | null) {
   const catalog = useChatModels();
-  const [selectedId, setSelectedId] = useState<number | null>(
+  // 只持久化「显式选择」；未选择时动态跟随系统默认（管理员改默认后自动生效）
+  const [explicitId, setExplicitId] = useState<number | null>(
     () => preferredId ?? getSelectedChatModelId(),
   );
 
   useEffect(() => {
     if (preferredId !== undefined && preferredId !== null && preferredId > 0) {
-      setSelectedId(preferredId);
+      setExplicitId(preferredId);
       setSelectedChatModelId(preferredId);
     }
   }, [preferredId]);
 
+  // 选择失效（模型被删/停用）：清除本地记录，回退动态系统默认
   useEffect(() => {
-    if (!catalog.data) return;
+    if (!catalog.data || explicitId === null) return;
     const all = [...(catalog.data.system ?? []), ...(catalog.data.mine ?? [])];
-    if (selectedId !== null && all.some((m) => m.id === selectedId)) return;
-    const fallback =
-      catalog.data.system?.find((m) => m.is_default) ??
-      catalog.data.system?.[0] ??
-      catalog.data.mine?.[0] ??
-      null;
-    setSelectedId(fallback?.id ?? null);
-    setSelectedChatModelId(fallback?.id ?? null);
-  }, [catalog.data, selectedId]);
+    if (all.some((m) => m.id === explicitId)) return;
+    setExplicitId(null);
+    setSelectedChatModelId(null);
+  }, [catalog.data, explicitId]);
+
+  const defaultId =
+    catalog.data?.system?.find((m) => m.is_default)?.id ??
+    catalog.data?.system?.[0]?.id ??
+    catalog.data?.mine?.[0]?.id ??
+    null;
+  const selectedId = explicitId ?? defaultId;
 
   const selected = useMemo(() => {
     if (selectedId === null) return null;
@@ -64,7 +68,7 @@ export function useChatModelSelection(preferredId?: number | null) {
   }, [catalog.data, selectedId]);
 
   const select = (id: number | null) => {
-    setSelectedId(id);
+    setExplicitId(id);
     setSelectedChatModelId(id);
   };
 
