@@ -371,8 +371,8 @@ func TestChatSSEFlow(t *testing.T) {
 	recent, _ := body["items"].([]any)
 	require.Len(t, recent, 1)
 	first, _ := recent[0].(map[string]any)
-	assert.Equal(t, float64(convID), first["id"])
-	assert.Equal(t, float64(kbID), first["kb_id"])
+	assert.Equal(t, convID, int64(first["id"].(float64)))
+	assert.Equal(t, kbID, int64(first["kb_id"].(float64)))
 	assert.NotEmpty(t, first["kb_name"])
 
 	// 提问（SSE）

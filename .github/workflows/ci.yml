@@ -74,9 +74,17 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # gen:api 依赖 docs/swagger.json（被 .gitignore 忽略），web job 需先生成契约
+      - run: go install github.com/swaggo/swag/cmd/swag@v1.16.6
+        working-directory: .
+      - run: swag init -g cmd/server/main.go -o docs --parseInternal
+        working-directory: .
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint

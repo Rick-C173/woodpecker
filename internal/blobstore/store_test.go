@@ -81,7 +81,8 @@ func TestLocalSaveFailureKeepsNothing(t *testing.T) {
 	err := store.SaveDoc(context.Background(), 10, 20, []File{{Name: "a.md", Content: []byte("x")}})
 	require.Error(t, err)
 	_, statErr := os.Stat(filepath.Join(blocked, "10", "20"))
-	assert.True(t, os.IsNotExist(statErr), "失败不得产生落地目录")
+	// Linux 下父路径是文件时返回 ENOTDIR（非 ENOENT），统一断言「不可访问」即可。
+	assert.Error(t, statErr, "失败不得产生落地目录")
 }
 
 // TestLocalDeleteDocIdempotent 删除幂等：存在时删除，不存在时 no-op。

@@ -53,7 +53,7 @@ func TestMCKBRerankConfig(t *testing.T) {
 	require.Equal(t, 200, sc, body)
 	sc, body = get(t, h.ts, base, token)
 	require.Equal(t, 200, sc, body)
-	assert.Equal(t, float64(entryID), body["rerank_entry_id"])
+	assert.Equal(t, entryID, int64(body["rerank_entry_id"].(float64)))
 
 	// 清空覆盖
 	sc, body = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"rerank_entry_id": nil})
@@ -104,7 +104,7 @@ func TestMCKBEmbeddingConfig(t *testing.T) {
 	require.Equal(t, 200, sc, body)
 	sc, body = get(t, h.ts, base, token)
 	require.Equal(t, 200, sc, body)
-	assert.Equal(t, float64(entryID), body["embedding_entry_id"])
+	assert.Equal(t, entryID, int64(body["embedding_entry_id"].(float64)))
 
 	// 维度非法 → 422
 	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
@@ -122,7 +122,7 @@ func TestMCKBEmbeddingConfig(t *testing.T) {
 	h.docDocs.SeedDoc(kbID, model.DocTypeUpload, model.DocStatusFailed)
 	sc, body = post(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/reindex", token, nil)
 	require.Equal(t, 202, sc, body)
-	assert.Equal(t, float64(2), body["enqueued"])
+	assert.Equal(t, int64(2), int64(body["enqueued"].(float64)))
 }
 
 // TestMCChatModelsUserFlow 对话模型目录 + 我的模型 CRUD（一期）。

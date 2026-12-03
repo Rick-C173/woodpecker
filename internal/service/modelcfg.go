@@ -1137,7 +1137,10 @@ func validateEmbeddingDimensions(entry *model.ModelEntry) error {
 	var p struct {
 		Dimensions *float64 `json:"dimensions"`
 	}
-	if err := json.Unmarshal(entry.Params, &p); err != nil || p.Dimensions == nil {
+	if err := json.Unmarshal(entry.Params, &p); err != nil {
+		return NewServiceError(CodeValidation, "params 必须是合法的 JSON 对象")
+	}
+	if p.Dimensions == nil {
 		return nil
 	}
 	if int(*p.Dimensions) != 1024 {

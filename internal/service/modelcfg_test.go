@@ -512,7 +512,7 @@ func TestUserChatModelCRUD(t *testing.T) {
 
 	require.NoError(t, e.svc.DeleteUserChatModel(ctx, 100, item.ID, "ip"))
 	_, _, err = e.repo.GetEntryWithService(ctx, item.ID)
-	assert.ErrorIs(t, err, repo.ErrNotFound)
+	require.ErrorIs(t, err, repo.ErrNotFound)
 	assert.GreaterOrEqual(t, e.env.Audit.CountAction("model.user_update"), 4)
 }
 
