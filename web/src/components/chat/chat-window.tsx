@@ -27,6 +27,8 @@ export interface ChatWindowProps {
   onRevokeFeedback: (messageId: number) => void;
   /** 错误卡重试：以原提问内容重发 */
   onRetry: (content: string) => void;
+  /** 模型不可用时改用系统默认模型重试（未配置系统模型则不传） */
+  onUseSystemModel?: (content: string) => void;
 }
 
 /** 会话内错误卡（LLM_001/LLM_002/429 限流/超时均走此处，§4.2）。 */
@@ -36,12 +38,14 @@ function InlineErrorCard({
   requestId,
   canRetry,
   onRetry,
+  onUseSystemModel,
 }: {
   code: string;
   message: string;
   requestId: string | null;
   canRetry: boolean;
   onRetry: () => void;
+  onUseSystemModel?: () => void;
 }) {
   return (
     <div
@@ -53,14 +57,25 @@ function InlineErrorCard({
         {code} {formatRequestId(requestId)}
       </p>
       {canRetry ? (
-        <button
-          type="button"
-          className="mt-1.5 inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius)] border border-[var(--destructive)] px-2 py-1 text-xs text-[var(--destructive)] transition-colors hover:bg-[var(--destructive)] hover:text-white"
-          onClick={onRetry}
-        >
-          <RotateCcw className="size-3" aria-hidden="true" />
-          重试
-        </button>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius)] border border-[var(--destructive)] px-2 py-1 text-xs text-[var(--destructive)] transition-colors hover:bg-[var(--destructive)] hover:text-white"
+            onClick={onRetry}
+          >
+            <RotateCcw className="size-3" aria-hidden="true" />
+            重试
+          </button>
+          {onUseSystemModel ? (
+            <button
+              type="button"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-[var(--radius)] border border-[var(--border)] px-2 py-1 text-xs text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)]"
+              onClick={onUseSystemModel}
+            >
+              改用系统模型重试
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -76,6 +91,7 @@ export function ChatWindow({
   onFeedback,
   onRevokeFeedback,
   onRetry,
+  onUseSystemModel,
 }: ChatWindowProps) {
   const view = useChatStreamView();
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -177,6 +193,11 @@ export function ChatWindow({
                         requestId={view.error.request_id}
                         canRetry={view.question.length > 0}
                         onRetry={() => onRetry(view.question ?? '')}
+                        onUseSystemModel={
+                          onUseSystemModel && view.question.length > 0
+                            ? () => onUseSystemModel(view.question ?? '')
+                            : undefined
+                        }
                       />
                     ) : null}
                   </>

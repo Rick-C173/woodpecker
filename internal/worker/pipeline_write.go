@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"unicode/utf8"
 
+	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
 	"woodpecker/internal/rag"
 )
@@ -197,9 +198,21 @@ func (p *Pipeline) embedAndStore(ctx context.Context, taskID int64, d *model.Doc
 		}
 		return writeFull(nil)
 	}
-	cfg, err := p.resolver.GetDefault(ctx, model.ModelPurposeEmbedding)
+	var cfg llm.ResolvedConfig
+	var err error
+	if r, ok := p.resolver.(kbEmbeddingResolver); ok {
+		cfg, err = r.ResolveEmbedding(ctx, d.KBID)
+	} else {
+		cfg, err = p.resolver.GetDefault(ctx, model.ModelPurposeEmbedding)
+	}
 	if err != nil {
-		return fmt.Errorf("获取默认向量化模型: %w", err)
+		return fmt.Errorf("获取向量化模型: %w", err)
+	}
+	// 记录每块所用向量模型：切换库级模型后，旧向量不再参与向量检索（三期）
+	var embeddingEntryID *int64
+	if cfg.EntryID > 0 {
+		id := cfg.EntryID
+		embeddingEntryID = &id
 	}
 	for start := 0; start < len(flat); start += embedBatchSize {
 		end := start + embedBatchSize
@@ -219,6 +232,7 @@ func (p *Pipeline) embedAndStore(ctx context.Context, taskID int64, d *model.Doc
 		}
 		for i, v := range vecs {
 			flat[start+i].Embedding = v
+			flat[start+i].EmbeddingEntryID = embeddingEntryID
 		}
 	}
 	if isSync {

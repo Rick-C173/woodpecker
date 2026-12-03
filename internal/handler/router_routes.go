@@ -80,6 +80,18 @@ func registerUserScope(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) 
 		mustChangeOK.POST("/tokens", d.Tokens.Create)
 		mustChangeOK.DELETE("/tokens/:id", d.Tokens.Revoke)
 	}
+
+	// 对话模型选择（一期）：系统 + 我的模型。目录只读；我的模型增删改与测试仅本人。
+	if d.ModelCfg != nil {
+		mustChangeOK.GET("/chat-models", d.ModelCfg.ListChatModels)
+		my := mustChangeOK.Group("/me/chat-models")
+		my.GET("", d.ModelCfg.ListMyChatModels)
+		my.POST("", d.ModelCfg.CreateMyChatModel)
+		my.PATCH("/:id", d.ModelCfg.UpdateMyChatModel)
+		my.DELETE("/:id", d.ModelCfg.DeleteMyChatModel)
+		testLimiter := middleware.NewRateLimiter(10, time.Minute)
+		my.POST("/:id/test", testLimiter.Handler(middleware.UserKey), d.ModelCfg.TestMyChatModel)
+	}
 	return mustChangeOK
 }
 
@@ -122,6 +134,18 @@ func registerKB(v1, mustChangeOK *gin.RouterGroup, d Deps) {
 		kb.GET("/search", d.Search.Search)
 	}
 
+	// 知识库级模型配置（二期重排 / 三期向量）：仅管理员
+	if d.ModelCfg != nil {
+		kb.GET("/model-config", middleware.Admin(), d.ModelCfg.GetKBRerankConfig)
+		kb.PATCH("/model-config", middleware.Admin(), d.ModelCfg.UpdateKBRerankConfig)
+		kb.GET("/embedding-config", middleware.Admin(), d.ModelCfg.GetKBEmbeddingConfig)
+		kb.PATCH("/embedding-config", middleware.Admin(), d.ModelCfg.UpdateKBEmbeddingConfig)
+	}
+	// 三期：切换向量模型后全库重建索引（管理员）
+	if d.Document != nil {
+		kb.POST("/reindex", middleware.Admin(), d.Document.ReindexAll)
+	}
+
 	// 会话（FR-09，API设计.md §3.7）：库内建/列（成员），详情/问答在顶层 /conversations 组
 	if d.Chat != nil {
 		kb.GET("/conversations", d.Chat.ListConversations)
@@ -158,6 +182,7 @@ func registerConversations(mustChangeOK *gin.RouterGroup, d Deps) {
 		return
 	}
 	convs := mustChangeOK.Group("/conversations", chatAccess(d.Chat, d.KBLookup))
+	convs.GET("", d.Chat.ListRecent)
 	convs.GET("/:c", d.Chat.GetConversation)
 	convs.PATCH("/:c", d.Chat.RenameConversation)
 	convs.DELETE("/:c", d.Chat.DeleteConversation)

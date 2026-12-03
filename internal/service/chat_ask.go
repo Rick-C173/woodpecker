@@ -20,6 +20,12 @@ const persistTimeout = 5 * time.Second
 // Ask 提问（FR-07）：返回事件通道（delta* → citations? → done；异常 error；ctx 取消=停止生成）。
 // 调用返回即完成校验与 user 消息落库；SSE 流式与 assistant 落库在后台进行。
 func (s *ChatService) Ask(ctx context.Context, convID, userID int64, isAdmin bool, content string) (<-chan ChatEvent, error) {
+	return s.AskWithModel(ctx, convID, userID, isAdmin, content, nil)
+}
+
+// AskWithModel 提问并显式选择对话模型（modelEntryID 为空 = 全局默认）。
+// 显式模型在落库前校验，非法选择直接返回业务错误（不产生提问消息）。
+func (s *ChatService) AskWithModel(ctx context.Context, convID, userID int64, isAdmin bool, content string, modelEntryID *int64) (<-chan ChatEvent, error) {
 	c, err := s.canAccess(ctx, convID, userID, isAdmin)
 	if err != nil {
 		return nil, err
@@ -33,6 +39,14 @@ func (s *ChatService) Ask(ctx context.Context, convID, userID int64, isAdmin boo
 	}
 	if utf8.RuneCountInString(content) > chatMaxContentLen {
 		return nil, NewServiceError(CodeValidation, "提问不超过 4000 字符")
+	}
+	var cfg *llm.ResolvedConfig
+	if modelEntryID != nil && *modelEntryID > 0 {
+		resolved, rerr := s.resolveChatConfig(ctx, userID, modelEntryID, nil)
+		if rerr != nil {
+			return nil, rerr
+		}
+		cfg = &resolved
 	}
 
 	// user 消息先落库（提问已发生；停止生成也保留提问）
@@ -52,11 +66,16 @@ func (s *ChatService) Ask(ctx context.Context, convID, userID int64, isAdmin boo
 	if err := s.store.SaveConversation(ctx, c); err != nil {
 		return nil, err
 	}
-	return s.askCore(ctx, c, content, 0), nil
+	return s.askCore(ctx, c, userID, content, 0, cfg, nil), nil
 }
 
 // Regenerate 重新生成（FR-07 例外）：替换指定回答内容（保留原提问）。
 func (s *ChatService) Regenerate(ctx context.Context, messageID, userID int64, isAdmin bool) (<-chan ChatEvent, error) {
+	return s.RegenerateWithModel(ctx, messageID, userID, isAdmin, nil)
+}
+
+// RegenerateWithModel 重新生成并可选指定模型；未指定时优先沿用原回答记录的模型。
+func (s *ChatService) RegenerateWithModel(ctx context.Context, messageID, userID int64, isAdmin bool, modelEntryID *int64) (<-chan ChatEvent, error) {
 	m, err := s.store.GetMessageByID(ctx, messageID)
 	if err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
@@ -78,12 +97,25 @@ func (s *ChatService) Regenerate(ctx context.Context, messageID, userID int64, i
 	if err != nil {
 		return nil, err
 	}
-	return s.askCore(ctx, c, question, messageID), nil
+	var cfg *llm.ResolvedConfig
+	if modelEntryID != nil && *modelEntryID > 0 {
+		resolved, rerr := s.resolveChatConfig(ctx, userID, modelEntryID, nil)
+		if rerr != nil {
+			return nil, rerr
+		}
+		cfg = &resolved
+	}
+	return s.askCore(ctx, c, userID, question, messageID, cfg, m.ModelEntryID), nil
 }
 
 // Continue 继续生成（P2-A）：对 interrupted=true 的回答，从中断处续写并更新同一条消息。
 // 不做 SSE 字节级续传（服务端无 delta 日志）；只支持「基于已落库半截回答继续生成」。
 func (s *ChatService) Continue(ctx context.Context, messageID, userID int64, isAdmin bool) (<-chan ChatEvent, error) {
+	return s.ContinueWithModel(ctx, messageID, userID, isAdmin, nil)
+}
+
+// ContinueWithModel 继续生成并可选指定模型；未指定时优先沿用原回答记录的模型。
+func (s *ChatService) ContinueWithModel(ctx context.Context, messageID, userID int64, isAdmin bool, modelEntryID *int64) (<-chan ChatEvent, error) {
 	m, err := s.store.GetMessageByID(ctx, messageID)
 	if err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
@@ -108,6 +140,14 @@ func (s *ChatService) Continue(ctx context.Context, messageID, userID int64, isA
 	if err != nil {
 		return nil, err
 	}
+	var cfg *llm.ResolvedConfig
+	if modelEntryID != nil && *modelEntryID > 0 {
+		resolved, rerr := s.resolveChatConfig(ctx, userID, modelEntryID, nil)
+		if rerr != nil {
+			return nil, rerr
+		}
+		cfg = &resolved
+	}
 	claimed, err := s.store.ClaimMessageForContinuation(ctx, messageID)
 	if err != nil {
 		return nil, err
@@ -115,7 +155,7 @@ func (s *ChatService) Continue(ctx context.Context, messageID, userID int64, isA
 	if !claimed {
 		return nil, NewServiceError(CodeValidation, "该回答正在继续生成，请稍后重试")
 	}
-	return s.continueCore(ctx, c, question, m), nil
+	return s.continueCore(ctx, c, userID, question, m, cfg, m.ModelEntryID), nil
 }
 
 // questionBeforeMessage 取某条回答之前最近一条 user 消息作为原提问。
@@ -137,7 +177,10 @@ func (s *ChatService) questionBeforeMessage(ctx context.Context, convID, message
 
 // continueCore 续写编排：检索 → 续写 prompt → 流式生成 → 合并落库（同一条消息）。
 // 任何失败/断连都保留已生成部分并保持 interrupted=true，可再次继续。
-func (s *ChatService) continueCore(ctx context.Context, c *model.Conversation, question string, m *model.Message) <-chan ChatEvent {
+func (s *ChatService) continueCore(
+	ctx context.Context, c *model.Conversation, userID int64, question string, m *model.Message,
+	cfg *llm.ResolvedConfig, recordedModelID *int64,
+) <-chan ChatEvent {
 	ch := make(chan ChatEvent, 16)
 	go func() {
 		defer close(ch)
@@ -160,11 +203,15 @@ func (s *ChatService) continueCore(ctx context.Context, c *model.Conversation, q
 			}
 		}()
 
-		cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeChat)
-		if err != nil {
-			emit(ChatEvent{Type: "error", Code: codeOfModel(err), Message: err.Error()})
-			return
+		if cfg == nil {
+			resolved, rerr := s.resolveChatConfig(ctx, userID, nil, recordedModelID)
+			if rerr != nil {
+				emit(ChatEvent{Type: "error", Code: codeOfModel(rerr), Message: rerr.Error()})
+				return
+			}
+			cfg = &resolved
 		}
+		curCfg := *cfg
 
 		var hits []SearchItem
 		if s.search != nil {
@@ -184,7 +231,7 @@ func (s *ChatService) continueCore(ctx context.Context, c *model.Conversation, q
 				"message_id", m.ID, "budget_runes", promptBudgetRunes, "prompt_version", chatContinuationPromptVersion)
 		}
 
-		stream, serr := s.streamer.ChatStream(ctx, cfg, llm.ChatRequest{System: sys, Prompt: prompt})
+		stream, serr := s.streamer.ChatStream(ctx, curCfg, llm.ChatRequest{System: sys, Prompt: prompt})
 		if serr != nil {
 			emit(ChatEvent{Type: "error", Code: "LLM_001", Message: serr.Error()})
 			return
@@ -221,7 +268,7 @@ func (s *ChatService) continueCore(ctx context.Context, c *model.Conversation, q
 		m.Continuing = false
 		m.PromptTokens = &promptTokens
 		m.CompletionTokens = &completionTokens
-		m.ModelEntryID = modelEntryID(cfg)
+		m.ModelEntryID = modelEntryID(curCfg)
 		pv := chatContinuationPromptVersion
 		m.PromptVersion = &pv
 		if gerr := s.store.SaveMessage(persistCtx, m); gerr != nil {
@@ -243,7 +290,10 @@ func (s *ChatService) continueCore(ctx context.Context, c *model.Conversation, q
 
 // askCore 问答编排核心（SSE 事件流后台推进）。
 // replaceMsgID > 0 表示重新生成：更新该消息而非新建。
-func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, question string, replaceMsgID int64) <-chan ChatEvent {
+func (s *ChatService) askCore(
+	ctx context.Context, c *model.Conversation, userID int64, question string, replaceMsgID int64,
+	cfg *llm.ResolvedConfig, recordedModelID *int64,
+) <-chan ChatEvent {
 	ch := make(chan ChatEvent, 16)
 	go func() {
 		defer close(ch)
@@ -256,12 +306,16 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 			}
 		}
 
-		// 默认对话模型（缺省 → LLM 场景映射 MODEL_001）
-		cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeChat)
-		if err != nil {
-			emit(ChatEvent{Type: "error", Code: codeOfModel(err), Message: err.Error()})
-			return
+		// 对话模型：显式选择 > 原回答记录 > 全局默认（缺省 → MODEL_001）
+		if cfg == nil {
+			resolved, rerr := s.resolveChatConfig(ctx, userID, nil, recordedModelID)
+			if rerr != nil {
+				emit(ChatEvent{Type: "error", Code: codeOfModel(rerr), Message: rerr.Error()})
+				return
+			}
+			cfg = &resolved
 		}
+		curCfg := *cfg
 
 		// 检索 Top-5 引用（PRD R5）。基础设施失败（embedding 未配置/模型不可达/DB 错误）
 		// 显式报错终止本次回答（阶段一可观测性：不再静默无引用直答）；空命中（库内无
@@ -289,7 +343,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 		// 生成回答（引用编号越界时重试一次，FR-07 输出校验）
 		var answer string
 		for attempt := 0; attempt < chatMaxAttempts; attempt++ {
-			stream, serr := s.streamer.ChatStream(ctx, cfg, llm.ChatRequest{System: sys, Prompt: prompt})
+			stream, serr := s.streamer.ChatStream(ctx, curCfg, llm.ChatRequest{System: sys, Prompt: prompt})
 			if serr != nil {
 				emit(ChatEvent{Type: "error", Code: "LLM_001", Message: serr.Error()})
 				return
@@ -344,7 +398,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 			m.Interrupted = interrupted
 			m.PromptTokens = &promptTokens
 			m.CompletionTokens = &completionTokens
-			m.ModelEntryID = modelEntryID(cfg)
+			m.ModelEntryID = modelEntryID(curCfg)
 			m.PromptVersion = &pv
 			if gerr := s.store.SaveMessage(persistCtx, m); gerr != nil {
 				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
@@ -359,7 +413,7 @@ func (s *ChatService) askCore(ctx context.Context, c *model.Conversation, questi
 			m := &model.Message{
 				ConversationID: c.ID, Role: model.MsgRoleAssistant, Content: answer,
 				Interrupted: interrupted, PromptTokens: &promptTokens, CompletionTokens: &completionTokens,
-				ModelEntryID: modelEntryID(cfg), PromptVersion: &pv, CreatedAt: now,
+				ModelEntryID: modelEntryID(curCfg), PromptVersion: &pv, CreatedAt: now,
 			}
 			if gerr := s.store.CreateMessage(persistCtx, m); gerr != nil {
 				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})

@@ -3,15 +3,201 @@ package handler_test
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"woodpecker/internal/model"
 )
 
 func jsonOf(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// TestMCKBRerankConfig 知识库级重排模型配置（二期）。
+func TestMCKBRerankConfig(t *testing.T) {
+	h := mcSetupHandler(t)
+	token := h.rootToken
+
+	// 建库
+	sc, body := post(t, h.ts, "/api/v1/kbs", token, map[string]any{"name": "重排配置库"})
+	require.Equal(t, 201, sc, body)
+	kbID := int64(body["id"].(float64))
+
+	// 建 rerank 服务与条目
+	sc, body = post(t, h.ts, "/api/v1/admin/model-services", token, map[string]any{
+		"name": "rerank-svc", "base_url": "https://8.8.8.8/v1", "api_key": "sk-r",
+	})
+	require.Equal(t, 201, sc, body)
+	svcID := int64(body["id"].(float64))
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "rerank", "model_name": "bge-reranker", "is_default": true,
+	})
+	require.Equal(t, 201, sc, body)
+	entryID := int64(body["id"].(float64))
+
+	base := "/api/v1/kbs/" + i64(kbID) + "/model-config"
+
+	// 初始：跟随全局默认
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Nil(t, body["rerank_entry_id"])
+	items, _ := body["items"].([]any)
+	require.Len(t, items, 1)
+
+	// 设置覆盖
+	sc, body = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"rerank_entry_id": entryID})
+	require.Equal(t, 200, sc, body)
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Equal(t, entryID, int64(body["rerank_entry_id"].(float64)))
+
+	// 清空覆盖
+	sc, body = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"rerank_entry_id": nil})
+	require.Equal(t, 200, sc, body)
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Nil(t, body["rerank_entry_id"])
+
+	// 非 rerank 条目 → 422
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "chat", "model_name": "chat-x",
+	})
+	require.Equal(t, 201, sc, body)
+	chatEntryID := int64(body["id"].(float64))
+	sc, _ = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"rerank_entry_id": chatEntryID})
+	assert.Equal(t, 422, sc)
+}
+
+// TestMCKBEmbeddingConfig 知识库级向量模型配置与全库重建索引（三期）。
+func TestMCKBEmbeddingConfig(t *testing.T) {
+	h := mcSetupHandler(t)
+	token := h.rootToken
+
+	sc, body := post(t, h.ts, "/api/v1/kbs", token, map[string]any{"name": "向量配置库"})
+	require.Equal(t, 201, sc, body)
+	kbID := int64(body["id"].(float64))
+
+	sc, body = post(t, h.ts, "/api/v1/admin/model-services", token, map[string]any{
+		"name": "embed-svc", "base_url": "https://8.8.8.8/v1", "api_key": "sk-e",
+	})
+	require.Equal(t, 201, sc, body)
+	svcID := int64(body["id"].(float64))
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "embedding", "model_name": "bge-m3", "is_default": true,
+		"params": map[string]any{"dimensions": 1024},
+	})
+	require.Equal(t, 201, sc, body)
+	entryID := int64(body["id"].(float64))
+
+	base := "/api/v1/kbs/" + i64(kbID) + "/embedding-config"
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Nil(t, body["embedding_entry_id"])
+	items, _ := body["items"].([]any)
+	require.Len(t, items, 1)
+
+	sc, body = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"embedding_entry_id": entryID})
+	require.Equal(t, 200, sc, body)
+	sc, body = get(t, h.ts, base, token)
+	require.Equal(t, 200, sc, body)
+	assert.Equal(t, entryID, int64(body["embedding_entry_id"].(float64)))
+
+	// 维度非法 → 422
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "embedding", "model_name": "bad-dim",
+		"params": map[string]any{"dimensions": 768},
+	})
+	require.Equal(t, 201, sc, body)
+	badID := int64(body["id"].(float64))
+	sc, _ = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"embedding_entry_id": badID})
+	assert.Equal(t, 422, sc)
+
+	// 全库重建：仅 ready 文档入队
+	h.docDocs.SeedDoc(kbID, model.DocTypeGit, model.DocStatusReady)
+	h.docDocs.SeedDoc(kbID, model.DocTypeUpload, model.DocStatusReady)
+	h.docDocs.SeedDoc(kbID, model.DocTypeUpload, model.DocStatusFailed)
+	sc, body = post(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/reindex", token, nil)
+	require.Equal(t, 202, sc, body)
+	assert.Equal(t, int64(2), int64(body["enqueued"].(float64)))
+}
+
+// TestMCChatModelsUserFlow 对话模型目录 + 我的模型 CRUD（一期）。
+func TestMCChatModelsUserFlow(t *testing.T) {
+	h := mcSetupHandler(t)
+	token := h.rootToken
+
+	// 管理员配置系统对话模型
+	sc, body := post(t, h.ts, "/api/v1/admin/model-services", token, map[string]any{
+		"name": "系统服务", "base_url": "https://8.8.8.8/v1", "api_key": "sk-sys",
+	})
+	require.Equal(t, 201, sc, body)
+	svcID := int64(body["id"].(float64))
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "chat", "model_name": "sys-chat", "is_default": true,
+	})
+	require.Equal(t, 201, sc, body)
+
+	// 未登录不可访问
+	sc, _ = get(t, h.ts, "/api/v1/chat-models", "")
+	assert.Equal(t, 401, sc)
+	sc, _ = post(t, h.ts, "/api/v1/me/chat-models", "", map[string]any{})
+	assert.Equal(t, 401, sc)
+
+	// 目录：系统模型 1 条
+	sc, body = get(t, h.ts, "/api/v1/chat-models", token)
+	require.Equal(t, 200, sc, body)
+	system, _ := body["system"].([]any)
+	require.Len(t, system, 1)
+	assert.Equal(t, "sys-chat", system[0].(map[string]any)["model_name"])
+
+	// 新增我的模型（SSRF 校验：内网地址拒绝）
+	sc, body = post(t, h.ts, "/api/v1/me/chat-models", token, map[string]any{
+		"name": "内网", "base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-u", "model_name": "x",
+	})
+	assert.Equal(t, 422, sc, body)
+
+	sc, body = post(t, h.ts, "/api/v1/me/chat-models", token, map[string]any{
+		"name": "我的模型", "base_url": "https://8.8.8.8/v1", "api_key": "sk-u", "model_name": "my-chat",
+	})
+	require.Equal(t, 201, sc, body)
+	entryID := int64(body["id"].(float64))
+	assert.True(t, body["has_key"].(bool))
+	assert.NotContains(t, jsonOf(body), "sk-u", "API Key 不得回显")
+
+	sc, body = get(t, h.ts, "/api/v1/chat-models", token)
+	require.Equal(t, 200, sc, body)
+	mine, _ := body["mine"].([]any)
+	require.Len(t, mine, 1)
+	assert.Equal(t, "user", mine[0].(map[string]any)["owner"])
+
+	// 管理列表：含 Base URL，Key 不回显
+	sc, body = get(t, h.ts, "/api/v1/me/chat-models", token)
+	require.Equal(t, 200, sc, body)
+	items, _ := body["items"].([]any)
+	require.Len(t, items, 1)
+	item := items[0].(map[string]any)
+	assert.Equal(t, "https://8.8.8.8/v1", item["base_url"])
+	assert.NotContains(t, jsonOf(item), "sk-u")
+
+	// 修改 + 测试 + 删除
+	sc, body = do(t, h.ts, http.MethodPatch, "/api/v1/me/chat-models/"+i64(entryID), token, map[string]any{"name": "改名"})
+	require.Equal(t, 200, sc, body)
+	assert.Equal(t, "改名", body["service_name"])
+
+	sc, body = post(t, h.ts, "/api/v1/me/chat-models/"+i64(entryID)+"/test", token, nil)
+	require.Equal(t, 200, sc, body)
+	assert.Equal(t, "ok", body["chat"])
+
+	sc, body = do(t, h.ts, http.MethodDelete, "/api/v1/me/chat-models/"+i64(entryID), token, nil)
+	require.Equal(t, 200, sc, body)
+	sc, body = get(t, h.ts, "/api/v1/chat-models", token)
+	require.Equal(t, 200, sc, body)
+	mine, _ = body["mine"].([]any)
+	assert.Empty(t, mine)
 }
 
 func mcSetupHandler(t *testing.T) *hEnv {

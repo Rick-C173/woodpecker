@@ -50,6 +50,8 @@ type DocRepo interface {
 	GetDocumentByID(ctx context.Context, id int64) (*model.Document, error)
 	CountByKB(ctx context.Context, kbID int64) (int64, error)
 	ListDocuments(ctx context.Context, q repo.DocumentListQuery) ([]repo.DocumentRow, int64, error)
+	// ListReadyIDsByKB 库内已就绪文档 ID（三期：切换向量模型后全库重建索引）。
+	ListReadyIDsByKB(ctx context.Context, kbID int64) ([]int64, error)
 	DeleteDocument(ctx context.Context, id int64) error
 	UpsertFile(ctx context.Context, f *model.DocumentFile) error
 	ListFiles(ctx context.Context, documentID int64) ([]model.DocumentFile, error)

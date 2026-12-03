@@ -21,12 +21,19 @@ export const qk = {
     document: (kbId: number, docId: number) => ['kbs', kbId, 'documents', docId] as const,
     search: (kbId: number, query: string) => ['kbs', kbId, 'search', query] as const,
     conversations: (kbId: number) => ['kbs', kbId, 'conversations'] as const,
+    modelConfig: (kbId: number) => ['kbs', kbId, 'model-config'] as const,
+    embeddingConfig: (kbId: number) => ['kbs', kbId, 'embedding-config'] as const,
   },
   conversations: {
     detail: (cId: number) => ['conversations', cId] as const, // 消息历史
+    recent: (limit: number) => ['conversations', 'recent', limit] as const, // 跨库最近会话
   },
   tokens: {
     list: ['tokens'] as const,
+  },
+  chatModels: {
+    catalog: ['chat-models'] as const,
+    mine: ['chat-models', 'mine'] as const,
   },
   admin: {
     users: ['admin', 'users'] as const,

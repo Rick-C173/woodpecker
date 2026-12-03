@@ -23,12 +23,22 @@ const (
 
 // SearchStore 混合检索存储（repo.SearchRepo 满足）。
 type SearchStore interface {
-	HybridSearch(ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int) ([]repo.SearchHit, error)
+	HybridSearch(ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int, embeddingEntryID int64) ([]repo.SearchHit, error)
 }
 
 // SearchConfigResolver 模型配置解析（*ModelConfigService 满足）。
 type SearchConfigResolver interface {
 	GetDefault(ctx context.Context, purpose int16) (llm.ResolvedConfig, error)
+}
+
+// kbRerankResolver 可选能力：按知识库解析重排模型（二期库级覆盖）。
+type kbRerankResolver interface {
+	ResolveRerank(ctx context.Context, kbID int64) (llm.ResolvedConfig, error)
+}
+
+// kbEmbeddingResolver 可选能力：按知识库解析向量模型（三期库级覆盖）。
+type kbEmbeddingResolver interface {
+	ResolveEmbedding(ctx context.Context, kbID int64) (llm.ResolvedConfig, error)
 }
 
 // SearchEmbedder 查询向量化（llm.Provider 满足）。
@@ -152,8 +162,14 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 		}
 	}
 
-	// 查询向量化（默认 embedding 条目；缺省 → MODEL_001）
-	cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeEmbedding)
+	// 查询向量化（库级 embedding 覆盖 > 全局默认；缺省 → MODEL_001）
+	var cfg llm.ResolvedConfig
+	var err error
+	if r, ok := s.resolver.(kbEmbeddingResolver); ok {
+		cfg, err = r.ResolveEmbedding(ctx, kbID)
+	} else {
+		cfg, err = s.resolver.GetDefault(ctx, model.ModelPurposeEmbedding)
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -167,7 +183,9 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 
 	// 混合检索（DB 侧耗时单独计量；向量化/精排的耗时与失败由 llm.Provider 层埋点覆盖）
 	start := time.Now()
-	hits, err := s.store.HybridSearch(ctx, kbID, vecs[0], retrievalQuery, searchCandidates)
+	hits, err := s.store.HybridSearch(
+		ctx, kbID, vecs[0], retrievalQuery, searchCandidates, cfg.EntryID,
+	)
 	metrics.ObserveStage("search_hybrid", time.Since(start))
 	if err != nil {
 		metrics.StageFailure("search_hybrid", "error")
@@ -177,8 +195,8 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 		return []SearchItem{}, false, nil
 	}
 
-	// rerank 精排：无默认 rerank 条目或调用失败时降级为 RRF 排序（调参笔记 §2），降级显式计数
-	hits, reranked := s.tryRerank(ctx, q, hits)
+	// rerank 精排：库级覆盖 > 全局默认；未配置或调用失败时降级为 RRF 排序（调参笔记 §2）
+	hits, reranked := s.tryRerank(ctx, kbID, q, hits)
 
 	items := make([]SearchItem, 0, len(hits))
 	for _, h := range hits {
@@ -197,12 +215,20 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 }
 
 // tryRerank 精排重排；rerank 未配置/失败时静默降级（不影响检索可用性），并记录降级指标。
-func (s *SearchService) tryRerank(ctx context.Context, q string, hits []repo.SearchHit) ([]repo.SearchHit, bool) {
+func (s *SearchService) tryRerank(
+	ctx context.Context, kbID int64, q string, hits []repo.SearchHit,
+) ([]repo.SearchHit, bool) {
 	if s.reranker == nil {
 		metrics.StageFailure("search_rerank", "unconfigured")
 		return hits, false
 	}
-	cfg, err := s.resolver.GetDefault(ctx, model.ModelPurposeRerank)
+	var cfg llm.ResolvedConfig
+	var err error
+	if r, ok := s.resolver.(kbRerankResolver); ok {
+		cfg, err = r.ResolveRerank(ctx, kbID)
+	} else {
+		cfg, err = s.resolver.GetDefault(ctx, model.ModelPurposeRerank)
+	}
 	if err != nil {
 		metrics.StageFailure("search_rerank", "unconfigured") // 未配置默认 rerank：降级
 		return hits, false

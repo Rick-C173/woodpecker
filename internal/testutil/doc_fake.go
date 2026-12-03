@@ -120,6 +120,19 @@ func (f *FakeDocRepo) CountByKB(_ context.Context, kbID int64) (int64, error) {
 	return n, nil
 }
 
+// ListReadyIDsByKB 库内已就绪文档 ID（三期全库重建索引）。
+func (f *FakeDocRepo) ListReadyIDsByKB(_ context.Context, kbID int64) ([]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := make([]int64, 0)
+	for _, d := range f.docs {
+		if d.KBID == kbID && d.Status == model.DocStatusReady {
+			ids = append(ids, d.ID)
+		}
+	}
+	return ids, nil
+}
+
 func (f *FakeDocRepo) ListDocuments(_ context.Context, q repo.DocumentListQuery) ([]repo.DocumentRow, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

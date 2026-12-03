@@ -97,13 +97,14 @@ function CommandPalette({
     const nav = (label: string, to: string, icon: LucideIcon, hint?: string) =>
       list.push({ id: 'nav:' + to + label, label, group: '导航', icon, hint, run: () => navigate(to) });
 
+    nav('开始提问', '/', MessageCircle);
     nav('全部知识库', '/kbs', LayoutGrid);
 
     if (currentKbId !== null) {
       const kbBase = `/kbs/${currentKbId}`;
       nav('当前库详情', kbBase, FolderKanban);
       nav('本库内容检索', `${kbBase}/search`, Search);
-      nav('本库问答', `${kbBase}/chat`, MessageCircle);
+      nav('本库问答', `/chat?kb=${currentKbId}`, MessageCircle);
     }
 
     for (const kb of (kbs.data ?? []).slice(0, 8)) {

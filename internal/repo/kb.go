@@ -72,6 +72,52 @@ func (r *KBRepo) Delete(ctx context.Context, id int64) error {
 	return r.dbx(ctx).Where("id = ?", id).Delete(&model.KnowledgeBase{}).Error
 }
 
+// GetRerankEntryID 知识库级重排模型覆盖（nil = 跟随全局默认）；库不存在 → ErrNotFound。
+func (r *KBRepo) GetRerankEntryID(ctx context.Context, kbID int64) (*int64, error) {
+	kb, err := r.GetByID(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	return kb.RerankEntryID, nil
+}
+
+// SetRerankEntryID 设置/清空知识库级重排模型覆盖；库不存在 → ErrNotFound。
+func (r *KBRepo) SetRerankEntryID(ctx context.Context, kbID int64, entryID *int64) error {
+	return r.setModelEntryID(ctx, kbID, "rerank_entry_id", entryID)
+}
+
+// GetEmbeddingEntryID 知识库级向量模型覆盖（nil = 跟随全局默认）；库不存在 → ErrNotFound。
+func (r *KBRepo) GetEmbeddingEntryID(ctx context.Context, kbID int64) (*int64, error) {
+	kb, err := r.GetByID(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	return kb.EmbeddingEntryID, nil
+}
+
+// SetEmbeddingEntryID 设置/清空知识库级向量模型覆盖；库不存在 → ErrNotFound。
+func (r *KBRepo) SetEmbeddingEntryID(ctx context.Context, kbID int64, entryID *int64) error {
+	return r.setModelEntryID(ctx, kbID, "embedding_entry_id", entryID)
+}
+
+func (r *KBRepo) setModelEntryID(ctx context.Context, kbID int64, column string, entryID *int64) error {
+	var val any
+	if entryID != nil {
+		val = *entryID
+	} else {
+		val = gorm.Expr("NULL")
+	}
+	res := r.dbx(ctx).Model(&model.KnowledgeBase{}).Where("id = ?", kbID).
+		Update(column, val)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *KBRepo) CountDocuments(ctx context.Context, kbID int64) (int64, error) {
 	var n int64
 	err := r.dbx(ctx).Table("documents").Where("kb_id = ?", kbID).Count(&n).Error

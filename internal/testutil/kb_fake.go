@@ -105,6 +105,52 @@ func (f *FakeKBRepo) GetByName(_ context.Context, name string) (*model.Knowledge
 	return nil, repo.ErrNotFound
 }
 
+// GetRerankEntryID 知识库级重排覆盖（二期）。
+func (f *FakeKBRepo) GetRerankEntryID(_ context.Context, kbID int64) (*int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kb, ok := f.kbs[kbID]
+	if !ok {
+		return nil, repo.ErrNotFound
+	}
+	return kb.RerankEntryID, nil
+}
+
+// SetRerankEntryID 设置/清空知识库级重排覆盖（二期）。
+func (f *FakeKBRepo) SetRerankEntryID(_ context.Context, kbID int64, entryID *int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kb, ok := f.kbs[kbID]
+	if !ok {
+		return repo.ErrNotFound
+	}
+	kb.RerankEntryID = entryID
+	return nil
+}
+
+// GetEmbeddingEntryID 知识库级向量覆盖（三期）。
+func (f *FakeKBRepo) GetEmbeddingEntryID(_ context.Context, kbID int64) (*int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kb, ok := f.kbs[kbID]
+	if !ok {
+		return nil, repo.ErrNotFound
+	}
+	return kb.EmbeddingEntryID, nil
+}
+
+// SetEmbeddingEntryID 设置/清空知识库级向量覆盖（三期）。
+func (f *FakeKBRepo) SetEmbeddingEntryID(_ context.Context, kbID int64, entryID *int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kb, ok := f.kbs[kbID]
+	if !ok {
+		return repo.ErrNotFound
+	}
+	kb.EmbeddingEntryID = entryID
+	return nil
+}
+
 func (f *FakeKBRepo) Delete(_ context.Context, id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

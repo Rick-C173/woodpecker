@@ -2783,6 +2783,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 对话模型目录（系统 + 我的）
+         * @description 当前用户可选的对话模型：system=管理员配置且启用的对话条目；mine=用户自己添加的模型。
+         *
+         *     权限：登录用户。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.ChatModelCatalog"];
+                    };
+                };
+                /** @description 未登录 / token 失效 */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的最近会话（跨知识库）
+         * @description 当前用户跨知识库的最近会话，按最近活跃倒序；limit 缺省 10、最大 50。
+         *
+         *     非管理员仅返回仍可访问的库（成员，或全员可见库）；管理员不限制。
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description 返回条数（默认 10，最大 50） */
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["service.RecentConversationItem"][];
+                        };
+                    };
+                };
+                /** @description 未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003） */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/conversations/{c}": {
         parameters: {
             query?: never;
@@ -2990,11 +3095,12 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            /** @description 提问内容（≤4000 字符） */
+            /** @description 提问内容（≤4000 字符）与可选对话模型条目 ID */
             requestBody: {
                 content: {
                     "application/json": {
                         content?: string;
+                        model_entry_id?: number;
                     };
                 };
             };
@@ -4461,6 +4567,116 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/kbs/{kb}/embedding-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 知识库向量模型配置（管理员）
+         * @description 返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。
+         *
+         *     chunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。
+         *
+         *     权限：管理员。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.KBEmbeddingConfig"];
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 设置知识库向量模型（管理员）
+         * @description 设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。
+         *
+         *     仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。
+         *
+         *     权限：管理员。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            /** @description 向量条目 ID（null=清空） */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.updateKBEmbeddingConfigReq"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 知识库或模型条目不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 用途非 embedding / 服务未启用 / 维度非 1024 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/api/v1/kbs/{kb}/group-roles": {
         parameters: {
             query?: never;
@@ -4916,6 +5132,171 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/kbs/{kb}/model-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 知识库重排模型配置（管理员）
+         * @description 返回知识库当前 rerank 覆盖（null=跟随全局默认）与可选的 rerank 条目列表。
+         *
+         *     权限：管理员。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.KBRerankConfig"];
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 设置知识库重排模型（管理员）
+         * @description 设置/清空知识库级 rerank 覆盖：rerank_entry_id=null 表示跟随全局默认。
+         *
+         *     仅允许启用中的系统 rerank 条目；查询期生效，无需重建索引。
+         *
+         *     权限：管理员。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            /** @description 重排条目 ID（null=清空） */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.updateKBRerankConfigReq"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 知识库或模型条目不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 条目用途非 rerank / 服务未启用 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/kbs/{kb}/reindex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 全库重建索引（切换向量模型后使用）
+         * @description 对库内全部已就绪文档入队全量重建索引；已有运行中任务的文档跳过。返回入队数量。
+         *
+         *     三期：切换知识库 embedding 模型后，旧向量不参与向量检索，需重建索引恢复完整召回。
+         *
+         *     权限：管理员。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enqueued?: number;
+                        };
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/kbs/{kb}/search": {
         parameters: {
             query?: never;
@@ -4987,6 +5368,258 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/chat-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的对话模型列表
+         * @description 当前用户创建的对话模型（管理页用，含 Base URL / 参数 / 时间；API Key 永不回显）。
+         *
+         *     权限：登录用户。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["service.UserChatModelItem"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * 添加我的对话模型
+         * @description 创建用户私有对话模型（服务 + chat 条目）。API Key 加密落库、永不回显；Base URL 禁止内网/本机地址。
+         *
+         *     权限：登录用户；单用户最多 10 个。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description 模型定义 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.createMyChatModelReq"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.UserChatModelItem"];
+                    };
+                };
+                /** @description 自定义模型数量超限（MODEL_005） */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 字段非法 / Base URL 被拒绝 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/chat-models/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 删除我的对话模型
+         * @description 删除模型服务（条目级联）。历史回答保留，模型条目外键置空。
+         *
+         *     权限：模型所有者；他人模型统一 404。
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 模型条目 ID */
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 模型不存在或不属于当前用户 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * 修改我的对话模型
+         * @description 字段缺省不修改；api_key 缺省不修改。
+         *
+         *     权限：模型所有者；他人模型统一 404。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 模型条目 ID */
+                    id: number;
+                };
+                cookie?: never;
+            };
+            /** @description 待修改字段 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.patchMyChatModelReq"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.UserChatModelItem"];
+                    };
+                };
+                /** @description 模型不存在或不属于当前用户 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 字段非法 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/me/chat-models/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 测试我的对话模型
+         * @description 对用户私有模型发一次最小对话请求，返回 {"chat":"ok"} 或 {"chat":"err: 原因"}。
+         *
+         *     权限：模型所有者；他人模型统一 404。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 模型条目 ID */
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            chat?: string;
+                        };
+                    };
+                };
+                /** @description 模型不存在或不属于当前用户 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/messages/{m}/continue": {
         parameters: {
             query?: never;
@@ -5014,7 +5647,14 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 可选：本次继续生成使用的对话模型条目 ID */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        model_entry_id?: number;
+                    };
+                };
+            };
             responses: {
                 /** @description SSE 事件流：delta* → citations? → done；异常 error */
                 200: {
@@ -5220,7 +5860,14 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description 可选：本次重新生成使用的对话模型条目 ID */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        model_entry_id?: number;
+                    };
+                };
+            };
             responses: {
                 /** @description SSE 事件流：协议同提问接口；成功后替换该回答内容与引用 */
                 200: {
@@ -5582,6 +6229,15 @@ export interface components {
             purpose: string;
             service_id: number;
         };
+        "handler.createMyChatModelReq": {
+            api_key: string;
+            base_url: string;
+            model_name: string;
+            name: string;
+            params?: {
+                [key: string]: unknown;
+            };
+        };
         "handler.createTokenReq": {
             /** @description 可空=永久；1~3650 */
             expires_in_days?: number;
@@ -5651,6 +6307,15 @@ export interface components {
             };
             purpose?: string;
         };
+        "handler.patchMyChatModelReq": {
+            api_key?: string;
+            base_url?: string;
+            model_name?: string;
+            name?: string;
+            params?: {
+                [key: string]: unknown;
+            };
+        };
         "handler.patchUserReq": {
             /** @description 撤最后一个管理员 → USER_003 */
             is_admin?: boolean;
@@ -5684,6 +6349,14 @@ export interface components {
         };
         "handler.updateDisplayNameReq": {
             display_name?: string;
+        };
+        "handler.updateKBEmbeddingConfigReq": {
+            /** @description EmbeddingEntryID null/缺省 = 清空覆盖，跟随全局默认 */
+            embedding_entry_id?: number;
+        };
+        "handler.updateKBRerankConfigReq": {
+            /** @description RerankEntryID null/缺省 = 清空覆盖，跟随全局默认 */
+            rerank_entry_id?: number;
         };
         "httpx.ErrorBody": {
             /** @example KB_001 */
@@ -5820,6 +6493,18 @@ export interface components {
             user_id?: number;
             /** @description 用户名 */
             username?: string;
+        };
+        "service.ChatModelCatalog": {
+            mine?: components["schemas"]["service.ChatModelItem"][];
+            system?: components["schemas"]["service.ChatModelItem"][];
+        };
+        "service.ChatModelItem": {
+            id?: number;
+            is_default?: boolean;
+            model_name?: string;
+            /** @description system|user */
+            owner?: string;
+            service_name?: string;
         };
         "service.CitationItem": {
             /** @description 来源分块 ID */
@@ -6038,6 +6723,14 @@ export interface components {
             /** @description 邮件是否已发出（false=SMTP 未配置/发送失败，链接可手动转发） */
             sent?: boolean;
         };
+        "service.KBEmbeddingConfig": {
+            /** @description EmbeddingEntryID 当前覆盖；nil = 跟随全局默认 */
+            embedding_entry_id?: number;
+            /** @description Items 可选的 embedding 条目（含启用状态，仅系统模型） */
+            items?: components["schemas"]["service.ModelEntryItem"][];
+            /** @description PendingChunks 尚未使用当前生效向量模型的分块数（>0 表示需要重建索引） */
+            pending_chunks?: number;
+        };
         "service.KBGroupRoleItem": {
             created_at?: string;
             group_id?: number;
@@ -6076,6 +6769,12 @@ export interface components {
             user_id?: number;
             /** @description 登录名 */
             username?: string;
+        };
+        "service.KBRerankConfig": {
+            /** @description Items 可选的 rerank 条目（含启用状态，仅系统模型） */
+            items?: components["schemas"]["service.ModelEntryItem"][];
+            /** @description RerankEntryID 当前覆盖；nil = 跟随全局默认 */
+            rerank_entry_id?: number;
         };
         "service.MessageItem": {
             /** @description 引用列表（仅 assistant 且回答中有 [n] 标注时非空） */
@@ -6157,6 +6856,20 @@ export interface components {
             /** @description 登录名（不可修改） */
             username?: string;
         };
+        "service.RecentConversationItem": {
+            /** @description 会话 ID */
+            id?: number;
+            /** @description 所属知识库 ID */
+            kb_id?: number;
+            /** @description 知识库名称 */
+            kb_name?: string;
+            /** @description 消息条数 */
+            message_count?: number;
+            /** @description 标题（默认取首条提问摘要） */
+            title?: string;
+            /** @description 最近活跃时间 RFC3339 UTC */
+            updated_at?: string;
+        };
         "service.SearchItem": {
             /** @description 分块 ID */
             chunk_id?: number;
@@ -6201,6 +6914,17 @@ export interface components {
         "service.UpdateRequest": {
             exclusion_rules?: string[];
             self_register?: boolean;
+        };
+        "service.UserChatModelItem": {
+            base_url?: string;
+            created_at?: string;
+            has_key?: boolean;
+            id?: number;
+            model_name?: string;
+            params?: string;
+            service_id?: number;
+            service_name?: string;
+            updated_at?: string;
         };
     };
     responses: never;

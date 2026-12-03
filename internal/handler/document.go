@@ -367,6 +367,30 @@ func (h *DocumentHandler) Reindex(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{"message": "重建索引任务已排队"})
 }
 
+// ReindexAll POST /api/v1/kbs/{kb}/reindex（管理员）：全库已就绪文档重建索引，202。
+//
+//	@Summary	全库重建索引（切换向量模型后使用）
+//	@Description	对库内全部已就绪文档入队全量重建索引；已有运行中任务的文档跳过。返回入队数量。
+//	@Description
+//	@Description	三期：切换知识库 embedding 模型后，旧向量不参与向量检索，需重建索引恢复完整召回。
+//	@Description
+//	@Description	权限：管理员。
+//	@Tags		documents
+//	@Produce	json
+//	@Param		kb	path	integer	true	"知识库 ID"
+//	@Success	202	{object}	object{enqueued=integer}
+//	@Failure	404	{object}	httpx.ErrorBody	"知识库不存在"
+//	@Router		/api/v1/kbs/{kb}/reindex [post]
+//	@Security	BearerAuth
+func (h *DocumentHandler) ReindexAll(c *gin.Context) {
+	n, err := h.svc.ReindexAll(c.Request.Context(), middleware.UserID(c), middleware.KBID(c), c.ClientIP())
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"enqueued": n})
+}
+
 // Sync POST /api/v1/kbs/{kb}/documents/{doc}/sync（编辑者+）：仅 git 类型，202。
 //
 //	@Summary	手动同步（增量比对 last_commit）

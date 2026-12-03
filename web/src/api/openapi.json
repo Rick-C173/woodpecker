@@ -2943,6 +2943,91 @@
                 }
             }
         },
+        "/api/v1/chat-models": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "当前用户可选的对话模型：system=管理员配置且启用的对话条目；mine=用户自己添加的模型。\n\n权限：登录用户。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "对话模型目录（系统 + 我的）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/service.ChatModelCatalog"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/conversations": {
+            "get": {
+                "description": "当前用户跨知识库的最近会话，按最近活跃倒序；limit 缺省 10、最大 50。\n\n非管理员仅返回仍可访问的库（成员，或全员可见库）；管理员不限制。",
+                "tags": [
+                    "conversations"
+                ],
+                "summary": "我的最近会话（跨知识库）",
+                "parameters": [
+                    {
+                        "description": "返回条数（默认 10，最大 50）",
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "items": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/service.RecentConversationItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/conversations/{c}": {
             "get": {
                 "description": "会话详情：基础信息 + 全部消息（含每条回答的 citations 引用与我（当前请求者）的 feedback 点踩）。\n\n访问规则：先校验会话所属知识库的成员资格（R6 非成员 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可访问任意会话。被移除的成员立即失去历史会话访问。\n\n权限：会话所属用户或管理员。",
@@ -3152,12 +3237,15 @@
                                 "properties": {
                                     "content": {
                                         "type": "string"
+                                    },
+                                    "model_entry_id": {
+                                        "type": "integer"
                                     }
                                 }
                             }
                         }
                     },
-                    "description": "提问内容（≤4000 字符）",
+                    "description": "提问内容（≤4000 字符）与可选对话模型条目 ID",
                     "required": true
                 },
                 "responses": {
@@ -4773,6 +4861,124 @@
                 }
             }
         },
+        "/api/v1/kbs/{kb}/embedding-config": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。\n\nchunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。\n\n权限：管理员。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "知识库向量模型配置（管理员）",
+                "parameters": [
+                    {
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/service.KBEmbeddingConfig"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。\n\n仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。\n\n权限：管理员。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "设置知识库向量模型（管理员）",
+                "parameters": [
+                    {
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/handler.updateKBEmbeddingConfigReq"
+                            }
+                        }
+                    },
+                    "description": "向量条目 ID（null=清空）",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库或模型条目不存在",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "用途非 embedding / 服务未启用 / 维度非 1024",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/kbs/{kb}/group-roles": {
             "get": {
                 "security": [
@@ -5393,6 +5599,176 @@
                 }
             }
         },
+        "/api/v1/kbs/{kb}/model-config": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回知识库当前 rerank 覆盖（null=跟随全局默认）与可选的 rerank 条目列表。\n\n权限：管理员。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "知识库重排模型配置（管理员）",
+                "parameters": [
+                    {
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/service.KBRerankConfig"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "设置/清空知识库级 rerank 覆盖：rerank_entry_id=null 表示跟随全局默认。\n\n仅允许启用中的系统 rerank 条目；查询期生效，无需重建索引。\n\n权限：管理员。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "设置知识库重排模型（管理员）",
+                "parameters": [
+                    {
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/handler.updateKBRerankConfigReq"
+                            }
+                        }
+                    },
+                    "description": "重排条目 ID（null=清空）",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库或模型条目不存在",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "条目用途非 rerank / 服务未启用",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/kbs/{kb}/reindex": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "对库内全部已就绪文档入队全量重建索引；已有运行中任务的文档跳过。返回入队数量。\n\n三期：切换知识库 embedding 模型后，旧向量不参与向量检索，需重建索引恢复完整召回。\n\n权限：管理员。",
+                "tags": [
+                    "documents"
+                ],
+                "summary": "全库重建索引（切换向量模型后使用）",
+                "parameters": [
+                    {
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "enqueued": {
+                                            "type": "integer"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/kbs/{kb}/search": {
             "get": {
                 "description": "纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。\n\nscore 为融合得分，越小越相关。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。\n\n权限：库成员。",
@@ -5470,6 +5846,265 @@
                 }
             }
         },
+        "/api/v1/me/chat-models": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "当前用户创建的对话模型（管理页用，含 Base URL / 参数 / 时间；API Key 永不回显）。\n\n权限：登录用户。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "我的对话模型列表",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "items": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/service.UserChatModelItem"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "创建用户私有对话模型（服务 + chat 条目）。API Key 加密落库、永不回显；Base URL 禁止内网/本机地址。\n\n权限：登录用户；单用户最多 10 个。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "添加我的对话模型",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/handler.createMyChatModelReq"
+                            }
+                        }
+                    },
+                    "description": "模型定义",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/service.UserChatModelItem"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "自定义模型数量超限（MODEL_005）",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "字段非法 / Base URL 被拒绝",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/chat-models/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "删除模型服务（条目级联）。历史回答保留，模型条目外键置空。\n\n权限：模型所有者；他人模型统一 404。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "删除我的对话模型",
+                "parameters": [
+                    {
+                        "description": "模型条目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "模型不存在或不属于当前用户",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "字段缺省不修改；api_key 缺省不修改。\n\n权限：模型所有者；他人模型统一 404。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "修改我的对话模型",
+                "parameters": [
+                    {
+                        "description": "模型条目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/handler.patchMyChatModelReq"
+                            }
+                        }
+                    },
+                    "description": "待修改字段",
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/service.UserChatModelItem"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "模型不存在或不属于当前用户",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "字段非法",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/me/chat-models/{id}/test": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "对用户私有模型发一次最小对话请求，返回 {\"chat\":\"ok\"} 或 {\"chat\":\"err: 原因\"}。\n\n权限：模型所有者；他人模型统一 404。",
+                "tags": [
+                    "model-config"
+                ],
+                "summary": "测试我的对话模型",
+                "parameters": [
+                    {
+                        "description": "模型条目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "chat": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "模型不存在或不属于当前用户",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/messages/{m}/continue": {
             "post": {
                 "description": "对 `interrupted=true` 的回答继续生成：SSE 事件协议同提问接口，服务端把续写内容追加到原回答并更新同一条消息（不新建重复消息）。\n\n仅支持「基于已落库半截回答继续生成」，不做字节级断点续传；并发重复请求返回 422（该回答正在继续生成）。\n\n权限：会话所属用户；同样受问答限流 10 req/min → 429。",
@@ -5488,6 +6123,21 @@
                         }
                     }
                 ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "model_entry_id": {
+                                        "type": "integer"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "description": "可选：本次继续生成使用的对话模型条目 ID"
+                },
                 "responses": {
                     "200": {
                         "description": "SSE 事件流：delta* → citations? → done；异常 error",
@@ -5693,6 +6343,21 @@
                         }
                     }
                 ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "model_entry_id": {
+                                        "type": "integer"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "description": "可选：本次重新生成使用的对话模型条目 ID"
+                },
                 "responses": {
                     "200": {
                         "description": "SSE 事件流：协议同提问接口；成功后替换该回答内容与引用",
@@ -6098,6 +6763,33 @@
                     }
                 }
             },
+            "handler.createMyChatModelReq": {
+                "type": "object",
+                "required": [
+                    "api_key",
+                    "base_url",
+                    "model_name",
+                    "name"
+                ],
+                "properties": {
+                    "api_key": {
+                        "type": "string"
+                    },
+                    "base_url": {
+                        "type": "string"
+                    },
+                    "model_name": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "params": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                }
+            },
             "handler.createTokenReq": {
                 "type": "object",
                 "required": [
@@ -6282,6 +6974,27 @@
                     }
                 }
             },
+            "handler.patchMyChatModelReq": {
+                "type": "object",
+                "properties": {
+                    "api_key": {
+                        "type": "string"
+                    },
+                    "base_url": {
+                        "type": "string"
+                    },
+                    "model_name": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "params": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                }
+            },
             "handler.patchUserReq": {
                 "type": "object",
                 "properties": {
@@ -6375,6 +7088,24 @@
                 "properties": {
                     "display_name": {
                         "type": "string"
+                    }
+                }
+            },
+            "handler.updateKBEmbeddingConfigReq": {
+                "type": "object",
+                "properties": {
+                    "embedding_entry_id": {
+                        "description": "EmbeddingEntryID null/缺省 = 清空覆盖，跟随全局默认",
+                        "type": "integer"
+                    }
+                }
+            },
+            "handler.updateKBRerankConfigReq": {
+                "type": "object",
+                "properties": {
+                    "rerank_entry_id": {
+                        "description": "RerankEntryID null/缺省 = 清空覆盖，跟随全局默认",
+                        "type": "integer"
                     }
                 }
             },
@@ -6665,6 +7396,44 @@
                     },
                     "username": {
                         "description": "用户名",
+                        "type": "string"
+                    }
+                }
+            },
+            "service.ChatModelCatalog": {
+                "type": "object",
+                "properties": {
+                    "mine": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/service.ChatModelItem"
+                        }
+                    },
+                    "system": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/service.ChatModelItem"
+                        }
+                    }
+                }
+            },
+            "service.ChatModelItem": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "is_default": {
+                        "type": "boolean"
+                    },
+                    "model_name": {
+                        "type": "string"
+                    },
+                    "owner": {
+                        "description": "system|user",
+                        "type": "string"
+                    },
+                    "service_name": {
                         "type": "string"
                     }
                 }
@@ -7143,6 +7912,26 @@
                     }
                 }
             },
+            "service.KBEmbeddingConfig": {
+                "type": "object",
+                "properties": {
+                    "embedding_entry_id": {
+                        "description": "EmbeddingEntryID 当前覆盖；nil = 跟随全局默认",
+                        "type": "integer"
+                    },
+                    "items": {
+                        "description": "Items 可选的 embedding 条目（含启用状态，仅系统模型）",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/service.ModelEntryItem"
+                        }
+                    },
+                    "pending_chunks": {
+                        "description": "PendingChunks 尚未使用当前生效向量模型的分块数（>0 表示需要重建索引）",
+                        "type": "integer"
+                    }
+                }
+            },
             "service.KBGroupRoleItem": {
                 "type": "object",
                 "properties": {
@@ -7224,6 +8013,22 @@
                     "username": {
                         "description": "登录名",
                         "type": "string"
+                    }
+                }
+            },
+            "service.KBRerankConfig": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "description": "Items 可选的 rerank 条目（含启用状态，仅系统模型）",
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/service.ModelEntryItem"
+                        }
+                    },
+                    "rerank_entry_id": {
+                        "description": "RerankEntryID 当前覆盖；nil = 跟随全局默认",
+                        "type": "integer"
                     }
                 }
             },
@@ -7402,6 +8207,35 @@
                     }
                 }
             },
+            "service.RecentConversationItem": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "description": "会话 ID",
+                        "type": "integer"
+                    },
+                    "kb_id": {
+                        "description": "所属知识库 ID",
+                        "type": "integer"
+                    },
+                    "kb_name": {
+                        "description": "知识库名称",
+                        "type": "string"
+                    },
+                    "message_count": {
+                        "description": "消息条数",
+                        "type": "integer"
+                    },
+                    "title": {
+                        "description": "标题（默认取首条提问摘要）",
+                        "type": "string"
+                    },
+                    "updated_at": {
+                        "description": "最近活跃时间 RFC3339 UTC",
+                        "type": "string"
+                    }
+                }
+            },
             "service.SearchItem": {
                 "type": "object",
                 "properties": {
@@ -7498,6 +8332,38 @@
                     },
                     "self_register": {
                         "type": "boolean"
+                    }
+                }
+            },
+            "service.UserChatModelItem": {
+                "type": "object",
+                "properties": {
+                    "base_url": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "has_key": {
+                        "type": "boolean"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "model_name": {
+                        "type": "string"
+                    },
+                    "params": {
+                        "type": "string"
+                    },
+                    "service_id": {
+                        "type": "integer"
+                    },
+                    "service_name": {
+                        "type": "string"
+                    },
+                    "updated_at": {
+                        "type": "string"
                     }
                 }
             }

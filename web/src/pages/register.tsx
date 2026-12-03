@@ -83,7 +83,7 @@ export function RegisterPage() {
         display_name: data.display_name ?? undefined,
       };
       setAuth(data.token, user);
-      navigate('/kbs', { replace: true });
+      navigate('/', { replace: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : '注册失败，请稍后重试');
     }

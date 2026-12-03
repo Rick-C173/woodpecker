@@ -153,7 +153,7 @@ func TestSearchRepoIT(t *testing.T) {
 	qvec := make([]float32, 1024)
 	qvec[0] = 0.9
 	qvec[1] = 0.1
-	hits, err := sr.HybridSearch(ctx, kb.ID, qvec, "限流", 50)
+	hits, err := sr.HybridSearch(ctx, kb.ID, qvec, "限流", 50, 0)
 	require.NoError(t, err)
 	require.NotEmpty(t, hits)
 	assert.Equal(t, "internal/middleware/ratelimit.go", *hits[0].FilePath, "向量+关键词双命中排第一")
@@ -164,7 +164,7 @@ func TestSearchRepoIT(t *testing.T) {
 	// 空态
 	far := make([]float32, 1024)
 	far[600] = 1
-	hits, err = sr.HybridSearch(ctx, kb.ID, far, "不存在关键词xyz", 50)
+	hits, err = sr.HybridSearch(ctx, kb.ID, far, "不存在关键词xyz", 50, 0)
 	require.NoError(t, err)
 	assert.Empty(t, hits)
 

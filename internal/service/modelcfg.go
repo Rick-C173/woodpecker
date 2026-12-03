@@ -13,6 +13,7 @@ import (
 	"woodpecker/internal/httpx"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/repo"
 )
 
@@ -34,6 +35,19 @@ type ModelCipher interface {
 	Decrypt(ciphertext []byte) ([]byte, error)
 }
 
+// KBModelCfgRepo 知识库级模型配置存储（*repo.KBRepo 满足；二期重排 / 三期向量覆盖）。
+type KBModelCfgRepo interface {
+	GetRerankEntryID(ctx context.Context, kbID int64) (*int64, error)
+	SetRerankEntryID(ctx context.Context, kbID int64, entryID *int64) error
+	GetEmbeddingEntryID(ctx context.Context, kbID int64) (*int64, error)
+	SetEmbeddingEntryID(ctx context.Context, kbID int64, entryID *int64) error
+}
+
+// ChunkEmbeddingStats 分块向量归属统计（三期：重建索引进度提示）。
+type ChunkEmbeddingStats interface {
+	CountChunksNotUsingEntry(ctx context.Context, kbID, entryID int64) (int64, error)
+}
+
 // ModelCfgRepo 模型配置存储接口（实现在 internal/repo）。
 type ModelCfgRepo interface {
 	CreateService(ctx context.Context, s *model.ModelService) error
@@ -51,6 +65,11 @@ type ModelCfgRepo interface {
 	DeleteEntry(ctx context.Context, id int64) error
 	GetDefaultEntry(ctx context.Context, purpose int16) (*model.ModelEntry, *model.ModelService, error)
 	SetDefaultEntry(ctx context.Context, purpose int16, entryID int64) error
+	// 用户私有对话模型（一期）
+	ListChatModelRows(ctx context.Context, userID int64) ([]repo.ChatModelRow, error)
+	GetEntryWithService(ctx context.Context, entryID int64) (*model.ModelEntry, *model.ModelService, error)
+	CreateServiceWithEntry(ctx context.Context, s *model.ModelService, e *model.ModelEntry) error
+	CountServicesByOwner(ctx context.Context, userID int64) (int64, error)
 }
 
 // ModelConfigService 模型服务配置（PRD FR-12）。
@@ -62,10 +81,32 @@ type ModelConfigService struct {
 	audit    *AuditService
 	now      func() time.Time
 	cacheTTL time.Duration
+	// validateUserURL 用户私有模型的 Base URL 校验（默认禁止内网/回环；测试可注入）。
+	validateUserURL func(string) error
+	// kbRepo 知识库级模型配置（二期重排 / 三期向量覆盖；可为 nil，表示未启用）。
+	kbRepo KBModelCfgRepo
+	// chunkStats 分块向量归属统计（可选；用于展示待重建分块数）。
+	chunkStats ChunkEmbeddingStats
 }
 
 func NewModelConfigService(cfgRepo ModelCfgRepo, cipher ModelCipher, kv cache.KVCache, tester llm.Tester, audit *AuditService) *ModelConfigService {
-	return &ModelConfigService{repo: cfgRepo, cipher: cipher, cache: kv, tester: tester, audit: audit, now: time.Now, cacheTTL: modelCacheTTL}
+	return &ModelConfigService{
+		repo: cfgRepo, cipher: cipher, cache: kv, tester: tester, audit: audit,
+		now: time.Now, cacheTTL: modelCacheTTL, validateUserURL: validateUserModelBaseURL,
+	}
+}
+
+// SetKBModelConfigRepo 注入知识库级模型配置存储（二期重排 / 三期向量覆盖；生产环境必须注入）。
+func (s *ModelConfigService) SetKBModelConfigRepo(r KBModelCfgRepo) { s.kbRepo = r }
+
+// SetChunkEmbeddingStats 注入分块向量归属统计（三期重建索引进度提示；可选）。
+func (s *ModelConfigService) SetChunkEmbeddingStats(r ChunkEmbeddingStats) { s.chunkStats = r }
+
+// SetUserBaseURLValidator 注入用户模型 Base URL 校验（测试用；默认拒绝内网/回环）。
+func (s *ModelConfigService) SetUserBaseURLValidator(fn func(string) error) {
+	if fn != nil {
+		s.validateUserURL = fn
+	}
 }
 
 // SetClock 注入时钟（测试用）。
@@ -398,6 +439,11 @@ func (s *ModelConfigService) UpdateEntry(ctx context.Context, actorID, id int64,
 		}
 		return nil, err
 	}
+	// 三期：向量条目 ID 即分块向量归属，原地改模型会造成旧向量与新查询向量混比；
+	// 必须新建条目后切换，并重建索引。
+	if e.Purpose == model.ModelPurposeEmbedding && (purposeStr != nil || modelName != nil || params != nil) {
+		return nil, NewServiceError(CodeValidation, "向量模型条目不可原地修改；请新建条目并切换后重建索引")
+	}
 	detail := map[string]any{}
 	if purposeStr != nil {
 		p, ok := model.ParseModelPurpose(*purposeStr)
@@ -538,6 +584,546 @@ func validateBaseURL(u string) error {
 	}
 	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		return NewServiceError(CodeValidation, "Base URL 必须以 http:// 或 https:// 开头")
+	}
+	return nil
+}
+
+// ================= 对话模型选择（一期）：用户私有模型 =================
+
+// maxUserChatModels 单用户私有模型数量上限。
+const maxUserChatModels = 10
+
+// ChatModelItem 对话模型目录条目。
+type ChatModelItem struct {
+	ID          int64  `json:"id"`
+	ServiceName string `json:"service_name"`
+	ModelName   string `json:"model_name"`
+	IsDefault   bool   `json:"is_default"`
+	Owner       string `json:"owner"` // system|user
+}
+
+// ChatModelCatalog 对话模型目录（系统 + 我的）。
+type ChatModelCatalog struct {
+	System []ChatModelItem `json:"system"`
+	Mine   []ChatModelItem `json:"mine"`
+}
+
+// UserChatModelItem 用户私有对话模型（API Key 不回显）。
+type UserChatModelItem struct {
+	ID          int64  `json:"id"`
+	ServiceID   int64  `json:"service_id"`
+	ServiceName string `json:"service_name"`
+	ModelName   string `json:"model_name"`
+	BaseURL     string `json:"base_url"`
+	HasKey      bool   `json:"has_key"`
+	Params      string `json:"params"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+// ListChatModels 当前用户可用的对话模型目录（系统 + 本人私有，仅启用服务）。
+func (s *ModelConfigService) ListChatModels(ctx context.Context, userID int64) (*ChatModelCatalog, error) {
+	rows, err := s.repo.ListChatModelRows(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := &ChatModelCatalog{System: []ChatModelItem{}, Mine: []ChatModelItem{}}
+	for _, r := range rows {
+		item := ChatModelItem{ID: r.ID, ServiceName: r.ServiceName, ModelName: r.ModelName, IsDefault: r.IsDefault}
+		if r.OwnerUserID == nil {
+			item.Owner = "system"
+			out.System = append(out.System, item)
+		} else {
+			item.Owner = "user"
+			out.Mine = append(out.Mine, item)
+		}
+	}
+	return out, nil
+}
+
+// ListUserChatModels 我的对话模型（管理页：含 Base URL / 参数 / 时间）。
+func (s *ModelConfigService) ListUserChatModels(ctx context.Context, userID int64) ([]UserChatModelItem, error) {
+	rows, err := s.repo.ListChatModelRows(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]UserChatModelItem, 0)
+	for _, r := range rows {
+		if r.OwnerUserID == nil {
+			continue // 系统模型不在管理页展示
+		}
+		items = append(items, UserChatModelItem{
+			ID: r.ID, ServiceID: r.ServiceID, ServiceName: r.ServiceName,
+			ModelName: r.ModelName, BaseURL: r.BaseURL, HasKey: true,
+			Params:    string(r.Params),
+			CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339),
+			UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return items, nil
+}
+
+// CreateUserChatModel 创建用户私有对话模型（服务 + chat 条目，事务）。
+func (s *ModelConfigService) CreateUserChatModel(
+	ctx context.Context, userID int64, name, baseURL, apiKey, modelName, params, ip string,
+) (*UserChatModelItem, error) {
+	name, baseURL = strings.TrimSpace(name), strings.TrimSpace(baseURL)
+	modelName = strings.TrimSpace(modelName)
+	if name == "" || len(name) > maxModelServiceName {
+		return nil, NewServiceError(CodeValidation, "模型名称不能为空且不超过 100 字符")
+	}
+	if err := s.validateUserURL(baseURL); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, NewServiceError(CodeValidation, "API Key 不能为空")
+	}
+	if err := validateEntryInput(model.ModelPurposeChat, modelName, params); err != nil {
+		return nil, err
+	}
+	n, err := s.repo.CountServicesByOwner(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if n >= maxUserChatModels {
+		return nil, NewServiceError(httpx.CodeModelUserLimit, "自定义模型数量已达上限（10 个）")
+	}
+	enc, err := s.cipher.Encrypt([]byte(apiKey))
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(params) == "" {
+		params = "{}"
+	}
+	now := s.now()
+	owner := userID
+	svc := &model.ModelService{
+		Name: name, BaseURL: baseURL, APIKeyEnc: enc, Enabled: true,
+		OwnerUserID: &owner, CreatedAt: now, UpdatedAt: now,
+	}
+	entry := &model.ModelEntry{
+		Purpose: model.ModelPurposeChat, ModelName: modelName,
+		Params: []byte(params), IsDefault: false, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.CreateServiceWithEntry(ctx, svc, entry); err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entry.ID,
+		map[string]any{"action": "create", "service": name, "model": modelName}, ip)
+	return userChatModelItem(entry, svc), nil
+}
+
+// UpdateUserChatModel 修改用户私有模型；字段缺省不修改，api_key 缺省不修改。
+func (s *ModelConfigService) UpdateUserChatModel(
+	ctx context.Context, userID, entryID int64, name, baseURL, apiKey, modelName, params *string, ip string,
+) (*UserChatModelItem, error) {
+	entry, svc, err := s.ownedChatEntry(ctx, userID, entryID)
+	if err != nil {
+		return nil, err
+	}
+	detail := map[string]any{}
+	if name != nil {
+		n := strings.TrimSpace(*name)
+		if n == "" || len(n) > maxModelServiceName {
+			return nil, NewServiceError(CodeValidation, "模型名称不能为空且不超过 100 字符")
+		}
+		svc.Name, detail["name"] = n, n
+	}
+	if baseURL != nil {
+		b := strings.TrimSpace(*baseURL)
+		if err := s.validateUserURL(b); err != nil {
+			return nil, err
+		}
+		svc.BaseURL, detail["base_url"] = b, b
+	}
+	if apiKey != nil && strings.TrimSpace(*apiKey) != "" {
+		enc, err := s.cipher.Encrypt([]byte(*apiKey))
+		if err != nil {
+			return nil, err
+		}
+		svc.APIKeyEnc = enc
+		detail["api_key"] = "replaced"
+	}
+	if modelName != nil {
+		if err := validateEntryInput(model.ModelPurposeChat, *modelName, "{}"); err != nil {
+			return nil, err
+		}
+		entry.ModelName, detail["model"] = strings.TrimSpace(*modelName), *modelName
+	}
+	if params != nil {
+		if err := validateEntryInput(model.ModelPurposeChat, "x", *params); err != nil {
+			return nil, err
+		}
+		p := strings.TrimSpace(*params)
+		if p == "" {
+			p = "{}"
+		}
+		entry.Params, detail["params"] = []byte(p), p
+	}
+	now := s.now()
+	svc.UpdatedAt, entry.UpdatedAt = now, now
+	if err := s.repo.SaveService(ctx, svc); err != nil {
+		return nil, err
+	}
+	if err := s.repo.SaveEntry(ctx, entry); err != nil {
+		return nil, err
+	}
+	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entryID, detail, ip)
+	return userChatModelItem(entry, svc), nil
+}
+
+// DeleteUserChatModel 删除用户私有模型（删除服务，条目级联）。
+func (s *ModelConfigService) DeleteUserChatModel(ctx context.Context, userID, entryID int64, ip string) error {
+	entry, svc, err := s.ownedChatEntry(ctx, userID, entryID)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.DeleteService(ctx, svc.ID); err != nil {
+		return err
+	}
+	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entryID,
+		map[string]any{"action": "delete", "service": svc.Name, "model": entry.ModelName}, ip)
+	return nil
+}
+
+// TestUserChatModel 用户模型对话连通性测试，返回 "ok" 或 "err: 原因"。
+func (s *ModelConfigService) TestUserChatModel(ctx context.Context, userID, entryID int64, ip string) (string, error) {
+	entry, svc, err := s.ownedChatEntry(ctx, userID, entryID)
+	if err != nil {
+		return "", err
+	}
+	key, err := s.cipher.Decrypt(svc.APIKeyEnc)
+	if err != nil {
+		return "", fmt.Errorf("解密 API Key: %w", err)
+	}
+	cfg := llm.ResolvedConfig{
+		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
+		ModelName: entry.ModelName, Params: string(entry.Params), PublicEgressOnly: true,
+	}
+	result := "ok"
+	if terr := s.tester.TestChat(ctx, cfg); terr != nil {
+		result = "err: " + terr.Error()
+	}
+	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entryID,
+		map[string]any{"action": "test_connection", "result": result}, ip)
+	return result, nil
+}
+
+// ResolveChatEntry 解析用户显式选择的对话模型条目（系统条目或本人私有）。
+func (s *ModelConfigService) ResolveChatEntry(ctx context.Context, userID, entryID int64) (llm.ResolvedConfig, error) {
+	entry, svc, err := s.repo.GetEntryWithService(ctx, entryID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return llm.ResolvedConfig{}, NewServiceError(CodeNotFound, "模型不存在")
+		}
+		return llm.ResolvedConfig{}, err
+	}
+	if entry.Purpose != model.ModelPurposeChat {
+		return llm.ResolvedConfig{}, NewServiceError(CodeValidation, "仅支持对话模型")
+	}
+	if !svc.Enabled {
+		return llm.ResolvedConfig{}, NewServiceError(CodeValidation, "模型未启用")
+	}
+	if svc.OwnerUserID != nil && *svc.OwnerUserID != userID {
+		return llm.ResolvedConfig{}, NewServiceError(CodeNotFound, "模型不存在")
+	}
+	key, err := s.cipher.Decrypt(svc.APIKeyEnc)
+	if err != nil {
+		return llm.ResolvedConfig{}, fmt.Errorf("解密 API Key: %w", err)
+	}
+	return llm.ResolvedConfig{
+		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
+		ModelName: entry.ModelName, Params: string(entry.Params),
+		PublicEgressOnly: svc.OwnerUserID != nil,
+	}, nil
+}
+
+// ownedChatEntry 取本人私有的 chat 条目；不存在/非本人/非对话用途均按不存在处理。
+func (s *ModelConfigService) ownedChatEntry(ctx context.Context, userID, entryID int64) (*model.ModelEntry, *model.ModelService, error) {
+	entry, svc, err := s.repo.GetEntryWithService(ctx, entryID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return nil, nil, NewServiceError(CodeNotFound, "模型不存在")
+		}
+		return nil, nil, err
+	}
+	if svc.OwnerUserID == nil || *svc.OwnerUserID != userID {
+		return nil, nil, NewServiceError(CodeNotFound, "模型不存在")
+	}
+	if entry.Purpose != model.ModelPurposeChat {
+		return nil, nil, NewServiceError(CodeValidation, "仅支持对话模型")
+	}
+	return entry, svc, nil
+}
+
+func userChatModelItem(entry *model.ModelEntry, svc *model.ModelService) *UserChatModelItem {
+	return &UserChatModelItem{
+		ID: entry.ID, ServiceID: svc.ID, ServiceName: svc.Name, ModelName: entry.ModelName,
+		BaseURL: svc.BaseURL, HasKey: true, Params: string(entry.Params),
+		CreatedAt: entry.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: entry.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+// validateUserModelBaseURL 用户模型 Base URL：仅 https，禁止回环/私网/链路本地/云元数据地址。
+// 保存时做一次 DNS 校验；运行时由 llm 的 DialContext 再次校验解析后的 IP，防 DNS rebinding。
+func validateUserModelBaseURL(raw string) error {
+	if err := validateBaseURL(raw); err != nil {
+		return err
+	}
+	if err := netguard.ValidatePublicBaseURL(raw); err != nil {
+		return NewServiceError(CodeValidation, err.Error())
+	}
+	return nil
+}
+
+// ================= 知识库级模型配置（二期：重排覆盖） =================
+
+// KBRerankConfig 知识库重排配置（当前覆盖 + 可选条目）。
+type KBRerankConfig struct {
+	// RerankEntryID 当前覆盖；nil = 跟随全局默认
+	RerankEntryID *int64 `json:"rerank_entry_id"`
+	// Items 可选的 rerank 条目（含启用状态，仅系统模型）
+	Items []ModelEntryItem `json:"items"`
+}
+
+// GetKBRerankConfig 知识库重排配置（管理员）。
+func (s *ModelConfigService) GetKBRerankConfig(ctx context.Context, kbID int64) (*KBRerankConfig, error) {
+	if s.kbRepo == nil {
+		return nil, NewServiceError(CodeValidation, "知识库模型配置未启用")
+	}
+	entryID, err := s.kbRepo.GetRerankEntryID(ctx, kbID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return nil, NewServiceError(CodeNotFound, "知识库不存在")
+		}
+		return nil, err
+	}
+	rows, err := s.repo.ListEntries(ctx, 0, model.ModelPurposeRerank)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]ModelEntryItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, s.toEntryItem(r))
+	}
+	return &KBRerankConfig{RerankEntryID: entryID, Items: items}, nil
+}
+
+// UpdateKBRerankConfig 设置/清空知识库重排覆盖（仅管理员；查询期生效，无需重建索引）。
+func (s *ModelConfigService) UpdateKBRerankConfig(
+	ctx context.Context, actorID, kbID int64, entryID *int64, ip string,
+) error {
+	if s.kbRepo == nil {
+		return NewServiceError(CodeValidation, "知识库模型配置未启用")
+	}
+	if entryID != nil {
+		entry, svc, err := s.repo.GetEntryWithService(ctx, *entryID)
+		if err != nil {
+			if errors.Is(err, repo.ErrNotFound) {
+				return NewServiceError(CodeNotFound, "模型条目不存在")
+			}
+			return err
+		}
+		if entry.Purpose != model.ModelPurposeRerank {
+			return NewServiceError(CodeValidation, "仅重排（rerank）模型可用于知识库配置")
+		}
+		if !svc.Enabled {
+			return NewServiceError(CodeValidation, "模型服务未启用")
+		}
+		if svc.OwnerUserID != nil {
+			return NewServiceError(CodeValidation, "用户自定义模型不能用于知识库配置")
+		}
+	}
+	if err := s.kbRepo.SetRerankEntryID(ctx, kbID, entryID); err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return NewServiceError(CodeNotFound, "知识库不存在")
+		}
+		return err
+	}
+	var value any
+	if entryID != nil {
+		value = *entryID
+	}
+	s.audit.Record(ctx, &actorID, "kb.model_config_update", "kb", &kbID,
+		map[string]any{"rerank_entry_id": value}, ip)
+	return nil
+}
+
+// ResolveRerank 解析知识库使用的重排模型：库级覆盖（可用时）> 全局默认。
+// 覆盖失效（条目删除/服务停用/非系统模型）时回退默认，避免管理员误配置打断检索。
+func (s *ModelConfigService) ResolveRerank(ctx context.Context, kbID int64) (llm.ResolvedConfig, error) {
+	if s.kbRepo == nil {
+		return s.GetDefault(ctx, model.ModelPurposeRerank)
+	}
+	entryID, err := s.kbRepo.GetRerankEntryID(ctx, kbID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return s.GetDefault(ctx, model.ModelPurposeRerank)
+		}
+		return llm.ResolvedConfig{}, err
+	}
+	if entryID == nil {
+		return s.GetDefault(ctx, model.ModelPurposeRerank)
+	}
+	entry, svc, err := s.repo.GetEntryWithService(ctx, *entryID)
+	if err != nil || entry.Purpose != model.ModelPurposeRerank ||
+		!svc.Enabled || svc.OwnerUserID != nil {
+		return s.GetDefault(ctx, model.ModelPurposeRerank)
+	}
+	key, err := s.cipher.Decrypt(svc.APIKeyEnc)
+	if err != nil {
+		return llm.ResolvedConfig{}, fmt.Errorf("解密 API Key: %w", err)
+	}
+	return llm.ResolvedConfig{
+		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
+		ModelName: entry.ModelName, Params: string(entry.Params),
+	}, nil
+}
+
+// ================= 知识库级向量模型配置（三期：embedding 覆盖） =================
+
+// KBEmbeddingConfig 知识库向量模型配置（当前覆盖 + 可选条目 + 待重建分块数）。
+type KBEmbeddingConfig struct {
+	// EmbeddingEntryID 当前覆盖；nil = 跟随全局默认
+	EmbeddingEntryID *int64 `json:"embedding_entry_id"`
+	// Items 可选的 embedding 条目（含启用状态，仅系统模型）
+	Items []ModelEntryItem `json:"items"`
+	// PendingChunks 尚未使用当前生效向量模型的分块数（>0 表示需要重建索引）
+	PendingChunks int64 `json:"pending_chunks"`
+}
+
+// GetKBEmbeddingConfig 知识库向量模型配置（管理员）。
+func (s *ModelConfigService) GetKBEmbeddingConfig(ctx context.Context, kbID int64) (*KBEmbeddingConfig, error) {
+	if s.kbRepo == nil {
+		return nil, NewServiceError(CodeValidation, "知识库模型配置未启用")
+	}
+	entryID, err := s.kbRepo.GetEmbeddingEntryID(ctx, kbID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return nil, NewServiceError(CodeNotFound, "知识库不存在")
+		}
+		return nil, err
+	}
+	rows, err := s.repo.ListEntries(ctx, 0, model.ModelPurposeEmbedding)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]ModelEntryItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, s.toEntryItem(r))
+	}
+	// 当前生效模型：覆盖优先，否则全局默认
+	effectiveID := int64(0)
+	if entryID != nil {
+		effectiveID = *entryID
+	} else if cfg, derr := s.GetDefault(ctx, model.ModelPurposeEmbedding); derr == nil {
+		effectiveID = cfg.EntryID
+	}
+	pending := int64(0)
+	if s.chunkStats != nil && effectiveID > 0 {
+		if n, cerr := s.chunkStats.CountChunksNotUsingEntry(ctx, kbID, effectiveID); cerr == nil {
+			pending = n
+		}
+	}
+	return &KBEmbeddingConfig{
+		EmbeddingEntryID: entryID,
+		Items:            items,
+		PendingChunks:    pending,
+	}, nil
+}
+
+// UpdateKBEmbeddingConfig 设置/清空知识库向量模型覆盖（仅管理员）。
+// 切换后旧向量不会参与向量检索，需要重建索引才会恢复完整召回。
+func (s *ModelConfigService) UpdateKBEmbeddingConfig(
+	ctx context.Context, actorID, kbID int64, entryID *int64, ip string,
+) error {
+	if s.kbRepo == nil {
+		return NewServiceError(CodeValidation, "知识库模型配置未启用")
+	}
+	if entryID != nil {
+		entry, svc, err := s.repo.GetEntryWithService(ctx, *entryID)
+		if err != nil {
+			if errors.Is(err, repo.ErrNotFound) {
+				return NewServiceError(CodeNotFound, "模型条目不存在")
+			}
+			return err
+		}
+		if entry.Purpose != model.ModelPurposeEmbedding {
+			return NewServiceError(CodeValidation, "仅向量（embedding）模型可用于知识库配置")
+		}
+		if !svc.Enabled {
+			return NewServiceError(CodeValidation, "模型服务未启用")
+		}
+		if svc.OwnerUserID != nil {
+			return NewServiceError(CodeValidation, "用户自定义模型不能用于知识库配置")
+		}
+		if err := validateEmbeddingDimensions(entry); err != nil {
+			return err
+		}
+	}
+	if err := s.kbRepo.SetEmbeddingEntryID(ctx, kbID, entryID); err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return NewServiceError(CodeNotFound, "知识库不存在")
+		}
+		return err
+	}
+	var value any
+	if entryID != nil {
+		value = *entryID
+	}
+	s.audit.Record(ctx, &actorID, "kb.model_config_update", "kb", &kbID,
+		map[string]any{"embedding_entry_id": value}, ip)
+	return nil
+}
+
+// ResolveEmbedding 解析知识库使用的向量模型：库级覆盖（可用时）> 全局默认。
+func (s *ModelConfigService) ResolveEmbedding(ctx context.Context, kbID int64) (llm.ResolvedConfig, error) {
+	if s.kbRepo == nil {
+		return s.GetDefault(ctx, model.ModelPurposeEmbedding)
+	}
+	entryID, err := s.kbRepo.GetEmbeddingEntryID(ctx, kbID)
+	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return s.GetDefault(ctx, model.ModelPurposeEmbedding)
+		}
+		return llm.ResolvedConfig{}, err
+	}
+	if entryID == nil {
+		return s.GetDefault(ctx, model.ModelPurposeEmbedding)
+	}
+	entry, svc, err := s.repo.GetEntryWithService(ctx, *entryID)
+	if err != nil || entry.Purpose != model.ModelPurposeEmbedding ||
+		!svc.Enabled || svc.OwnerUserID != nil {
+		return s.GetDefault(ctx, model.ModelPurposeEmbedding)
+	}
+	key, err := s.cipher.Decrypt(svc.APIKeyEnc)
+	if err != nil {
+		return llm.ResolvedConfig{}, fmt.Errorf("解密 API Key: %w", err)
+	}
+	return llm.ResolvedConfig{
+		EntryID: entry.ID, BaseURL: svc.BaseURL, APIKey: string(key),
+		ModelName: entry.ModelName, Params: string(entry.Params),
+	}, nil
+}
+
+// validateEmbeddingDimensions 当前 chunks.embedding 固定 vector(1024)；
+// 条目参数显式声明 dimensions 时必须为 1024（未声明时运行期由数据库校验）。
+func validateEmbeddingDimensions(entry *model.ModelEntry) error {
+	if len(entry.Params) == 0 {
+		return nil
+	}
+	var p struct {
+		Dimensions *float64 `json:"dimensions"`
+	}
+	if err := json.Unmarshal(entry.Params, &p); err != nil {
+		return NewServiceError(CodeValidation, "params 必须是合法的 JSON 对象")
+	}
+	if p.Dimensions == nil {
+		return NewServiceError(CodeValidation, "请先在模型条目参数中设置 dimensions=1024（chunks.embedding 固定 1024 维）")
+	}
+	if int(*p.Dimensions) != 1024 {
+		return NewServiceError(CodeValidation, "向量维度必须为 1024（与 chunks.embedding 一致）")
 	}
 	return nil
 }

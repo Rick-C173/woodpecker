@@ -54,6 +54,7 @@ const (
 	// 模型配置（MODEL_0xx）
 	CodeModelNoDefault  = httpx.CodeModelNoDefault  // 422 该用途缺少默认条目
 	CodeModelHasEntries = httpx.CodeModelHasEntries // 409 模型服务下存在条目
+	CodeModelUserLimit  = httpx.CodeModelUserLimit  // 409 自定义模型数量超限
 
 	// 检索（RETRIEVAL_0xx）
 	CodeRetrievalUnavailable = httpx.CodeRetrievalUnavailable // 502 检索服务不可用

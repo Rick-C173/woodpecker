@@ -19,6 +19,16 @@ type ConversationRow struct {
 	UpdatedAt    time.Time
 }
 
+// RecentConversationRow 跨库最近会话行（含知识库名称）。
+type RecentConversationRow struct {
+	ID           int64
+	KBID         int64
+	KBName       string
+	Title        *string
+	MessageCount int64
+	UpdatedAt    time.Time
+}
+
 // CitationRow 引用行（消息历史内嵌）。
 type CitationRow struct {
 	ID          int64
@@ -95,6 +105,29 @@ func (r *ConversationRepo) ListMine(ctx context.Context, kbID, userID int64) ([]
 		FROM conversations c
 		WHERE c.kb_id = ? AND c.user_id = ?
 		ORDER BY c.updated_at DESC`, kbID, userID).Scan(&rows).Error
+	return rows, err
+}
+
+// ListRecentByUser 我的跨库最近会话（仅自己）。
+// 非管理员仅返回仍可访问的库（成员，或全员可见库）；管理员不过滤（可访问任意库）。
+func (r *ConversationRepo) ListRecentByUser(ctx context.Context, userID int64, limit int, isAdmin bool) ([]RecentConversationRow, error) {
+	sql := `
+		SELECT c.id, c.kb_id, kb.name AS kb_name, c.title, c.updated_at,
+		       (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count
+		FROM conversations c
+		JOIN knowledge_bases kb ON kb.id = c.kb_id
+		WHERE c.user_id = ?`
+	args := []any{userID}
+	if !isAdmin {
+		sql += ` AND (kb.visibility = ? OR EXISTS (
+			SELECT 1 FROM kb_members km WHERE km.kb_id = c.kb_id AND km.user_id = ?))`
+		args = append(args, model.KBVisibilityOrg, userID)
+	}
+	sql += ` ORDER BY c.updated_at DESC LIMIT ?`
+	args = append(args, limit)
+
+	var rows []RecentConversationRow
+	err := r.dbx(ctx).Raw(sql, args...).Scan(&rows).Error
 	return rows, err
 }
 

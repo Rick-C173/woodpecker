@@ -1,5 +1,5 @@
 /**
- * 聊天页（F5 核心，/kbs/:kbId/chat 与 /kbs/:kbId/chat/:cId 复用）：
+ * 聊天页（F5 核心，/chat?kb= 与 /chat/:cId）：
  * - 左侧：会话列表侧栏（标题 + 相对时间、新建、重命名 inline 编辑、删除二次确认）；
  * - 右侧：消息历史 + SSE 流式问答（chatStore 状态机驱动，use-chat 消费 lib/sse.ts）；
  * - 引用抽屉（uiStore 开关 + 聚焦 seq）；点踩 dialog（4 原因单选可撤销）；
@@ -7,10 +7,11 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ChevronRight,
+  Info,
   MessageSquarePlus,
   MessagesSquare,
   PanelLeftOpen,
@@ -20,17 +21,26 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ChatInput } from '@/components/chat/chat-input';
+import { ModelSelector } from '@/components/chat/model-selector';
 import { ChatWindow } from '@/components/chat/chat-window';
 import { CitationsDrawer } from '@/components/chat/citations-drawer';
 import { FeedbackDialog } from '@/components/chat/feedback-dialog';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
-import { useKbDetail } from '@/hooks/use-kbs';
+import { useChatModelSelection } from '@/hooks/use-chat-models';
+import { useKbDetail, useKbsList } from '@/hooks/use-kbs';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { QueryBoundary } from '@/components/states/query-boundary';
 import { EmptyState } from '@/components/states/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   type ConversationItem,
   useChatStream,
@@ -121,7 +131,7 @@ function ConversationListItem({
             }
           }}
           className="h-8 w-full rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--card)] px-2 text-[13px] outline-none"
-          aria-label="会话名称"
+          aria-label="对话名称"
         />
         <button
           type="button"
@@ -153,7 +163,7 @@ function ConversationListItem({
       >
         <MessagesSquare className="size-4 flex-none" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-[13px]" title={conversation.title ?? ''}>
-          {conversation.title ?? '新会话'}
+          {conversation.title ?? '新对话'}
         </span>
         <span className="flex-none text-[11px] tabular-nums text-[var(--faint)] group-hover:hidden">
           {fromNow(conversation.updated_at) || ''}
@@ -165,7 +175,7 @@ function ConversationListItem({
             className="flex size-7 cursor-pointer items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]"
             onClick={onStartEdit}
             title="重命名"
-            aria-label={`重命名会话 ${conversation.title ?? ''}`}
+            aria-label={`重命名对话 ${conversation.title ?? ''}`}
           >
             <Pencil className="size-3.5" aria-hidden="true" />
           </button>
@@ -173,8 +183,8 @@ function ConversationListItem({
             type="button"
             className="flex size-7 cursor-pointer items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--destructive-soft)] hover:text-[var(--destructive)] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent-text)]"
             onClick={onDelete}
-            title="删除会话"
-            aria-label={`删除会话 ${conversation.title ?? ''}`}
+            title="删除对话"
+            aria-label={`删除对话 ${conversation.title ?? ''}`}
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
           </button>
@@ -187,10 +197,25 @@ function ConversationListItem({
 export function KbChatPage() {
   const { kbId, cId } = useParams();
   const navigate = useNavigate();
-  const kbIdNum = Number(kbId);
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const cIdNum = Number(cId ?? 0);
-  const kbValid = Number.isFinite(kbIdNum) && kbIdNum > 0;
   const convSelected = Number.isFinite(cIdNum) && cIdNum > 0;
+  // 新会话入口 /chat?kb=；旧路径 /kbs/:kbId/chat 仍兼容（重定向到新路径）
+  const kbFromPath = Number(kbId ?? 0);
+  const kbFromQuery = Number(searchParams.get('kb') ?? 0);
+
+  // 首页首问可携带模型；0/未携带时使用本地记录或系统默认
+  const pendingModelEntryId =
+    (location.state as { modelEntryId?: number } | null)?.modelEntryId ?? null;
+  const {
+    catalog: modelCatalog,
+    selectedId: modelEntryId,
+    selected: selectedModel,
+    select: selectModel,
+  } = useChatModelSelection(pendingModelEntryId);
+  const systemDefaultModel =
+    modelCatalog.data?.system?.find((m) => m.is_default) ?? modelCatalog.data?.system?.[0] ?? null;
 
   const view = useChatStreamView();
   const drawerOpen = useUiStore((s) => s.citationsDrawerOpen);
@@ -198,11 +223,22 @@ export function KbChatPage() {
   const openCitation = useUiStore((s) => s.openCitation);
   const closeCitationsDrawer = useUiStore((s) => s.closeCitationsDrawer);
 
+  // 会话详情先于知识库派生：/chat/:cId 的知识库来自会话属性（kb_id）
+  const detail = useConversationDetail(cIdNum, convSelected);
+  const kbIdNum =
+    Number.isFinite(kbFromPath) && kbFromPath > 0
+      ? kbFromPath
+      : Number.isFinite(kbFromQuery) && kbFromQuery > 0
+        ? kbFromQuery
+        : (detail.data?.kb_id ?? 0);
+  const kbValid = Number.isFinite(kbIdNum) && kbIdNum > 0;
+
   const kbDetail = useKbDetail(kbIdNum);
+  const kbList = useKbsList(kbValid);
+  const kbOptions = kbList.data ?? [];
   const conversations = useConversations(kbIdNum, kbValid);
   const [convSearch, setConvSearch] = useState('');
   const debouncedConvSearch = useDebouncedValue(convSearch.trim().toLowerCase(), 200);
-  const detail = useConversationDetail(cIdNum, convSelected);
 
   const createConv = useCreateConversation(kbIdNum);
   const deleteConv = useDeleteConversation(kbIdNum);
@@ -215,6 +251,8 @@ export function KbChatPage() {
   const [pendingDelete, setPendingDelete] = useState<ConversationItem | null>(null);
   // P0-1：<md 屏会话列表为 off-canvas 抽屉
   const [convSidebarOpen, setConvSidebarOpen] = useState(false);
+  // 未选会话时直接提问：会话创建中禁用输入，避免重复提交
+  const [startingConversation, setStartingConversation] = useState(false);
   const [feedbackTarget, setFeedbackTarget] = useState<{
     id: number;
     feedback: { reason?: number; comment?: string } | null;
@@ -234,6 +272,33 @@ export function KbChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cIdNum]);
 
+  /**
+   * 首页 / 空态发起的首轮提问：等会话详情就绪后消费一次。
+   * 以「详情已加载」作为发送时机，避免 StrictMode 双执行时首轮请求被清理逻辑中断。
+   */
+  const pendingPrompt = (location.state as { prompt?: string } | null)?.prompt ?? null;
+  const consumedPrompt = useRef(false);
+  useEffect(() => {
+    if (!pendingPrompt || consumedPrompt.current) return;
+    if (!detail.isSuccess || detail.data?.id !== cIdNum) return;
+    consumedPrompt.current = true;
+    navigate(location.pathname, { replace: true, state: null });
+    void send({
+      content: pendingPrompt,
+      modelEntryId: pendingModelEntryId ?? modelEntryId ?? undefined,
+    });
+  }, [
+    pendingPrompt,
+    pendingModelEntryId,
+    modelEntryId,
+    detail.isSuccess,
+    detail.data?.id,
+    cIdNum,
+    navigate,
+    location.pathname,
+    send,
+  ]);
+
   // P0-1：引用点击统一入口——记下本次数据源再开抽屉（seq 聚焦逻辑不变）
   const handleCitationClick = (seq: number, citations: Citation[]) => {
     setDrawerSource(citations);
@@ -243,10 +308,25 @@ export function KbChatPage() {
   const handleCreateConversation = () => {
     createConv.mutate(undefined, {
       onSuccess: (item) => {
-        toast.success('已新建会话');
-        navigate(`/kbs/${kbIdNum}/chat/${item.id}`);
+        toast.success('已新建对话');
+        navigate(`/chat/${item.id}`);
       },
       onError: toastError,
+    });
+  };
+
+  /** 未选会话时直接提问：先建会话，再带首问跳转（由 pendingPrompt effect 发送）。 */
+  const handleSendWithoutConversation = (content: string) => {
+    if (!kbValid) return;
+    setStartingConversation(true);
+    createConv.mutate(undefined, {
+      onSuccess: (item) => {
+        navigate(`/chat/${item.id}`, {
+          state: { prompt: content, modelEntryId: modelEntryId ?? undefined },
+        });
+      },
+      onError: toastError,
+      onSettled: () => setStartingConversation(false),
     });
   };
 
@@ -256,11 +336,11 @@ export function KbChatPage() {
     const target = pendingDelete;
     deleteConv.mutate(targetId, {
       onSuccess: () => {
-        toast.success('会话已删除');
+        toast.success('对话已删除');
         setPendingDelete(null);
         if (target.id === cIdNum) {
           useChatStore.getState().reset();
-          navigate(`/kbs/${kbIdNum}/chat`, { replace: true });
+          navigate(`/chat?kb=${kbIdNum}`, { replace: true });
         }
       },
       onError: toastError,
@@ -306,6 +386,11 @@ export function KbChatPage() {
     drawerSource ??
     (view.status !== 'idle' ? view.citations : normalizeCitations(lastAssistant?.citations));
 
+  // /chat 未带 kb 且无会话：回问答首页选择知识库（避免空白页）
+  if (!convSelected && !kbValid) {
+    return <Navigate to="/" replace />;
+  }
+
   return (
     <div className="flex h-full min-h-0" data-testid="kb-chat-page">
       {/* 移动端会话栏遮罩（<md） */}
@@ -326,23 +411,23 @@ export function KbChatPage() {
         )}
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-3">
-          <h2 className="text-sm font-semibold">会话</h2>
+          <h2 className="text-sm font-semibold">历史对话</h2>
           <div className="flex items-center gap-1">
             <Button
               variant="outline"
               size="sm"
               onClick={handleCreateConversation}
               disabled={createConv.isPending || !kbValid}
-              title="新建会话"
+              title="新建对话"
               data-testid="new-conversation"
             >
               <MessageSquarePlus aria-hidden="true" />
-              新会话
+              新对话
             </Button>
             <button
               type="button"
               onClick={() => setConvSidebarOpen(false)}
-              aria-label="关闭会话列表"
+              aria-label="关闭历史对话"
               className="flex size-8 items-center justify-center rounded-[var(--radius)] text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)] md:hidden"
             >
               <X className="size-4" aria-hidden="true" />
@@ -353,8 +438,8 @@ export function KbChatPage() {
           <Input
             value={convSearch}
             onChange={(e) => setConvSearch(e.target.value)}
-            placeholder="搜索会话"
-            aria-label="搜索会话"
+            placeholder="搜索历史对话"
+            aria-label="搜索历史对话"
             className="h-8 text-[13px]"
             data-testid="conversation-search"
           />
@@ -371,7 +456,7 @@ export function KbChatPage() {
             }
             empty={
               <p className="px-3 py-6 text-center text-xs text-[var(--faint)]">
-                还没有会话，点上方「新会话」开始提问
+                还没有历史对话，直接输入问题即可开始
               </p>
             }
           >
@@ -389,7 +474,7 @@ export function KbChatPage() {
               for (const c of filtered) groups[timeGroup(c.updated_at)].push(c);
               return filtered.length === 0 ? (
                 <p className="px-3 py-6 text-center text-xs text-[var(--faint)]">
-                  {kw ? '未找到匹配的会话' : '还没有会话，点上方「新会话」开始提问'}
+                  {kw ? '未找到匹配的对话' : '还没有历史对话，直接输入问题即可开始'}
                 </p>
               ) : (
                 <>
@@ -408,12 +493,12 @@ export function KbChatPage() {
                             onClick={() => {
                               if (editingId === null) {
                                 setConvSidebarOpen(false); // 移动端选中后收起抽屉
-                                navigate(`/kbs/${kbIdNum}/chat/${c.id}`);
+                                navigate(`/chat/${c.id}`);
                               }
                             }}
                             onKeyDown={(e) => {
                               if ((e.key === 'Enter' || e.key === ' ') && editingId === null) {
-                                navigate(`/kbs/${kbIdNum}/chat/${c.id}`);
+                                navigate(`/chat/${c.id}`);
                               }
                             }}
                             data-testid="conversation-item"
@@ -441,59 +526,84 @@ export function KbChatPage() {
 
       {/* 右侧：消息区 + 引用抽屉 */}
       <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {!convSelected ? (
-          <div className="relative flex flex-1 items-center justify-center px-6">
-            {/* 移动端会话栏开关（未选会话分支） */}
-            <button
-              type="button"
-              onClick={() => setConvSidebarOpen(true)}
-              aria-label="打开会话列表"
-              className="absolute left-3 top-3 flex size-8 items-center justify-center rounded-[var(--radius)] text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] md:hidden"
+        {/* 统一顶栏：未选会话时也可切换知识库，切换后仍停留在问答场景 */}
+        <div className="flex h-12 flex-none items-center gap-2 border-b border-[var(--border)] bg-[var(--card)] px-4">
+          <button
+            type="button"
+            onClick={() => setConvSidebarOpen(true)}
+            aria-label="打开历史对话"
+            className="flex size-8 flex-none items-center justify-center rounded-[var(--radius)] text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] md:hidden"
+          >
+            <PanelLeftOpen className="size-4" aria-hidden="true" />
+          </button>
+          <Link
+            to={kbValid ? `/kbs/${kbIdNum}` : '/kbs'}
+            className="flex-none rounded-[var(--radius)] p-1.5 text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)]"
+            aria-label="返回知识库详情"
+            title="返回知识库详情"
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" />
+          </Link>
+
+          {kbOptions.length > 1 ? (
+            <Select
+              value={String(kbIdNum)}
+              onValueChange={(v) => {
+                const next = Number(v);
+                if (next !== kbIdNum) navigate(`/chat?kb=${next}`);
+              }}
             >
-              <PanelLeftOpen className="size-4" aria-hidden="true" />
-            </button>
-            <EmptyState
-              icon={MessagesSquare}
-              title="向知识库提问"
-              description="新建或选择一个会话，即可基于库内文档与代码进行问答，回答附引用来源。"
-              action={{ label: '新建会话', onClick: handleCreateConversation }}
-            />
-          </div>
-        ) : (
-          <>
-            <div className="flex h-12 flex-none items-center gap-3 border-b border-[var(--border)] bg-[var(--card)] px-4">
-              {/* 移动端会话栏开关（已选会话分支） */}
-              <button
-                type="button"
-                onClick={() => setConvSidebarOpen(true)}
-                aria-label="打开会话列表"
-                className="flex size-8 flex-none items-center justify-center rounded-[var(--radius)] text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)] md:hidden"
+              <SelectTrigger
+                size="sm"
+                className="w-auto max-w-56 border-transparent bg-transparent px-1.5 text-sm text-[var(--muted)] shadow-none hover:border-transparent hover:bg-[var(--hover-bg)]"
+                aria-label="切换知识库"
+                data-testid="kb-switcher"
               >
-                <PanelLeftOpen className="size-4" aria-hidden="true" />
-              </button>
-              <Link
-                to={`/kbs/${kbIdNum}`}
-                className="flex-none rounded-[var(--radius)] p-1.5 text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--primary)]"
-                aria-label="返回知识库详情"
-                title="返回知识库详情"
-              >
-                <ArrowLeft className="size-4" aria-hidden="true" />
-              </Link>
-              <span
-                className="max-w-40 flex-none truncate text-sm text-[var(--muted)]"
-                title={kbDetail.data?.name ?? ''}
-              >
-                {kbDetail.data?.name ?? ''}
-              </span>
+                <SelectValue placeholder="知识库" />
+              </SelectTrigger>
+              <SelectContent>
+                {kbOptions.map((kb) => (
+                  <SelectItem key={kb.id} value={String(kb.id)}>
+                    {kb.name ?? '未命名知识库'}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <span
+              className="max-w-40 flex-none truncate text-sm text-[var(--muted)]"
+              title={kbDetail.data?.name ?? ''}
+            >
+              {kbDetail.data?.name ?? ''}
+            </span>
+          )}
+
+          {convSelected ? (
+            <>
               <ChevronRight className="size-3.5 flex-none text-[var(--faint)]" aria-hidden="true" />
               <div className="min-w-0 flex-1 truncate text-sm font-semibold">
-                {detail.data?.title ?? '会话'}
+                {detail.data?.title ?? '对话'}
               </div>
               {view.status === 'streaming' ? (
                 <span className="flex-none text-xs text-[var(--primary)]">回答生成中…</span>
               ) : null}
-            </div>
+            </>
+          ) : (
+            <div className="flex-1" />
+          )}
+        </div>
 
+        {!convSelected ? (
+          <div className="flex flex-1 flex-col items-center justify-center px-6">
+            <EmptyState
+              className="w-full max-w-2xl"
+              icon={MessagesSquare}
+              title={kbDetail.data?.name ? `向「${kbDetail.data.name}」提问` : '向知识库提问'}
+              description="直接在下方输入问题即可开始，回答附带引用来源。"
+            />
+          </div>
+        ) : (
+          <>
             <QueryBoundary
               query={detail}
               skeleton={
@@ -511,9 +621,15 @@ export function KbChatPage() {
                   conversationId={cIdNum}
                   messages={messages}
                   onCitationClick={handleCitationClick}
-                  onRegenerate={(messageId) => void send({ regenerateMessageId: messageId })}
+                  onRegenerate={(messageId) =>
+                    void send({ regenerateMessageId: messageId, modelEntryId: modelEntryId ?? undefined })
+                  }
                   onContinue={(m) =>
-                    void send({ continueMessageId: m.id ?? 0, baseContent: m.content ?? '' })
+                    void send({
+                      continueMessageId: m.id ?? 0,
+                      baseContent: m.content ?? '',
+                      modelEntryId: modelEntryId ?? undefined,
+                    })
                   }
                   onFeedback={(m) =>
                     setFeedbackTarget({
@@ -524,27 +640,73 @@ export function KbChatPage() {
                     })
                   }
                   onRevokeFeedback={handleRevokeFeedback}
-                  onRetry={(content) => void send({ content })}
+                  onRetry={(content) =>
+                    void send({ content, modelEntryId: modelEntryId ?? undefined })
+                  }
+                  onUseSystemModel={
+                    systemDefaultModel?.id !== undefined
+                      ? (content) => {
+                          selectModel(systemDefaultModel.id ?? null);
+                          void send({ content, modelEntryId: systemDefaultModel.id });
+                        }
+                      : undefined
+                  }
                 />
               )}
             </QueryBoundary>
-
-            <ChatInput
-              streaming={view.status === 'streaming'}
-              onSend={(content) => void send({ content })}
-              onStop={stop}
-            />
-
-            <CitationsDrawer
-              kbId={kbIdNum}
-              citations={drawerCitations}
-              open={drawerOpen && drawerCitations.length > 0}
-              seq={drawerSeq}
-              onSelect={openCitation}
-              onClose={closeCitationsDrawer}
-            />
           </>
         )}
+
+        {/* 空库提示：提问前就告知没有可检索内容 */}
+        {kbDetail.isSuccess && (kbDetail.data?.document_count ?? 0) === 0 ? (
+          <div className="mx-4 mb-1 mt-3 flex flex-none items-start gap-2 rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--primary-soft)] px-3 py-2 text-xs text-[var(--muted)]">
+            <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              本库暂无文档或文档尚未就绪，回答可能为空。可先
+              <Link
+                to={`/kbs/${kbIdNum}`}
+                className="mx-1 font-medium text-[var(--accent-text)] hover:underline"
+              >
+                接入知识源
+              </Link>
+              后再提问。
+            </span>
+          </div>
+        ) : null}
+
+        {/* 输入框常驻：未选会话时直接输入即自动建会话并发送 */}
+        <ChatInput
+          key={kbIdNum}
+          streaming={view.status === 'streaming'}
+          disabled={startingConversation || !kbValid}
+          autoFocus={!convSelected}
+          placeholder={!convSelected ? '输入问题开始新的对话…' : undefined}
+          onSend={(content) => {
+            if (convSelected) void send({ content, modelEntryId: modelEntryId ?? undefined });
+            else handleSendWithoutConversation(content);
+          }}
+          onStop={stop}
+          toolbar={
+            <ModelSelector
+              catalog={modelCatalog}
+              selectedId={modelEntryId}
+              selected={selectedModel}
+              onChange={selectModel}
+              disabled={view.status === 'streaming' || startingConversation}
+            />
+          }
+        />
+
+        {convSelected ? (
+          <CitationsDrawer
+            kbId={kbIdNum}
+            citations={drawerCitations}
+            open={drawerOpen && drawerCitations.length > 0}
+            seq={drawerSeq}
+            onSelect={openCitation}
+            onClose={closeCitationsDrawer}
+          />
+        ) : null}
       </section>
 
       {/* 删除会话二次确认 */}
@@ -553,8 +715,8 @@ export function KbChatPage() {
         onOpenChange={(open) => {
           if (!open) setPendingDelete(null);
         }}
-        title="删除会话"
-        description={`将删除会话「${pendingDelete?.title ?? ''}」及其全部消息与反馈记录，不可恢复。`}
+        title="删除对话"
+        description={`将删除对话「${pendingDelete?.title ?? ''}」及其全部消息与反馈记录，不可恢复。`}
         confirmLabel="删除"
         busy={deleteConv.isPending}
         onConfirm={handleDeleteConversation}

@@ -158,6 +158,22 @@ func TestDocListGetDelete(t *testing.T) {
 	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
 }
 
+// TestReindexAllEnqueuesReadyDocs 三期：全库重建索引只入队本库 ready 文档。
+func TestReindexAllEnqueuesReadyDocs(t *testing.T) {
+	e := newDocEnv(t)
+	ctx := context.Background()
+	e.docs.SeedDoc(10, model.DocTypeGit, model.DocStatusReady)
+	e.docs.SeedDoc(10, model.DocTypeUpload, model.DocStatusReady)
+	e.docs.SeedDoc(10, model.DocTypeGit, model.DocStatusFailed)
+	e.docs.SeedDoc(11, model.DocTypeGit, model.DocStatusReady) // 其他库
+
+	n, err := e.svc.ReindexAll(ctx, 1, 10, "ip")
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "仅本库 ready 文档入队")
+	assert.Len(t, e.queue.IDs, 2)
+	assert.Equal(t, 1, e.audit.CountAction("kb.reindex_all"))
+}
+
 func TestDocRetryReindexSyncGuards(t *testing.T) {
 	e := newDocEnv(t)
 	ctx := context.Background()

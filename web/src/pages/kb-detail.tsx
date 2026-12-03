@@ -20,6 +20,7 @@ import { RoleBadge } from '@/components/shared/role-badge';
 import { useAuth } from '@/hooks/use-auth';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { DocumentTable } from '@/components/documents/document-table';
+import { KbModelConfigTab } from '@/components/shared/kb-model-config-tab';
 import { useGroupsList, useGrantGroup, useKBGroupRoles, useRevokeGroup, useUpdateGroupRole } from '@/hooks/use-groups';
 
 type KBGroupRoleItem = components['schemas']['service.KBGroupRoleItem'];
@@ -538,9 +539,11 @@ export function KbDetailPage() {
   const detail = useKbDetail(kbIdNum);
 
   // R6 权限：my_role（库详情返回）+ is_admin（登录态）→ 按钮显隐唯一依据
-  const { mayIngest, mayManageContent, mayManageMembers } = useRole(detail.data?.my_role);
+  const { isAdmin, mayIngest, mayManageContent, mayManageMembers } = useRole(
+    detail.data?.my_role,
+  );
 
-  const [tab, setTab] = useState<'documents' | 'members'>('documents');
+  const [tab, setTab] = useState<'documents' | 'members' | 'model-config'>('documents');
   const [wizardOpen, setWizardOpen] = useState(false);
 
   // P1-3：记录最近访问（侧栏「最近访问」分组排序用）
@@ -595,16 +598,20 @@ export function KbDetailPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Link to={`/kbs/${kbIdNum}/search`} className={buttonVariants({ variant: 'outline' })}>
-                    <Search aria-hidden="true" />
-                    检索
-                  </Link>
-                  <Link to={`/kbs/${kbIdNum}/chat`} className={buttonVariants({ variant: 'outline' })}>
+                  {/* 核心任务优先：问答是唯一主按钮，检索/接入降为次级 */}
+                  <Link to={`/chat?kb=${kbIdNum}`} className={buttonVariants()}>
                     <MessageCircle aria-hidden="true" />
                     问答
                   </Link>
+                  <Link
+                    to={`/kbs/${kbIdNum}/search`}
+                    className={buttonVariants({ variant: 'outline' })}
+                  >
+                    <Search aria-hidden="true" />
+                    检索
+                  </Link>
                   {mayIngest ? (
-                    <Button onClick={() => setWizardOpen(true)}>
+                    <Button variant="outline" onClick={() => setWizardOpen(true)}>
                       <Plus aria-hidden="true" />
                       接入知识源
                     </Button>
@@ -660,6 +667,21 @@ export function KbDetailPage() {
                   成员管理
                 </button>
               ) : null}
+              {isAdmin ? (
+                <button
+                  type="button"
+                  className={cn(
+                    '-mb-px border-b-2 px-3 pb-2 pt-1 text-sm transition-colors',
+                    tab === 'model-config'
+                      ? 'border-[var(--accent)] font-medium text-[var(--foreground)]'
+                      : 'border-transparent text-[var(--muted)] hover:text-[var(--foreground)]',
+                  )}
+                  onClick={() => setTab('model-config')}
+                  aria-pressed={tab === 'model-config'}
+                >
+                  模型配置
+                </button>
+              ) : null}
             </div>
 
             {tab === 'documents' ? (
@@ -671,6 +693,7 @@ export function KbDetailPage() {
               />
             ) : null}
             {tab === 'members' ? <MembersTab kbId={kbIdNum} /> : null}
+            {tab === 'model-config' && isAdmin ? <KbModelConfigTab kbId={kbIdNum} /> : null}
           </>
         )}
       </QueryBoundary>

@@ -262,6 +262,102 @@ func (f *FakeModelCfgRepo) GetDefaultEntry(_ context.Context, purpose int16) (*m
 	return nil, nil, repo.ErrNotFound
 }
 
+func (f *FakeModelCfgRepo) ListChatModelRows(_ context.Context, userID int64) ([]repo.ChatModelRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnList != nil {
+		return nil, f.ErrOnList
+	}
+	rows := make([]repo.ChatModelRow, 0)
+	for _, e := range f.entries {
+		if e.Purpose != model.ModelPurposeChat {
+			continue
+		}
+		svc := f.services[e.ServiceID]
+		if svc == nil || !svc.Enabled {
+			continue
+		}
+		if svc.OwnerUserID != nil && *svc.OwnerUserID != userID {
+			continue
+		}
+		rows = append(rows, repo.ChatModelRow{
+			ID: e.ID, ServiceID: e.ServiceID, ServiceName: svc.Name, BaseURL: svc.BaseURL,
+			ModelName: e.ModelName, Params: e.Params, IsDefault: e.IsDefault,
+			OwnerUserID: svc.OwnerUserID, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		si, sj := rows[i].OwnerUserID == nil, rows[j].OwnerUserID == nil
+		if si != sj {
+			return si // 系统在前
+		}
+		if rows[i].IsDefault != rows[j].IsDefault {
+			return rows[i].IsDefault
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	return rows, nil
+}
+
+func (f *FakeModelCfgRepo) GetEntryWithService(_ context.Context, entryID int64) (*model.ModelEntry, *model.ModelService, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnEntryGet != nil {
+		return nil, nil, f.ErrOnEntryGet
+	}
+	e, ok := f.entries[entryID]
+	if !ok {
+		return nil, nil, repo.ErrNotFound
+	}
+	svc, ok := f.services[e.ServiceID]
+	if !ok {
+		return nil, nil, repo.ErrNotFound
+	}
+	cpE, cpS := *e, *svc
+	return &cpE, &cpS, nil
+}
+
+func (f *FakeModelCfgRepo) CreateServiceWithEntry(_ context.Context, s *model.ModelService, e *model.ModelEntry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnServiceCreate != nil {
+		return f.ErrOnServiceCreate
+	}
+	if f.ErrOnEntryCreate != nil {
+		return f.ErrOnEntryCreate
+	}
+	s.ID = f.nextSvc
+	f.nextSvc++
+	if s.CreatedAt.IsZero() {
+		s.CreatedAt = time.Now()
+		s.UpdatedAt = s.CreatedAt
+	}
+	cpS := *s
+	f.services[s.ID] = &cpS
+	e.ServiceID = s.ID
+	e.ID = f.nextEnt
+	f.nextEnt++
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = time.Now()
+		e.UpdatedAt = e.CreatedAt
+	}
+	cpE := *e
+	f.entries[e.ID] = &cpE
+	return nil
+}
+
+func (f *FakeModelCfgRepo) CountServicesByOwner(_ context.Context, userID int64) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for _, s := range f.services {
+		if s.OwnerUserID != nil && *s.OwnerUserID == userID {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *FakeModelCfgRepo) SetDefaultEntry(_ context.Context, purpose int16, entryID int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

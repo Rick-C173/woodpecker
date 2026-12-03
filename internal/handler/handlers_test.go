@@ -44,6 +44,7 @@ func setup(t *testing.T) *hEnv {
 	mcRepo := testutil.NewFakeModelCfgRepo()
 	mcTester := &testutil.FakeTester{}
 	mcSvc := service.NewModelConfigService(mcRepo, &testutil.FakeCipher{}, testutil.NewFakeCache(), mcTester, env.AuditSvc)
+	mcSvc.SetKBModelConfigRepo(env.KBs)
 	// M4：文档 handler（fake 存储与队列）
 	docDocs := testutil.NewFakeDocs()
 	docQueue := &testutil.FakeQueue{}

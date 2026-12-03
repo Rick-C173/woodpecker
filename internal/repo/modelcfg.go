@@ -34,6 +34,20 @@ type ModelEntryRow struct {
 	UpdatedAt   time.Time
 }
 
+// ChatModelRow 对话模型目录行（系统 + 本人私有）。
+type ChatModelRow struct {
+	ID          int64
+	ServiceID   int64
+	ServiceName string
+	BaseURL     string
+	ModelName   string
+	Params      []byte
+	IsDefault   bool
+	OwnerUserID *int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 // DefaultModelConfig 默认模型配置快照（供 Provider 工厂使用；APIKey 为解密后的明文）。
 type DefaultModelConfig struct {
 	EntryID   int64
@@ -155,6 +169,53 @@ func (r *ModelCfgRepo) GetDefaultEntry(ctx context.Context, purpose int16) (*mod
 		return nil, nil, err
 	}
 	return &e, &s, nil
+}
+
+// ListChatModelRows 当前用户可用的对话条目：系统条目（owner_user_id IS NULL）+ 本人私有，
+// 仅启用服务、purpose=chat。排序：系统在前、默认优先、id 升序。
+func (r *ModelCfgRepo) ListChatModelRows(ctx context.Context, userID int64) ([]ChatModelRow, error) {
+	const q = `
+SELECT e.id, e.service_id, s.name AS service_name, s.base_url, e.model_name, e.params,
+       e.is_default, s.owner_user_id, e.created_at, e.updated_at
+FROM model_entries e
+JOIN model_services s ON s.id = e.service_id
+WHERE e.purpose = ? AND s.enabled = TRUE
+  AND (s.owner_user_id IS NULL OR s.owner_user_id = ?)
+ORDER BY (s.owner_user_id IS NULL) DESC, e.is_default DESC, e.id ASC`
+	var rows []ChatModelRow
+	err := r.dbx(ctx).Raw(q, model.ModelPurposeChat, userID).Scan(&rows).Error
+	return rows, err
+}
+
+// GetEntryWithService 条目 + 所属服务（归属/启用校验用）。
+func (r *ModelCfgRepo) GetEntryWithService(ctx context.Context, entryID int64) (*model.ModelEntry, *model.ModelService, error) {
+	e, err := r.GetEntryByID(ctx, entryID)
+	if err != nil {
+		return nil, nil, err
+	}
+	s, err := r.GetServiceByID(ctx, e.ServiceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return e, s, nil
+}
+
+// CreateServiceWithEntry 事务内创建服务与条目（用户模型原子创建）。
+func (r *ModelCfgRepo) CreateServiceWithEntry(ctx context.Context, s *model.ModelService, e *model.ModelEntry) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(s).Error; err != nil {
+			return err
+		}
+		e.ServiceID = s.ID
+		return tx.Create(e).Error
+	})
+}
+
+// CountServicesByOwner 用户私有服务数（模型数量上限校验）。
+func (r *ModelCfgRepo) CountServicesByOwner(ctx context.Context, userID int64) (int64, error) {
+	var n int64
+	err := r.dbx(ctx).Model(&model.ModelService{}).Where("owner_user_id = ?", userID).Count(&n).Error
+	return n, err
 }
 
 // SetDefaultEntry 事务内切换默认：先清旧默认再设新默认（部分唯一索引保证每用途唯一）。

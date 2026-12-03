@@ -24,6 +24,7 @@ import { consumeSSE, SSEAbortError, type SSEEvent, SSETimeoutError } from '@/lib
 import { useChatStore } from '@/stores/chat-store';
 
 export type ConversationItem = components['schemas']['service.ConversationItem'];
+export type RecentConversationItem = components['schemas']['service.RecentConversationItem'];
 export type ConversationDetail = components['schemas']['service.ConversationDetail'];
 export type MessageItem = components['schemas']['service.MessageItem'];
 export type CitationItem = components['schemas']['service.CitationItem'];
@@ -42,6 +43,20 @@ export function useConversations(kbId: number, enabled = true) {
     },
     staleTime: 30_000,
     enabled: enabled && Number.isFinite(kbId) && kbId > 0,
+  });
+}
+
+/** 跨库最近会话（GET /conversations?limit=，首页「继续上次提问」）。 */
+export function useRecentConversations(limit = 5) {
+  return useQuery({
+    queryKey: qk.conversations.recent(limit),
+    queryFn: async (): Promise<RecentConversationItem[]> => {
+      const { data } = await api.GET('/api/v1/conversations', {
+        params: { query: { limit } },
+      });
+      return data?.items ?? [];
+    },
+    staleTime: 0,
   });
 }
 
@@ -184,6 +199,8 @@ export function useChatStream(kbId: number, cId: number) {
       regenerateMessageId?: number;
       continueMessageId?: number;
       baseContent?: string;
+      /** 显式选择的对话模型条目 ID（缺省 = 服务端默认/原回答记录的模型） */
+      modelEntryId?: number;
     }): Promise<void> => {
       const controller = new AbortController();
       useChatStore.getState().startStream(controller, {
@@ -200,11 +217,21 @@ export function useChatStream(kbId: number, cId: number) {
             ? `/api/v1/messages/${options.continueMessageId}/continue`
             : `/api/v1/conversations/${cId}/messages`;
 
+      const body =
+        options.content !== undefined || options.modelEntryId !== undefined
+          ? {
+              ...(options.content !== undefined ? { content: options.content } : {}),
+              ...(options.modelEntryId !== undefined
+                ? { model_entry_id: options.modelEntryId }
+                : {}),
+            }
+          : undefined;
+
       try {
         await consumeSSE(
           url,
           {
-            body: options.content !== undefined ? { content: options.content } : undefined,
+            body,
             headers: { Authorization: `Bearer ${getToken() ?? ''}` },
             signal: controller.signal,
           },

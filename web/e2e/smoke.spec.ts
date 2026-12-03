@@ -14,14 +14,18 @@ test.skip(!PASSWORD, '需要 E2E_PASSWORD（本地 e2e 环境账号，经环境�
 
 test('五步冒烟：登录 → 建库 → 上传 → 搜索 → 聊天', async ({ page }) => {
   test.setTimeout(420_000); // 摄取与问答依赖模型服务，放宽全局 120s
-  // ① 登录 → /kbs
+  // ① 登录 → 问答首页（首屏即可提问）
   await page.goto('/login');
   await page.getByPlaceholder('登录名、邮箱或手机号').fill(USERNAME);
   await page.getByPlaceholder('密码').fill(PASSWORD);
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(page).toHaveURL(/\/kbs$/);
-  await expect(page.getByRole('link', { name: '知识库', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByTestId('chat-home')).toBeVisible();
   await expect(page.getByTestId('command-palette-trigger')).toBeVisible();
+
+  // 管理资料：从侧栏进入知识库列表
+  await page.getByRole('link', { name: '知识库', exact: true }).click();
+  await expect(page).toHaveURL(/\/kbs$/);
 
   // ② 建库 → 详情（空态与页头可能各有一个「新建知识库」按钮）
   const kbName = `e2e-${Date.now()}`;

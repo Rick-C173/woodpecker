@@ -214,7 +214,7 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 				query = strings.TrimSpace(rw)
 			}
 		}
-		hits, err := search.HybridSearch(ctx, kb.ID, qvec, query, 50)
+		hits, err := search.HybridSearch(ctx, kb.ID, qvec, query, 50, 0)
 		require.NoError(t, err, tc.name)
 
 		rank := -1

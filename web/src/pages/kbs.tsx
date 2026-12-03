@@ -9,13 +9,13 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { FolderKanban, Globe2, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { FolderKanban, Globe2, MessageCircle, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { QueryBoundary } from '@/components/states/query-boundary';
 import { EmptyState } from '@/components/states/empty-state';
 import { PageHeader } from '@/components/shared/page-header';
 import { RoleBadge } from '@/components/shared/role-badge';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -345,34 +345,46 @@ export function KbsPage() {
                     <span aria-hidden="true">·</span>
                     <span>{fromNow(kb.updated_at) || '—'}</span>
                   </div>
-                  {isAdmin ? (
-                    /* 管理操作常驻（P1-1）：不依赖 hover，触屏/键盘可达 */
-                    <div className="mt-3 flex justify-end gap-1 border-t border-[var(--border)] pt-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openEdit(kb);
-                        }}
-                      >
-                        <Pencil aria-hidden="true" />
-                        编辑
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-[var(--destructive)]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDeleting(kb);
-                        }}
-                      >
-                        <Trash2 aria-hidden="true" />
-                        删除
-                      </Button>
-                    </div>
-                  ) : null}
+                  <div className="mt-3 flex flex-wrap items-center gap-1 border-t border-[var(--border)] pt-2">
+                    {/* 核心任务入口：所有用户都可直接向该库提问 */}
+                    <Link
+                      to={`/chat?kb=${kb.id}`}
+                      onClick={(e) => e.stopPropagation()}
+                      aria-label={`向「${kb.name ?? ''}」提问`}
+                      className={buttonVariants({ size: 'sm' })}
+                    >
+                      <MessageCircle aria-hidden="true" />
+                      提问
+                    </Link>
+                    {isAdmin ? (
+                      /* 管理操作常驻（P1-1）：不依赖 hover，触屏/键盘可达 */
+                      <div className="ml-auto flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEdit(kb);
+                          }}
+                        >
+                          <Pencil aria-hidden="true" />
+                          编辑
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-[var(--destructive)]"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleting(kb);
+                          }}
+                        >
+                          <Trash2 aria-hidden="true" />
+                          删除
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               ))}
             </div>

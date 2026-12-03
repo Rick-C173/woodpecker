@@ -19,6 +19,9 @@ const (
 	chatTopN          = 5    // 引用上限（PRD R5）
 	titleMaxRunes     = 50   // 会话标题截断（FR-09 首条提问摘要）
 	chatMaxAttempts   = 2    // 回答生成次数上限（引用编号越界时重试一次）
+
+	recentConvDefaultLimit = 10 // 最近会话默认条数
+	recentConvMaxLimit     = 50 // 最近会话最大条数
 )
 
 // ChatEvent SSE 事件（handler 序列化为 event/data 帧）。
@@ -40,6 +43,22 @@ type ConversationItem struct {
 	// 所属知识库 ID
 	KBID int64 `json:"kb_id"`
 	// 标题（默认取首条提问摘要，不超过 50 字）
+	Title string `json:"title"`
+	// 消息条数
+	MessageCount int64 `json:"message_count"`
+	// 最近活跃时间 RFC3339 UTC
+	UpdatedAt string `json:"updated_at"`
+}
+
+// RecentConversationItem 跨库最近会话条目（首页「继续上次提问」）。
+type RecentConversationItem struct {
+	// 会话 ID
+	ID int64 `json:"id"`
+	// 所属知识库 ID
+	KBID int64 `json:"kb_id"`
+	// 知识库名称
+	KBName string `json:"kb_name"`
+	// 标题（默认取首条提问摘要）
 	Title string `json:"title"`
 	// 消息条数
 	MessageCount int64 `json:"message_count"`
@@ -91,6 +110,7 @@ type ConvStore interface {
 	SaveConversation(ctx context.Context, c *model.Conversation) error
 	GetConversationByID(ctx context.Context, id int64) (*model.Conversation, error)
 	ListMine(ctx context.Context, kbID, userID int64) ([]repo.ConversationRow, error)
+	ListRecentByUser(ctx context.Context, userID int64, limit int, isAdmin bool) ([]repo.RecentConversationRow, error)
 	DeleteConversation(ctx context.Context, id int64) error
 	CreateMessage(ctx context.Context, m *model.Message) error
 	SaveMessage(ctx context.Context, m *model.Message) error
@@ -139,6 +159,33 @@ func NewChatService(store ConvStore, members ChatMemberChecker, resolver ChatCon
 	return &ChatService{store: store, members: members, resolver: resolver, streamer: streamer, search: search, now: time.Now}
 }
 
+// chatEntryResolver 可选能力：按条目解析用户可用的对话模型（对话模型选择一期）。
+type chatEntryResolver interface {
+	ResolveChatEntry(ctx context.Context, userID, entryID int64) (llm.ResolvedConfig, error)
+}
+
+// resolveChatConfig 对话模型解析：显式选择 > 原回答记录 > 全局默认。
+// 显式选择严格报错；记录模型不可用时静默回退默认（删除/停用后重新生成不阻断）。
+func (s *ChatService) resolveChatConfig(
+	ctx context.Context, userID int64, explicit, recorded *int64,
+) (llm.ResolvedConfig, error) {
+	if explicit != nil && *explicit > 0 {
+		r, ok := s.resolver.(chatEntryResolver)
+		if !ok {
+			return llm.ResolvedConfig{}, NewServiceError(CodeValidation, "当前配置不支持选择模型")
+		}
+		return r.ResolveChatEntry(ctx, userID, *explicit)
+	}
+	if recorded != nil && *recorded > 0 {
+		if r, ok := s.resolver.(chatEntryResolver); ok {
+			if cfg, err := r.ResolveChatEntry(ctx, userID, *recorded); err == nil {
+				return cfg, nil
+			}
+		}
+	}
+	return s.resolver.GetDefault(ctx, model.ModelPurposeChat)
+}
+
 // canAccess 会话访问规则（API设计.md §3.7）：非成员 404（不泄露库名）→ 他人会话 404 → 管理员放行。
 func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdmin bool) (*model.Conversation, error) {
 	c, err := s.store.GetConversationByID(ctx, convID)
@@ -183,6 +230,29 @@ func (s *ChatService) ListMine(ctx context.Context, kbID, userID int64) ([]Conve
 	for _, r := range rows {
 		items = append(items, ConversationItem{
 			ID: r.ID, KBID: r.KBID, Title: derefTitle(r.Title),
+			MessageCount: r.MessageCount, UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return items, nil
+}
+
+// ListRecent 跨库最近会话（当前用户；首页「继续上次提问」）。
+// limit 缺省 10，最大 50；非管理员隐藏已失去访问权限的私有库会话。
+func (s *ChatService) ListRecent(ctx context.Context, userID int64, isAdmin bool, limit int) ([]RecentConversationItem, error) {
+	if limit <= 0 {
+		limit = recentConvDefaultLimit
+	}
+	if limit > recentConvMaxLimit {
+		limit = recentConvMaxLimit
+	}
+	rows, err := s.store.ListRecentByUser(ctx, userID, limit, isAdmin)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]RecentConversationItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, RecentConversationItem{
+			ID: r.ID, KBID: r.KBID, KBName: r.KBName, Title: derefTitle(r.Title),
 			MessageCount: r.MessageCount, UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
 		})
 	}
