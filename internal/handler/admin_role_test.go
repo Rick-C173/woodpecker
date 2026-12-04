@@ -30,13 +30,18 @@ func TestAdminScopeRouteGuards(t *testing.T) {
 	h := setup(t)
 	seedAdmin(t, h, "sysadmin", "password8", model.UserRoleSysAdmin)
 	seedAdmin(t, h, "tenantadmin", "password8", model.UserRoleTenantAdmin)
+	seedAdmin(t, h, "opsviewer", "password8", model.UserRoleOpsViewer)
 
 	_, body := post(t, h.ts, "/api/v1/auth/login", "", map[string]any{"username": "sysadmin", "password": "password8"})
 	sysToken, _ := body["token"].(string)
 	_, body = post(t, h.ts, "/api/v1/auth/login", "", map[string]any{"username": "tenantadmin", "password": "password8"})
 	tenantToken, _ := body["token"].(string)
+	_, body = post(t, h.ts, "/api/v1/auth/login", "", map[string]any{"username": "opsviewer", "password": "password8"})
+	opsToken, _ := body["token"].(string)
+	assert.Equal(t, float64(model.UserRoleOpsViewer), body["role"], "登录响应携带运维员工角色")
 	require.NotEmpty(t, sysToken)
 	require.NotEmpty(t, tenantToken)
+	require.NotEmpty(t, opsToken)
 
 	// 后台管理员：系统设置可读，平台用户管理 403
 	sc, _ := get(t, h.ts, "/api/v1/admin/system/settings", sysToken)
@@ -59,4 +64,18 @@ func TestAdminScopeRouteGuards(t *testing.T) {
 	assert.Equal(t, 200, sc)
 	sc, _ = get(t, h.ts, "/api/v1/admin/platform/audit-logs", sysToken)
 	assert.Equal(t, 403, sc)
+
+	// P3 运维员工只读：后台读接口 200，写接口 403；平台/业务管理 403
+	sc, _ = get(t, h.ts, "/api/v1/admin/system/settings", opsToken)
+	assert.Equal(t, 200, sc)
+	sc, _ = get(t, h.ts, "/api/v1/admin/system/feature-flags", opsToken)
+	assert.Equal(t, 200, sc)
+	sc, _ = patch(t, h.ts, "/api/v1/admin/system/feature-flags", opsToken, map[string]any{
+		"flags": map[string]bool{"file_preview": false},
+	})
+	assert.Equal(t, 403, sc)
+	sc, _ = get(t, h.ts, "/api/v1/admin/platform/users", opsToken)
+	assert.Equal(t, 403, sc)
+	sc, _ = get(t, h.ts, "/api/v1/admin/users", opsToken)
+	assert.Equal(t, 403, sc, "旧管理接口不向运维员工开放")
 }

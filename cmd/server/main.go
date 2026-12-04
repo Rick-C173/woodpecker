@@ -208,6 +208,9 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	settings := repo.NewSettingRepo(db)
 	issuer := jwt.NewIssuer(cfg.JWTSecret, time.Duration(cfg.JWTTLHours)*time.Hour)
 	authSvc := service.NewAuthService(users, settings, auditSvc, issuer)
+	// 站内通知（P3）：邀请接受、文档摄取完成等事件；写入失败不影响主流程。
+	notifSvc := service.NewNotificationService(repo.NewNotificationRepo(db))
+	authSvc.SetNotifier(notifSvc)
 	// 正式引导（env/web）接管首管理员创建：关闭旧的「首个注册者自动成为管理员」。
 	authSvc.SetAllowFirstUserAdmin(false)
 	adminSvc := service.NewUserAdminService(users, auditSvc)
@@ -331,6 +334,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		Ops:              handler.NewOpsHandler(cfg, db, kvCache.Ping, flagSvc),
 		PlatformOverview: handler.NewPlatformOverviewHandler(platformOverviewSvc),
 		GlobalSearch:     handler.NewGlobalSearchHandler(globalSearchSvc),
+		Notifications:    handler.NewNotificationHandler(notifSvc),
 		UserRepo:         users,
 		Issuer:           issuer,
 		KBLookup:         kbs,

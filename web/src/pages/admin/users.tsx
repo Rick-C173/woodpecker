@@ -77,6 +77,7 @@ function StatusBadge({ status }: { status?: number }) {
 function AdminBadge({ role }: { role?: number }) {
   if (role === 1) return <span className="badge role-admin">后台管理员</span>;
   if (role === 2) return <span className="badge role-admin">平台管理员</span>;
+  if (role === 3) return <span className="badge role-admin">运维员工（只读）</span>;
   return <span className="text-xs text-[var(--faint)]">—</span>;
 }
 
@@ -307,7 +308,7 @@ export function AdminUsersPage() {
                     const enabled = u.status === 1;
                     const role = u.role ?? (u.is_admin ? 2 : 0);
                     const targetIsAdmin = role !== 0;
-                    const isSysAdmin = role === 1;
+                    const isBackofficeRole = role === 1 || role === 3;
                     return (
                       <TableRow key={u.id} data-testid="user-row">
                         <TableCell className="font-medium">
@@ -337,7 +338,7 @@ export function AdminUsersPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={patchUser.isPending || isSysAdmin}
+                              disabled={patchUser.isPending || isBackofficeRole}
                               onClick={() =>
                                 handlePatch(
                                   u.id ?? 0,
@@ -346,7 +347,7 @@ export function AdminUsersPage() {
                                 )
                               }
                               title={
-                                isSysAdmin
+                                isBackofficeRole
                                   ? '后台管理员不可由平台管理员禁用'
                                   : enabled
                                     ? '禁用（USER_002：不能禁用自己）'
@@ -358,7 +359,7 @@ export function AdminUsersPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={patchUser.isPending || isSysAdmin}
+                              disabled={patchUser.isPending || isBackofficeRole}
                               onClick={() =>
                                 handlePatch(
                                   u.id ?? 0,
@@ -367,7 +368,7 @@ export function AdminUsersPage() {
                                 )
                               }
                               title={
-                                isSysAdmin
+                                isBackofficeRole
                                   ? '后台管理员由启动引导 / CLI 管理，平台管理员不可操作'
                                   : targetIsAdmin
                                     ? '撤销平台管理员（USER_003：最后管理员保护）'
@@ -389,11 +390,11 @@ export function AdminUsersPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              disabled={isSysAdmin}
+                              disabled={isBackofficeRole}
                               onClick={() =>
                                 setPendingReset({ id: u.id ?? 0, username: u.username ?? '' })
                               }
-                              title={isSysAdmin ? '后台管理员不可由平台管理员重置密码' : '重置密码（生成一次性初始密码）'}
+                              title={isBackofficeRole ? '后台管理员不可由平台管理员重置密码' : '重置密码（生成一次性初始密码）'}
                             >
                               <KeyRound aria-hidden="true" />
                               重置密码

@@ -1,7 +1,7 @@
 // adminctl 管理员恢复工具（仅服务器文件权限可用，不暴露 HTTP）：
 //
 //	adminctl list
-//	adminctl set-role --username <u> --role user|sysadmin|tenant_admin
+//	adminctl set-role --username <u> --role user|sysadmin|tenant_admin|ops_viewer
 //	adminctl reset-password --username <u>
 //	adminctl bootstrap            # 按 BOOTSTRAP_MODE=env 的配置补齐缺失管理员
 //
@@ -61,7 +61,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `用法:
   adminctl list
-  adminctl set-role --username <u> --role user|sysadmin|tenant_admin
+  adminctl set-role --username <u> --role user|sysadmin|tenant_admin|ops_viewer
   adminctl reset-password --username <u>
   adminctl bootstrap`)
 }
@@ -84,7 +84,7 @@ func list(users *repo.UserRepo) {
 func setRole(cfg *config.Config, users *repo.UserRepo, audit *service.AuditService, args []string) {
 	fs := flag.NewFlagSet("set-role", flag.ExitOnError)
 	username := fs.String("username", "", "登录名")
-	role := fs.String("role", "", "user|sysadmin|tenant_admin")
+	role := fs.String("role", "", "user|sysadmin|tenant_admin|ops_viewer")
 	_ = fs.Parse(args)
 	if *username == "" || *role == "" {
 		fs.Usage()
@@ -98,6 +98,8 @@ func setRole(cfg *config.Config, users *repo.UserRepo, audit *service.AuditServi
 		r = model.UserRoleSysAdmin
 	case "tenant_admin":
 		r = model.UserRoleTenantAdmin
+	case "ops_viewer":
+		r = model.UserRoleOpsViewer
 	default:
 		fatal("角色非法", fmt.Errorf("%s", *role))
 	}
@@ -106,7 +108,7 @@ func setRole(cfg *config.Config, users *repo.UserRepo, audit *service.AuditServi
 		fatal("用户不存在", err)
 	}
 	u.AdminRole = r
-	u.IsAdmin = r != model.UserRoleUser
+	u.IsAdmin = model.IsManagementAdmin(r)
 	u.TokenVersion++
 	if err := users.Save(context.Background(), u); err != nil {
 		fatal("更新角色失败", err)
@@ -172,6 +174,8 @@ func roleName(r int16) string {
 		return "sysadmin"
 	case model.UserRoleTenantAdmin:
 		return "tenant_admin"
+	case model.UserRoleOpsViewer:
+		return "ops_viewer"
 	default:
 		return "user"
 	}

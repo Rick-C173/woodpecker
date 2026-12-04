@@ -419,7 +419,7 @@ func (s *OIDCService) ExchangeToken(ctx context.Context, code string) (*AuthResu
 		UserID:             u.ID,
 		Username:           u.Username,
 		DisplayName:        u.DisplayName,
-		IsAdmin:            u.EffectiveAdminRole() != 0,
+		IsAdmin:            u.IsManagementAdmin(),
 		AdminRole:          u.EffectiveAdminRole(),
 		MustChangePassword: u.MustChangePassword,
 	}, nil

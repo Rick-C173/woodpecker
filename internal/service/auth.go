@@ -65,7 +65,14 @@ type AuthService struct {
 	allowLegacyBootstrap bool
 	// features 功能开关（P1）：非 nil 时自助注册以开关为准，settings 仅作回退。
 	features FeatureGate
+	// notifier 站内通知（P3）：nil=不发送。
+	notifier NotificationWriter
 	now      func() time.Time
+}
+
+// NotificationWriter 站内通知写入（service.NotificationService 满足）。
+type NotificationWriter interface {
+	Notify(ctx context.Context, userID int64, typ, title, body, link string)
 }
 
 func NewAuthService(users UserRepo, settings SettingRepo, audit *AuditService, issuer *jwt.Issuer) *AuthService {
@@ -80,6 +87,9 @@ func (s *AuthService) SetInvites(invites InviteLookup) { s.invites = invites }
 
 // SetFeatureFlags 注入功能开关（P1）：自助注册以开关表为准，nil 时回退 settings 旧键。
 func (s *AuthService) SetFeatureFlags(features FeatureGate) { s.features = features }
+
+// SetNotifier 注入站内通知（P3）：邀请接受等事件通知相关用户。
+func (s *AuthService) SetNotifier(n NotificationWriter) { s.notifier = n }
 
 // SetClock 注入时钟（测试用）。
 func (s *AuthService) SetClock(now func() time.Time) { s.now = now }
@@ -105,7 +115,7 @@ func (s *AuthService) result(u *model.User) (*AuthResult, error) {
 	return &AuthResult{
 		Token:              token,
 		MustChangePassword: u.MustChangePassword,
-		IsAdmin:            u.EffectiveAdminRole() != 0,
+		IsAdmin:            u.IsManagementAdmin(),
 		AdminRole:          u.EffectiveAdminRole(),
 		UserID:             u.ID,
 		Username:           u.Username,
@@ -305,6 +315,10 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 	}
 	s.audit.Record(ctx, &u.ID, "user.register", "user", &u.ID,
 		map[string]any{"username": username, "email": email, "via_invite": true, "role": role}, ip)
+	if s.notifier != nil && m.CreatedBy > 0 && m.CreatedBy != u.ID {
+		s.notifier.Notify(ctx, m.CreatedBy, "invite.accepted", "邀请已接受",
+			fmt.Sprintf("%s 已接受邀请并加入", username), "/platform/users")
+	}
 	return s.result(u)
 }
 

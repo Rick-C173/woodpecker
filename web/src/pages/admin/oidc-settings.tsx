@@ -11,6 +11,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { api } from '@/api/client';
+import { useAuth } from '@/hooks/use-auth';
+import { adminRoleOf } from '@/lib/auth';
 
 type OidcSettingsReq = Partial<{
   enabled: boolean;
@@ -50,6 +52,8 @@ function toastError(e: unknown): void {
 }
 
 export function AdminOidcSettingsPage() {
+  const { user } = useAuth();
+  const readOnly = adminRoleOf(user) === 3;
   const [cfg, setCfg] = useState<OidcSettingsView>({
     enabled: false,
     issuer: '',
@@ -178,6 +182,12 @@ export function AdminOidcSettingsPage() {
         </p>
       </div>
 
+      {readOnly ? (
+        <p className="mb-4 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--hover-bg)] px-3 py-2 text-xs text-[var(--muted)]">
+          运维员工为只读角色，可查看 SSO 配置但不能修改或测试。
+        </p>
+      ) : null}
+
       <section className="mb-6 space-y-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
         <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
           <div>
@@ -189,6 +199,7 @@ export function AdminOidcSettingsPage() {
           <div className="flex items-center gap-2">
             <Switch
               checked={cfg.enabled === true}
+              disabled={readOnly}
               onCheckedChange={(checked) => setCfg({ ...cfg, enabled: checked })}
               aria-label="启用 SSO 登录"
               data-testid="oidc-enabled-toggle"
@@ -197,7 +208,8 @@ export function AdminOidcSettingsPage() {
           </div>
         </div>
 
-        <div className="grid gap-2">
+        <fieldset disabled={readOnly} className="space-y-4">
+          <div className="grid gap-2">
           <Label htmlFor="oidc-issuer">Issuer *</Label>
           <Input
             id="oidc-issuer"
@@ -323,6 +335,7 @@ export function AdminOidcSettingsPage() {
             {saving ? '保存中…' : '保存配置'}
           </Button>
         </div>
+        </fieldset>
       </section>
 
       <section className="space-y-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
@@ -330,7 +343,7 @@ export function AdminOidcSettingsPage() {
         <p className="text-xs text-[var(--muted)]">
           拉取 IdP 发现文档验证可达性（使用已保存配置，无需先保存修改）。
         </p>
-        <Button variant="outline" onClick={handleTest} disabled={testing} data-testid="test-oidc">
+        <Button variant="outline" onClick={handleTest} disabled={testing || readOnly} data-testid="test-oidc">
           {testing ? '测试中…' : '测试连接'}
         </Button>
         {testResult ? (

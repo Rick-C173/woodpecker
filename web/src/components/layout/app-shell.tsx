@@ -12,6 +12,7 @@ import { Fragment, useEffect, useMemo } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
+  Bell,
   Bird,
   BookMarked,
   Bot,
@@ -41,6 +42,12 @@ import { clearAvatarCache } from '@/lib/avatar';
 import { clearKbIconCache } from '@/lib/kb-icon';
 import { displayNameOf } from '@/lib/display';
 import { getRecentKbIds } from '@/lib/recent-kbs';
+import { fromNow } from '@/lib/time';
+import {
+  useMarkAllNotificationsRead,
+  useMarkNotificationRead,
+  useNotifications,
+} from '@/hooks/use-notifications';
 import type { components } from '@/api/schema';
 import { UserAvatar } from '@/components/shared/user-avatar';
 import { KbAvatar } from '@/components/shared/kb-avatar';
@@ -70,6 +77,7 @@ import { cn } from '@/lib/utils';
 const SIDEBAR_KB_LIMIT = 8;
 
 type KBItem = components['schemas']['service.KBItem'];
+type NotificationItem = components['schemas']['service.NotificationItem'];
 
 const COLLAPSE_SPAN =
   'min-w-0 overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)]';
@@ -284,6 +292,15 @@ function ShellInner() {
 
   // 未登录（守卫跳转瞬间）不发列表请求，避免 401 噪音；管理端也需要知识库列表（全局新建入口）
   const kbs = useKbsList(isLoggedIn());
+  // 站内通知（P3）：30s 轮询未读数；仅登录后请求
+  const notifications = useNotifications(isLoggedIn());
+  const markNotificationRead = useMarkNotificationRead();
+  const markAllNotificationsRead = useMarkAllNotificationsRead();
+  const unreadCount = notifications.data?.unread_count ?? 0;
+  const handleNotification = (n: NotificationItem) => {
+    if (!n.read && typeof n.id === 'number') markNotificationRead.mutate(n.id);
+    if (n.link) navigate(n.link);
+  };
 
   // P1-3：真实「最近访问」——按 localStorage 记录的访问顺序置顶，其余保持服务端顺序
   const orderedKbs = useMemo(() => {
@@ -320,14 +337,16 @@ function ShellInner() {
   // 展示名：昵称优先，未设置回退登录名（资料页保存后经 updateAuthUser 即时刷新）
   const displayName = displayNameOf(user);
   const role = adminRoleOf(user);
-  const roleName = role === 1 ? '后台管理员' : role === 2 ? '平台管理员' : '普通用户';
-  const navGroups = adminNavGroups(role === 1 ? 'sysadmin' : role === 2 ? 'tenant_admin' : null);
-  const adminHome = adminHomeFor(role === 1 ? 'sysadmin' : role === 2 ? 'tenant_admin' : null);
+  const roleName =
+    role === 1 ? '后台管理员' : role === 2 ? '平台管理员' : role === 3 ? '运维员工（只读）' : '普通用户';
+  const roleKey = role === 1 ? 'sysadmin' : role === 2 ? 'tenant_admin' : role === 3 ? 'ops_viewer' : null;
+  const navGroups = adminNavGroups(roleKey);
+  const adminHome = adminHomeFor(roleKey);
 
   // 顶栏全局新建（P2）：知识库/邀请成员仅平台管理员；接入知识源需至少一个可编辑库。
   const editableKb = useMemo(() => {
     const all = kbs.data ?? [];
-    if (role === 1) return null;
+    if (role === 1 || role === 3) return null;
     if (role === 2) return all[0] ?? null;
     return all.find((kb) => kb.my_role === 'owner' || kb.my_role === 'editor') ?? null;
   }, [kbs.data, role]);
@@ -546,6 +565,74 @@ function ShellInner() {
             <span className="flex-1 text-left">搜索或跳转…</span>
             <kbd className="rounded border border-[var(--border)] px-1 text-[10px]">Ctrl K</kbd>
           </button>
+          {/* 站内通知（P3）：未读角标 + 下拉列表 */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-testid="notifications-trigger"
+                aria-label={unreadCount > 0 ? `通知（${unreadCount} 条未读）` : '通知'}
+                title="通知"
+                className="relative flex size-8 flex-none items-center justify-center rounded-[var(--radius-sm)] text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)]"
+              >
+                <Bell className="size-4" aria-hidden />
+                {unreadCount > 0 ? (
+                  <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--destructive)] px-1 text-[9px] font-semibold leading-none text-white">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                ) : null}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-80 p-0">
+              <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-2">
+                <span className="text-sm font-semibold">通知</span>
+                {unreadCount > 0 ? (
+                  <button
+                    type="button"
+                    className="text-xs text-[var(--accent-text)] hover:underline disabled:opacity-50"
+                    disabled={markAllNotificationsRead.isPending}
+                    onClick={() => markAllNotificationsRead.mutate()}
+                  >
+                    全部已读
+                  </button>
+                ) : null}
+              </div>
+              <div className="max-h-80 overflow-y-auto">
+                {(notifications.data?.items ?? []).length === 0 ? (
+                  <p className="px-3 py-8 text-center text-sm text-[var(--faint)]">暂无通知</p>
+                ) : (
+                  (notifications.data?.items ?? []).map((n) => (
+                    <DropdownMenuItem
+                      key={n.id}
+                      className="items-start gap-2 rounded-none border-b border-[var(--border)] px-3 py-2"
+                      onSelect={() => handleNotification(n)}
+                    >
+                      <span
+                        className={
+                          'mt-1.5 size-1.5 shrink-0 rounded-full ' +
+                          (n.read ? 'bg-transparent' : 'bg-[var(--accent)]')
+                        }
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-medium">{n.title}</span>
+                          <span className="shrink-0 text-[10px] text-[var(--faint)]">
+                            {fromNow(n.created_at) || ''}
+                          </span>
+                        </span>
+                        {n.body ? (
+                          <span className="mt-0.5 line-clamp-2 block text-xs text-[var(--muted)]">
+                            {n.body}
+                          </span>
+                        ) : null}
+                      </span>
+                    </DropdownMenuItem>
+                  ))
+                )}
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
           {showCreateMenu ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

@@ -34,7 +34,7 @@ func NewGlobalSearchHandler(svc *service.GlobalSearchService) *GlobalSearchHandl
 //	@Security	BearerAuth
 func (h *GlobalSearchHandler) Get(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "5"))
-	isAdmin := middleware.AdminRole(c) != 0
+	isAdmin := middleware.IsManagementAdmin(c)
 	res, err := h.svc.Search(c.Request.Context(), middleware.UserID(c), isAdmin, c.Query("q"), limit)
 	if err != nil {
 		httpx.FailServiceError(c, err)

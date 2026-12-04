@@ -47,6 +47,8 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	pipeline := NewPipeline(docs, settings, cipher, modelCfgSvc, llm.NewOpenAIProvider(), queue)
 	pipeline.SetUploadDir(cfg.UploadDir)
+	// 站内通知（P3）：摄取完成/最终失败通知文档创建人。
+	pipeline.SetNotifier(service.NewNotificationService(repo.NewNotificationRepo(db)))
 	// 上传暂存 BlobStore（阶段三-8）：统一走 Store（local 即 UPLOAD_DIR 本地目录，重复构造无害）。
 	blobs, err := blobstore.FromConfig(cfg)
 	if err != nil {

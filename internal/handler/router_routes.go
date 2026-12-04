@@ -110,6 +110,13 @@ func registerUserScope(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) 
 	if d.GlobalSearch != nil {
 		mustChangeOK.GET("/search", featureGate(d, service.FeatureGlobalSearch), d.GlobalSearch.Get)
 	}
+
+	// 站内通知（P3）：列表/单人已读/全部已读，仅本人。
+	if d.Notifications != nil {
+		mustChangeOK.GET("/notifications", d.Notifications.List)
+		mustChangeOK.POST("/notifications/:id/read", d.Notifications.Read)
+		mustChangeOK.POST("/notifications/read-all", d.Notifications.ReadAll)
+	}
 	return mustChangeOK
 }
 
@@ -223,107 +230,108 @@ func registerConversations(mustChangeOK *gin.RouterGroup, d Deps) {
 }
 
 // registerAdmin 管理员域：用户/邀请/邮件配置/用户组/OIDC 配置/模型服务/系统设置与审计反馈。
-// 中间件顺序：Auth → 限流 → Admin → 强制改密（限流必须在 Auth 之后才能取到 user key，P2-30）；
-// 越权优先返回 FORBIDDEN（不向无权限者泄露账号改密状态）。
+// 中间件顺序：Auth → 限流 → 强制改密（限流必须在 Auth 之后才能取到 user key，P2-30）；
+// 组级不再统一要求管理类管理员：/admin/system 读接口允许运维员工（P3），
+// /admin/platform 与旧 /admin/* 分别按角色收紧。
 func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 	admin := v1.Group("/admin",
 		middleware.Auth(d.Issuer, userLookup(d.UserRepo), apiTokenLookup(d.Tokens)),
 		limiter.Handler(middleware.UserKey),
 		middleware.RequireTokenWrite(),
-		middleware.Admin(),
-		middleware.RequirePasswordChanged(),
 	)
 	{
 		au := d.Admin
-		// 旧路径兼容期：系统/安全类接口收紧为后台管理员；业务接口保持任一管理员，
-		// 前端已全部切换到 /admin/platform/* 与 /admin/system/*。
+		// 旧路径兼容期：仅管理类管理员可访问（运维员工只读不进入旧接口）。
+		legacy := admin.Group("", middleware.Admin(), middleware.RequirePasswordChanged())
+		// 旧系统/安全类接口收紧为后台管理员；业务接口保持管理类管理员。
 		requireSys := middleware.RequireSysAdmin()
-		admin.GET("/users", au.List)
-		admin.POST("/users", au.Create)
-		admin.PATCH("/users/:id", au.Patch)
-		admin.POST("/users/:id/reset-password", au.ResetPassword)
+		legacy.GET("/users", au.List)
+		legacy.POST("/users", au.Create)
+		legacy.PATCH("/users/:id", au.Patch)
+		legacy.POST("/users/:id/reset-password", au.ResetPassword)
 		// M10：邮箱邀请制（FR-16）
 		if d.Invite != nil {
-			admin.POST("/invitations", d.Invite.CreateInvitations)
-			admin.GET("/invitations", d.Invite.ListInvitations)
-			admin.POST("/invitations/:id/resend", d.Invite.ResendInvitation)
-			admin.DELETE("/invitations/:id", d.Invite.RevokeInvitation)
-			admin.GET("/email-settings", d.Invite.GetEmailSettings)
-			admin.PATCH("/email-settings", d.Invite.UpdateEmailSettings)
-			admin.POST("/email-settings/test", d.Invite.TestEmail)
+			legacy.POST("/invitations", d.Invite.CreateInvitations)
+			legacy.GET("/invitations", d.Invite.ListInvitations)
+			legacy.POST("/invitations/:id/resend", d.Invite.ResendInvitation)
+			legacy.DELETE("/invitations/:id", d.Invite.RevokeInvitation)
+			legacy.GET("/email-settings", d.Invite.GetEmailSettings)
+			legacy.PATCH("/email-settings", d.Invite.UpdateEmailSettings)
+			legacy.POST("/email-settings/test", d.Invite.TestEmail)
 		}
 
 		// M12：用户组（FR-18，管理员）
 		if d.Groups != nil {
 			gp := d.Groups
-			admin.GET("/groups", gp.List)
-			admin.POST("/groups", gp.Create)
-			admin.PATCH("/groups/:id", gp.Update)
-			admin.DELETE("/groups/:id", gp.Delete)
-			admin.GET("/groups/:id/members", gp.ListMembers)
-			admin.POST("/groups/:id/members", gp.AddMember)
-			admin.DELETE("/groups/:id/members/:user", gp.RemoveMember)
+			legacy.GET("/groups", gp.List)
+			legacy.POST("/groups", gp.Create)
+			legacy.PATCH("/groups/:id", gp.Update)
+			legacy.DELETE("/groups/:id", gp.Delete)
+			legacy.GET("/groups/:id/members", gp.ListMembers)
+			legacy.POST("/groups/:id/members", gp.AddMember)
+			legacy.DELETE("/groups/:id/members/:user", gp.RemoveMember)
 		}
 
 		// M13：OIDC 配置（FR-19，后台管理员）
 		if d.OIDC != nil {
-			admin.GET("/oidc-settings", requireSys, d.OIDC.GetOidcSettings)
-			admin.PATCH("/oidc-settings", requireSys, d.OIDC.PatchOidcSettings)
-			admin.POST("/oidc-settings/test", requireSys, d.OIDC.TestOidcSettings)
+			legacy.GET("/oidc-settings", requireSys, d.OIDC.GetOidcSettings)
+			legacy.PATCH("/oidc-settings", requireSys, d.OIDC.PatchOidcSettings)
+			legacy.POST("/oidc-settings/test", requireSys, d.OIDC.TestOidcSettings)
 		}
 
 		// 模型服务配置（FR-12）
 		mc := d.ModelCfg
-		admin.GET("/model-services", mc.ListServices)
-		admin.POST("/model-services", mc.CreateService)
-		admin.PATCH("/model-services/:id", mc.UpdateService)
-		admin.DELETE("/model-services/:id", mc.DeleteService)
-		admin.POST("/model-services/:id/test", mc.TestConnection)
-		admin.GET("/model-entries", mc.ListEntries)
-		admin.POST("/model-entries", mc.CreateEntry)
-		admin.PATCH("/model-entries/:id", mc.UpdateEntry)
-		admin.DELETE("/model-entries/:id", mc.DeleteEntry)
+		legacy.GET("/model-services", mc.ListServices)
+		legacy.POST("/model-services", mc.CreateService)
+		legacy.PATCH("/model-services/:id", mc.UpdateService)
+		legacy.DELETE("/model-services/:id", mc.DeleteService)
+		legacy.POST("/model-services/:id/test", mc.TestConnection)
+		legacy.GET("/model-entries", mc.ListEntries)
+		legacy.POST("/model-entries", mc.CreateEntry)
+		legacy.PATCH("/model-entries/:id", mc.UpdateEntry)
+		legacy.DELETE("/model-entries/:id", mc.DeleteEntry)
 
 		// 系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15，API设计.md §3.4）
 		if d.AdminSettings != nil {
 			as := d.AdminSettings
-			admin.GET("/settings", requireSys, as.Get)
-			admin.PATCH("/settings", requireSys, as.Update)
-			admin.GET("/audit-logs", requireSys, as.ListAuditLogs)
-			admin.GET("/feedbacks", as.ListFeedbacks)
+			legacy.GET("/settings", requireSys, as.Get)
+			legacy.PATCH("/settings", requireSys, as.Update)
+			legacy.GET("/audit-logs", requireSys, as.ListAuditLogs)
+			legacy.GET("/feedbacks", as.ListFeedbacks)
 			// G5 反馈统计：总量/近 7/30 天 + 原因分布 + 按库 Top-10
-			admin.GET("/feedbacks/stats", as.FeedbackStats)
+			legacy.GET("/feedbacks/stats", as.FeedbackStats)
 		}
 
-		// 双管理员分壳（P0/P1）：旧 /admin/* 保留一个版本兼容（系统类已收紧为后台管理员），
-		// 新前缀 /admin/system/* 与 /admin/platform/* 按角色严格守卫。
-		system := admin.Group("/system", middleware.RequireSysAdmin())
+		// 后台分壳（P1/P3）：/admin/system 读接口允许后台管理员与运维员工（只读）；
+		// 写接口仍仅后台管理员（sysadmin）。平台管理员一律不可见。
+		systemRead := admin.Group("/system", middleware.RequireBackofficeRead(), middleware.RequirePasswordChanged())
+		systemWrite := admin.Group("/system", middleware.RequireSysAdmin(), middleware.RequirePasswordChanged())
 		if d.AdminSettings != nil {
-			system.GET("/settings", d.AdminSettings.Get)
-			system.PATCH("/settings", d.AdminSettings.Update)
-			system.GET("/audit-logs", d.AdminSettings.ListAuditLogs)
+			systemRead.GET("/settings", d.AdminSettings.Get)
+			systemWrite.PATCH("/settings", d.AdminSettings.Update)
+			systemRead.GET("/audit-logs", d.AdminSettings.ListAuditLogs)
 		}
 		if d.OIDC != nil {
-			system.GET("/oidc-settings", d.OIDC.GetOidcSettings)
-			system.PATCH("/oidc-settings", d.OIDC.PatchOidcSettings)
-			system.POST("/oidc-settings/test", d.OIDC.TestOidcSettings)
+			systemRead.GET("/oidc-settings", d.OIDC.GetOidcSettings)
+			systemWrite.PATCH("/oidc-settings", d.OIDC.PatchOidcSettings)
+			systemWrite.POST("/oidc-settings/test", d.OIDC.TestOidcSettings)
 		}
 		// P1：运维概览、功能开关、邮件健康、反馈聚合（后台管理员只读统计，不看正文）
 		if d.Ops != nil {
-			system.GET("/ops/overview", d.Ops.Overview)
+			systemRead.GET("/ops/overview", d.Ops.Overview)
 		}
 		if d.FeatureFlags != nil {
-			system.GET("/feature-flags", d.FeatureFlags.List)
-			system.PATCH("/feature-flags", d.FeatureFlags.Patch)
+			systemRead.GET("/feature-flags", d.FeatureFlags.List)
+			systemWrite.PATCH("/feature-flags", d.FeatureFlags.Patch)
 		}
 		if d.Invite != nil {
-			system.GET("/email-health", d.Invite.EmailHealth)
+			systemRead.GET("/email-health", d.Invite.EmailHealth)
 		}
 		if d.AdminSettings != nil {
-			system.GET("/feedback-stats", d.AdminSettings.SystemFeedbackStats)
+			systemRead.GET("/feedback-stats", d.AdminSettings.SystemFeedbackStats)
 		}
 
-		platform := admin.Group("/platform", middleware.RequireTenantAdmin())
+		platform := admin.Group("/platform", middleware.RequireTenantAdmin(), middleware.RequirePasswordChanged())
 		// P1：平台首页（业务计数 + 引导清单 + 最近反馈）
 		if d.PlatformOverview != nil {
 			platform.GET("/overview", d.PlatformOverview.Get)

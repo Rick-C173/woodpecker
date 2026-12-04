@@ -10,6 +10,8 @@ import { QueryBoundary } from '@/components/states/query-boundary';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { useFeatureFlags, usePatchFeatureFlags } from '@/hooks/use-admin';
+import { useAuth } from '@/hooks/use-auth';
+import { adminRoleOf } from '@/lib/auth';
 
 const CONFIRM_HINTS: Record<string, string> = {
   self_register: '关闭后登录页自助注册立即失效；已注册账号不受影响。',
@@ -22,6 +24,8 @@ const CONFIRM_HINTS: Record<string, string> = {
 };
 
 export function BackofficeFeatureFlagsPage() {
+  const { user } = useAuth();
+  const readOnly = adminRoleOf(user) === 3;
   const flags = useFeatureFlags();
   const patch = usePatchFeatureFlags();
 
@@ -41,6 +45,11 @@ export function BackofficeFeatureFlagsPage() {
         title="功能开关"
         description="运行时启停可选能力；每次变更记入审计（feature_flag.update），后端入口同步生效。"
       />
+      {readOnly ? (
+        <p className="mb-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--hover-bg)] px-3 py-2 text-xs text-[var(--muted)]">
+          运维员工为只读角色，只能查看开关状态，修改请由后台管理员操作。
+        </p>
+      ) : null}
       <QueryBoundary
         query={flags}
         skeleton={
@@ -77,7 +86,7 @@ export function BackofficeFeatureFlagsPage() {
                   <span className="text-xs text-[var(--muted)]">{item.enabled ? '已开启' : '已关闭'}</span>
                   <Switch
                     checked={item.enabled}
-                    disabled={patch.isPending}
+                    disabled={patch.isPending || readOnly}
                     onCheckedChange={(checked) => toggle(item.key, checked)}
                     aria-label={`${item.description || item.key} 开关`}
                   />

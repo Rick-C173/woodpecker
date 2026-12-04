@@ -26,7 +26,7 @@ import {
   Wrench,
 } from 'lucide-react';
 
-export type AdminRoleName = 'sysadmin' | 'tenant_admin';
+export type AdminRoleName = 'sysadmin' | 'tenant_admin' | 'ops_viewer';
 
 export interface AdminNavItem {
   to: string;
@@ -100,16 +100,16 @@ export const PLATFORM_NAV_GROUPS: AdminNavGroup[] = [
   },
 ];
 
-/** 按角色过滤导航（无角色返回空）。 */
+/** 按角色过滤导航（运维员工只读复用后台导航；无角色返回空）。 */
 export function adminNavGroups(role: AdminRoleName | null): AdminNavGroup[] {
-  if (role === 'sysadmin') return BACKOFFICE_NAV_GROUPS;
+  if (role === 'sysadmin' || role === 'ops_viewer') return BACKOFFICE_NAV_GROUPS;
   if (role === 'tenant_admin') return PLATFORM_NAV_GROUPS;
   return [];
 }
 
 /** 角色默认管理页（登录落点/旧 /admin 索引跳转）。 */
 export function adminHomeFor(role: AdminRoleName | null): string {
-  if (role === 'sysadmin') return '/backoffice';
+  if (role === 'sysadmin' || role === 'ops_viewer') return '/backoffice';
   if (role === 'tenant_admin') return '/platform';
   return '/';
 }

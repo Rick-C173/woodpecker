@@ -58,7 +58,7 @@ func (f *FakeUserRepo) CountAdmins(context.Context) (int64, error) {
 	}
 	var n int64
 	for _, u := range f.byName {
-		if u.EffectiveAdminRole() != 0 && u.Status == model.UserStatusActive {
+		if model.IsManagementAdmin(u.EffectiveAdminRole()) && u.Status == model.UserStatusActive {
 			n++
 		}
 	}

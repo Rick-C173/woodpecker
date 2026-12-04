@@ -311,3 +311,33 @@ CREATE TABLE api_tokens (
     revoked_at   DATETIME
 );
 CREATE INDEX idx_api_tokens_user ON api_tokens(user_id, created_at DESC);
+
+-- P1：邀请携带目标用户资料与角色（schema_patch_invite_profile）
+ALTER TABLE invites ADD COLUMN admin_role INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE invites ADD COLUMN username TEXT NOT NULL DEFAULT '';
+ALTER TABLE invites ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE invites ADD COLUMN phone TEXT NOT NULL DEFAULT '';
+
+-- P1：功能开关（schema_patch_feature_flags）
+CREATE TABLE feature_flags (
+    key         TEXT PRIMARY KEY,
+    enabled     INTEGER NOT NULL DEFAULT 0,
+    description TEXT NOT NULL DEFAULT '',
+    updated_by  INTEGER,
+    updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- P3：站内通知（schema_patch_notifications）
+CREATE TABLE notifications (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type       TEXT    NOT NULL,
+    title      TEXT    NOT NULL,
+    body       TEXT,
+    link       TEXT,
+    read_at    DATETIME,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_notifications_user_created ON notifications(user_id, created_at DESC);
+CREATE INDEX idx_notifications_user_unread ON notifications(user_id) WHERE read_at IS NULL;
+

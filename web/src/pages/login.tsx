@@ -27,10 +27,10 @@ const loginSchema = z.object({
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
-/** 登录后默认落点：后台管理员去 /backoffice，平台管理员去 /platform，普通用户去问答首页。 */
+/** 登录后默认落点：后台管理员/运维员工去 /backoffice，平台管理员去 /platform，普通用户去问答首页。 */
 function defaultHome(user: AuthUser): string {
   const role = adminRoleOf(user);
-  if (role === 1) return '/backoffice';
+  if (role === 1 || role === 3) return '/backoffice';
   if (role === 2) return '/platform';
   return '/';
 }
@@ -87,7 +87,7 @@ export function LoginPage() {
         user_id: data.user_id ?? 0,
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
-        role: data.role === 1 || data.role === 2 ? data.role : data.is_admin ? 1 : 0,
+        role: data.role === 1 || data.role === 2 || data.role === 3 ? data.role : data.is_admin ? 1 : 0,
         must_change_password: data.must_change_password ?? false,
         display_name: data.display_name ?? undefined,
       };
@@ -111,7 +111,7 @@ export function LoginPage() {
         user_id: data.user_id ?? 0,
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
-        role: data.role === 1 || data.role === 2 ? data.role : data.is_admin ? 1 : 0,
+        role: data.role === 1 || data.role === 2 || data.role === 3 ? data.role : data.is_admin ? 1 : 0,
         must_change_password: data.must_change_password ?? false,
         display_name: data.display_name ?? undefined,
       };
@@ -160,7 +160,7 @@ export function LoginPage() {
           user_id: data.user_id ?? 0,
           username: data.username ?? '',
           is_admin: data.is_admin ?? false,
-          role: data.role === 1 || data.role === 2 ? data.role : data.is_admin ? 1 : 0,
+          role: data.role === 1 || data.role === 2 || data.role === 3 ? data.role : data.is_admin ? 1 : 0,
           must_change_password: data.must_change_password ?? false,
           display_name: data.display_name ?? undefined,
         };

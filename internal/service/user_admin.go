@@ -59,7 +59,7 @@ func (s *UserAdminService) toItem(ctx context.Context, u *model.User) (*AdminUse
 		DisplayName:        u.DisplayName,
 		Email:              u.Email,
 		Phone:              u.Phone,
-		IsAdmin:            u.EffectiveAdminRole() != 0,
+		IsAdmin:            u.IsManagementAdmin(),
 		AdminRole:          u.EffectiveAdminRole(),
 		Status:             u.Status,
 		MustChangePassword: u.MustChangePassword,
@@ -141,8 +141,8 @@ func (s *UserAdminService) ensureCanManage(ctx context.Context, actorID, targetI
 		return err
 	}
 	if actor.EffectiveAdminRole() == model.UserRoleTenantAdmin &&
-		target.EffectiveAdminRole() == model.UserRoleSysAdmin {
-		return NewServiceError(CodeForbidden, "平台管理员不能操作后台管理员")
+		model.IsBackofficeRole(target.EffectiveAdminRole()) {
+		return NewServiceError(CodeForbidden, "平台管理员不能操作后台管理员/运维员工")
 	}
 	return nil
 }

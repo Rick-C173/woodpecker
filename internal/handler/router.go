@@ -72,6 +72,8 @@ type Deps struct {
 	PlatformOverview *PlatformOverviewHandler
 	// 全局搜索（P2，登录用户）；nil=不注册路由
 	GlobalSearch *GlobalSearchHandler
+	// 站内通知（P3，登录用户）；nil=不注册路由
+	Notifications *NotificationHandler
 
 	KBLookup middleware.KBLookup
 	// OnAdminKBAccess 管理员以非成员身份访问库时回调（审计）
@@ -170,7 +172,7 @@ func userLookup(users UserLookupRepo) middleware.UserLookup {
 			TokenVersion:       u.TokenVersion,
 			MustChangePassword: u.MustChangePassword,
 			AdminRole:          u.EffectiveAdminRole(),
-			IsAdmin:            u.EffectiveAdminRole() != 0,
+			IsAdmin:            model.IsManagementAdmin(u.EffectiveAdminRole()),
 		}, nil
 	}
 }

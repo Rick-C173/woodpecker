@@ -191,7 +191,7 @@ func toItem(u *model.User, hasAvatar bool) *ProfileItem {
 		EmailCodeExpiresAt: u.EmailCodeExpiresAt,
 		Phone:              u.Phone,
 		HasAvatar:          hasAvatar,
-		IsAdmin:            u.EffectiveAdminRole() != 0,
+		IsAdmin:            u.IsManagementAdmin(),
 		AdminRole:          u.EffectiveAdminRole(),
 		AuthSource:         u.AuthSource,
 		CreatedAt:          u.CreatedAt,

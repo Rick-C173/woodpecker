@@ -28,10 +28,10 @@ type LoadState =
   | { kind: 'valid'; email: string; expires: string; username: string; displayName: string }
   | { kind: 'invalid'; message: string };
 
-/** 注册成功后的落点：普通用户回问答首页，管理员进入对应管理端。 */
+/** 注册成功后的落点：普通用户回问答首页，管理员/运维员工进入对应后台。 */
 function homeFor(user: AuthUser): string {
   const role = adminRoleOf(user);
-  if (role === 1) return '/backoffice';
+  if (role === 1 || role === 3) return '/backoffice';
   if (role === 2) return '/platform';
   return '/';
 }
@@ -94,7 +94,7 @@ export function RegisterPage() {
         user_id: data.user_id ?? 0,
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
-        role: data.role === 1 || data.role === 2 ? data.role : data.is_admin ? 1 : 0,
+        role: data.role === 1 || data.role === 2 || data.role === 3 ? data.role : data.is_admin ? 1 : 0,
         must_change_password: data.must_change_password ?? false,
         display_name: data.display_name ?? undefined,
       };

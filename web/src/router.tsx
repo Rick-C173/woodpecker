@@ -72,10 +72,11 @@ function LoginGuard({ children }: { children: ReactElement }) {
   return children;
 }
 
-/** 后台管理员守卫：仅 sysadmin；平台管理员/普通用户 → forbidden 页。 */
-function SysAdminGuard({ children }: { children: ReactElement }) {
+/** 后台守卫：后台管理员或运维员工（只读）；平台管理员/普通用户 → forbidden 页。 */
+function BackofficeGuard({ children }: { children: ReactElement }) {
   const { user } = useAuth();
-  if (adminRoleOf(user) !== 1) {
+  const role = adminRoleOf(user);
+  if (role !== 1 && role !== 3) {
     return <ForbiddenPage />;
   }
   return children;
@@ -91,8 +92,8 @@ function TenantAdminGuard({ children }: { children: ReactElement }) {
 }
 
 /** 旧 /admin/* 按角色重定向到 /backoffice 或 /platform（保留一个版本的兼容）。 */
-function legacyAdminTarget(pathname: string, role: 0 | 1 | 2): string {
-  if (role === 1) {
+function legacyAdminTarget(pathname: string, role: 0 | 1 | 2 | 3): string {
+  if (role === 1 || role === 3) {
     const map: Record<string, string> = {
       '/admin/oidc': '/backoffice/oidc',
       '/admin/audit': '/backoffice/audit',
@@ -235,9 +236,9 @@ export const router = createBrowserRouter([
         path: 'backoffice',
         element: (
           <AuthGuard>
-            <SysAdminGuard>
+            <BackofficeGuard>
               <AdminShell />
-            </SysAdminGuard>
+            </BackofficeGuard>
           </AuthGuard>
         ),
         children: [

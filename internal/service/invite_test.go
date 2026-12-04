@@ -227,6 +227,17 @@ type inviteEnv struct {
 	svc     *service.InviteService
 }
 
+// fakeNotifier 站内通知替身（P3：邀请接受通知邀请人）。
+type fakeNotifier struct {
+	userIDs []int64
+	types   []string
+}
+
+func (f *fakeNotifier) Notify(_ context.Context, userID int64, typ, _, _, _ string) {
+	f.userIDs = append(f.userIDs, userID)
+	f.types = append(f.types, typ)
+}
+
 // newInviteEnv configured=true：SMTP 配置有效（走发送路径）。
 func newInviteEnv(t *testing.T) *inviteEnv {
 	t.Helper()
@@ -260,6 +271,8 @@ func tokenOf(link string) string {
 // TestInviteProfileRoleAndActivationLink P1 添加用户：邀请携带资料/角色 + 仅生成激活链接。
 func TestInviteProfileRoleAndActivationLink(t *testing.T) {
 	e := newInviteEnv(t)
+	notifier := &fakeNotifier{}
+	e.AuthSvc.SetNotifier(notifier)
 	actor := e.SeedUser(t, "root", "password8", true).ID
 	send := false
 	results, err := e.svc.CreateWithRequest(context.Background(), actor, service.CreateRequest{
@@ -287,6 +300,10 @@ func TestInviteProfileRoleAndActivationLink(t *testing.T) {
 	res, err := e.AuthSvc.RegisterInvited(context.Background(), token, "newbie", "password8", "ip")
 	require.NoError(t, err)
 	assert.Equal(t, int16(model.UserRoleTenantAdmin), res.AdminRole)
+	// P3：邀请接受通知邀请人
+	require.Len(t, notifier.userIDs, 1)
+	assert.Equal(t, actor, notifier.userIDs[0])
+	assert.Equal(t, "invite.accepted", notifier.types[0])
 	u, err := e.Users.GetByUsername(context.Background(), "newbie")
 	require.NoError(t, err)
 	assert.Equal(t, "小新", u.DisplayName)

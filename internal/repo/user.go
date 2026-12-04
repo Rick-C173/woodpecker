@@ -77,11 +77,13 @@ func (r *UserRepo) Count(ctx context.Context) (int64, error) {
 	return n, err
 }
 
-// CountAdmins 「可用管理员」计数（任一管理员角色）：只数 admin_role<>0（或旧 is_admin）且 status=1。
+// CountAdmins 「可用管理员」计数（管理类管理员）：只数 admin_role∈{1,2}（或旧 is_admin）且 status=1；
+// 运维员工只读（admin_role=3）不计入，避免阻止最后一名管理员的保护逻辑被绕过。
 func (r *UserRepo) CountAdmins(ctx context.Context) (int64, error) {
 	var n int64
 	err := r.dbx(ctx).Model(&model.User{}).
-		Where("(admin_role <> 0 OR is_admin = ?) AND status = ?", true, model.UserStatusActive).
+		Where("(admin_role IN (?, ?) OR (admin_role = 0 AND is_admin = ?)) AND status = ?",
+			model.UserRoleSysAdmin, model.UserRoleTenantAdmin, true, model.UserStatusActive).
 		Count(&n).Error
 	return n, err
 }

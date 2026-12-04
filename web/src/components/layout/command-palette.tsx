@@ -112,7 +112,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
       list.push({ id: 'adm:models', label: '模型服务', group: '管理', icon: Wrench, run: () => navigate('/platform/models') });
       list.push({ id: 'adm:fb', label: '反馈列表', group: '管理', icon: MessagesSquare, run: () => navigate('/platform/feedbacks') });
       list.push({ id: 'adm:settings', label: '业务设置', group: '管理', icon: Cog, run: () => navigate('/platform/settings') });
-    } else if (role === 1) {
+    } else if (role === 1 || role === 3) {
       list.push({ id: 'adm:ops', label: '运维监控', group: '管理', icon: Cog, run: () => navigate('/backoffice/ops') });
       list.push({ id: 'adm:flags', label: '功能开关', group: '管理', icon: Cog, run: () => navigate('/backoffice/feature-flags') });
       list.push({ id: 'adm:oidc', label: 'SSO / OIDC', group: '管理', icon: Wrench, run: () => navigate('/backoffice/oidc') });

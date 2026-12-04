@@ -8,13 +8,26 @@ const (
 	UserStatusDisabled int16 = 2
 )
 
-// 管理员角色（双管理员模型）：0=普通用户 1=后台管理员(sysadmin) 2=平台管理员(tenant_admin)。
-// 两角色互斥，不设超级管理员；is_admin 仅作过渡期兼容字段，鉴权一律读 AdminRole。
+// 管理员角色：0=普通用户 1=后台管理员(sysadmin) 2=平台管理员(tenant_admin)
+// 3=运维员工(ops_viewer，后台只读)。角色互斥，不设超级管理员；
+// is_admin 仅作过渡期兼容字段，鉴权一律读 AdminRole。
 const (
 	UserRoleUser        int16 = 0
 	UserRoleSysAdmin    int16 = 1
 	UserRoleTenantAdmin int16 = 2
+	UserRoleOpsViewer   int16 = 3
 )
+
+// IsManagementAdmin 是否管理类管理员（后台/平台，可执行写操作与业务管理）。
+// 运维员工（ops_viewer）只读，不计入管理类管理员与「最后管理员」保护。
+func IsManagementAdmin(role int16) bool {
+	return role == UserRoleSysAdmin || role == UserRoleTenantAdmin
+}
+
+// IsBackofficeRole 是否可进入后台（后台管理员或运维员工只读）。
+func IsBackofficeRole(role int16) bool {
+	return role == UserRoleSysAdmin || role == UserRoleOpsViewer
+}
 
 // EffectiveAdminRole 取有效管理员角色：
 // 新数据直接读 AdminRole；旧测试/存量数据若仅置 is_admin 且未迁移，按 sysadmin 处理。
@@ -28,16 +41,22 @@ func (u *User) EffectiveAdminRole() int16 {
 	return UserRoleUser
 }
 
-// IsSysAdmin / IsTenantAdmin 角色判定（含旧 is_admin 兼容）。
+// IsSysAdmin / IsTenantAdmin / IsOpsViewer 角色判定（含旧 is_admin 兼容）。
 func (u *User) IsSysAdmin() bool    { return u.EffectiveAdminRole() == UserRoleSysAdmin }
 func (u *User) IsTenantAdmin() bool { return u.EffectiveAdminRole() == UserRoleTenantAdmin }
+func (u *User) IsOpsViewer() bool   { return u.EffectiveAdminRole() == UserRoleOpsViewer }
+
+// IsManagementAdmin 当前用户是否管理类管理员（运维员工只读角色返回 false）。
+func (u *User) IsManagementAdmin() bool {
+	return IsManagementAdmin(u.EffectiveAdminRole())
+}
 
 type User struct {
 	ID                 int64      `gorm:"primaryKey;column:id"`
 	Username           string     `gorm:"column:username;size:64;uniqueIndex"`
 	PasswordHash       string     `gorm:"column:password_hash"`
 	IsAdmin            bool       `gorm:"column:is_admin"`   // 过渡兼容：不再参与鉴权
-	AdminRole          int16      `gorm:"column:admin_role"` // 0=user 1=sysadmin 2=tenant_admin
+	AdminRole          int16      `gorm:"column:admin_role"` // 0=user 1=sysadmin 2=tenant_admin 3=ops_viewer
 	Status             int16      `gorm:"column:status"`
 	MustChangePassword bool       `gorm:"column:must_change_password"`
 	TokenVersion       int        `gorm:"column:token_version"`

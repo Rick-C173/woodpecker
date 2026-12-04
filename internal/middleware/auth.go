@@ -15,8 +15,8 @@ import (
 // （脚本/CI/CLI，MCP Server 前置）。管理页随前端整体重构落地（方向待办-3）。
 const (
 	CtxUserID    = "user_id"
-	CtxIsAdmin   = "is_admin"   // 兼容：AdminRole != 0
-	CtxAdminRole = "admin_role" // 0=user 1=sysadmin 2=tenant_admin
+	CtxIsAdmin   = "is_admin"   // 兼容：管理类管理员（role=1/2），运维员工只读为 false
+	CtxAdminRole = "admin_role" // 0=user 1=sysadmin 2=tenant_admin 3=ops_viewer
 	// CtxMustChangePassword 当前会话是否被标记「首次登录必须修改初始密码」。
 	CtxMustChangePassword = "must_change_password"
 	// CtxTokenScope API Token 的权限范围（P2-B；JWT 会话固定 full）。
@@ -78,7 +78,7 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 			}
 			c.Set(CtxUserID, userID)
 			c.Set(CtxAdminRole, role)
-			c.Set(CtxIsAdmin, role != 0)
+			c.Set(CtxIsAdmin, model.IsManagementAdmin(role))
 			c.Set(CtxMustChangePassword, false)
 			c.Set(CtxTokenScope, scope)
 			c.Next()
@@ -104,7 +104,7 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 		}
 		c.Set(CtxUserID, claims.UserID)
 		c.Set(CtxAdminRole, claims.AdminRole)
-		c.Set(CtxIsAdmin, claims.AdminRole != 0)
+		c.Set(CtxIsAdmin, model.IsManagementAdmin(claims.AdminRole))
 		c.Set(CtxMustChangePassword, state.MustChangePassword)
 		c.Set(CtxTokenScope, model.TokenScopeFull)
 		c.Next()
@@ -143,11 +143,23 @@ func RequirePasswordChanged() gin.HandlerFunc {
 	}
 }
 
-// Admin 管理员门槛（任一管理员角色），须挂在 Auth 之后。
+// Admin 管理类管理员门槛（后台/平台管理员，运维员工只读角色不通过），须挂在 Auth 之后。
 func Admin() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if AdminRole(c) == 0 {
+		if !model.IsManagementAdmin(AdminRole(c)) {
 			httpx.AbortFailWith(c, http.StatusForbidden, httpx.CodeForbidden, "无权限执行该操作")
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequireBackofficeRead 后台只读门槛：后台管理员(sysadmin)或运维员工(ops_viewer)。
+// 仅用于 GET/只读查询端点；写操作仍须 RequireSysAdmin。
+func RequireBackofficeRead() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !model.IsBackofficeRole(AdminRole(c)) {
+			httpx.AbortFailWith(c, http.StatusForbidden, httpx.CodeForbidden, "无权限查看后台数据")
 			return
 		}
 		c.Next()
@@ -176,7 +188,7 @@ func RequireTenantAdmin() gin.HandlerFunc {
 	}
 }
 
-// AdminRole 当前登录用户的管理员角色：0=普通用户 1=后台管理员 2=平台管理员。
+// AdminRole 当前登录用户的管理员角色：0=普通用户 1=后台管理员 2=平台管理员 3=运维员工（只读）。
 func AdminRole(c *gin.Context) int16 {
 	if v, ok := c.Get(CtxAdminRole); ok {
 		if r, ok := v.(int16); ok {
@@ -190,9 +202,13 @@ func AdminRole(c *gin.Context) int16 {
 	return model.UserRoleUser
 }
 
-// IsSysAdmin / IsTenantAdmin 角色判定（服务层用于管理员豁免/权限分支）。
+// IsSysAdmin / IsTenantAdmin / IsOpsViewer 角色判定（服务层用于管理员豁免/权限分支）。
 func IsSysAdmin(c *gin.Context) bool    { return AdminRole(c) == model.UserRoleSysAdmin }
 func IsTenantAdmin(c *gin.Context) bool { return AdminRole(c) == model.UserRoleTenantAdmin }
+func IsOpsViewer(c *gin.Context) bool   { return AdminRole(c) == model.UserRoleOpsViewer }
+func IsManagementAdmin(c *gin.Context) bool {
+	return model.IsManagementAdmin(AdminRole(c))
+}
 
 // UserID 从 ctx 取当前登录用户 ID（handler 层使用）。
 func UserID(c *gin.Context) int64 {
