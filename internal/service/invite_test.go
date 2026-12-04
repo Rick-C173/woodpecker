@@ -287,7 +287,7 @@ func TestInviteProfileRoleAndActivationLink(t *testing.T) {
 
 	m, err := e.invites.GetByEmail(context.Background(), "new@corp.com")
 	require.NoError(t, err)
-	assert.Equal(t, int16(model.UserRoleTenantAdmin), m.AdminRole)
+	assert.Equal(t, model.UserRoleTenantAdmin, m.AdminRole)
 	assert.Equal(t, "newbie", m.Username)
 	assert.Equal(t, "小新", m.DisplayName)
 	assert.Equal(t, "13800000000", m.Phone)
@@ -299,7 +299,7 @@ func TestInviteProfileRoleAndActivationLink(t *testing.T) {
 
 	res, err := e.AuthSvc.RegisterInvited(context.Background(), token, "newbie", "password8", "ip")
 	require.NoError(t, err)
-	assert.Equal(t, int16(model.UserRoleTenantAdmin), res.AdminRole)
+	assert.Equal(t, model.UserRoleTenantAdmin, res.AdminRole)
 	// P3：邀请接受通知邀请人
 	require.Len(t, notifier.userIDs, 1)
 	assert.Equal(t, actor, notifier.userIDs[0])

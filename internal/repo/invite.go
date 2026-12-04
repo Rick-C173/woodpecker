@@ -121,11 +121,11 @@ func (r *InviteRepo) CountPendingByUsername(ctx context.Context, username string
 
 // HealthStats 邮件发送健康（P1 后台只读）：待接受邀请数 + 近 24h 发送失败数。
 func (r *InviteRepo) HealthStats(ctx context.Context, since time.Time) (pending, failed int64, err error) {
-	if err = r.dbx(ctx).Model(&model.Invite{}).Where("status = ?", model.InviteStatusPending).
+	if err := r.dbx(ctx).Model(&model.Invite{}).Where("status = ?", model.InviteStatusPending).
 		Count(&pending).Error; err != nil {
 		return 0, 0, err
 	}
-	if err = r.dbx(ctx).Model(&model.Invite{}).
+	if err := r.dbx(ctx).Model(&model.Invite{}).
 		Where("send_status = ? AND updated_at >= ?", model.InviteSentFailed, since).
 		Count(&failed).Error; err != nil {
 		return 0, 0, err

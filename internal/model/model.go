@@ -18,6 +18,32 @@ const (
 	UserRoleOpsViewer   int16 = 3
 )
 
+type User struct {
+	ID                 int64      `gorm:"primaryKey;column:id"`
+	Username           string     `gorm:"column:username;size:64;uniqueIndex"`
+	PasswordHash       string     `gorm:"column:password_hash"`
+	IsAdmin            bool       `gorm:"column:is_admin"`   // 过渡兼容：不再参与鉴权
+	AdminRole          int16      `gorm:"column:admin_role"` // 0=user 1=sysadmin 2=tenant_admin 3=ops_viewer
+	Status             int16      `gorm:"column:status"`
+	MustChangePassword bool       `gorm:"column:must_change_password"`
+	TokenVersion       int        `gorm:"column:token_version"`
+	FailedAttempts     int        `gorm:"column:failed_attempts"`
+	LockedUntil        *time.Time `gorm:"column:locked_until"`
+	Email              *string    `gorm:"column:email;size:255"` // FR-16：登录可用户名或邮箱；存量账号为空
+	AuthSource         int16      `gorm:"column:auth_source"`    // FR-19：1=本地密码（默认）2=OIDC
+	DisplayName        string     `gorm:"column:display_name;size:32"`
+	Phone              *string    `gorm:"column:phone;size:20"` // 手机号（登录身份之一，唯一；schema_patch_user_profile）
+	CreatedAt          time.Time  `gorm:"column:created_at"`
+	UpdatedAt          time.Time  `gorm:"column:updated_at"`
+
+	// 邮箱改绑验证码流程（验证通过前旧邮箱照常可用）：验证码只存 sha256 hex
+	PendingEmail       *string    `gorm:"column:pending_email;size:255"`
+	EmailCodeHash      *string    `gorm:"column:email_code_hash;size:64"`
+	EmailCodeExpiresAt *time.Time `gorm:"column:email_code_expires_at"`
+	EmailCodeAttempts  int        `gorm:"column:email_code_attempts"`
+	EmailCodeSentAt    *time.Time `gorm:"column:email_code_sent_at"`
+}
+
 // IsManagementAdmin 是否管理类管理员（后台/平台，可执行写操作与业务管理）。
 // 运维员工（ops_viewer）只读，不计入管理类管理员与「最后管理员」保护。
 func IsManagementAdmin(role int16) bool {
@@ -49,32 +75,6 @@ func (u *User) IsOpsViewer() bool   { return u.EffectiveAdminRole() == UserRoleO
 // IsManagementAdmin 当前用户是否管理类管理员（运维员工只读角色返回 false）。
 func (u *User) IsManagementAdmin() bool {
 	return IsManagementAdmin(u.EffectiveAdminRole())
-}
-
-type User struct {
-	ID                 int64      `gorm:"primaryKey;column:id"`
-	Username           string     `gorm:"column:username;size:64;uniqueIndex"`
-	PasswordHash       string     `gorm:"column:password_hash"`
-	IsAdmin            bool       `gorm:"column:is_admin"`   // 过渡兼容：不再参与鉴权
-	AdminRole          int16      `gorm:"column:admin_role"` // 0=user 1=sysadmin 2=tenant_admin 3=ops_viewer
-	Status             int16      `gorm:"column:status"`
-	MustChangePassword bool       `gorm:"column:must_change_password"`
-	TokenVersion       int        `gorm:"column:token_version"`
-	FailedAttempts     int        `gorm:"column:failed_attempts"`
-	LockedUntil        *time.Time `gorm:"column:locked_until"`
-	Email              *string    `gorm:"column:email;size:255"` // FR-16：登录可用户名或邮箱；存量账号为空
-	AuthSource         int16      `gorm:"column:auth_source"`    // FR-19：1=本地密码（默认）2=OIDC
-	DisplayName        string     `gorm:"column:display_name;size:32"`
-	Phone              *string    `gorm:"column:phone;size:20"` // 手机号（登录身份之一，唯一；schema_patch_user_profile）
-	CreatedAt          time.Time  `gorm:"column:created_at"`
-	UpdatedAt          time.Time  `gorm:"column:updated_at"`
-
-	// 邮箱改绑验证码流程（验证通过前旧邮箱照常可用）：验证码只存 sha256 hex
-	PendingEmail       *string    `gorm:"column:pending_email;size:255"`
-	EmailCodeHash      *string    `gorm:"column:email_code_hash;size:64"`
-	EmailCodeExpiresAt *time.Time `gorm:"column:email_code_expires_at"`
-	EmailCodeAttempts  int        `gorm:"column:email_code_attempts"`
-	EmailCodeSentAt    *time.Time `gorm:"column:email_code_sent_at"`
 }
 
 // 账号来源（FR-19）。

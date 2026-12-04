@@ -368,9 +368,11 @@ func TestQA_P0_2_ControlNormalCompletion(t *testing.T) {
 func TestQA_P0_3_LastAvailableAdminProtection(t *testing.T) {
 	db := openDB(t)
 	truncate(t, db)
-	// A=启用管理员，B=禁用管理员
-	require.NoError(t, db.Exec(`INSERT INTO users (username, password_hash, is_admin, status)
-		VALUES ('adminA','x',TRUE,1), ('adminB','x',TRUE,2), ('plain','x',FALSE,1)`).Error)
+	// A=启用平台管理员，B=禁用平台管理员；actor=plain 在步骤 4 被提升为平台管理员。
+	// 显式 admin_role=2：双管理员体系中平台管理员不可操作后台管理员，本用例只验证
+	// 最后一名可用管理员保护。
+	require.NoError(t, db.Exec(`INSERT INTO users (username, password_hash, is_admin, admin_role, status)
+		VALUES ('adminA','x',TRUE,2,1), ('adminB','x',TRUE,2,2), ('plain','x',FALSE,0,1)`).Error)
 
 	users := repo.NewUserRepo(db)
 	audit := service.NewAuditService(repo.NewAuditRepo(db))

@@ -315,7 +315,7 @@ func (s *OIDCService) upsertOIDCUser(ctx context.Context, claims *oidcClaims, cf
 		username = fmt.Sprintf("%s-%d", base, i)
 	}
 	isAdmin := cfg.AdminClaim != "" && cfg.AdminClaimValue != "" && claimsHasAdmin(claims, cfg)
-	adminRole := int16(model.UserRoleUser)
+	adminRole := model.UserRoleUser
 	if isAdmin {
 		// OIDC 管理员映射只授予平台管理员（业务），绝不自动授予后台管理员（运维）。
 		adminRole = model.UserRoleTenantAdmin

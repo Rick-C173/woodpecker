@@ -38,7 +38,7 @@ func TestAdminScopeRouteGuards(t *testing.T) {
 	tenantToken, _ := body["token"].(string)
 	_, body = post(t, h.ts, "/api/v1/auth/login", "", map[string]any{"username": "opsviewer", "password": "password8"})
 	opsToken, _ := body["token"].(string)
-	assert.Equal(t, float64(model.UserRoleOpsViewer), body["role"], "登录响应携带运维员工角色")
+	assert.InDelta(t, float64(model.UserRoleOpsViewer), body["role"], 0, "登录响应携带运维员工角色")
 	require.NotEmpty(t, sysToken)
 	require.NotEmpty(t, tenantToken)
 	require.NotEmpty(t, opsToken)

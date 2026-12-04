@@ -133,7 +133,7 @@ func (h *OpsHandler) checkStorage() OpsStorage {
 	var total int64
 	err := filepath.WalkDir(h.cfg.UploadDir, func(_ string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return nil // 单文件不可读不阻断整体统计
+			return nil //nolint:nilerr // 单文件不可读不阻断整体统计
 		}
 		if d.IsDir() {
 			return nil
@@ -187,12 +187,11 @@ func (h *OpsHandler) checkRedis(ctx context.Context) OpsCheck {
 }
 
 // checkQueue 读取 asynq 队列与在线 Worker；Redis 不可用时返回错误串而不是 500。
-func (h *OpsHandler) checkQueue(ctx context.Context) (OpsQueue, int) {
+func (h *OpsHandler) checkQueue(_ context.Context) (q OpsQueue, online int) {
 	inspector := asynq.NewInspector(asynq.RedisClientOpt{
 		Addr: h.cfg.RedisAddr, Password: h.cfg.RedisPassword, DB: h.cfg.RedisDB,
 	})
 	defer func() { _ = inspector.Close() }()
-	var q OpsQueue
 	info, err := inspector.GetQueueInfo("default")
 	if err != nil {
 		q.Error = err.Error()

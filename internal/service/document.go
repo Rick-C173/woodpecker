@@ -415,12 +415,12 @@ func (s *DocumentService) ListFilesPage(ctx context.Context, kbID, docID int64, 
 }
 
 // pageWindow 计算分页切片边界（越界返回空区间）。
-func pageWindow(total, page, pageSize int) (int, int) {
-	start := (page - 1) * pageSize
+func pageWindow(total, page, pageSize int) (start, end int) {
+	start = (page - 1) * pageSize
 	if start > total {
 		start = total
 	}
-	end := start + pageSize
+	end = start + pageSize
 	if end > total {
 		end = total
 	}

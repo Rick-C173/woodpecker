@@ -98,7 +98,7 @@ func (s *DocumentService) PreviewFile(ctx context.Context, kbID, docID, fileID i
 }
 
 // readUploadPreview 读取上传原文（≤512KB，UTF-8 文本）。
-func (s *DocumentService) readUploadPreview(ctx context.Context, d *model.Document, relPath string) (string, bool, error) {
+func (s *DocumentService) readUploadPreview(ctx context.Context, d *model.Document, relPath string) (content string, truncated bool, err error) {
 	local, cleanup, err := s.blobs.EnsureLocal(ctx, d.KBID, d.ID)
 	if err != nil {
 		return "", false, err
@@ -190,7 +190,7 @@ func overlapSuffixPrefix(prev, next string) int {
 
 // trimToValidUTF8 截断到合法 UTF-8 边界（避免切坏多字节字符）。
 func trimToValidUTF8(s string) string {
-	for len(s) > 0 && !utf8.ValidString(s) {
+	for s != "" && !utf8.ValidString(s) {
 		s = s[:len(s)-1]
 	}
 	return s

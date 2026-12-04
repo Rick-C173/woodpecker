@@ -23,9 +23,14 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+// run 返回进程退出码；defer 在 main 调用 os.Exit 之前执行完毕。
+func run() int {
 	if len(os.Args) < 2 {
 		usage()
-		os.Exit(2)
+		return 2
 	}
 	cfg := config.Load()
 	db, err := database.Open(cfg.DatabaseURL, cfg.DBMaxOpenConns, cfg.DBMaxIdleConns, cfg.DBConnMaxLifetimeMinutes)
@@ -54,8 +59,9 @@ func main() {
 		bootstrap(cfg, users, auditSvc)
 	default:
 		usage()
-		os.Exit(2)
+		return 2
 	}
+	return 0
 }
 
 func usage() {
