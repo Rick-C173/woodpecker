@@ -1,5 +1,5 @@
 -- SQLite 集成测试库全量 schema（仅测试使用，生产仍为 migrations/schema.up.sql）。
--- 与 migrations/schema.up.sql + 全部 schema_patch_*.up.sql 等价翻译：
+-- 与 migrations/schema.up.sql 等价翻译（开发期 patch 已全部合并回基线）：
 --   BIGINT IDENTITY -> INTEGER PRIMARY KEY AUTOINCREMENT
 --   TIMESTAMPTZ     -> DATETIME
 --   JSONB/TEXT[]    -> TEXT
@@ -14,6 +14,7 @@ CREATE TABLE users (
     password_hash         TEXT    NOT NULL,
     email                 TEXT,
     is_admin              INTEGER NOT NULL DEFAULT 0,
+    admin_role            INTEGER NOT NULL DEFAULT 0,
     status                INTEGER NOT NULL DEFAULT 1,
     must_change_password  INTEGER NOT NULL DEFAULT 0,
     token_version         INTEGER NOT NULL DEFAULT 0,
@@ -75,6 +76,15 @@ CREATE TABLE knowledge_bases (
     updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE kb_icons (
+    kb_id      INTEGER PRIMARY KEY REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    data       BLOB,
+    icon_key   TEXT,
+    color      TEXT,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (data IS NOT NULL OR icon_key IS NOT NULL)
+);
+
 CREATE TABLE kb_members (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     kb_id      INTEGER NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
@@ -125,7 +135,11 @@ CREATE TABLE invites (
     accepted_by INTEGER REFERENCES users(id),
     send_status INTEGER NOT NULL DEFAULT 3,
     send_error  TEXT,
-    send_count  INTEGER NOT NULL DEFAULT 0,
+    send_count   INTEGER NOT NULL DEFAULT 0,
+    admin_role   INTEGER NOT NULL DEFAULT 0,
+    username     TEXT    NOT NULL DEFAULT '',
+    display_name TEXT    NOT NULL DEFAULT '',
+    phone        TEXT    NOT NULL DEFAULT '',
     created_by  INTEGER NOT NULL REFERENCES users(id),
     created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -301,3 +315,27 @@ CREATE TABLE api_tokens (
     revoked_at   DATETIME
 );
 CREATE INDEX idx_api_tokens_user ON api_tokens(user_id, created_at DESC);
+
+-- P1：功能开关
+CREATE TABLE feature_flags (
+    key         TEXT PRIMARY KEY,
+    enabled     INTEGER NOT NULL DEFAULT 0,
+    description TEXT NOT NULL DEFAULT '',
+    updated_by  INTEGER,
+    updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- P3：站内通知
+CREATE TABLE notifications (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type       TEXT    NOT NULL,
+    title      TEXT    NOT NULL,
+    body       TEXT,
+    link       TEXT,
+    read_at    DATETIME,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_notifications_user_created ON notifications(user_id, created_at DESC);
+CREATE INDEX idx_notifications_user_unread ON notifications(user_id) WHERE read_at IS NULL;
+

@@ -42,6 +42,10 @@ func TestRevokeAdminInvalidatesToken(t *testing.T) {
 	sc, _ = get(t, h.ts, "/api/v1/admin/users", adminToken)
 	require.Equal(t, 200, sc)
 
+	// 再建一个平台管理员，满足「最后一个平台管理员不可降级」保护后再撤销 ops
+	sc, body = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "ops2", "password": "ops2-pass-8", "is_admin": true})
+	require.Equal(t, 201, sc, body)
+
 	// 撤销管理员 → 旧 token 立即失效（修复前仍可越权，最长持续 JWT_TTL_HOURS）
 	sc, body = patch(t, h.ts, "/api/v1/admin/users/"+i64(opsID), rootToken, map[string]any{"is_admin": false})
 	require.Equal(t, 200, sc, body)

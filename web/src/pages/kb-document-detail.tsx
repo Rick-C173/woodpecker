@@ -16,6 +16,7 @@ import { StatusBadge, TaskStatusBadge, TypeBadge } from '@/components/shared/sta
 import { FileList } from '@/components/documents/file-list';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import {
   Dialog,
@@ -199,7 +200,14 @@ export function KbDocumentDetailPage() {
             {/* 文件清单 */}
             <section className="mb-6 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-5 shadow-[var(--shadow)]">
               <h2 className="mb-3 text-sm font-semibold">文件清单</h2>
-              <FileList files={doc.files} />
+              <FileList
+                files={doc.files}
+                kbId={kbIdNum}
+                docId={doc.id as number}
+                tree={doc.type === 'git'}
+                lazy={doc.files_lazy === true}
+                filesTotal={doc.files_total}
+              />
             </section>
 
             {/* 任务历史 */}
@@ -318,16 +326,15 @@ function AutoSyncSection({ kbId, doc }: { kbId: number; doc: DocumentDetail }) {
         开启后由 worker 按固定周期自动拉取远端变更（增量同步）；也可用 webhook 实时触发。
       </p>
 
-      <label className="flex cursor-pointer items-center gap-2 text-sm" data-testid="auto-sync-toggle">
-        <input
-          type="checkbox"
+      <div className="flex items-center gap-2 text-sm" data-testid="auto-sync-toggle">
+        <Switch
           checked={doc.auto_sync === true}
           disabled={setAutoSync.isPending}
-          onChange={(e) => handleToggle(e.target.checked)}
-          className="accent-[var(--primary)]"
+          onCheckedChange={handleToggle}
+          aria-label="定时同步"
         />
-        {doc.auto_sync ? '定时拉取：已开启' : '定时拉取：已关闭'}
-      </label>
+        <span>{doc.auto_sync ? '定时拉取：已开启' : '定时拉取：已关闭'}</span>
+      </div>
 
       <div className="mt-4 border-t border-[var(--border)] pt-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

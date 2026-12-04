@@ -53,6 +53,7 @@ export function UserAvatar({ userId, name, size = 32, version = 0, className }: 
         src={url}
         alt=""
         aria-hidden
+        data-testid="user-avatar"
         style={style}
         onError={() => setBroken(true)}
         className={cn('shrink-0 rounded-full object-cover', className)}
@@ -63,6 +64,7 @@ export function UserAvatar({ userId, name, size = 32, version = 0, className }: 
   return (
     <span
       aria-hidden
+      data-testid="user-avatar"
       style={style}
       className={cn(
         'flex shrink-0 items-center justify-center rounded-full bg-[var(--accent)] font-semibold text-[var(--on-accent)]',

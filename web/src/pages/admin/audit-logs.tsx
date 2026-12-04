@@ -22,6 +22,8 @@ import {
 } from '@/components/ui/table';
 import { TablePagination } from '@/components/shared/table-pagination';
 import { useAuditLogs } from '@/hooks/use-admin';
+import { useAuth } from '@/hooks/use-auth';
+import { adminRoleOf } from '@/lib/auth';
 import { formatDateTime } from '@/lib/time';
 
 /** datetime-local 本地值 → RFC3339 UTC；空值返回 null。 */
@@ -95,6 +97,7 @@ const OBJECT_LABELS: Record<string, string> = {
 };
 
 export function AdminAuditLogsPage() {
+  const { user } = useAuth();
   const [userIdInput, setUserIdInput] = useState('');
   const [action, setAction] = useState('');
   const [objectType, setObjectType] = useState('');
@@ -112,7 +115,7 @@ export function AdminAuditLogsPage() {
     page,
   };
 
-  const audit = useAuditLogs(filters);
+  const audit = useAuditLogs(filters, adminRoleOf(user) === 1 ? 'system' : 'platform');
 
   const resetFilters = () => {
     setUserIdInput('');

@@ -64,6 +64,35 @@ func (f *fakeInviteRepo) GetByID(_ context.Context, id int64) (*model.Invite, er
 	return nil, repo.ErrNotFound
 }
 
+// CountPendingByUsername 待接受邀请的用户名占用（P1）。
+func (f *fakeInviteRepo) CountPendingByUsername(_ context.Context, username string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for _, m := range f.byEmail {
+		if m.Status == model.InviteStatusPending && m.Username == username {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// HealthStats 邮件健康统计（P1）。
+func (f *fakeInviteRepo) HealthStats(_ context.Context, since time.Time) (int64, int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var pending, failed int64
+	for _, m := range f.byEmail {
+		if m.Status == model.InviteStatusPending {
+			pending++
+		}
+		if m.SendStatus == model.InviteSentFailed && m.UpdatedAt.After(since) {
+			failed++
+		}
+	}
+	return pending, failed, nil
+}
+
 func (f *fakeInviteRepo) Upsert(_ context.Context, m *model.Invite) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -198,6 +227,17 @@ type inviteEnv struct {
 	svc     *service.InviteService
 }
 
+// fakeNotifier 站内通知替身（P3：邀请接受通知邀请人）。
+type fakeNotifier struct {
+	userIDs []int64
+	types   []string
+}
+
+func (f *fakeNotifier) Notify(_ context.Context, userID int64, typ, _, _, _ string) {
+	f.userIDs = append(f.userIDs, userID)
+	f.types = append(f.types, typ)
+}
+
 // newInviteEnv configured=true：SMTP 配置有效（走发送路径）。
 func newInviteEnv(t *testing.T) *inviteEnv {
 	t.Helper()
@@ -226,6 +266,59 @@ func tokenOf(link string) string {
 		return ""
 	}
 	return link[i+len("invite="):]
+}
+
+// TestInviteProfileRoleAndActivationLink P1 添加用户：邀请携带资料/角色 + 仅生成激活链接。
+func TestInviteProfileRoleAndActivationLink(t *testing.T) {
+	e := newInviteEnv(t)
+	notifier := &fakeNotifier{}
+	e.AuthSvc.SetNotifier(notifier)
+	actor := e.SeedUser(t, "root", "password8", true).ID
+	send := false
+	results, err := e.svc.CreateWithRequest(context.Background(), actor, service.CreateRequest{
+		Emails: []string{"new@corp.com"}, Role: "tenant_admin",
+		Username: "newbie", DisplayName: "小新", Phone: "13800000000", SendEmail: &send,
+	}, "ip")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.True(t, results[0].OK)
+	assert.Empty(t, e.sender.sentTo, "send_email=false 时不发邮件")
+	require.NotEmpty(t, results[0].Link)
+
+	m, err := e.invites.GetByEmail(context.Background(), "new@corp.com")
+	require.NoError(t, err)
+	assert.Equal(t, model.UserRoleTenantAdmin, m.AdminRole)
+	assert.Equal(t, "newbie", m.Username)
+	assert.Equal(t, "小新", m.DisplayName)
+	assert.Equal(t, "13800000000", m.Phone)
+
+	token := tokenOf(results[0].Link)
+	// 邀请锁定用户名：注册页传其他用户名 → 422
+	_, err = e.AuthSvc.RegisterInvited(context.Background(), token, "other", "password8", "ip")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+
+	res, err := e.AuthSvc.RegisterInvited(context.Background(), token, "newbie", "password8", "ip")
+	require.NoError(t, err)
+	assert.Equal(t, model.UserRoleTenantAdmin, res.AdminRole)
+	// P3：邀请接受通知邀请人
+	require.Len(t, notifier.userIDs, 1)
+	assert.Equal(t, actor, notifier.userIDs[0])
+	assert.Equal(t, "invite.accepted", notifier.types[0])
+	u, err := e.Users.GetByUsername(context.Background(), "newbie")
+	require.NoError(t, err)
+	assert.Equal(t, "小新", u.DisplayName)
+	require.NotNil(t, u.Phone)
+	assert.Equal(t, "13800000000", *u.Phone)
+}
+
+// TestInviteRejectsSysAdminRole 邀请不能创建后台管理员。
+func TestInviteRejectsSysAdminRole(t *testing.T) {
+	e := newInviteEnv(t)
+	actor := e.SeedUser(t, "root", "password8", true).ID
+	_, err := e.svc.CreateWithRequest(context.Background(), actor, service.CreateRequest{
+		Emails: []string{"evil@corp.com"}, Role: "sysadmin",
+	}, "ip")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
 }
 
 func (e *inviteEnv) invite(t *testing.T, email string) service.InviteResult {

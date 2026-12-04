@@ -25,3 +25,34 @@ pwsh 策略受限时可用：`powershell -ExecutionPolicy Bypass -File .\install
   `<安装目录>\woodpecker.exe`（不带 --svc）看实时输出，或 `.env` 设 `LOG_TO_FILE=true` 落盘。
 - **前端**：内嵌在二进制里（构建链路自动执行 npm build → embed → go build），浏览器直接访问
   `http://<本机>:8080`。如企业已有 nginx/网关托管前端，见 `../nginx/woodpecker.conf.template`。
+
+## 本地构建并发布到 Linux 服务器
+
+`deploy-linux.ps1` 在 Windows 当前工作区完成前端构建、前端内嵌和 `linux/amd64` 交叉编译，
+再通过系统 OpenSSH 上传；**服务器不安装 Go/Node，也不执行编译**。要求本机有 Go 1.27+、
+Node 22+、Git、ssh/scp，且已能登录服务器（密钥或 ssh-agent；脚本不保存密码）。
+
+```powershell
+# 默认发布到 root@47.108.65.68，部署前执行 pg_dump 并备份旧二进制
+.\scripts\deploy\windows\deploy-linux.ps1
+
+# 指定服务器；依赖未变化时可跳过 npm ci
+.\scripts\deploy\windows\deploy-linux.ps1 -Server root@203.0.113.10 -SkipNpmCi
+
+# 只构建，不上传、不重启
+.\scripts\deploy\windows\deploy-linux.ps1 -BuildOnly
+```
+
+也可用环境变量 `WOODPECKER_DEPLOY_SERVER` 设置默认 SSH 目标。其他参数：
+`-Repo <仓库路径>`、`-InstallDir /opt/woodpecker`、`-Service woodpecker`、
+`-SkipDbBackup`（不建议，数据库迁移通常没有 down 通道）。
+
+注意：发布的是**当前工作区**内容，未提交改动和未跟踪的 Go/前端源码也会被编译进去；
+有改动时版本标识会带 `-dirty`。远端会先校验 SHA256，再备份数据库和旧二进制，
+重启后同时检查 `/api/v1/healthz` 与 `/api/v1/readyz`。失败时上传产物会保留在
+`/tmp/woodpecker-release-*` 便于排查；数据库迁移本身不会自动回滚。
+
+升级已有用户库时，如果 `.env` 未显式设置 `BOOTSTRAP_MODE`，脚本检测到 `users` 表非空后
+会自动写入 `BOOTSTRAP_MODE=disabled` 并备份原 `.env`，避免新版本因缺少
+`BOOTSTRAP_SYSADMIN_*` / `BOOTSTRAP_TENANT_ADMIN_*` 而拒绝启动；脚本不会创建管理员账号。
+若需要使用新版双管理员引导，请先自行配置引导模式与账号，再执行发布。

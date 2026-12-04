@@ -84,7 +84,7 @@ export function useUpdateKb(kbId: number) {
   });
 }
 
-/** 删库（管理员，级联；二次确认由前端 ConfirmDialog 承担）。 */
+/** 删除知识库（管理员，级联；二次确认由前端 ConfirmDialog 承担）。 */
 export function useDeleteKb() {
   const qc = useQueryClient();
   return useMutation({
@@ -94,6 +94,62 @@ export function useDeleteKb() {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.kbs.list });
+    },
+  });
+}
+
+/** 上传知识库图标（管理员，multipart，≤1MB）。 */
+export function useUploadKbIcon(kbId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File): Promise<void> => {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      const { response } = await api.PUT('/api/v1/kbs/{kb}/icon', {
+        params: { path: { kb: kbId } },
+        // 契约声明的 multipart 字段为 binary，运行时传 FormData 让浏览器带 boundary
+        body: form as never,
+      });
+      if (!response.ok) throw new Error('图标上传失败');
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.kbs.list });
+      void qc.invalidateQueries({ queryKey: qk.kbs.detail(kbId) });
+    },
+  });
+}
+
+/** 设置内置图标（管理员或库内管理者）。 */
+export function useSetBuiltinKbIcon(kbId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: { key: string; color: string }): Promise<void> => {
+      const { response } = await api.PUT('/api/v1/kbs/{kb}/icon/builtin', {
+        params: { path: { kb: kbId } },
+        body,
+      });
+      if (!response.ok) throw new Error('设置图标失败');
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.kbs.list });
+      void qc.invalidateQueries({ queryKey: qk.kbs.detail(kbId) });
+    },
+  });
+}
+
+/** 移除知识库图标（管理员或库内管理者），回退首字母。 */
+export function useRemoveKbIcon(kbId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (): Promise<void> => {
+      const { response } = await api.DELETE('/api/v1/kbs/{kb}/icon', {
+        params: { path: { kb: kbId } },
+      });
+      if (!response.ok) throw new Error('移除图标失败');
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.kbs.list });
+      void qc.invalidateQueries({ queryKey: qk.kbs.detail(kbId) });
     },
   });
 }

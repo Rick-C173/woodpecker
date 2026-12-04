@@ -83,6 +83,17 @@ type Config struct {
 	PasswordLockMinutes   int // 锁定时长（分钟）
 	InitialPasswordLen    int // 管理员创建/重置密码的随机长度
 
+	// 启动引导（双管理员）：env=启动时按环境变量创建；web=首次访问 /setup 创建；disabled=关闭。
+	BootstrapMode                string
+	BootstrapToken               string
+	BootstrapSysAdminUsername    string
+	BootstrapSysAdminEmail       string
+	BootstrapSysAdminPassword    string
+	BootstrapTenantAdminUsername string
+	BootstrapTenantAdminEmail    string
+	BootstrapTenantAdminPassword string
+	BootstrapForcePasswordChange bool
+
 	// 连接池（数据库设计 §6）
 	DBMaxOpenConns           int
 	DBMaxIdleConns           int
@@ -206,6 +217,16 @@ func Load() *Config {
 		PasswordLockMinutes:   envInt("PASSWORD_LOCK_MINUTES", 10),
 		InitialPasswordLen:    envInt("INITIAL_PASSWORD_LEN", 12),
 
+		BootstrapMode:                envStr("BOOTSTRAP_MODE", "env"),
+		BootstrapToken:               envStr("BOOTSTRAP_TOKEN", ""),
+		BootstrapSysAdminUsername:    envStr("BOOTSTRAP_SYSADMIN_USERNAME", ""),
+		BootstrapSysAdminEmail:       envStr("BOOTSTRAP_SYSADMIN_EMAIL", ""),
+		BootstrapSysAdminPassword:    envStr("BOOTSTRAP_SYSADMIN_PASSWORD", ""),
+		BootstrapTenantAdminUsername: envStr("BOOTSTRAP_TENANT_ADMIN_USERNAME", ""),
+		BootstrapTenantAdminEmail:    envStr("BOOTSTRAP_TENANT_ADMIN_EMAIL", ""),
+		BootstrapTenantAdminPassword: envStr("BOOTSTRAP_TENANT_ADMIN_PASSWORD", ""),
+		BootstrapForcePasswordChange: envBool("BOOTSTRAP_FORCE_PASSWORD_CHANGE", true),
+
 		DBMaxOpenConns:           envInt("DB_MAX_OPEN_CONNS", 20),
 		DBMaxIdleConns:           envInt("DB_MAX_IDLE_CONNS", 5),
 		DBConnMaxLifetimeMinutes: envInt("DB_CONN_MAX_LIFETIME_MINUTES", 30),
@@ -303,6 +324,17 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("BLOB_BACKEND=s3 时缺少必填配置: %s", strings.Join(missing, ", "))
 		}
 	}
+	// 启动引导模式：只允许 env/web/disabled；web 必须配置一次性 token。
+	switch strings.ToLower(strings.TrimSpace(c.BootstrapMode)) {
+	case "env", "disabled":
+	case "web":
+		if len(strings.TrimSpace(c.BootstrapToken)) < 16 {
+			return errors.New("BOOTSTRAP_MODE=web 时必须配置长度 ≥16 的 BOOTSTRAP_TOKEN")
+		}
+	default:
+		return fmt.Errorf("BOOTSTRAP_MODE 取值非法: %q（可选 env|web|disabled）", c.BootstrapMode)
+	}
+
 	if !c.IsProduction() {
 		return nil
 	}

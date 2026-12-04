@@ -68,3 +68,15 @@ type KBMember struct {
 }
 
 func (KBMember) TableName() string { return "kb_members" }
+
+// KBIcon 知识库自定义图标（一行一库）：
+// data 非空=上传图片（256×256 PNG）；icon_key 非空=内置图标（前端按 key 渲染）。
+type KBIcon struct {
+	KBID      int64     `gorm:"primaryKey;column:kb_id"`
+	Data      []byte    `gorm:"column:data"`
+	IconKey   string    `gorm:"column:icon_key;size:50"`
+	Color     string    `gorm:"column:color;size:20"`
+	UpdatedAt time.Time `gorm:"column:updated_at"`
+}
+
+func (KBIcon) TableName() string { return "kb_icons" }

@@ -33,6 +33,7 @@ func fullRouter(t *testing.T) *gin.Engine {
 		Auth:     handler.NewAuthHandler(env.AuthSvc),
 		Admin:    handler.NewAdminUsersHandler(env.AdminSvc),
 		KB:       handler.NewKBHandler(env.KBSvc),
+		KBIcon:   handler.NewKBIconHandler(service.NewKBIconService(env.KBs, testutil.NewFakeKBIcons(), env.AuditSvc)),
 		UserRepo: env.Users,
 		Issuer:   env.Issuer,
 		KBLookup: env.KBs,
@@ -50,6 +51,14 @@ func fullRouter(t *testing.T) *gin.Engine {
 		Tokens: handler.NewAPITokenHandler(service.NewAPITokenService(nil, nil)),
 		Profile: handler.NewProfileHandler(service.NewProfileService(
 			env.Users, testutil.NewFakeAvatars(), nil, env.AuditSvc)),
+		Setup: handler.NewSetupHandler(service.NewBootstrapService(env.Users, env.AuditSvc, service.BootstrapConfig{
+			Mode: "web", Token: "test-bootstrap-token-123456",
+		})),
+		FeatureFlags:     handler.NewFeatureFlagHandler(nil),
+		Ops:              handler.NewOpsHandler(&config.Config{}, nil, nil, nil),
+		PlatformOverview: handler.NewPlatformOverviewHandler(nil),
+		GlobalSearch:     handler.NewGlobalSearchHandler(service.NewGlobalSearchService(nil, nil, nil)),
+		Notifications:    handler.NewNotificationHandler(service.NewNotificationService(nil)),
 	})
 }
 

@@ -25,9 +25,11 @@ describe('Button', () => {
     expect(screen.getByRole('button', { name: '删除' })).toHaveClass('text-[var(--destructive)]');
   });
 
-  it('size=sm：h-8 小尺寸', () => {
+  it('size=sm：比控件基准高度少 4px', () => {
     render(<Button size="sm">小</Button>);
-    expect(screen.getByRole('button', { name: '小' })).toHaveClass('h-8');
+    expect(screen.getByRole('button', { name: '小' })).toHaveClass(
+      'h-[calc(var(--control-h)-4px)]',
+    );
   });
 
   it('disabled：不可点击且不触发 onClick', async () => {

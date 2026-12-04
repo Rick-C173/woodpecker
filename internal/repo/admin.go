@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"woodpecker/internal/model"
@@ -17,6 +18,10 @@ type AuditQuery struct {
 	To         *time.Time
 	Page       int
 	PerPage    int
+	// ActionPrefixes 非空时只返回 action 以任一前缀开头的记录（平台管理员业务审计范围）。
+	ActionPrefixes []string
+	// ExcludeActions 精确排除的动作（系统/安全审计对平台管理员不可见）。
+	ExcludeActions []string
 }
 
 // AuditRow 审计日志行（含操作人用户名）。
@@ -58,6 +63,19 @@ func (r *AuditRepo) List(ctx context.Context, q AuditQuery) ([]AuditRow, int64, 
 	}
 	if q.ObjectType != "" {
 		tx = tx.Where("object_type = ?", q.ObjectType)
+	}
+	if len(q.ActionPrefixes) > 0 {
+		// LIKE 前缀匹配（PG/SQLite 通用）；action 均为小写点分隔标识。
+		conds := make([]string, 0, len(q.ActionPrefixes))
+		args := make([]any, 0, len(q.ActionPrefixes))
+		for _, p := range q.ActionPrefixes {
+			conds = append(conds, "action LIKE ?")
+			args = append(args, p+"%")
+		}
+		tx = tx.Where("("+strings.Join(conds, " OR ")+")", args...)
+	}
+	if len(q.ExcludeActions) > 0 {
+		tx = tx.Where("action NOT IN ?", q.ExcludeActions)
 	}
 	if q.From != nil {
 		tx = tx.Where("created_at >= ?", *q.From)

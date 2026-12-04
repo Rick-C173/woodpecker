@@ -7,16 +7,18 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { toast } from 'sonner';
-import { FolderOpen, Globe2, MessageCircle, Plus, Search, Trash2, Users } from 'lucide-react';
+import { FolderOpen, Globe2, ImageUp, MessageCircle, Plus, Search, Trash2, Users } from 'lucide-react';
 import { QueryBoundary } from '@/components/states/query-boundary';
 import { EmptyState } from '@/components/states/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { RoleBadge } from '@/components/shared/role-badge';
+import { KbAvatar } from '@/components/shared/kb-avatar';
+import { KbIconEditor } from '@/components/shared/kb-icon-editor';
 import { useAuth } from '@/hooks/use-auth';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { DocumentTable } from '@/components/documents/document-table';
@@ -34,6 +36,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native-select';
 import { Label } from '@/components/ui/label';
 import {
   Table,
@@ -51,11 +54,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ApiError } from '@/lib/errors';
 import { KB_ROLES, ROLE_LABELS } from '@/lib/role';
 import { pushRecentKb } from '@/lib/recent-kbs';
 import { fromNow } from '@/lib/time';
-import { cn } from '@/lib/utils';
 import { useKbDetail } from '@/hooks/use-kbs';
 import { useRole } from '@/hooks/use-role';
 import {
@@ -86,8 +89,8 @@ function RoleSelect({
   onChange: (role: MemberRole) => void;
 }) {
   return (
-    <select
-      className="h-8 cursor-pointer rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] px-2 text-xs transition-colors hover:border-[var(--border-strong)] focus-visible:border-[var(--border-strong)] focus-visible:ring-[3px] focus-visible:ring-[var(--primary-soft)] outline-none"
+    <NativeSelect
+      selectSize="sm"
       value={value}
       disabled={disabled}
       aria-label="成员角色"
@@ -98,7 +101,7 @@ function RoleSelect({
           {ROLE_LABELS[r]}
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 }
 
@@ -164,9 +167,9 @@ function AddMemberDialog({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="member-role">角色</Label>
-            <select
+            <NativeSelect
               id="member-role"
-              className="h-[var(--row)] w-full cursor-pointer rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] px-3 text-sm transition-colors hover:border-[var(--border-strong)] focus-visible:border-[var(--border-strong)] focus-visible:ring-[3px] focus-visible:ring-[var(--primary-soft)] outline-none"
+              className="w-full"
               {...form.register('role')}
             >
               {KB_ROLES.map((r) => (
@@ -174,7 +177,7 @@ function AddMemberDialog({
                   {ROLE_LABELS[r]}（{r}）
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
           {error ? (
             <p className="rounded-[var(--radius)] bg-[var(--destructive-soft)] px-3 py-2 text-xs text-[var(--destructive)]">
@@ -544,7 +547,23 @@ export function KbDetailPage() {
   );
 
   const [tab, setTab] = useState<'documents' | 'members' | 'model-config'>('documents');
-  const [wizardOpen, setWizardOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [wizardOpen, setWizardOpen] = useState(searchParams.get('wizard') === '1');
+  const [iconOpen, setIconOpen] = useState(false);
+
+  // 顶栏全局新建 → 接入知识源（/kbs/{id}?wizard=1），仅编辑者+ 生效
+  useEffect(() => {
+    if (searchParams.get('wizard') === '1' && mayIngest) setWizardOpen(true);
+  }, [searchParams, mayIngest]);
+
+  const handleWizardOpenChange = (open: boolean) => {
+    setWizardOpen(open);
+    if (!open && searchParams.get('wizard')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('wizard');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   // P1-3：记录最近访问（侧栏「最近访问」分组排序用）
   const visitedKbId = detail.data?.id;
@@ -582,12 +601,12 @@ export function KbDetailPage() {
             <div className="mb-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
-                  <span
-                    className="flex size-11 shrink-0 items-center justify-center rounded-[var(--radius)] bg-[var(--accent-weak)] text-[17px] font-semibold text-[var(--accent)]"
-                    aria-hidden="true"
-                  >
-                    {data.name?.charAt(0)?.toUpperCase() || 'K'}
-                  </span>
+                  <KbAvatar
+                    kbId={data.id}
+                    name={data.name}
+                    icon={data.icon}
+                    size={44}
+                  />
                   <div className="min-w-0">
                     <h1 className="line-clamp-2 text-xl font-semibold leading-tight" title={data.name ?? ''}>
                       {data.name}
@@ -599,6 +618,12 @@ export function KbDetailPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {/* 核心任务优先：问答是唯一主按钮，检索/接入降为次级 */}
+                  {mayManageContent ? (
+                    <Button variant="outline" onClick={() => setIconOpen(true)}>
+                      <ImageUp aria-hidden="true" />
+                      图标
+                    </Button>
+                  ) : null}
                   <Link to={`/chat?kb=${kbIdNum}`} className={buttonVariants()}>
                     <MessageCircle aria-hidden="true" />
                     问答
@@ -637,68 +662,72 @@ export function KbDetailPage() {
               </div>
             </div>
 
-            {/* Tab 切换：文档列表 / 成员管理（下划线式，管理员或库管理者可见成员 tab） */}
-            <div className="mb-4 flex gap-1 border-b border-[var(--border)]">
-              <button
-                type="button"
-                className={cn(
-                  '-mb-px border-b-2 px-3 pb-2 pt-1 text-sm transition-colors',
-                  tab === 'documents'
-                    ? 'border-[var(--accent)] font-medium text-[var(--foreground)]'
-                    : 'border-transparent text-[var(--muted)] hover:text-[var(--foreground)]',
-                )}
-                onClick={() => setTab('documents')}
-                aria-pressed={tab === 'documents'}
-              >
-                文档列表
-              </button>
-              {mayManageMembers ? (
-                <button
-                  type="button"
-                  className={cn(
-                    '-mb-px border-b-2 px-3 pb-2 pt-1 text-sm transition-colors',
-                    tab === 'members'
-                      ? 'border-[var(--accent)] font-medium text-[var(--foreground)]'
-                      : 'border-transparent text-[var(--muted)] hover:text-[var(--foreground)]',
-                  )}
-                  onClick={() => setTab('members')}
-                  aria-pressed={tab === 'members'}
+            {/* Tab 切换：文档列表 / 成员管理 / 模型配置（shadcn Tabs，下划线风格） */}
+            <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
+              <TabsList className="mb-4 h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b border-[var(--border)] bg-transparent p-0">
+                <TabsTrigger
+                  value="documents"
+                  className="flex-none rounded-none border-b-2 border-transparent bg-transparent px-3 pb-2 pt-1 data-[state=active]:border-[var(--accent)] data-[state=active]:bg-transparent data-[state=active]:shadow-none"
                 >
-                  成员管理
-                </button>
+                  文档列表
+                </TabsTrigger>
+                {mayManageMembers ? (
+                  <TabsTrigger
+                    value="members"
+                    className="flex-none rounded-none border-b-2 border-transparent bg-transparent px-3 pb-2 pt-1 data-[state=active]:border-[var(--accent)] data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                  >
+                    成员管理
+                  </TabsTrigger>
+                ) : null}
+                {isAdmin ? (
+                  <TabsTrigger
+                    value="model-config"
+                    className="flex-none rounded-none border-b-2 border-transparent bg-transparent px-3 pb-2 pt-1 data-[state=active]:border-[var(--accent)] data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                  >
+                    模型配置
+                  </TabsTrigger>
+                ) : null}
+              </TabsList>
+              <TabsContent value="documents">
+                <DocumentsTab
+                  kbId={kbIdNum}
+                  mayIngest={mayIngest}
+                  mayManageContent={mayManageContent}
+                  onWizard={() => setWizardOpen(true)}
+                />
+              </TabsContent>
+              {mayManageMembers ? (
+                <TabsContent value="members">
+                  <MembersTab kbId={kbIdNum} />
+                </TabsContent>
               ) : null}
               {isAdmin ? (
-                <button
-                  type="button"
-                  className={cn(
-                    '-mb-px border-b-2 px-3 pb-2 pt-1 text-sm transition-colors',
-                    tab === 'model-config'
-                      ? 'border-[var(--accent)] font-medium text-[var(--foreground)]'
-                      : 'border-transparent text-[var(--muted)] hover:text-[var(--foreground)]',
-                  )}
-                  onClick={() => setTab('model-config')}
-                  aria-pressed={tab === 'model-config'}
-                >
-                  模型配置
-                </button>
+                <TabsContent value="model-config">
+                  <KbModelConfigTab kbId={kbIdNum} />
+                </TabsContent>
               ) : null}
-            </div>
-
-            {tab === 'documents' ? (
-              <DocumentsTab
-                kbId={kbIdNum}
-                mayIngest={mayIngest}
-                mayManageContent={mayManageContent}
-                onWizard={() => setWizardOpen(true)}
-              />
-            ) : null}
-            {tab === 'members' ? <MembersTab kbId={kbIdNum} /> : null}
-            {tab === 'model-config' && isAdmin ? <KbModelConfigTab kbId={kbIdNum} /> : null}
+            </Tabs>
           </>
         )}
       </QueryBoundary>
 
-      <IngestWizard open={wizardOpen} onOpenChange={setWizardOpen} kbId={kbIdNum} />
+      <IngestWizard open={wizardOpen} onOpenChange={handleWizardOpenChange} kbId={kbIdNum} />
+
+      <Dialog open={iconOpen} onOpenChange={setIconOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>知识库图标</DialogTitle>
+            <DialogDescription>
+              上传图片或选择内置图标；保存后列表、侧栏与详情立即更新。
+            </DialogDescription>
+          </DialogHeader>
+          <KbIconEditor
+            kbId={kbIdNum}
+            name={detail.data?.name}
+            icon={detail.data?.icon}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

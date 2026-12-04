@@ -15,16 +15,21 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
-        "/api/v1/admin/audit-logs": {
+        "/api/v1/admin/platform/audit-logs": {
             "get": {
-                "description": "审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。\n\n权限：管理员。",
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "仅返回业务范围（kb/document/member/group/model/feedback/user/invite/业务 setting），\n系统与安全审计（auth/oidc/system/setting.self_register）不可见。",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "audit"
                 ],
-                "summary": "审计日志查询（筛选分页）",
+                "summary": "业务审计日志（平台管理员只读）",
                 "parameters": [
                     {
                         "type": "integer",
@@ -92,23 +97,11 @@ const docTemplate = `{
                                 }
                             }
                         }
-                    },
-                    "401": {
-                        "description": "未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN",
-                        "schema": {
-                            "$ref": "#/definitions/httpx.ErrorBody"
-                        }
-                    },
-                    "422": {
-                        "description": "from/to 不是合法 RFC3339（VALIDATION_FAILED）",
-                        "schema": {
-                            "$ref": "#/definitions/httpx.ErrorBody"
-                        }
                     }
                 }
             }
         },
-        "/api/v1/admin/email-settings": {
+        "/api/v1/admin/platform/email-settings": {
             "get": {
                 "security": [
                     {
@@ -174,7 +167,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/email-settings/test": {
+        "/api/v1/admin/platform/email-settings/test": {
             "post": {
                 "security": [
                     {
@@ -228,7 +221,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/feedbacks": {
+        "/api/v1/admin/platform/feedbacks": {
             "get": {
                 "description": "点踩反馈列表（FR-14，分页，新到旧）。联查被点踩回答与反馈人，message_text 为回答内容截断摘要。\n\n权限：管理员。",
                 "produces": [
@@ -315,7 +308,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/feedbacks/stats": {
+        "/api/v1/admin/platform/feedbacks/stats": {
             "get": {
                 "security": [
                     {
@@ -346,7 +339,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/groups": {
+        "/api/v1/admin/platform/groups": {
             "get": {
                 "security": [
                     {
@@ -430,7 +423,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/groups/{id}": {
+        "/api/v1/admin/platform/groups/{id}": {
             "delete": {
                 "security": [
                     {
@@ -519,7 +512,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/groups/{id}/members": {
+        "/api/v1/admin/platform/groups/{id}/members": {
             "get": {
                 "security": [
                     {
@@ -615,7 +608,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/groups/{id}/members/{user}": {
+        "/api/v1/admin/platform/groups/{id}/members/{user}": {
             "delete": {
                 "security": [
                     {
@@ -660,7 +653,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/invitations": {
+        "/api/v1/admin/platform/invitations": {
             "get": {
                 "security": [
                     {
@@ -727,7 +720,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "邮箱小写化去重后逐个发送；已注册邮箱拒绝；SMTP 未配置或发送失败不阻断创建（invite.send_status 标记，降级返回明文链接）。",
+                "description": "邮箱小写化去重后逐个发送；已注册邮箱拒绝；SMTP 未配置或发送失败不阻断创建（invite.send_status 标记，降级返回明文链接）。\n可携带目标用户资料与角色（普通用户/平台管理员）与激活方式（发邮件/仅生成链接）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -737,21 +730,36 @@ const docTemplate = `{
                 "tags": [
                     "invitations"
                 ],
-                "summary": "发起邀请（管理员）",
+                "summary": "发起邀请（平台管理员）",
                 "parameters": [
                     {
-                        "description": "邮箱列表（单次 ≤50）",
+                        "description": "邮箱列表与目标资料（批量 ≤50）",
                         "name": "body",
                         "in": "body",
                         "required": true,
                         "schema": {
                             "type": "object",
                             "properties": {
+                                "display_name": {
+                                    "type": "string"
+                                },
                                 "emails": {
                                     "type": "array",
                                     "items": {
                                         "type": "string"
                                     }
+                                },
+                                "phone": {
+                                    "type": "string"
+                                },
+                                "role": {
+                                    "type": "string"
+                                },
+                                "send_email": {
+                                    "type": "boolean"
+                                },
+                                "username": {
+                                    "type": "string"
                                 }
                             }
                         }
@@ -781,7 +789,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/invitations/{id}": {
+        "/api/v1/admin/platform/invitations/{id}": {
             "delete": {
                 "security": [
                     {
@@ -820,7 +828,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/invitations/{id}/resend": {
+        "/api/v1/admin/platform/invitations/{id}/resend": {
             "post": {
                 "security": [
                     {
@@ -860,7 +868,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/model-entries": {
+        "/api/v1/admin/platform/model-entries": {
             "get": {
                 "security": [
                     {
@@ -984,7 +992,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/model-entries/{id}": {
+        "/api/v1/admin/platform/model-entries/{id}": {
             "delete": {
                 "security": [
                     {
@@ -1135,7 +1143,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/model-services": {
+        "/api/v1/admin/platform/model-services": {
             "get": {
                 "security": [
                     {
@@ -1256,7 +1264,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/model-services/{id}": {
+        "/api/v1/admin/platform/model-services/{id}": {
             "delete": {
                 "security": [
                     {
@@ -1421,7 +1429,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/model-services/{id}/test": {
+        "/api/v1/admin/platform/model-services/{id}/test": {
             "post": {
                 "security": [
                     {
@@ -1483,54 +1491,88 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/oidc-settings": {
+        "/api/v1/admin/platform/overview": {
             "get": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
+                "description": "用户/知识库/文档/会话/反馈计数 + 新手引导检查清单 + 最近 5 条反馈（仅平台管理员）。",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
-                    "oidc"
+                    "admin"
                 ],
-                "summary": "读取 OIDC 配置（管理员）",
+                "summary": "平台首页概览",
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
+                            "$ref": "#/definitions/service.PlatformOverview"
+                        }
+                    },
+                    "403": {
+                        "description": "非平台管理员",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/platform/settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "仅返回摄取排除规则；基础设施开关（自助注册等）由后台管理员维护。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "业务设置（平台管理员）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.PlatformSettingsView"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "仅支持 exclusion_rules（glob 数组；空数组=恢复内置默认清单）。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "更新业务设置（平台管理员，记审计）",
+                "parameters": [
+                    {
+                        "description": "排除规则",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
                             "type": "object",
                             "properties": {
-                                "admin_claim": {
-                                    "type": "string"
-                                },
-                                "admin_claim_value": {
-                                    "type": "string"
-                                },
-                                "client_id": {
-                                    "type": "string"
-                                },
-                                "configured": {
-                                    "type": "boolean"
-                                },
-                                "enabled": {
-                                    "type": "boolean"
-                                },
-                                "frontend_uri": {
-                                    "type": "string"
-                                },
-                                "groups_claim": {
-                                    "type": "string"
-                                },
-                                "issuer": {
-                                    "type": "string"
-                                },
-                                "redirect_uri": {
-                                    "type": "string"
-                                },
-                                "scopes": {
+                                "exclusion_rules": {
                                     "type": "array",
                                     "items": {
                                         "type": "string"
@@ -1539,35 +1581,6 @@ const docTemplate = `{
                             }
                         }
                     }
-                }
-            },
-            "patch": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "client_secret 空=不修改；保存记审计。",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "oidc"
-                ],
-                "summary": "保存 OIDC 配置（管理员）",
-                "parameters": [
-                    {
-                        "description": "OIDC 配置",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/handler.oidcSettingsRequest"
-                        }
-                    }
                 ],
                 "responses": {
                     "200": {
@@ -1584,127 +1597,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/oidc-settings/test": {
-            "post": {
-                "security": [
-                    {
-                        "BearerAuth": []
-                    }
-                ],
-                "description": "拉取 IdP 发现文档并报告可达性与关键端点。",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "oidc"
-                ],
-                "summary": "OIDC 连接测试（管理员）",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "authorization_endpoint": {
-                                    "type": "string"
-                                },
-                                "issuer": {
-                                    "type": "string"
-                                },
-                                "token_endpoint": {
-                                    "type": "string"
-                                },
-                                "userinfo_endpoint": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    },
-                    "422": {
-                        "description": "Unprocessable Entity",
-                        "schema": {
-                            "$ref": "#/definitions/httpx.ErrorBody"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/admin/settings": {
-            "get": {
-                "description": "系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。\n\n权限：管理员。缺省值直接展示，前端一次拉全。",
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "settings"
-                ],
-                "summary": "系统设置当前值",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/service.SettingsView"
-                        }
-                    },
-                    "401": {
-                        "description": "未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN",
-                        "schema": {
-                            "$ref": "#/definitions/httpx.ErrorBody"
-                        }
-                    }
-                }
-            },
-            "patch": {
-                "description": "更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。\n\nexclusion_rules 传 glob 数组覆盖自定义清单；传空数组=清空自定义（回到默认清单）。self_register 控制自助注册开关（默认关闭，FR-01）。\n\n权限：管理员。",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "settings"
-                ],
-                "summary": "更新系统设置（记审计）",
-                "parameters": [
-                    {
-                        "description": "待更新的设置（至少提供一项）",
-                        "name": "body",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/service.UpdateRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "message": {
-                                    "type": "string"
-                                }
-                            }
-                        }
-                    },
-                    "401": {
-                        "description": "未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN",
-                        "schema": {
-                            "$ref": "#/definitions/httpx.ErrorBody"
-                        }
-                    },
-                    "422": {
-                        "description": "请求体非法或未提供任何要更新的设置（VALIDATION_FAILED）",
-                        "schema": {
-                            "$ref": "#/definitions/httpx.ErrorBody"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/admin/users": {
+        "/api/v1/admin/platform/users": {
             "get": {
                 "description": "用户列表（分页，按创建时间排序）。status: 1=启用 2=禁用；含 must_change_password 与 kb_count（所属库数量）。\n\n权限：管理员（普通用户 403）。",
                 "produces": [
@@ -1817,7 +1710,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/users/{id}": {
+        "/api/v1/admin/platform/users/{id}": {
             "patch": {
                 "description": "禁用/启用账号、设/撤管理员（字段缺省不修改）。\n\n保护规则：禁用自己 → 422 USER_002；撤销最后一个管理员 → 422 USER_003。权限变更（禁用/撤管理员）后旧 token 立即失效（token_version 不符 → 401 AUTH_004）。\n\n权限：管理员。",
                 "consumes": [
@@ -1870,7 +1763,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v1/admin/users/{id}/reset-password": {
+        "/api/v1/admin/platform/users/{id}/reset-password": {
             "post": {
                 "description": "重置用户密码，响应含**一次性初始密码**。重置后 must_change_password=true，旧 token 立即失效。\n\n权限：管理员。",
                 "produces": [
@@ -1898,6 +1791,493 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "用户不存在 NOT_FOUND",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/system/audit-logs": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。\n\n权限：管理员。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "audit"
+                ],
+                "summary": "审计日志查询（筛选分页）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "操作人",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "动作",
+                        "name": "action",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "对象类型",
+                        "name": "object_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "起始时间 RFC3339",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "截止时间 RFC3339",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "页码，默认 1",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页条数，默认 20，最大 100",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/repo.AuditRow"
+                                    }
+                                },
+                                "page": {
+                                    "type": "integer"
+                                },
+                                "page_size": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "from/to 不是合法 RFC3339（VALIDATION_FAILED）",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/system/email-health": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "SMTP 是否配置（主机/发件人，不含密码）+ 待接受邀请数 + 近 24h 发送失败数。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "email"
+                ],
+                "summary": "邮件发送健康（后台管理员只读）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.EmailHealth"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/system/feature-flags": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "平台级运行时开关（self_register/file_preview/model_selection/auto_sync/mcp/global_search/feedback）。\n后台管理员专属；开关状态以数据库为准，缺省回退内置默认。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "功能开关列表",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/service.FeatureFlagItem"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "非后台管理员",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "批量更新；仅允许已知 key，逐项记审计 feature_flag.update。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "更新功能开关（记审计）",
+                "parameters": [
+                    {
+                        "description": "开关集合",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.featureFlagsPatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "未知开关或空集合",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/system/feedback-stats": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "只返回聚合数量/趋势（总量、近 7/30 天、原因分布、按库 Top-10），不返回反馈正文。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "audit"
+                ],
+                "summary": "反馈聚合统计（后台管理员只读）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/repo.FeedbackStats"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/system/oidc-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oidc"
+                ],
+                "summary": "读取 OIDC 配置（管理员）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "admin_claim": {
+                                    "type": "string"
+                                },
+                                "admin_claim_value": {
+                                    "type": "string"
+                                },
+                                "client_id": {
+                                    "type": "string"
+                                },
+                                "configured": {
+                                    "type": "boolean"
+                                },
+                                "enabled": {
+                                    "type": "boolean"
+                                },
+                                "frontend_uri": {
+                                    "type": "string"
+                                },
+                                "groups_claim": {
+                                    "type": "string"
+                                },
+                                "issuer": {
+                                    "type": "string"
+                                },
+                                "redirect_uri": {
+                                    "type": "string"
+                                },
+                                "scopes": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "client_secret 空=不修改；保存记审计。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oidc"
+                ],
+                "summary": "保存 OIDC 配置（管理员）",
+                "parameters": [
+                    {
+                        "description": "OIDC 配置",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.oidcSettingsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/system/oidc-settings/test": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "拉取 IdP 发现文档并报告可达性与关键端点。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oidc"
+                ],
+                "summary": "OIDC 连接测试（管理员）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "authorization_endpoint": {
+                                    "type": "string"
+                                },
+                                "issuer": {
+                                    "type": "string"
+                                },
+                                "token_endpoint": {
+                                    "type": "string"
+                                },
+                                "userinfo_endpoint": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/system/ops/overview": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "DB/Redis 探针、asynq 队列深度、在线 Worker、近 24h 摄取任务、配置检查清单与版本信息。\n仅返回运维元数据，不含知识库正文/密钥；后台管理员专属。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "运维概览",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.OpsOverview"
+                        }
+                    },
+                    "403": {
+                        "description": "非后台管理员",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/system/settings": {
+            "get": {
+                "description": "系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。\n\n权限：管理员。缺省值直接展示，前端一次拉全。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "系统设置当前值",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.SettingsView"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "description": "更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。\n\nexclusion_rules 传 glob 数组覆盖自定义清单；传空数组=清空自定义（回到默认清单）。self_register 控制自助注册开关（默认关闭，FR-01）。\n\n权限：管理员。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "更新系统设置（记审计）",
+                "parameters": [
+                    {
+                        "description": "待更新的设置（至少提供一项）",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/service.UpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "请求体非法或未提供任何要更新的设置（VALIDATION_FAILED）",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorBody"
                         }
@@ -2073,7 +2453,7 @@ const docTemplate = `{
         },
         "/api/v1/auth/invitations/{token}": {
             "get": {
-                "description": "返回邀请邮箱（只读展示）与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。",
+                "description": "返回邀请邮箱（只读展示）、锁定用户名/昵称与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。",
                 "produces": [
                     "application/json"
                 ],
@@ -2096,10 +2476,16 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "properties": {
+                                "display_name": {
+                                    "type": "string"
+                                },
                                 "email": {
                                     "type": "string"
                                 },
                                 "expires_at": {
+                                    "type": "string"
+                                },
+                                "username": {
                                     "type": "string"
                                 }
                             }
@@ -3848,6 +4234,137 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/kbs/{kb}/documents/{doc}/files": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "大仓库文件清单：parent 返回直接子目录与分页文件；q 非空时跨全部目录按路径搜索。\nDocumentDetail 在文件数超过 2000 时只返回根级文件并置 files_lazy=true，前端改用本接口。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "summary": "文件清单懒加载（目录/搜索分页）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "文档 ID",
+                        "name": "doc",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "目录相对路径（空=根）",
+                        "name": "parent",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "路径关键词（非空=搜索模式）",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "页码，默认 1",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页条数，默认/最大 200",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.DocumentFilesPage"
+                        }
+                    },
+                    "404": {
+                        "description": "文档不存在或已删除（NOT_FOUND）",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/kbs/{kb}/documents/{doc}/files/{file}/content": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回文件文本内容（≤512KB，超出截断并标记 truncated）。\n\n来源：upload 类型优先原始文件（source=raw）；git/url 类型无原文，按分块拼接入库索引快照（source=indexed）。\nHTML 原文由前端 sandbox iframe 渲染，服务端不做内联渲染。\n\n权限：库成员（R6：非成员按 KBAccess 规则 404）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "summary": "预览文档内单个文件",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "文档 ID",
+                        "name": "doc",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "文件记录 ID",
+                        "name": "file",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.FilePreview"
+                        }
+                    },
+                    "404": {
+                        "description": "文档/文件不存在或暂无可预览内容",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "文件未索引或为二进制",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/kbs/{kb}/documents/{doc}/pinned": {
             "patch": {
                 "security": [
@@ -4531,6 +5048,225 @@ const docTemplate = `{
                                     "type": "string"
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/kbs/{kb}/icon": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回 256×256 PNG；未设置返回 404（前端回退名称首字母）。\n带 ETag 与 Cache-Control: private，浏览器重复加载走 304。\n\n权限：库成员（含全员可见库的登录访客；非成员按 KBAccess 规则 404）。",
+                "produces": [
+                    "image/png"
+                ],
+                "tags": [
+                    "kbs"
+                ],
+                "summary": "获取知识库图标",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "image/png",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在或未设置图标",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "multipart 字段 file；服务端居中裁剪并缩放为 256×256 PNG 入库。原图 ≤1MB，支持 PNG/JPEG/GIF/WebP。\n\n权限：管理员或库内管理者（owner）。",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "kbs"
+                ],
+                "summary": "上传知识库图标（管理员/库管理者）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "file",
+                        "description": "图标图片",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "has_icon": {
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "413": {
+                        "description": "图片超过 1MB",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "VALIDATION_FAILED 非图片或尺寸超限",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "移除后前端回退名称首字母；未设置时删除为幂等成功。\n\n权限：管理员或库内管理者（owner）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "kbs"
+                ],
+                "summary": "移除知识库图标（管理员/库管理者）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "has_icon": {
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/kbs/{kb}/icon/builtin": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "从内置图标库选择（key 白名单）并指定颜色（#RRGGBB）；服务端只存 key/color，由前端渲染。\n\n权限：管理员或库内管理者（owner）。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "kbs"
+                ],
+                "summary": "设置内置图标（管理员/库管理者）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "内置图标 key 与颜色",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "color": {
+                                    "type": "string"
+                                },
+                                "key": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "icon": {
+                                    "$ref": "#/definitions/service.KBIconInfo"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "key 或颜色非法",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
                         }
                     }
                 }
@@ -5590,6 +6326,124 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/notifications": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "按用户隔离，新→旧；返回未读数。unread=1 仅返回未读。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "notifications"
+                ],
+                "summary": "我的通知列表",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "条数，默认 20，最大 100",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "1=仅未读",
+                        "name": "unread",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.NotificationList"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/notifications/read-all": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "notifications"
+                ],
+                "summary": "全部通知标记已读",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/notifications/{id}/read": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "notifications"
+                ],
+                "summary": "标记单条通知已读",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "通知 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "通知 ID 非法",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/readyz": {
             "get": {
                 "description": "就绪探针（readinessProbe 用）：并发探测数据库与 Redis（asynq 队列 + 默认配置缓存），全部就绪返回 200。\n\n任一依赖不可用返回 503，响应体保持统一错误信封（code/message/request_id）并附带 db/redis 明细，便于一眼定位是哪个依赖挂了。探测超时 3s。\n\n权限：公开，无需认证。",
@@ -5642,6 +6496,123 @@ const docTemplate = `{
                                     "type": "string"
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/search": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "按权限过滤：知识库=成员库 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；\n会话=本人的标题匹配。一期仅名称/标题包含匹配，每类最多 limit 条。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "search"
+                ],
+                "summary": "全局搜索（名称/标题）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "关键词",
+                        "name": "q",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每类条数，默认 5，最大 20",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.GlobalSearchResult"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/setup/bootstrap": {
+            "post": {
+                "description": "仅 BOOTSTRAP_MODE=web 且系统无管理员时可用；必须携带一次性 token。\n两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "setup"
+                ],
+                "summary": "创建后台管理员与平台管理员（一次性）",
+                "parameters": [
+                    {
+                        "description": "引导 token 与两个管理员账号",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.bootstrapReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "未启用引导 / token 无效 / 系统已初始化",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "账号密码或邮箱格式非法",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/setup/status": {
+            "get": {
+                "description": "返回部署的引导模式与是否仍需初始化；不返回 token 或账号信息。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "setup"
+                ],
+                "summary": "首次引导状态",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.BootstrapStatus"
                         }
                     }
                 }
@@ -5829,6 +6800,178 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.OpsCheck": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "idle": {
+                    "type": "integer"
+                },
+                "in_use": {
+                    "type": "integer"
+                },
+                "latency_ms": {
+                    "type": "integer"
+                },
+                "ok": {
+                    "type": "boolean"
+                },
+                "open_connections": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.OpsChecks": {
+            "type": "object",
+            "properties": {
+                "has_kb": {
+                    "type": "boolean"
+                },
+                "model_service_configured": {
+                    "type": "boolean"
+                },
+                "oidc_configured": {
+                    "type": "boolean"
+                },
+                "self_register": {
+                    "type": "boolean"
+                },
+                "smtp_configured": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handler.OpsIngest": {
+            "type": "object",
+            "properties": {
+                "failed_24h": {
+                    "type": "integer"
+                },
+                "queued": {
+                    "type": "integer"
+                },
+                "running": {
+                    "type": "integer"
+                },
+                "success_24h": {
+                    "type": "integer"
+                },
+                "total_24h": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.OpsOverview": {
+            "type": "object",
+            "properties": {
+                "checks": {
+                    "$ref": "#/definitions/handler.OpsChecks"
+                },
+                "db": {
+                    "$ref": "#/definitions/handler.OpsCheck"
+                },
+                "env": {
+                    "type": "string"
+                },
+                "ingest": {
+                    "$ref": "#/definitions/handler.OpsIngest"
+                },
+                "queue": {
+                    "$ref": "#/definitions/handler.OpsQueue"
+                },
+                "redis": {
+                    "$ref": "#/definitions/handler.OpsCheck"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "storage": {
+                    "$ref": "#/definitions/handler.OpsStorage"
+                },
+                "uptime_seconds": {
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "string"
+                },
+                "workers_online": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.OpsQueue": {
+            "type": "object",
+            "properties": {
+                "active": {
+                    "type": "integer"
+                },
+                "archived": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "pending": {
+                    "type": "integer"
+                },
+                "retry": {
+                    "type": "integer"
+                },
+                "scheduled": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.OpsStorage": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "upload_dir_bytes": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.bootstrapAccountReq": {
+            "type": "object",
+            "required": [
+                "password",
+                "username"
+            ],
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "password": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.bootstrapReq": {
+            "type": "object",
+            "required": [
+                "sysadmin",
+                "tenant_admin",
+                "token"
+            ],
+            "properties": {
+                "sysadmin": {
+                    "$ref": "#/definitions/handler.bootstrapAccountReq"
+                },
+                "tenant_admin": {
+                    "$ref": "#/definitions/handler.bootstrapAccountReq"
+                },
+                "token": {
+                    "type": "string"
+                }
+            }
+        },
         "handler.changePasswordReq": {
             "type": "object",
             "required": [
@@ -6001,6 +7144,20 @@ const docTemplate = `{
                 },
                 "username": {
                     "type": "string"
+                }
+            }
+        },
+        "handler.featureFlagsPatchRequest": {
+            "type": "object",
+            "required": [
+                "flags"
+            ],
+            "properties": {
+                "flags": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
                 }
             }
         },
@@ -6464,7 +7621,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "is_admin": {
-                    "description": "是否管理员",
+                    "description": "兼容：role != 0",
                     "type": "boolean"
                 },
                 "kb_count": {
@@ -6478,6 +7635,10 @@ const docTemplate = `{
                 "phone": {
                     "description": "手机号（登录身份之一，可空）",
                     "type": "string"
+                },
+                "role": {
+                    "description": "0=普通用户 1=后台管理员 2=平台管理员",
+                    "type": "integer"
                 },
                 "status": {
                     "description": "1=启用 2=禁用",
@@ -6497,12 +7658,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "is_admin": {
-                    "description": "是否管理员",
+                    "description": "兼容字段：role != 0",
                     "type": "boolean"
                 },
                 "must_change_password": {
                     "description": "首登强制改密标记：true 时除改密接口外一律 403 AUTH_07",
                     "type": "boolean"
+                },
+                "role": {
+                    "description": "0=普通用户 1=后台管理员 2=平台管理员",
+                    "type": "integer"
                 },
                 "token": {
                     "description": "JWT，后续请求以 Authorization: Bearer \u003ctoken\u003e 携带",
@@ -6515,6 +7680,26 @@ const docTemplate = `{
                 "username": {
                     "description": "用户名",
                     "type": "string"
+                }
+            }
+        },
+        "service.BootstrapStatus": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string"
+                },
+                "needs_setup": {
+                    "type": "boolean"
+                },
+                "sysadmin_count": {
+                    "type": "integer"
+                },
+                "tenant_admin_count": {
+                    "type": "integer"
+                },
+                "web_setup_available": {
+                    "type": "boolean"
                 }
             }
         },
@@ -6700,6 +7885,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/service.DocumentFileItem"
                     }
                 },
+                "files_lazy": {
+                    "description": "是否进入大仓库懒加载模式（files_total 超过阈值）",
+                    "type": "boolean"
+                },
+                "files_total": {
+                    "description": "文件总数（大仓库时 files 仅保留根级文件，完整清单走 /files 懒加载）",
+                    "type": "integer"
+                },
                 "git_ref": {
                     "description": "分支/标签（仅 git，空=默认分支）",
                     "type": "string"
@@ -6761,6 +7954,23 @@ const docTemplate = `{
                 }
             }
         },
+        "service.DocumentDirItem": {
+            "type": "object",
+            "properties": {
+                "file_count": {
+                    "description": "该目录下文件总数（递归）",
+                    "type": "integer"
+                },
+                "name": {
+                    "description": "目录名",
+                    "type": "string"
+                },
+                "path": {
+                    "description": "目录相对路径（不含尾部 /）",
+                    "type": "string"
+                }
+            }
+        },
         "service.DocumentFileItem": {
             "type": "object",
             "properties": {
@@ -6787,6 +7997,49 @@ const docTemplate = `{
                 "status": {
                     "description": "文件状态",
                     "type": "string"
+                }
+            }
+        },
+        "service.DocumentFilesPage": {
+            "type": "object",
+            "properties": {
+                "dirs": {
+                    "description": "直接子目录",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.DocumentDirItem"
+                    }
+                },
+                "files": {
+                    "description": "当前目录下的文件（分页）",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.DocumentFileItem"
+                    }
+                },
+                "lazy": {
+                    "description": "是否大仓库（文件总数超过懒加载阈值）",
+                    "type": "boolean"
+                },
+                "page": {
+                    "description": "页码（从 1 开始）",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "description": "每页条数",
+                    "type": "integer"
+                },
+                "parent": {
+                    "description": "当前目录（空=根）",
+                    "type": "string"
+                },
+                "search": {
+                    "description": "是否搜索模式（q 非空）",
+                    "type": "boolean"
+                },
+                "total_files": {
+                    "description": "当前目录直接文件总数（分页依据；搜索模式为匹配总数）",
+                    "type": "integer"
                 }
             }
         },
@@ -6912,6 +8165,52 @@ const docTemplate = `{
                 }
             }
         },
+        "service.EmailHealth": {
+            "type": "object",
+            "properties": {
+                "configured": {
+                    "type": "boolean"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "failed_invites_24h": {
+                    "type": "integer"
+                },
+                "from": {
+                    "type": "string"
+                },
+                "host": {
+                    "type": "string"
+                },
+                "pending_invites": {
+                    "type": "integer"
+                },
+                "port": {
+                    "type": "integer"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.FeatureFlagItem": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
         "service.FeedbackItem": {
             "type": "object",
             "properties": {
@@ -6922,6 +8221,99 @@ const docTemplate = `{
                 "reason": {
                     "description": "点踩原因 1-4：1 答案不相关 / 2 引用错误 / 3 内容过时 / 4 其他",
                     "type": "integer"
+                }
+            }
+        },
+        "service.FilePreview": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "description": "文本内容（已截断到 512KB）",
+                    "type": "string"
+                },
+                "language": {
+                    "description": "语言（代码文件按扩展名推断，可能为空）",
+                    "type": "string"
+                },
+                "path": {
+                    "description": "仓库内相对路径 / 上传文件名 / 网页标题",
+                    "type": "string"
+                },
+                "source": {
+                    "description": "来源：raw=原始文件，indexed=入库索引快照（git/url 或原文不可用）",
+                    "type": "string"
+                },
+                "truncated": {
+                    "description": "是否因体积上限被截断",
+                    "type": "boolean"
+                }
+            }
+        },
+        "service.GlobalSearchConversationItem": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "kb_id": {
+                    "type": "integer"
+                },
+                "kb_name": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.GlobalSearchDocumentItem": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "kb_id": {
+                    "type": "integer"
+                },
+                "kb_name": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.GlobalSearchKBItem": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.GlobalSearchResult": {
+            "type": "object",
+            "properties": {
+                "conversations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.GlobalSearchConversationItem"
+                    }
+                },
+                "documents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.GlobalSearchDocumentItem"
+                    }
+                },
+                "kbs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.GlobalSearchKBItem"
+                    }
                 }
             }
         },
@@ -6979,6 +8371,9 @@ const docTemplate = `{
                 "created_by": {
                     "type": "integer"
                 },
+                "display_name": {
+                    "type": "string"
+                },
                 "email": {
                     "type": "string"
                 },
@@ -6992,6 +8387,13 @@ const docTemplate = `{
                     "description": "仅创建/重发响应携带（邮件丢失时手动转发）；列表为空",
                     "type": "string"
                 },
+                "phone": {
+                    "type": "string"
+                },
+                "role": {
+                    "description": "0=普通用户 2=平台管理员",
+                    "type": "integer"
+                },
                 "send_error": {
                     "type": "string"
                 },
@@ -7001,6 +8403,9 @@ const docTemplate = `{
                 },
                 "status": {
                     "description": "pending | accepted | revoked",
+                    "type": "string"
+                },
+                "username": {
                     "type": "string"
                 }
             }
@@ -7068,6 +8473,23 @@ const docTemplate = `{
                 }
             }
         },
+        "service.KBIconInfo": {
+            "type": "object",
+            "properties": {
+                "color": {
+                    "description": "内置图标颜色 #RRGGBB（kind=builtin）",
+                    "type": "string"
+                },
+                "key": {
+                    "description": "内置图标 key（kind=builtin）",
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "类型：upload=上传图片（走 GET /icon），builtin=内置图标",
+                    "type": "string"
+                }
+            }
+        },
         "service.KBItem": {
             "type": "object",
             "properties": {
@@ -7086,6 +8508,18 @@ const docTemplate = `{
                 "document_count": {
                     "description": "库内文档总数",
                     "type": "integer"
+                },
+                "has_icon": {
+                    "description": "是否已上传自定义图标（无则前端回退首字母）",
+                    "type": "boolean"
+                },
+                "icon": {
+                    "description": "图标类型与内置图标参数",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/service.KBIconInfo"
+                        }
+                    ]
                 },
                 "id": {
                     "description": "知识库 ID",
@@ -7280,6 +8714,127 @@ const docTemplate = `{
                 }
             }
         },
+        "service.NotificationItem": {
+            "type": "object",
+            "properties": {
+                "body": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "link": {
+                    "type": "string"
+                },
+                "read": {
+                    "type": "boolean"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.NotificationList": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.NotificationItem"
+                    }
+                },
+                "unread_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.PlatformChecklist": {
+            "type": "object",
+            "properties": {
+                "has_conversation": {
+                    "type": "boolean"
+                },
+                "has_document": {
+                    "type": "boolean"
+                },
+                "has_kb": {
+                    "type": "boolean"
+                },
+                "has_member": {
+                    "type": "boolean"
+                },
+                "model_service_configured": {
+                    "type": "boolean"
+                },
+                "smtp_configured": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "service.PlatformOverview": {
+            "type": "object",
+            "properties": {
+                "checklist": {
+                    "$ref": "#/definitions/service.PlatformChecklist"
+                },
+                "conversations_total": {
+                    "type": "integer"
+                },
+                "documents_failed": {
+                    "type": "integer"
+                },
+                "documents_processing": {
+                    "type": "integer"
+                },
+                "documents_ready": {
+                    "type": "integer"
+                },
+                "documents_total": {
+                    "type": "integer"
+                },
+                "feedbacks_total": {
+                    "type": "integer"
+                },
+                "kbs_total": {
+                    "type": "integer"
+                },
+                "model_services_enabled": {
+                    "type": "integer"
+                },
+                "recent_feedbacks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/repo.FeedbackAdminRow"
+                    }
+                },
+                "users_active": {
+                    "type": "integer"
+                },
+                "users_total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "service.PlatformSettingsView": {
+            "type": "object",
+            "properties": {
+                "exclusion_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "exclusion_rules_customized": {
+                    "type": "boolean"
+                }
+            }
+        },
         "service.ProfileItem": {
             "type": "object",
             "properties": {
@@ -7306,6 +8861,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "is_admin": {
+                    "description": "兼容：role != 0",
                     "type": "boolean"
                 },
                 "pending_email": {
@@ -7315,6 +8871,10 @@ const docTemplate = `{
                 "phone": {
                     "description": "手机号（登录身份之一）",
                     "type": "string"
+                },
+                "role": {
+                    "description": "0=普通用户 1=后台管理员 2=平台管理员",
+                    "type": "integer"
                 },
                 "user_id": {
                     "type": "integer"

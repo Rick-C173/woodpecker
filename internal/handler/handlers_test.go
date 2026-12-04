@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,33 @@ type hEnv struct {
 	chatSearch   *fakeChatSearchH
 	feedbackRepo *testutil.FakeFeedbackRepo
 	avatars      *testutil.FakeAvatarRepo
+}
+
+// fakeFlagStore 功能开关内存存储（P1 路由/权限测试）。
+type fakeFlagStore struct {
+	mu   sync.Mutex
+	rows map[string]model.FeatureFlag
+}
+
+func newFakeFlagStore() *fakeFlagStore {
+	return &fakeFlagStore{rows: map[string]model.FeatureFlag{}}
+}
+
+func (f *fakeFlagStore) List(_ context.Context) ([]model.FeatureFlag, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]model.FeatureFlag, 0, len(f.rows))
+	for _, r := range f.rows {
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (f *fakeFlagStore) Upsert(_ context.Context, key string, enabled bool, updatedBy int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rows[key] = model.FeatureFlag{Key: key, Enabled: enabled, UpdatedBy: &updatedBy}
+	return nil
 }
 
 func setup(t *testing.T) *hEnv {
@@ -70,12 +98,14 @@ func setup(t *testing.T) *hEnv {
 		Auth:          handler.NewAuthHandler(env.AuthSvc),
 		Admin:         handler.NewAdminUsersHandler(env.AdminSvc),
 		KB:            handler.NewKBHandler(env.KBSvc),
+		KBIcon:        handler.NewKBIconHandler(service.NewKBIconService(env.KBs, testutil.NewFakeKBIcons(), env.AuditSvc)),
 		ModelCfg:      handler.NewModelCfgHandler(mcSvc),
 		Document:      handler.NewDocumentHandler(docSvc),
 		Search:        handler.NewSearchHandler(searchSvc),
 		Chat:          handler.NewChatHandler(chatSvc),
 		AdminSettings: handler.NewAdminSettingsHandler(settingsSvc, adminQuerySvc),
 		Profile:       handler.NewProfileHandler(profileSvc),
+		FeatureFlags:  handler.NewFeatureFlagHandler(service.NewFeatureFlagService(newFakeFlagStore(), env.AuditSvc)),
 		UserRepo:      env.Users,
 		Issuer:        env.Issuer,
 		KBLookup:      env.KBs,

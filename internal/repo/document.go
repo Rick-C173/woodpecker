@@ -178,6 +178,32 @@ func (r *DocumentRepo) ListFiles(ctx context.Context, documentID int64) ([]model
 	return files, err
 }
 
+// DocumentSearchRow 全局搜索文档行（P2 搜索增强）。
+type DocumentSearchRow struct {
+	ID     int64
+	KBID   int64
+	KBName string
+	Name   string
+}
+
+// SearchDocuments 在给定知识库范围内按名称搜索文档（大小写不敏感，最近更新优先）。
+func (r *DocumentRepo) SearchDocuments(ctx context.Context, kbIDs []int64, q string, limit int) ([]DocumentSearchRow, error) {
+	q = strings.TrimSpace(q)
+	if len(kbIDs) == 0 || q == "" {
+		return []DocumentSearchRow{}, nil
+	}
+	if limit < 1 || limit > 50 {
+		limit = 10
+	}
+	rows := make([]DocumentSearchRow, 0, limit)
+	err := r.dbx(ctx).Table("documents AS d").
+		Select("d.id, d.kb_id, k.name AS kb_name, d.name").
+		Joins("JOIN knowledge_bases AS k ON k.id = d.kb_id").
+		Where("d.kb_id IN ? AND LOWER(d.name) LIKE ?", kbIDs, "%"+strings.ToLower(q)+"%").
+		Order("d.updated_at DESC").Limit(limit).Scan(&rows).Error
+	return rows, err
+}
+
 // GetFileByID 单个文件（增量同步删块定位用）。
 func (r *DocumentRepo) GetFileByID(ctx context.Context, id int64) (*model.DocumentFile, error) {
 	var f model.DocumentFile
@@ -270,6 +296,16 @@ func insertChunks(tx *gorm.DB, documentID int64, chunks []model.Chunk) error {
 // DeleteChunksByFile 删除某文件的所有分块（增量同步：文件被删/修改）。
 func (r *DocumentRepo) DeleteChunksByFile(ctx context.Context, documentID int64, filePath string) error {
 	return r.dbx(ctx).Where("document_id = ? AND file_path = ?", documentID, filePath).Delete(&model.Chunk{}).Error
+}
+
+// ListChunksByFile 按文件内序号取分块（文件预览：无原文时拼接索引快照）。
+func (r *DocumentRepo) ListChunksByFile(ctx context.Context, documentID, fileID int64) ([]model.Chunk, error) {
+	var chunks []model.Chunk
+	err := r.dbx(ctx).
+		Where("document_id = ? AND file_id = ?", documentID, fileID).
+		Order("chunk_index ASC").
+		Find(&chunks).Error
+	return chunks, err
 }
 
 // ---- ingest_tasks ----

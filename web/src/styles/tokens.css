@@ -138,6 +138,10 @@ html[data-theme='dark'] {
   --gap: 16px;
   --side-w: 232px;
   --fs-body: 14px;
+  /* 表单控件尺寸：与表格行高 --row-h 解耦，按密度统一 Input/Select/Button/Textarea */
+  --control-h: 36px;
+  --control-px: 12px;
+  --control-radius: var(--radius);
 }
 
 /* 紧凑密度：不限定 html——AdminShell 在子树写局部 data-density='compact' 覆盖全局档位 */
@@ -147,6 +151,8 @@ html[data-theme='dark'] {
   --gap: 12px;
   --side-w: 200px;
   --fs-body: 13px;
+  --control-h: 32px;
+  --control-px: 10px;
 }
 
 /* 旧变量名兼容映射（19 个旧页面与 ui/ 组件的既有消费面） */

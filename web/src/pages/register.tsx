@@ -13,7 +13,7 @@ import { ThemeToggleButton } from '@/components/theme/theme-controls';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { setAuth, type AuthUser } from '@/lib/auth';
+import { setAuth, adminRoleOf, type AuthUser } from '@/lib/auth';
 import { api } from '@/api/client';
 
 const registerSchema = z.object({
@@ -25,8 +25,16 @@ type RegisterFormValues = z.infer<typeof registerSchema>;
 
 type LoadState =
   | { kind: 'loading' }
-  | { kind: 'valid'; email: string; expires: string }
+  | { kind: 'valid'; email: string; expires: string; username: string; displayName: string }
   | { kind: 'invalid'; message: string };
+
+/** 注册成功后的落点：普通用户回问答首页，管理员/运维员工进入对应后台。 */
+function homeFor(user: AuthUser): string {
+  const role = adminRoleOf(user);
+  if (role === 1 || role === 3) return '/backoffice';
+  if (role === 2) return '/platform';
+  return '/';
+}
 
 export function RegisterPage() {
   const navigate = useNavigate();
@@ -54,12 +62,19 @@ export function RegisterPage() {
           setLoad({ kind: 'invalid', message: '邀请无效或已过期，请联系管理员重新邀请。' });
           return;
         }
-        setLoad({ kind: 'valid', email: data?.email ?? '', expires: data?.expires_at ?? '' });
+        setLoad({
+          kind: 'valid',
+          email: data?.email ?? '',
+          expires: data?.expires_at ?? '',
+          username: data?.username ?? '',
+          displayName: data?.display_name ?? '',
+        });
+        if (data?.username) form.setValue('username', data.username);
       } catch {
         setLoad({ kind: 'invalid', message: '邀请校验失败，请稍后重试或联系管理员。' });
       }
     })();
-  }, [token]);
+  }, [token, form]);
 
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
@@ -79,11 +94,12 @@ export function RegisterPage() {
         user_id: data.user_id ?? 0,
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
+        role: data.role === 1 || data.role === 2 || data.role === 3 ? data.role : data.is_admin ? 1 : 0,
         must_change_password: data.must_change_password ?? false,
         display_name: data.display_name ?? undefined,
       };
       setAuth(data.token, user);
-      navigate('/', { replace: true });
+      navigate(homeFor(user), { replace: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : '注册失败，请稍后重试');
     }
@@ -118,13 +134,28 @@ export function RegisterPage() {
             </div>
             <div className="grid gap-2">
               <Label htmlFor="reg-username">用户名</Label>
-              <Input id="reg-username" {...form.register('username')} placeholder="登录用户名" />
+              <Input
+                id="reg-username"
+                {...form.register('username')}
+                placeholder="登录用户名"
+                readOnly={Boolean(load.username)}
+                disabled={Boolean(load.username)}
+              />
+              {load.username ? (
+                <p className="text-xs text-[var(--faint)]">用户名由邀请锁定，不可修改。</p>
+              ) : null}
               {form.formState.errors.username && (
                 <p className="text-xs text-[var(--destructive)]">
                   {form.formState.errors.username.message}
                 </p>
               )}
             </div>
+            {load.displayName ? (
+              <div className="grid gap-2">
+                <Label>昵称</Label>
+                <Input value={load.displayName} readOnly disabled />
+              </div>
+            ) : null}
             <div className="grid gap-2">
               <Label htmlFor="reg-password">密码（至少 8 位）</Label>
               <Input

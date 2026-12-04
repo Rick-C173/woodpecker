@@ -21,6 +21,9 @@ type KBRow struct {
 	UpdatedAt   time.Time
 	DocCount    int64
 	Role        int16 // 0=无成员行（管理员视角或全员可见访客）
+	HasIcon     bool
+	IconKey     string // 内置图标 key；空=未设置或上传图片
+	IconColor   string // 内置图标颜色 #RRGGBB
 }
 
 // KBMemberRow 成员列表行（含登录名与昵称）。
@@ -66,6 +69,26 @@ func (r *KBRepo) GetByName(ctx context.Context, name string) (*model.KnowledgeBa
 		return nil, err
 	}
 	return &kb, nil
+}
+
+// HasIcon 知识库是否已设置自定义图标（详情接口填充 has_icon）。
+func (r *KBRepo) HasIcon(ctx context.Context, kbID int64) (bool, error) {
+	var ok bool
+	err := r.dbx(ctx).Raw("SELECT EXISTS(SELECT 1 FROM kb_icons WHERE kb_id = ?)", kbID).Scan(&ok).Error
+	return ok, err
+}
+
+// GetIconMeta 图标元信息：内置图标返回 key/color，上传图片 key 为空；未设置 exists=false。
+func (r *KBRepo) GetIconMeta(ctx context.Context, kbID int64) (iconKey, color string, exists bool, err error) {
+	var icon model.KBIcon
+	err = r.dbx(ctx).Select("icon_key", "color").Where("kb_id = ?", kbID).First(&icon).Error
+	if err != nil {
+		if isNoRows(err) {
+			return "", "", false, nil
+		}
+		return "", "", false, err
+	}
+	return icon.IconKey, icon.Color, true, nil
 }
 
 func (r *KBRepo) Delete(ctx context.Context, id int64) error {
@@ -143,6 +166,9 @@ func (r *KBRepo) ListForUser(ctx context.Context, userID int64) ([]KBRow, error)
 	const q = `
 SELECT kb.id, kb.name, COALESCE(kb.description, '') AS description, kb.visibility, kb.created_by,
        kb.created_at, kb.updated_at, COALESCE(m.role, 0) AS role,
+       EXISTS(SELECT 1 FROM kb_icons i WHERE i.kb_id = kb.id) AS has_icon,
+       COALESCE((SELECT icon_key FROM kb_icons i WHERE i.kb_id = kb.id), '') AS icon_key,
+       COALESCE((SELECT color FROM kb_icons i WHERE i.kb_id = kb.id), '') AS icon_color,
        (SELECT COUNT(*) FROM documents d WHERE d.kb_id = kb.id) AS doc_count
 FROM knowledge_bases kb
 LEFT JOIN kb_members m ON m.kb_id = kb.id AND m.user_id = ?
@@ -158,6 +184,9 @@ func (r *KBRepo) ListAll(ctx context.Context) ([]KBRow, error) {
 	const q = `
 SELECT kb.id, kb.name, COALESCE(kb.description, '') AS description, kb.visibility, kb.created_by,
        kb.created_at, kb.updated_at, 0 AS role,
+       EXISTS(SELECT 1 FROM kb_icons i WHERE i.kb_id = kb.id) AS has_icon,
+       COALESCE((SELECT icon_key FROM kb_icons i WHERE i.kb_id = kb.id), '') AS icon_key,
+       COALESCE((SELECT color FROM kb_icons i WHERE i.kb_id = kb.id), '') AS icon_color,
        (SELECT COUNT(*) FROM documents d WHERE d.kb_id = kb.id) AS doc_count
 FROM knowledge_bases kb
 ORDER BY kb.updated_at DESC, kb.id DESC`

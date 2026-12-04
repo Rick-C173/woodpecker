@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
  * 对比度：主按钮底色用 --accent-action（白字 ≥6.7:1）；焦点环用 --accent-text 实色轮廓。
  */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius)] text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--control-radius)] text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -22,10 +22,10 @@ const buttonVariants = cva(
         link: 'text-[var(--accent-text)] underline-offset-4 hover:underline',
       },
       size: {
-        default: 'h-9 px-4',
-        sm: 'h-8 px-3 text-xs',
-        lg: 'h-10 px-6',
-        icon: 'size-9',
+        default: 'h-[var(--control-h)] px-4',
+        sm: 'h-[calc(var(--control-h)-4px)] px-3 text-xs',
+        lg: 'h-[calc(var(--control-h)+4px)] px-6',
+        icon: 'size-[var(--control-h)]',
       },
     },
     defaultVariants: {

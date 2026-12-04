@@ -19,6 +19,8 @@ export const qk = {
     documents: (kbId: number, filters: Record<string, unknown>) =>
       ['kbs', kbId, 'documents', filters] as const,
     document: (kbId: number, docId: number) => ['kbs', kbId, 'documents', docId] as const,
+    filePreview: (kbId: number, docId: number, fileId: number) =>
+      ['kbs', kbId, 'documents', docId, 'files', fileId, 'content'] as const,
     search: (kbId: number, query: string) => ['kbs', kbId, 'search', query] as const,
     conversations: (kbId: number) => ['kbs', kbId, 'conversations'] as const,
     modelConfig: (kbId: number) => ['kbs', kbId, 'model-config'] as const,

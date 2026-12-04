@@ -23,6 +23,9 @@ type FakeKBRepo struct {
 	members   map[int64]map[int64]int16 // kb_id → user_id → role
 	effective map[int64]map[int64]int16 // FR-18 有效角色覆盖（模拟组合并结果）
 	docCount  map[int64]int64
+	icons     map[int64]bool
+	iconKeys  map[int64]string
+	iconColor map[int64]string
 	nextID    int64
 	Users     userGetter // 可选：校验目标用户是否存在
 
@@ -39,10 +42,13 @@ type FakeKBRepo struct {
 
 func NewFakeKBs() *FakeKBRepo {
 	return &FakeKBRepo{
-		kbs:      map[int64]*model.KnowledgeBase{},
-		members:  map[int64]map[int64]int16{},
-		docCount: map[int64]int64{},
-		nextID:   1,
+		kbs:       map[int64]*model.KnowledgeBase{},
+		members:   map[int64]map[int64]int16{},
+		docCount:  map[int64]int64{},
+		icons:     map[int64]bool{},
+		iconKeys:  map[int64]string{},
+		iconColor: map[int64]string{},
+		nextID:    1,
 	}
 }
 
@@ -88,6 +94,42 @@ func (f *FakeKBRepo) GetByID(_ context.Context, id int64) (*model.KnowledgeBase,
 	}
 	cp := *kb
 	return &cp, nil
+}
+
+// HasIcon 是否已设置自定义图标。
+func (f *FakeKBRepo) HasIcon(_ context.Context, kbID int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.icons[kbID], nil
+}
+
+// GetIconMeta 图标元信息（内置 key/color）。
+func (f *FakeKBRepo) GetIconMeta(_ context.Context, kbID int64) (string, string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.iconKeys[kbID], f.iconColor[kbID], f.icons[kbID], nil
+}
+
+// SetIcon 测试辅助：模拟图标已上传/已移除。
+func (f *FakeKBRepo) SetIcon(kbID int64, has bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if has {
+		f.icons[kbID] = true
+		return
+	}
+	delete(f.icons, kbID)
+	delete(f.iconKeys, kbID)
+	delete(f.iconColor, kbID)
+}
+
+// SetBuiltinIcon 测试辅助：模拟内置图标已设置。
+func (f *FakeKBRepo) SetBuiltinIcon(kbID int64, iconKey, color string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.icons[kbID] = true
+	f.iconKeys[kbID] = iconKey
+	f.iconColor[kbID] = color
 }
 
 func (f *FakeKBRepo) GetByName(_ context.Context, name string) (*model.KnowledgeBase, error) {
@@ -160,6 +202,9 @@ func (f *FakeKBRepo) Delete(_ context.Context, id int64) error {
 	delete(f.kbs, id)
 	delete(f.members, id)
 	delete(f.docCount, id)
+	delete(f.icons, id)
+	delete(f.iconKeys, id)
+	delete(f.iconColor, id)
 	return nil
 }
 
@@ -220,6 +265,9 @@ func (f *FakeKBRepo) row(kb *model.KnowledgeBase, role int16) repo.KBRow {
 		UpdatedAt:   kb.UpdatedAt,
 		DocCount:    f.docCount[kb.ID],
 		Role:        role,
+		HasIcon:     f.icons[kb.ID],
+		IconKey:     f.iconKeys[kb.ID],
+		IconColor:   f.iconColor[kb.ID],
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -107,6 +108,8 @@ type Pipeline struct {
 	// （与旧行为一致）；SetUploadDir 会置为同目录的 LocalStore，SetBlobStore 可注入 S3 等。
 	blobs    blobstore.Store
 	workerID string
+	// notifier 站内通知（P3）：摄取完成/最终失败时通知文档创建人；nil=不发送。
+	notifier Notifier
 	// zombieTimeoutMinutes 僵尸任务心跳超时阈值（分钟，验收回归 8-1），来自配置。
 	zombieTimeoutMinutes int
 	// sweepInterval 周期性僵尸回收间隔（验收回归 8-1 补强）；<=0 表示不启动 sweeper。
@@ -117,6 +120,21 @@ type Pipeline struct {
 // SettingGetter R1b 排除清单读取（repo.SettingRepo 满足）。
 type SettingGetter interface {
 	GetString(ctx context.Context, key, def string) (string, error)
+}
+
+// Notifier 站内通知写入（service.NotificationService 满足）。
+type Notifier interface {
+	Notify(ctx context.Context, userID int64, typ, title, body, link string)
+}
+
+// SetNotifier 注入站内通知（P3）；nil=不发送。
+func (p *Pipeline) SetNotifier(n Notifier) { p.notifier = n }
+
+// notify 发送站内通知（best-effort）。
+func (p *Pipeline) notify(ctx context.Context, userID int64, typ, title, body, link string) {
+	if p.notifier != nil && userID > 0 {
+		p.notifier.Notify(ctx, userID, typ, title, body, link)
+	}
 }
 
 func NewPipeline(docs DocStore, settings SettingGetter, cipher CredentialCipher, resolver ConfigResolver, embedder Embedder, queue Enqueuer) *Pipeline {
@@ -275,6 +293,10 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 	if !applied {
 		return p.abandonFenced(t, d)
 	}
+	if t.Type == model.TaskTypeFull {
+		p.notify(ctx, d.CreatedBy, "document.ready", "文档摄取完成", d.Name,
+			fmt.Sprintf("/kbs/%d/documents/%d", d.KBID, d.ID))
+	}
 	return nil
 }
 
@@ -322,6 +344,9 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 	if !applied {
 		slog.Warn("任务已被先行终结（僵尸回收/级联删除），放弃收尾覆写",
 			"task", t.ID, "intended_status", model.TaskStatusFailed)
+	} else {
+		p.notify(ctx, d.CreatedBy, "document.failed", "文档摄取失败", d.Name+"："+msg,
+			fmt.Sprintf("/kbs/%d/documents/%d", d.KBID, d.ID))
 	}
 	return nil
 }

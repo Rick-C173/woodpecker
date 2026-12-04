@@ -21,11 +21,13 @@ type UserLookupRepo interface {
 
 // Deps 组合根注入：main.go 构造 repos/services 后传入（技术选型 §5 分层）。
 type Deps struct {
-	Cfg      *config.Config
-	DB       *gorm.DB
-	Auth     *AuthHandler
-	Admin    *AdminUsersHandler
-	KB       *KBHandler
+	Cfg   *config.Config
+	DB    *gorm.DB
+	Auth  *AuthHandler
+	Admin *AdminUsersHandler
+	KB    *KBHandler
+	// KBIcon 知识库自定义图标（方案 C）；nil=不注册路由（最小组装兼容）
+	KBIcon   *KBIconHandler
 	UserRepo UserLookupRepo
 	Issuer   *jwt.Issuer
 
@@ -58,6 +60,20 @@ type Deps struct {
 
 	// 个人资料（昵称/手机号/邮箱改绑/头像）；nil=不注册路由（最小组装兼容）
 	Profile *ProfileHandler
+
+	// 首次启动引导（env/web）；nil=不注册 setup 端点
+	Setup *SetupHandler
+
+	// 功能开关（P1）：nil=不注册路由，入口校验一律放行（最小组装/测试兼容）
+	FeatureFlags *FeatureFlagHandler
+	// 运维概览（P1，后台管理员）；nil=不注册路由
+	Ops *OpsHandler
+	// 平台首页概览（P1，平台管理员）；nil=不注册路由
+	PlatformOverview *PlatformOverviewHandler
+	// 全局搜索（P2，登录用户）；nil=不注册路由
+	GlobalSearch *GlobalSearchHandler
+	// 站内通知（P3，登录用户）；nil=不注册路由
+	Notifications *NotificationHandler
 
 	KBLookup middleware.KBLookup
 	// OnAdminKBAccess 管理员以非成员身份访问库时回调（审计）
@@ -155,7 +171,8 @@ func userLookup(users UserLookupRepo) middleware.UserLookup {
 			Status:             u.Status,
 			TokenVersion:       u.TokenVersion,
 			MustChangePassword: u.MustChangePassword,
-			IsAdmin:            u.IsAdmin,
+			AdminRole:          u.EffectiveAdminRole(),
+			IsAdmin:            model.IsManagementAdmin(u.EffectiveAdminRole()),
 		}, nil
 	}
 }

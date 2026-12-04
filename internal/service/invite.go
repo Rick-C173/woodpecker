@@ -35,11 +35,14 @@ type InviteRepo interface {
 	MarkSent(ctx context.Context, id int64, sendStatus int16, sendErr string) error
 	Revoke(ctx context.Context, id int64) error
 	List(ctx context.Context, q repo.InviteListQuery) ([]model.Invite, int64, error)
+	CountPendingByUsername(ctx context.Context, username string) (int64, error)
+	HealthStats(ctx context.Context, since time.Time) (pending, failed int64, err error)
 }
 
-// InviteUserLookup 邮箱占用检查（users.email）。
+// InviteUserLookup 邮箱/用户名占用检查（users 表）。
 type InviteUserLookup interface {
 	CountByEmail(ctx context.Context, email string) (int64, error)
+	CountByUsername(ctx context.Context, username string) (int64, error)
 }
 
 // InviteService 邀请生命周期（FR-16）：创建/发送/列表/重发/撤销/校验。
@@ -63,15 +66,19 @@ func (s *InviteService) SetClock(now func() time.Time) { s.now = now }
 
 // InviteItem 邀请列表/操作响应。
 type InviteItem struct {
-	ID         int64  `json:"id"`
-	Email      string `json:"email"`
-	Status     string `json:"status"`      // pending | accepted | revoked
-	SendStatus string `json:"send_status"` // sent | failed | not_sent
-	SendError  string `json:"send_error,omitempty"`
-	ExpiresAt  string `json:"expires_at"`
-	CreatedBy  int64  `json:"created_by"`
-	CreatedAt  string `json:"created_at"`
-	Link       string `json:"link,omitempty"` // 仅创建/重发响应携带（邮件丢失时手动转发）；列表为空
+	ID          int64  `json:"id"`
+	Email       string `json:"email"`
+	Role        int16  `json:"role"` // 0=普通用户 2=平台管理员
+	Username    string `json:"username,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
+	Phone       string `json:"phone,omitempty"`
+	Status      string `json:"status"`      // pending | accepted | revoked
+	SendStatus  string `json:"send_status"` // sent | failed | not_sent
+	SendError   string `json:"send_error,omitempty"`
+	ExpiresAt   string `json:"expires_at"`
+	CreatedBy   int64  `json:"created_by"`
+	CreatedAt   string `json:"created_at"`
+	Link        string `json:"link,omitempty"` // 仅创建/重发响应携带（邮件丢失时手动转发）；列表为空
 }
 
 func inviteStatusName(s int16) string {
@@ -98,13 +105,17 @@ func sendStatusName(s int16) string {
 
 func (s *InviteService) toItem(m *model.Invite) *InviteItem {
 	return &InviteItem{
-		ID:         m.ID,
-		Email:      m.Email,
-		Status:     inviteStatusName(m.Status),
-		SendStatus: sendStatusName(m.SendStatus),
-		ExpiresAt:  m.ExpiresAt.UTC().Format(time.RFC3339),
-		CreatedBy:  m.CreatedBy,
-		CreatedAt:  m.CreatedAt.UTC().Format(time.RFC3339),
+		ID:          m.ID,
+		Email:       m.Email,
+		Role:        m.AdminRole,
+		Username:    m.Username,
+		DisplayName: m.DisplayName,
+		Phone:       m.Phone,
+		Status:      inviteStatusName(m.Status),
+		SendStatus:  sendStatusName(m.SendStatus),
+		ExpiresAt:   m.ExpiresAt.UTC().Format(time.RFC3339),
+		CreatedBy:   m.CreatedBy,
+		CreatedAt:   m.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 
@@ -118,17 +129,36 @@ type InviteResult struct {
 	Error  string      `json:"error,omitempty"`
 }
 
-// CreateRequest 发起邀请（单个或批量）。
+// CreateRequest 发起邀请（单个或批量）+ 目标用户资料（P1 平台管理员添加用户）。
 type CreateRequest struct {
-	Emails []string `json:"emails"`
+	Emails      []string `json:"emails"`
+	Role        string   `json:"role"`         // user（默认）| tenant_admin
+	Username    string   `json:"username"`     // 仅单邮箱时可指定；邀请接受后锁定登录名
+	DisplayName string   `json:"display_name"` // 昵称（可选）
+	Phone       string   `json:"phone"`        // 手机号（可选）
+	SendEmail   *bool    `json:"send_email"`   // false=只生成激活链接不发邮件；nil=按 SMTP 配置
 }
 
-// Create 校验/去重/落库并发送邀请邮件。SMTP 未配置或发送失败不阻断创建
-// （降级：返回明文链接供管理员手动转发，EMAIL_001 仅在全部失败时作为整体提示语义）。
+// inviteOptions 单个邀请的目标资料与投递方式。
+type inviteOptions struct {
+	role        int16
+	username    string
+	displayName string
+	phone       string
+	sendEmail   *bool
+}
+
+// Create 兼容旧调用：仅邮箱批量邀请（角色普通用户、按 SMTP 状态投递）。
 func (s *InviteService) Create(ctx context.Context, actorID int64, emails []string, ip string) ([]InviteResult, error) {
-	normalized := make([]string, 0, len(emails))
+	return s.CreateWithRequest(ctx, actorID, CreateRequest{Emails: emails}, ip)
+}
+
+// CreateWithRequest 校验/去重/落库并发送邀请邮件。SMTP 未配置或发送失败不阻断创建
+// （降级：返回明文链接供管理员手动转发，EMAIL_001 仅在全部失败时作为整体提示语义）。
+func (s *InviteService) CreateWithRequest(ctx context.Context, actorID int64, req CreateRequest, ip string) ([]InviteResult, error) {
+	normalized := make([]string, 0, len(req.Emails))
 	seen := map[string]struct{}{}
-	for _, raw := range emails {
+	for _, raw := range req.Emails {
 		e := strings.ToLower(strings.TrimSpace(raw))
 		if e == "" {
 			continue
@@ -148,18 +178,66 @@ func (s *InviteService) Create(ctx context.Context, actorID int64, emails []stri
 		return nil, NewServiceError(CodeValidation, fmt.Sprintf("单次最多邀请 %d 个邮箱", inviteBatchMax))
 	}
 
+	// 角色：仅普通用户 / 平台管理员（禁止邀请后台管理员）。
+	var role int16
+	switch strings.ToLower(strings.TrimSpace(req.Role)) {
+	case "", "user":
+		role = model.UserRoleUser
+	case "tenant_admin", "platform_admin":
+		role = model.UserRoleTenantAdmin
+	default:
+		return nil, NewServiceError(CodeValidation, "角色仅支持普通用户或平台管理员")
+	}
+
+	username := strings.TrimSpace(req.Username)
+	displayName := strings.TrimSpace(req.DisplayName)
+	phone := strings.TrimSpace(req.Phone)
+	if username != "" {
+		if len(normalized) != 1 {
+			return nil, NewServiceError(CodeValidation, "仅单个邮箱邀请时可指定用户名")
+		}
+		if len(username) > 64 {
+			return nil, NewServiceError(CodeValidation, "用户名不超过 64 字符")
+		}
+		if err := s.checkUsernameAvailable(ctx, username); err != nil {
+			return nil, err
+		}
+	}
+	if len(displayName) > 64 {
+		return nil, NewServiceError(CodeValidation, "昵称不超过 64 字符")
+	}
+	if len(phone) > 32 {
+		return nil, NewServiceError(CodeValidation, "手机号不超过 32 字符")
+	}
+
+	opt := inviteOptions{role: role, username: username, displayName: displayName, phone: phone, sendEmail: req.SendEmail}
 	results := make([]InviteResult, 0, len(normalized))
 	for _, email := range normalized {
-		res := s.inviteOne(ctx, actorID, email, ip)
+		res := s.inviteOne(ctx, actorID, email, opt)
 		results = append(results, res)
 	}
 	s.audit.Record(ctx, &actorID, "invite.create", "user", nil,
-		map[string]any{"count": len(results)}, ip)
+		map[string]any{"count": len(results), "role": role}, ip)
 	return results, nil
 }
 
-// inviteOne 单个邮箱的邀请创建与发送（审计在 Create 层统一记录）。
-func (s *InviteService) inviteOne(ctx context.Context, actorID int64, email, _ string) InviteResult {
+// checkUsernameAvailable 用户名在用户表与待接受邀请中均未被占用。
+func (s *InviteService) checkUsernameAvailable(ctx context.Context, username string) error {
+	if n, err := s.users.CountByUsername(ctx, username); err != nil {
+		return err
+	} else if n > 0 {
+		return NewServiceError(CodeUserExists, "用户名已存在")
+	}
+	if n, err := s.invites.CountPendingByUsername(ctx, username); err != nil {
+		return err
+	} else if n > 0 {
+		return NewServiceError(CodeUserExists, "用户名已被待接受邀请占用")
+	}
+	return nil
+}
+
+// inviteOne 单个邮箱的邀请创建与发送（审计在 CreateWithRequest 层统一记录）。
+func (s *InviteService) inviteOne(ctx context.Context, actorID int64, email string, opt inviteOptions) InviteResult {
 	res := InviteResult{Email: email}
 	n, err := s.users.CountByEmail(ctx, email)
 	if err != nil {
@@ -177,15 +255,23 @@ func (s *InviteService) inviteOne(ctx context.Context, actorID int64, email, _ s
 		return res
 	}
 	m := &model.Invite{
-		Email:     email,
-		TokenHash: mail.HashToken(token),
-		Status:    model.InviteStatusPending,
-		ExpiresAt: s.now().Add(inviteTokenTTL),
-		CreatedBy: actorID,
+		Email:       email,
+		TokenHash:   mail.HashToken(token),
+		Status:      model.InviteStatusPending,
+		ExpiresAt:   s.now().Add(inviteTokenTTL),
+		AdminRole:   opt.role,
+		Username:    opt.username,
+		DisplayName: opt.displayName,
+		Phone:       opt.phone,
+		CreatedBy:   actorID,
 	}
-	// 发送（未配置/失败不阻断创建）
+	// 发送（未配置/失败不阻断创建）；send_email=false 时只生成激活链接。
+	send := opt.sendEmail == nil || *opt.sendEmail
 	cfg, cfgErr := s.smtpConfig(ctx)
 	switch {
+	case !send:
+		m.SendStatus = model.InviteSentNotSent
+		res.Link = s.inviteLink(token)
 	case cfgErr != nil && !errors.Is(cfgErr, mail.ErrNotConfigured):
 		res.Error = cfgErr.Error()
 		return res
@@ -337,22 +423,76 @@ func (s *InviteService) Revoke(ctx context.Context, actorID, id int64, ip string
 	return nil
 }
 
-// Validate 公开端点：校验 token，返回可展示的邮箱与过期时间。
-func (s *InviteService) Validate(ctx context.Context, token string) (email string, expiresAt time.Time, err error) {
+// InviteInfo 公开校验可展示信息（注册页只读展示邮箱/用户名/昵称）。
+type InviteInfo struct {
+	Email       string    `json:"email"`
+	Username    string    `json:"username,omitempty"`
+	DisplayName string    `json:"display_name,omitempty"`
+	ExpiresAt   time.Time `json:"-"`
+}
+
+// ValidateInfo 公开端点：校验 token，返回可展示的邮箱/用户名/昵称与过期时间。
+func (s *InviteService) ValidateInfo(ctx context.Context, token string) (*InviteInfo, error) {
 	m, err := s.invites.GetByTokenHash(ctx, mail.HashToken(token))
 	if err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
-			return "", time.Time{}, NewServiceError(CodeInviteInvalid, "邀请无效或已过期")
+			return nil, NewServiceError(CodeInviteInvalid, "邀请无效或已过期")
 		}
-		return "", time.Time{}, err
+		return nil, err
 	}
 	if m.Status == model.InviteStatusAccepted {
-		return "", time.Time{}, NewServiceError(CodeInviteUsed, "该邀请已被使用")
+		return nil, NewServiceError(CodeInviteUsed, "该邀请已被使用")
 	}
 	if m.Status == model.InviteStatusRevoked || s.now().After(m.ExpiresAt) {
-		return "", time.Time{}, NewServiceError(CodeInviteInvalid, "邀请无效或已过期")
+		return nil, NewServiceError(CodeInviteInvalid, "邀请无效或已过期")
 	}
-	return m.Email, m.ExpiresAt, nil
+	return &InviteInfo{
+		Email: m.Email, Username: m.Username, DisplayName: m.DisplayName, ExpiresAt: m.ExpiresAt,
+	}, nil
+}
+
+// Validate 兼容旧调用：只返回邮箱与过期时间。
+func (s *InviteService) Validate(ctx context.Context, token string) (email string, expiresAt time.Time, err error) {
+	info, err := s.ValidateInfo(ctx, token)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return info.Email, info.ExpiresAt, nil
+}
+
+// EmailHealth 邮件发送健康（后台只读）：配置概要 + 待发送/失败统计，不含密码。
+type EmailHealth struct {
+	Configured       bool   `json:"configured"`
+	Host             string `json:"host,omitempty"`
+	Port             int    `json:"port,omitempty"`
+	From             string `json:"from,omitempty"`
+	Username         string `json:"username,omitempty"`
+	PendingInvites   int64  `json:"pending_invites"`
+	FailedInvites24h int64  `json:"failed_invites_24h"`
+	Error            string `json:"error,omitempty"`
+}
+
+// Health 邮件健康数据（P1 /admin/system/email-health）。
+func (s *InviteService) Health(ctx context.Context) (*EmailHealth, error) {
+	out := &EmailHealth{}
+	cfg, err := s.smtpConfig(ctx)
+	switch {
+	case err == nil && cfg != nil && cfg.Valid():
+		out.Configured = true
+		out.Host = cfg.Host
+		out.Port = cfg.Port
+		out.From = cfg.From
+		out.Username = cfg.Username
+	case err != nil && !errors.Is(err, mail.ErrNotConfigured):
+		out.Error = err.Error()
+	}
+	pending, failed, err := s.invites.HealthStats(ctx, s.now().Add(-24*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	out.PendingInvites = pending
+	out.FailedInvites24h = failed
+	return out, nil
 }
 
 // randomToken 32 字节随机 → hex（64 字符）。

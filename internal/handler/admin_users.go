@@ -21,7 +21,7 @@ func NewAdminUsersHandler(svc *service.UserAdminService) *AdminUsersHandler {
 	return &AdminUsersHandler{svc: svc}
 }
 
-// List GET /api/v1/admin/users
+// List GET /api/v1/admin/platform/users
 //
 //	@Summary	用户列表
 //	@Description	用户列表（分页，按创建时间排序）。status: 1=启用 2=禁用；含 must_change_password 与 kb_count（所属库数量）。
@@ -35,7 +35,7 @@ func NewAdminUsersHandler(svc *service.UserAdminService) *AdminUsersHandler {
 //	@Success	200		{object}	object{items=[]service.AdminUserItem,total=int,page=int,page_size=int}
 //	@Param	page_size	query	integer	false	"每页数量，1-100；小于 1、大于 100 或非法值归一化为 20"
 //	@Failure	403	{object}	httpx.ErrorBody	"非管理员 FORBIDDEN"
-//	@Router		/api/v1/admin/users [get]
+//	@Router		/api/v1/admin/platform/users [get]
 func (h *AdminUsersHandler) List(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	perPage, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
@@ -73,7 +73,7 @@ type createUserResp struct {
 	MustChangePassword bool   `json:"must_change_password"` // 恒为 true：首登强制改密
 }
 
-// Create POST /api/v1/admin/users
+// Create POST /api/v1/admin/platform/users
 //
 //	@Summary	创建用户（返回一次性初始密码）
 //	@Description	创建用户，响应含**一次性初始密码**（仅此一次展示，不落明文）。新用户 must_change_password=true，首登强制改密。
@@ -88,7 +88,7 @@ type createUserResp struct {
 //	@Success	201	{object}	createUserResp
 //	@Failure	409	{object}	httpx.ErrorBody	"重名 USER_001"
 //	@Failure	422	{object}	httpx.ErrorBody	"VALIDATION_FAILED / AUTH_006"
-//	@Router		/api/v1/admin/users [post]
+//	@Router		/api/v1/admin/platform/users [post]
 func (h *AdminUsersHandler) Create(c *gin.Context) {
 	var req createUserReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -119,7 +119,7 @@ type patchUserResp struct {
 	Message string `json:"message"` // 结果说明
 }
 
-// Patch PATCH /api/v1/admin/users/{id}：禁用/启用、设/撤管理员
+// Patch PATCH /api/v1/admin/platform/users/{id}：禁用/启用、设/撤管理员
 //
 //	@Summary	禁用/启用、设/撤管理员（USER_002/003 保护）
 //	@Description	禁用/启用账号、设/撤管理员（字段缺省不修改）。
@@ -135,7 +135,7 @@ type patchUserResp struct {
 //	@Param	id	path	integer	true	"ID"
 //	@Failure	404	{object}	httpx.ErrorBody	"用户不存在 NOT_FOUND"
 //	@Failure	422	{object}	httpx.ErrorBody	"USER_002/USER_003/VALIDATION_FAILED"
-//	@Router		/api/v1/admin/users/{id} [patch]
+//	@Router		/api/v1/admin/platform/users/{id} [patch]
 func (h *AdminUsersHandler) Patch(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
@@ -172,7 +172,7 @@ type resetPasswordResp struct {
 	InitialPassword string `json:"initial_password"` // 一次性初始密码，仅本次返回
 }
 
-// ResetPassword POST /api/v1/admin/users/{id}/reset-password
+// ResetPassword POST /api/v1/admin/platform/users/{id}/reset-password
 //
 //	@Summary	重置密码（返回一次性初始密码，用户下次登录强制修改）
 //	@Description	重置用户密码，响应含**一次性初始密码**。重置后 must_change_password=true，旧 token 立即失效。
@@ -183,7 +183,7 @@ type resetPasswordResp struct {
 //	@Success	200	{object}	resetPasswordResp
 //	@Param	id	path	integer	true	"ID"
 //	@Failure	404	{object}	httpx.ErrorBody	"用户不存在 NOT_FOUND"
-//	@Router		/api/v1/admin/users/{id}/reset-password [post]
+//	@Router		/api/v1/admin/platform/users/{id}/reset-password [post]
 func (h *AdminUsersHandler) ResetPassword(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {

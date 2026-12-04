@@ -33,6 +33,7 @@ func DefaultPasswordPolicy() PasswordPolicy {
 type UserRepo interface {
 	Count(ctx context.Context) (int64, error)
 	CountAdmins(ctx context.Context) (int64, error)
+	CountActiveByRole(ctx context.Context, role int16) (int64, error)
 	GetByUsername(ctx context.Context, username string) (*model.User, error)
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
 	GetByPhone(ctx context.Context, phone string) (*model.User, error)
@@ -59,15 +60,36 @@ type AuthService struct {
 	issuer   *jwt.Issuer
 	policy   PasswordPolicy
 	invites  InviteLookup // FR-16 持邀注册（nil=未启用邀请功能）
+	// allowLegacyBootstrap 旧行为：系统零用户时首个注册者自动成为管理员。
+	// 生产组合根在启用正式启动引导（env/web）后关闭；测试保持默认 true 以减少夹具改动。
+	allowLegacyBootstrap bool
+	// features 功能开关（P1）：非 nil 时自助注册以开关为准，settings 仅作回退。
+	features FeatureGate
+	// notifier 站内通知（P3）：nil=不发送。
+	notifier NotificationWriter
 	now      func() time.Time
 }
 
-func NewAuthService(users UserRepo, settings SettingRepo, audit *AuditService, issuer *jwt.Issuer) *AuthService {
-	return &AuthService{users: users, settings: settings, audit: audit, issuer: issuer, policy: DefaultPasswordPolicy(), now: time.Now}
+// NotificationWriter 站内通知写入（service.NotificationService 满足）。
+type NotificationWriter interface {
+	Notify(ctx context.Context, userID int64, typ, title, body, link string)
 }
+
+func NewAuthService(users UserRepo, settings SettingRepo, audit *AuditService, issuer *jwt.Issuer) *AuthService {
+	return &AuthService{users: users, settings: settings, audit: audit, issuer: issuer, policy: DefaultPasswordPolicy(), allowLegacyBootstrap: true, now: time.Now}
+}
+
+// SetAllowFirstUserAdmin 关闭/开启旧的首用户自动管理员行为（正式引导启用时必须关闭）。
+func (s *AuthService) SetAllowFirstUserAdmin(v bool) { s.allowLegacyBootstrap = v }
 
 // SetInvites 注入邀请存储（FR-16 持邀注册）。
 func (s *AuthService) SetInvites(invites InviteLookup) { s.invites = invites }
+
+// SetFeatureFlags 注入功能开关（P1）：自助注册以开关表为准，nil 时回退 settings 旧键。
+func (s *AuthService) SetFeatureFlags(features FeatureGate) { s.features = features }
+
+// SetNotifier 注入站内通知（P3）：邀请接受等事件通知相关用户。
+func (s *AuthService) SetNotifier(n NotificationWriter) { s.notifier = n }
 
 // SetClock 注入时钟（测试用）。
 func (s *AuthService) SetClock(now func() time.Time) { s.now = now }
@@ -78,7 +100,8 @@ func (s *AuthService) SetPolicy(p PasswordPolicy) { s.policy = p }
 type AuthResult struct {
 	Token              string `json:"token"`                // JWT，后续请求以 Authorization: Bearer <token> 携带
 	MustChangePassword bool   `json:"must_change_password"` // 首登强制改密标记：true 时除改密接口外一律 403 AUTH_07
-	IsAdmin            bool   `json:"is_admin"`             // 是否管理员
+	IsAdmin            bool   `json:"is_admin"`             // 兼容字段：role != 0
+	AdminRole          int16  `json:"role"`                 // 0=普通用户 1=后台管理员 2=平台管理员
 	UserID             int64  `json:"user_id"`              // 用户 ID
 	Username           string `json:"username"`             // 用户名
 	DisplayName        string `json:"display_name"`         // 昵称（空=未设置，前端回退显示登录名）
@@ -92,7 +115,8 @@ func (s *AuthService) result(u *model.User) (*AuthResult, error) {
 	return &AuthResult{
 		Token:              token,
 		MustChangePassword: u.MustChangePassword,
-		IsAdmin:            u.IsAdmin,
+		IsAdmin:            u.IsManagementAdmin(),
+		AdminRole:          u.EffectiveAdminRole(),
 		UserID:             u.ID,
 		Username:           u.Username,
 		DisplayName:        u.DisplayName,
@@ -170,10 +194,18 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 		return nil, err
 	}
 	isBootstrap := total == 0
+	if isBootstrap && !s.allowLegacyBootstrap {
+		return nil, NewServiceError(CodeRegisterClosed, "系统尚未初始化，请使用启动引导或管理员创建的账号")
+	}
 	if !isBootstrap {
-		enabled, err := s.settings.GetBool(ctx, "self_register_enabled", false)
-		if err != nil {
-			return nil, err
+		var enabled bool
+		if s.features != nil {
+			enabled = s.features(ctx, FeatureSelfRegister)
+		} else {
+			enabled, err = s.settings.GetBool(ctx, "self_register_enabled", false)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if !enabled {
 			s.audit.Record(ctx, nil, "auth.register_denied", "user", nil,
@@ -219,14 +251,11 @@ func (s *AuthService) NeedsBootstrap(ctx context.Context) (bool, error) {
 }
 
 // RegisterInvited 持邀注册（FR-16）：校验邀请 token（一次性、未过期）→ 创建用户
-// （email 绑定邀请邮箱，非管理员）→ 标记邀请已接受。首管理员引导不走此路径
-// （创建邀请需要管理员登录，系统零用户时必然无邀请，走 /auth/register）。
+// （email 绑定邀请邮箱；用户名/昵称/手机号/角色可随邀请锁定）→ 标记邀请已接受。
+// 首管理员引导不走此路径（创建邀请需要管理员登录，系统零用户时必然无邀请，走 /auth/register）。
 func (s *AuthService) RegisterInvited(ctx context.Context, token, username, password, ip string) (*AuthResult, error) {
 	if s.invites == nil {
 		return nil, NewServiceError(CodeNotFound, "邀请功能未启用")
-	}
-	if err := validateCredentials(username, password, s.policy.MinLen); err != nil {
-		return nil, err
 	}
 	m, err := s.invites.GetByTokenHash(ctx, mail.HashToken(token))
 	if err != nil {
@@ -238,6 +267,18 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 	if m.Status == model.InviteStatusRevoked || s.now().After(m.ExpiresAt) {
 		return nil, NewServiceError(CodeInviteInvalid, "邀请无效或已过期")
 	}
+
+	// 邀请锁定的用户名优先；未锁定时采用注册页输入。
+	lockedUsername := strings.TrimSpace(m.Username)
+	if lockedUsername != "" {
+		if username != "" && username != lockedUsername {
+			return nil, NewServiceError(CodeValidation, "该邀请已锁定用户名")
+		}
+		username = lockedUsername
+	}
+	if err := validateCredentials(username, password, s.policy.MinLen); err != nil {
+		return nil, err
+	}
 	if _, err := s.users.GetByUsername(ctx, username); err == nil {
 		return nil, NewServiceError(CodeUserExists, "用户名已存在")
 	} else if !errors.Is(err, repo.ErrNotFound) {
@@ -248,13 +289,23 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 	if err != nil {
 		return nil, err
 	}
+	// 防御：邀请只能创建普通用户或平台管理员，绝不允许后台管理员。
+	role := m.AdminRole
+	if role != model.UserRoleTenantAdmin {
+		role = model.UserRoleUser
+	}
 	email := m.Email
 	u := &model.User{
 		Username:     username,
 		PasswordHash: hash,
-		IsAdmin:      false, // 邀请注册一律普通用户，管理员由管理员提升
+		IsAdmin:      role != 0, // 兼容字段
+		AdminRole:    role,
+		DisplayName:  m.DisplayName,
 		Status:       model.UserStatusActive,
 		Email:        &email,
+	}
+	if phone := strings.TrimSpace(m.Phone); phone != "" {
+		u.Phone = &phone
 	}
 	if err := s.users.Create(ctx, u); err != nil {
 		return nil, err
@@ -263,7 +314,11 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 		return nil, err
 	}
 	s.audit.Record(ctx, &u.ID, "user.register", "user", &u.ID,
-		map[string]any{"username": username, "email": email, "via_invite": true}, ip)
+		map[string]any{"username": username, "email": email, "via_invite": true, "role": role}, ip)
+	if s.notifier != nil && m.CreatedBy > 0 && m.CreatedBy != u.ID {
+		s.notifier.Notify(ctx, m.CreatedBy, "invite.accepted", "邀请已接受",
+			fmt.Sprintf("%s 已接受邀请并加入", username), "/platform/users")
+	}
 	return s.result(u)
 }
 

@@ -3,7 +3,7 @@
  * - 侧栏变体按路由切换：用户侧（知识库 / 最近访问 / 个人）↔ /admin/*（管理侧三组导航），
  *   双栏不嵌套；折叠动画为 demo 批准模式——宽度过渡 + 文字 max-width 收起，
  *   图标位置两态恒定（padding/图标/行高不变），无跳动。
- * - 顶栏：命令面板入口（Ctrl+K）+ 面包屑（深度 ≥2 且有跳转意义才展示）+ 明暗切换。
+ * - 顶栏：命令面板入口（Ctrl+K）+ 面包屑（深度 ≥2 且有跳转意义才展示）；明暗切换收进用户菜单。
  * - 侧栏底部用户菜单：修改密码 / 外观（明暗·配色·密度）/ 退出登录。
  * - 管理端密度：AdminShell 内局部 data-density='compact' 覆盖，不落盘。
  */
@@ -12,10 +12,12 @@ import { Fragment, useEffect, useMemo } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
+  Bell,
   Bird,
   BookMarked,
   Bot,
   ChevronUp,
+  FolderPlus,
   KeyRound,
   LibraryBig,
   LogOut,
@@ -23,8 +25,11 @@ import {
   MessageCircle,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Search,
   ShieldCheck,
+  Upload,
+  UserPlus,
   UserRound,
   X,
 } from 'lucide-react';
@@ -32,14 +37,22 @@ import { toast } from 'sonner';
 import { useUiStore } from '@/stores/ui-store';
 import { useAuth } from '@/hooks/use-auth';
 import { useKbsList } from '@/hooks/use-kbs';
-import { isLoggedIn } from '@/lib/auth';
+import { adminRoleOf, isLoggedIn } from '@/lib/auth';
 import { clearAvatarCache } from '@/lib/avatar';
+import { clearKbIconCache } from '@/lib/kb-icon';
 import { displayNameOf } from '@/lib/display';
 import { getRecentKbIds } from '@/lib/recent-kbs';
+import { fromNow } from '@/lib/time';
+import {
+  useMarkAllNotificationsRead,
+  useMarkNotificationRead,
+  useNotifications,
+} from '@/hooks/use-notifications';
 import type { components } from '@/api/schema';
 import { UserAvatar } from '@/components/shared/user-avatar';
+import { KbAvatar } from '@/components/shared/kb-avatar';
 import { useTheme, THEME_PREFERENCES } from '@/components/theme/theme-provider';
-import { ThemeToggleButton, PaletteDots } from '@/components/theme/theme-controls';
+import { PaletteDots } from '@/components/theme/theme-controls';
 import { DensityProvider, useDensity } from '@/components/theme/density-provider';
 import { DENSITIES, densityLabel } from '@/components/theme/density';
 import {
@@ -57,16 +70,17 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
-import { ADMIN_NAV_GROUPS, ADMIN_LABELS } from './admin-shell';
+import { adminNavGroups, adminHomeFor, ADMIN_LABELS } from './admin-shell';
 import { cn } from '@/lib/utils';
 
 /** 侧栏知识库导航最多展示数（更多走 /kbs 列表页）。 */
 const SIDEBAR_KB_LIMIT = 8;
 
 type KBItem = components['schemas']['service.KBItem'];
+type NotificationItem = components['schemas']['service.NotificationItem'];
 
 const COLLAPSE_SPAN =
-  'overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)]';
+  'min-w-0 overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)]';
 
 /** 可折叠文字 span：基态展开（移动端抽屉恒展开）；折叠仅在 ≥lg 桌面生效。 */
 function CollapsibleSpan({
@@ -99,6 +113,7 @@ function CollapsibleSpan({
 function NavRow({
   to,
   icon: Icon,
+  leading,
   label,
   collapsed,
   end,
@@ -108,6 +123,8 @@ function NavRow({
 }: {
   to: string;
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
+  /** 自定义图标位（如知识库自定义图标）；提供时替代 icon。 */
+  leading?: React.ReactNode;
   label: string;
   collapsed: boolean;
   end?: boolean;
@@ -133,7 +150,7 @@ function NavRow({
           )
         }
       >
-        <Icon className="size-4 shrink-0" aria-hidden={true} />
+        {leading ?? <Icon className="size-4 shrink-0" aria-hidden={true} />}
         <CollapsibleSpan collapsed={collapsed}>{label}</CollapsibleSpan>
       </NavLink>
       {quickTo && quickLabel ? (
@@ -159,8 +176,8 @@ function NavGroup({ label, collapsed }: { label: string; collapsed: boolean }) {
   return (
     <div
       className={cn(
-        'flex items-center gap-2 overflow-hidden px-2.5 pb-1 pt-4',
-        // 折叠态去掉文字与分割线之间的 gap，线段才能占满内宽并居中
+        'relative flex items-center gap-2 overflow-hidden px-2.5 pb-1 pt-4',
+        // 折叠态去掉文字与分割线之间的 gap
         collapsed && 'lg:gap-0',
       )}
     >
@@ -172,8 +189,10 @@ function NavGroup({ label, collapsed }: { label: string; collapsed: boolean }) {
       </CollapsibleSpan>
       <span
         aria-hidden
+        data-testid="nav-group-divider"
         className={cn(
-          'h-px flex-1 transition-opacity duration-200',
+          // 绝对定位铺满分组内宽（外层 nav 与分组自身都有 px，flex 子项只会剩 15px）
+          'absolute inset-x-0 top-1/2 h-px -translate-y-1/2 transition-opacity duration-200',
           collapsed
             ? 'bg-[var(--border-strong)] opacity-0 lg:opacity-100'
             : 'bg-[var(--border)] opacity-0',
@@ -198,9 +217,22 @@ function breadcrumbsFor(
   }
   m = /^\/kbs\/([^/]+)/.exec(pathname);
   if (m) return [{ label: '知识库', to: '/kbs' }, { label: '知识库详情' }];
-  if (pathname.startsWith('/admin')) {
+  if (pathname.startsWith('/backoffice')) {
+    if (pathname === '/backoffice') return null;
     const label = ADMIN_LABELS[pathname];
-    return label ? [{ label: '管理后台', to: '/admin/users' }, { label }] : [{ label: '管理后台' }];
+    return label
+      ? [{ label: '后台管理', to: '/backoffice' }, { label }]
+      : [{ label: '后台管理', to: '/backoffice' }];
+  }
+  if (pathname.startsWith('/platform')) {
+    if (pathname === '/platform') return null;
+    const label = ADMIN_LABELS[pathname];
+    return label
+      ? [{ label: '平台管理', to: '/platform' }, { label }]
+      : [{ label: '平台管理', to: '/platform' }];
+  }
+  if (pathname.startsWith('/admin')) {
+    return [{ label: '管理后台' }];
   }
   return null;
 }
@@ -252,11 +284,23 @@ function ShellInner() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
-  const isAdminRoute = pathname.startsWith('/admin');
+  const isAdminRoute =
+    pathname.startsWith('/backoffice') ||
+    pathname.startsWith('/platform') ||
+    pathname.startsWith('/admin');
   const breadcrumbs = breadcrumbsFor(pathname);
 
-  // 未登录（守卫跳转瞬间）不发列表请求，避免 401 噪音
-  const kbs = useKbsList(!isAdminRoute && isLoggedIn());
+  // 未登录（守卫跳转瞬间）不发列表请求，避免 401 噪音；管理端也需要知识库列表（全局新建入口）
+  const kbs = useKbsList(isLoggedIn());
+  // 站内通知（P3）：30s 轮询未读数；仅登录后请求
+  const notifications = useNotifications(isLoggedIn());
+  const markNotificationRead = useMarkNotificationRead();
+  const markAllNotificationsRead = useMarkAllNotificationsRead();
+  const unreadCount = notifications.data?.unread_count ?? 0;
+  const handleNotification = (n: NotificationItem) => {
+    if (!n.read && typeof n.id === 'number') markNotificationRead.mutate(n.id);
+    if (n.link) navigate(n.link);
+  };
 
   // P1-3：真实「最近访问」——按 localStorage 记录的访问顺序置顶，其余保持服务端顺序
   const orderedKbs = useMemo(() => {
@@ -284,6 +328,7 @@ function ShellInner() {
 
   const handleLogout = () => {
     clearAvatarCache(); // 头像 object URL 与登录态同生命周期，避免下一账号看到上一账号头像
+    clearKbIconCache();
     logout();
     toast.success('已退出登录');
     navigate('/login', { replace: true });
@@ -291,6 +336,21 @@ function ShellInner() {
 
   // 展示名：昵称优先，未设置回退登录名（资料页保存后经 updateAuthUser 即时刷新）
   const displayName = displayNameOf(user);
+  const role = adminRoleOf(user);
+  const roleName =
+    role === 1 ? '后台管理员' : role === 2 ? '平台管理员' : role === 3 ? '运维员工（只读）' : '普通用户';
+  const roleKey = role === 1 ? 'sysadmin' : role === 2 ? 'tenant_admin' : role === 3 ? 'ops_viewer' : null;
+  const navGroups = adminNavGroups(roleKey);
+  const adminHome = adminHomeFor(roleKey);
+
+  // 顶栏全局新建（P2）：知识库/邀请成员仅平台管理员；接入知识源需至少一个可编辑库。
+  const editableKb = useMemo(() => {
+    const all = kbs.data ?? [];
+    if (role === 1 || role === 3) return null;
+    if (role === 2) return all[0] ?? null;
+    return all.find((kb) => kb.my_role === 'owner' || kb.my_role === 'editor') ?? null;
+  }, [kbs.data, role]);
+  const showCreateMenu = role === 2 || editableKb !== null;
 
   return (
     <div className="flex h-screen bg-[var(--background)] text-[var(--foreground)]">
@@ -306,6 +366,7 @@ function ShellInner() {
 
       {/* ---------- 侧栏（双变体；<lg 为 off-canvas 抽屉） ---------- */}
       <aside
+        data-testid="sidebar"
         className={cn(
           'fixed inset-y-0 left-0 z-50 flex h-full w-[min(var(--side-w),85vw)] flex-none flex-col border-r border-[var(--border)] bg-[var(--card)]',
           'transition-[transform,width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]',
@@ -346,11 +407,11 @@ function ShellInner() {
           {isAdminRoute ? (
             <>
               <NavRow to="/kbs" icon={ArrowLeft} label="返回知识库" collapsed={collapsed} />
-              {ADMIN_NAV_GROUPS.map((group) => (
+              {navGroups.map((group) => (
                 <div key={group.label}>
                   <NavGroup label={group.label} collapsed={collapsed} />
                   {group.items.map((item) => (
-                    <NavRow key={item.to} to={item.to} icon={item.icon} label={item.label} collapsed={collapsed} />
+                    <NavRow key={item.to} to={item.to} icon={item.icon} label={item.label} collapsed={collapsed} end={item.end} />
                   ))}
                 </div>
               ))}
@@ -377,6 +438,15 @@ function ShellInner() {
                         key={kb.id}
                         to={`/kbs/${kb.id}`}
                         icon={BookMarked}
+                        leading={
+                          <KbAvatar
+                            kbId={kb.id}
+                            name={kb.name}
+                            icon={kb.icon}
+                            size={18}
+                            className="rounded-[4px]"
+                          />
+                        }
                         label={kb.name ?? ''}
                         collapsed={collapsed}
                         quickTo={`/chat?kb=${kb.id}`}
@@ -394,10 +464,10 @@ function ShellInner() {
                   )}
                 </>
               )}
-              {user?.is_admin && (
+              {role !== 0 && (
                 <>
                   <NavGroup label="管理" collapsed={collapsed} />
-                  <NavRow to="/admin/users" icon={ShieldCheck} label="管理后台" collapsed={collapsed} />
+                  <NavRow to={adminHome} icon={ShieldCheck} label="管理后台" collapsed={collapsed} />
                 </>
               )}
             </>
@@ -425,7 +495,7 @@ function ShellInner() {
                     {displayName}
                   </CollapsibleSpan>
                   <CollapsibleSpan collapsed={collapsed} className="block text-[11px] leading-tight text-[var(--muted)]">
-                    {user?.is_admin ? '系统管理员' : '普通用户'}
+                    {roleName}
                   </CollapsibleSpan>
                 </span>
                 <ChevronUp
@@ -439,7 +509,7 @@ function ShellInner() {
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="start" className="w-64">
               <DropdownMenuLabel>
-                {displayName} · {user?.is_admin ? '系统管理员' : '普通用户'}
+                {displayName} · {roleName}
               </DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => navigate('/settings/profile')}>
                 <UserRound aria-hidden />
@@ -495,6 +565,109 @@ function ShellInner() {
             <span className="flex-1 text-left">搜索或跳转…</span>
             <kbd className="rounded border border-[var(--border)] px-1 text-[10px]">Ctrl K</kbd>
           </button>
+          {/* 站内通知（P3）：未读角标 + 下拉列表 */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                data-testid="notifications-trigger"
+                aria-label={unreadCount > 0 ? `通知（${unreadCount} 条未读）` : '通知'}
+                title="通知"
+                className="relative flex size-8 flex-none items-center justify-center rounded-[var(--radius-sm)] text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)]"
+              >
+                <Bell className="size-4" aria-hidden />
+                {unreadCount > 0 ? (
+                  <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--destructive)] px-1 text-[9px] font-semibold leading-none text-white">
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                ) : null}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-80 p-0">
+              <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-2">
+                <span className="text-sm font-semibold">通知</span>
+                {unreadCount > 0 ? (
+                  <button
+                    type="button"
+                    className="text-xs text-[var(--accent-text)] hover:underline disabled:opacity-50"
+                    disabled={markAllNotificationsRead.isPending}
+                    onClick={() => markAllNotificationsRead.mutate()}
+                  >
+                    全部已读
+                  </button>
+                ) : null}
+              </div>
+              <div className="max-h-80 overflow-y-auto">
+                {(notifications.data?.items ?? []).length === 0 ? (
+                  <p className="px-3 py-8 text-center text-sm text-[var(--faint)]">暂无通知</p>
+                ) : (
+                  (notifications.data?.items ?? []).map((n) => (
+                    <DropdownMenuItem
+                      key={n.id}
+                      className="items-start gap-2 rounded-none border-b border-[var(--border)] px-3 py-2"
+                      onSelect={() => handleNotification(n)}
+                    >
+                      <span
+                        className={
+                          'mt-1.5 size-1.5 shrink-0 rounded-full ' +
+                          (n.read ? 'bg-transparent' : 'bg-[var(--accent)]')
+                        }
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-sm font-medium">{n.title}</span>
+                          <span className="shrink-0 text-[10px] text-[var(--faint)]">
+                            {fromNow(n.created_at) || ''}
+                          </span>
+                        </span>
+                        {n.body ? (
+                          <span className="mt-0.5 line-clamp-2 block text-xs text-[var(--muted)]">
+                            {n.body}
+                          </span>
+                        ) : null}
+                      </span>
+                    </DropdownMenuItem>
+                  ))
+                )}
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {showCreateMenu ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="global-create"
+                  aria-label="新建"
+                  title="新建"
+                  className="flex size-8 flex-none items-center justify-center rounded-[var(--radius-sm)] text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)]"
+                >
+                  <Plus className="size-4" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-48">
+                {role === 2 ? (
+                  <>
+                    <DropdownMenuItem onSelect={() => navigate('/kbs?new=1')}>
+                      <FolderPlus aria-hidden />
+                      新建知识库
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => navigate('/platform/invitations')}>
+                      <UserPlus aria-hidden />
+                      邀请成员
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+                {editableKb ? (
+                  <DropdownMenuItem onSelect={() => navigate(`/kbs/${editableKb.id}?wizard=1`)}>
+                    <Upload aria-hidden />
+                    接入知识源
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
           {breadcrumbs && (
             <Breadcrumb>
               <BreadcrumbList>
@@ -521,9 +694,6 @@ function ShellInner() {
               </BreadcrumbList>
             </Breadcrumb>
           )}
-          <div className="ml-auto flex items-center">
-            <ThemeToggleButton />
-          </div>
         </header>
         <main className="min-w-0 flex-1 overflow-auto">
           <Outlet />

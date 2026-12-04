@@ -4,7 +4,7 @@
  */
 
 export interface paths {
-    "/api/v1/admin/audit-logs": {
+    "/api/v1/admin/platform/audit-logs": {
         parameters: {
             query?: never;
             header?: never;
@@ -12,10 +12,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 审计日志查询（筛选分页）
-         * @description 审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。
-         *
-         *     权限：管理员。
+         * 业务审计日志（平台管理员只读）
+         * @description 仅返回业务范围（kb/document/member/group/model/feedback/user/invite/业务 setting），
+         *     系统与安全审计（auth/oidc/system/setting.self_register）不可见。
          */
         get: {
             parameters: {
@@ -55,24 +54,6 @@ export interface paths {
                         };
                     };
                 };
-                /** @description 未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["httpx.ErrorBody"];
-                    };
-                };
-                /** @description from/to 不是合法 RFC3339（VALIDATION_FAILED） */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["httpx.ErrorBody"];
-                    };
-                };
             };
         };
         put?: never;
@@ -83,7 +64,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/email-settings": {
+    "/api/v1/admin/platform/email-settings": {
         parameters: {
             query?: never;
             header?: never;
@@ -149,7 +130,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/api/v1/admin/email-settings/test": {
+    "/api/v1/admin/platform/email-settings/test": {
         parameters: {
             query?: never;
             header?: never;
@@ -203,7 +184,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/feedbacks": {
+    "/api/v1/admin/platform/feedbacks": {
         parameters: {
             query?: never;
             header?: never;
@@ -280,7 +261,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/feedbacks/stats": {
+    "/api/v1/admin/platform/feedbacks/stats": {
         parameters: {
             query?: never;
             header?: never;
@@ -330,7 +311,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/groups": {
+    "/api/v1/admin/platform/groups": {
         parameters: {
             query?: never;
             header?: never;
@@ -411,7 +392,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/groups/{id}": {
+    "/api/v1/admin/platform/groups/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -483,7 +464,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/api/v1/admin/groups/{id}/members": {
+    "/api/v1/admin/platform/groups/{id}/members": {
         parameters: {
             query?: never;
             header?: never;
@@ -566,7 +547,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/groups/{id}/members/{user}": {
+    "/api/v1/admin/platform/groups/{id}/members/{user}": {
         parameters: {
             query?: never;
             header?: never;
@@ -609,7 +590,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/invitations": {
+    "/api/v1/admin/platform/invitations": {
         parameters: {
             query?: never;
             header?: never;
@@ -654,8 +635,9 @@ export interface paths {
         };
         put?: never;
         /**
-         * 发起邀请（管理员）
+         * 发起邀请（平台管理员）
          * @description 邮箱小写化去重后逐个发送；已注册邮箱拒绝；SMTP 未配置或发送失败不阻断创建（invite.send_status 标记，降级返回明文链接）。
+         *     可携带目标用户资料与角色（普通用户/平台管理员）与激活方式（发邮件/仅生成链接）。
          */
         post: {
             parameters: {
@@ -664,11 +646,16 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            /** @description 邮箱列表（单次 ≤50） */
+            /** @description 邮箱列表与目标资料（批量 ≤50） */
             requestBody: {
                 content: {
                     "application/json": {
+                        display_name?: string;
                         emails?: string[];
+                        phone?: string;
+                        role?: string;
+                        send_email?: boolean;
+                        username?: string;
                     };
                 };
             };
@@ -701,7 +688,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/invitations/{id}": {
+    "/api/v1/admin/platform/invitations/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -745,7 +732,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/invitations/{id}/resend": {
+    "/api/v1/admin/platform/invitations/{id}/resend": {
         parameters: {
             query?: never;
             header?: never;
@@ -796,7 +783,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/model-entries": {
+    "/api/v1/admin/platform/model-entries": {
         parameters: {
             query?: never;
             header?: never;
@@ -911,7 +898,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/model-entries/{id}": {
+    "/api/v1/admin/platform/model-entries/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1044,7 +1031,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/api/v1/admin/model-services": {
+    "/api/v1/admin/platform/model-services": {
         parameters: {
             query?: never;
             header?: never;
@@ -1156,7 +1143,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/model-services/{id}": {
+    "/api/v1/admin/platform/model-services/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1296,7 +1283,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/api/v1/admin/model-services/{id}/test": {
+    "/api/v1/admin/platform/model-services/{id}/test": {
         parameters: {
             query?: never;
             header?: never;
@@ -1357,14 +1344,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/oidc-settings": {
+    "/api/v1/admin/platform/overview": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** 读取 OIDC 配置（管理员） */
+        /**
+         * 平台首页概览
+         * @description 用户/知识库/文档/会话/反馈计数 + 新手引导检查清单 + 最近 5 条反馈（仅平台管理员）。
+         */
         get: {
             parameters: {
                 query?: never;
@@ -1380,98 +1370,11 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            admin_claim?: string;
-                            admin_claim_value?: string;
-                            client_id?: string;
-                            configured?: boolean;
-                            enabled?: boolean;
-                            frontend_uri?: string;
-                            groups_claim?: string;
-                            issuer?: string;
-                            redirect_uri?: string;
-                            scopes?: string[];
-                        };
+                        "application/json": components["schemas"]["service.PlatformOverview"];
                     };
                 };
-            };
-        };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * 保存 OIDC 配置（管理员）
-         * @description client_secret 空=不修改；保存记审计。
-         */
-        patch: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            /** @description OIDC 配置 */
-            requestBody: {
-                content: {
-                    "application/json": components["schemas"]["handler.oidcSettingsRequest"];
-                };
-            };
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message?: string;
-                        };
-                    };
-                };
-            };
-        };
-        trace?: never;
-    };
-    "/api/v1/admin/oidc-settings/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * OIDC 连接测试（管理员）
-         * @description 拉取 IdP 发现文档并报告可达性与关键端点。
-         */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description OK */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            authorization_endpoint?: string;
-                            issuer?: string;
-                            token_endpoint?: string;
-                            userinfo_endpoint?: string;
-                        };
-                    };
-                };
-                /** @description Unprocessable Entity */
-                422: {
+                /** @description 非平台管理员 */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1481,13 +1384,15 @@ export interface paths {
                 };
             };
         };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/settings": {
+    "/api/v1/admin/platform/settings": {
         parameters: {
             query?: never;
             header?: never;
@@ -1495,10 +1400,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 系统设置当前值
-         * @description 系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。
-         *
-         *     权限：管理员。缺省值直接展示，前端一次拉全。
+         * 业务设置（平台管理员）
+         * @description 仅返回摄取排除规则；基础设施开关（自助注册等）由后台管理员维护。
          */
         get: {
             parameters: {
@@ -1515,16 +1418,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["service.SettingsView"];
-                    };
-                };
-                /** @description 未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                        "application/json": components["schemas"]["service.PlatformSettingsView"];
                     };
                 };
             };
@@ -1535,12 +1429,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * 更新系统设置（记审计）
-         * @description 更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。
-         *
-         *     exclusion_rules 传 glob 数组覆盖自定义清单；传空数组=清空自定义（回到默认清单）。self_register 控制自助注册开关（默认关闭，FR-01）。
-         *
-         *     权限：管理员。
+         * 更新业务设置（平台管理员，记审计）
+         * @description 仅支持 exclusion_rules（glob 数组；空数组=恢复内置默认清单）。
          */
         patch: {
             parameters: {
@@ -1549,10 +1439,12 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            /** @description 待更新的设置（至少提供一项） */
+            /** @description 排除规则 */
             requestBody: {
                 content: {
-                    "application/json": components["schemas"]["service.UpdateRequest"];
+                    "application/json": {
+                        exclusion_rules?: string[];
+                    };
                 };
             };
             responses: {
@@ -1567,29 +1459,11 @@ export interface paths {
                         };
                     };
                 };
-                /** @description 未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["httpx.ErrorBody"];
-                    };
-                };
-                /** @description 请求体非法或未提供任何要更新的设置（VALIDATION_FAILED） */
-                422: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["httpx.ErrorBody"];
-                    };
-                };
             };
         };
         trace?: never;
     };
-    "/api/v1/admin/users": {
+    "/api/v1/admin/platform/users": {
         parameters: {
             query?: never;
             header?: never;
@@ -1703,7 +1577,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/admin/users/{id}": {
+    "/api/v1/admin/platform/users/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1772,7 +1646,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/api/v1/admin/users/{id}/reset-password": {
+    "/api/v1/admin/platform/users/{id}/reset-password": {
         parameters: {
             query?: never;
             header?: never;
@@ -1823,6 +1697,534 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 审计日志查询（筛选分页）
+         * @description 审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。
+         *
+         *     权限：管理员。
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description 操作人 */
+                    user_id?: number;
+                    /** @description 动作 */
+                    action?: string;
+                    /** @description 对象类型 */
+                    object_type?: string;
+                    /** @description 起始时间 RFC3339 */
+                    from?: string;
+                    /** @description 截止时间 RFC3339 */
+                    to?: string;
+                    /** @description 页码，默认 1 */
+                    page?: number;
+                    /** @description 每页条数，默认 20，最大 100 */
+                    page_size?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["repo.AuditRow"][];
+                            page?: number;
+                            page_size?: number;
+                            total?: number;
+                        };
+                    };
+                };
+                /** @description 未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description from/to 不是合法 RFC3339（VALIDATION_FAILED） */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/email-health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 邮件发送健康（后台管理员只读）
+         * @description SMTP 是否配置（主机/发件人，不含密码）+ 待接受邀请数 + 近 24h 发送失败数。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.EmailHealth"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/feature-flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 功能开关列表
+         * @description 平台级运行时开关（self_register/file_preview/model_selection/auto_sync/mcp/global_search/feedback）。
+         *     后台管理员专属；开关状态以数据库为准，缺省回退内置默认。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["service.FeatureFlagItem"][];
+                        };
+                    };
+                };
+                /** @description 非后台管理员 */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 更新功能开关（记审计）
+         * @description 批量更新；仅允许已知 key，逐项记审计 feature_flag.update。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description 开关集合 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.featureFlagsPatchRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 未知开关或空集合 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/admin/system/feedback-stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 反馈聚合统计（后台管理员只读）
+         * @description 只返回聚合数量/趋势（总量、近 7/30 天、原因分布、按库 Top-10），不返回反馈正文。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["repo.FeedbackStats"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/oidc-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取 OIDC 配置（管理员） */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            admin_claim?: string;
+                            admin_claim_value?: string;
+                            client_id?: string;
+                            configured?: boolean;
+                            enabled?: boolean;
+                            frontend_uri?: string;
+                            groups_claim?: string;
+                            issuer?: string;
+                            redirect_uri?: string;
+                            scopes?: string[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 保存 OIDC 配置（管理员）
+         * @description client_secret 空=不修改；保存记审计。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description OIDC 配置 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.oidcSettingsRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/admin/system/oidc-settings/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * OIDC 连接测试（管理员）
+         * @description 拉取 IdP 发现文档并报告可达性与关键端点。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            authorization_endpoint?: string;
+                            issuer?: string;
+                            token_endpoint?: string;
+                            userinfo_endpoint?: string;
+                        };
+                    };
+                };
+                /** @description Unprocessable Entity */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/ops/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 运维概览
+         * @description DB/Redis 探针、asynq 队列深度、在线 Worker、近 24h 摄取任务、配置检查清单与版本信息。
+         *     仅返回运维元数据，不含知识库正文/密钥；后台管理员专属。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["handler.OpsOverview"];
+                    };
+                };
+                /** @description 非后台管理员 */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/system/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 系统设置当前值
+         * @description 系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。
+         *
+         *     权限：管理员。缺省值直接展示，前端一次拉全。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.SettingsView"];
+                    };
+                };
+                /** @description 未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 更新系统设置（记审计）
+         * @description 更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。
+         *
+         *     exclusion_rules 传 glob 数组覆盖自定义清单；传空数组=清空自定义（回到默认清单）。self_register 控制自助注册开关（默认关闭，FR-01）。
+         *
+         *     权限：管理员。
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description 待更新的设置（至少提供一项） */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["service.UpdateRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 未登录 / token 失效（AUTH_004）/ 账号被禁用（AUTH_003）；非管理员 403 FORBIDDEN */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 请求体非法或未提供任何要更新的设置（VALIDATION_FAILED） */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
         trace?: never;
     };
     "/api/v1/auth/bootstrap": {
@@ -2043,7 +2445,7 @@ export interface paths {
         };
         /**
          * 邀请校验（公开）
-         * @description 返回邀请邮箱（只读展示）与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。
+         * @description 返回邀请邮箱（只读展示）、锁定用户名/昵称与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。
          */
         get: {
             parameters: {
@@ -2064,8 +2466,10 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            display_name?: string;
                             email?: string;
                             expires_at?: string;
+                            username?: string;
                         };
                     };
                 };
@@ -4097,6 +4501,138 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/kbs/{kb}/documents/{doc}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 文件清单懒加载（目录/搜索分页）
+         * @description 大仓库文件清单：parent 返回直接子目录与分页文件；q 非空时跨全部目录按路径搜索。
+         *     DocumentDetail 在文件数超过 2000 时只返回根级文件并置 files_lazy=true，前端改用本接口。
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description 目录相对路径（空=根） */
+                    parent?: string;
+                    /** @description 路径关键词（非空=搜索模式） */
+                    q?: string;
+                    /** @description 页码，默认 1 */
+                    page?: number;
+                    /** @description 每页条数，默认/最大 200 */
+                    page_size?: number;
+                };
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                    /** @description 文档 ID */
+                    doc: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.DocumentFilesPage"];
+                    };
+                };
+                /** @description 文档不存在或已删除（NOT_FOUND） */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kbs/{kb}/documents/{doc}/files/{file}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 预览文档内单个文件
+         * @description 返回文件文本内容（≤512KB，超出截断并标记 truncated）。
+         *
+         *     来源：upload 类型优先原始文件（source=raw）；git/url 类型无原文，按分块拼接入库索引快照（source=indexed）。
+         *     HTML 原文由前端 sandbox iframe 渲染，服务端不做内联渲染。
+         *
+         *     权限：库成员（R6：非成员按 KBAccess 规则 404）。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                    /** @description 文档 ID */
+                    doc: number;
+                    /** @description 文件记录 ID */
+                    file: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.FilePreview"];
+                    };
+                };
+                /** @description 文档/文件不存在或暂无可预览内容 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 文件未索引或为二进制 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/kbs/{kb}/documents/{doc}/pinned": {
         parameters: {
             query?: never;
@@ -4829,6 +5365,238 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/v1/kbs/{kb}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取知识库图标
+         * @description 返回 256×256 PNG；未设置返回 404（前端回退名称首字母）。
+         *     带 ETag 与 Cache-Control: private，浏览器重复加载走 304。
+         *
+         *     权限：库成员（含全员可见库的登录访客；非成员按 KBAccess 规则 404）。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description image/png */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/png": string;
+                    };
+                };
+                /** @description 知识库不存在或未设置图标 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/png": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        /**
+         * 上传知识库图标（管理员/库管理者）
+         * @description multipart 字段 file；服务端居中裁剪并缩放为 256×256 PNG 入库。原图 ≤1MB，支持 PNG/JPEG/GIF/WebP。
+         *
+         *     权限：管理员或库内管理者（owner）。
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /**
+                         * Format: binary
+                         * @description 图标图片
+                         */
+                        file: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            has_icon?: boolean;
+                        };
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 图片超过 1MB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description VALIDATION_FAILED 非图片或尺寸超限 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /**
+         * 移除知识库图标（管理员/库管理者）
+         * @description 移除后前端回退名称首字母；未设置时删除为幂等成功。
+         *
+         *     权限：管理员或库内管理者（owner）。
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            has_icon?: boolean;
+                        };
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kbs/{kb}/icon/builtin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置内置图标（管理员/库管理者）
+         * @description 从内置图标库选择（key 白名单）并指定颜色（#RRGGBB）；服务端只存 key/color，由前端渲染。
+         *
+         *     权限：管理员或库内管理者（owner）。
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            /** @description 内置图标 key 与颜色 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        color?: string;
+                        key?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            icon?: components["schemas"]["service.KBIconInfo"];
+                        };
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description key 或颜色非法 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/kbs/{kb}/members": {
@@ -5957,6 +6725,147 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的通知列表
+         * @description 按用户隔离，新→旧；返回未读数。unread=1 仅返回未读。
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description 条数，默认 20，最大 100 */
+                    limit?: number;
+                    /** @description 1=仅未读 */
+                    unread?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.NotificationList"];
+                    };
+                };
+                /** @description 未登录 / token 失效 */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/read-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 全部通知标记已读 */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 标记单条通知已读 */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 通知 ID */
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 通知 ID 非法 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/readyz": {
         parameters: {
             query?: never;
@@ -6008,6 +6917,164 @@ export interface paths {
                             request_id?: string;
                             status?: string;
                         };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全局搜索（名称/标题）
+         * @description 按权限过滤：知识库=成员库 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；
+         *     会话=本人的标题匹配。一期仅名称/标题包含匹配，每类最多 limit 条。
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description 关键词 */
+                    q: string;
+                    /** @description 每类条数，默认 5，最大 20 */
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.GlobalSearchResult"];
+                    };
+                };
+                /** @description 未登录 / token 失效 */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 创建后台管理员与平台管理员（一次性）
+         * @description 仅 BOOTSTRAP_MODE=web 且系统无管理员时可用；必须携带一次性 token。
+         *     两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description 引导 token 与两个管理员账号 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.bootstrapReq"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 未启用引导 / token 无效 / 系统已初始化 */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 账号密码或邮箱格式非法 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 首次引导状态
+         * @description 返回部署的引导模式与是否仍需初始化；不返回 token 或账号信息。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.BootstrapStatus"];
                     };
                 };
             };
@@ -6213,6 +7280,63 @@ export interface components {
             kind: "token" | "ssh";
             secret: string;
         };
+        "handler.OpsCheck": {
+            error?: string;
+            idle?: number;
+            in_use?: number;
+            latency_ms?: number;
+            ok?: boolean;
+            open_connections?: number;
+        };
+        "handler.OpsChecks": {
+            has_kb?: boolean;
+            model_service_configured?: boolean;
+            oidc_configured?: boolean;
+            self_register?: boolean;
+            smtp_configured?: boolean;
+        };
+        "handler.OpsIngest": {
+            failed_24h?: number;
+            queued?: number;
+            running?: number;
+            success_24h?: number;
+            total_24h?: number;
+        };
+        "handler.OpsOverview": {
+            checks?: components["schemas"]["handler.OpsChecks"];
+            db?: components["schemas"]["handler.OpsCheck"];
+            env?: string;
+            ingest?: components["schemas"]["handler.OpsIngest"];
+            queue?: components["schemas"]["handler.OpsQueue"];
+            redis?: components["schemas"]["handler.OpsCheck"];
+            started_at?: string;
+            storage?: components["schemas"]["handler.OpsStorage"];
+            uptime_seconds?: number;
+            version?: string;
+            workers_online?: number;
+        };
+        "handler.OpsQueue": {
+            active?: number;
+            archived?: number;
+            error?: string;
+            pending?: number;
+            retry?: number;
+            scheduled?: number;
+        };
+        "handler.OpsStorage": {
+            error?: string;
+            upload_dir_bytes?: number;
+        };
+        "handler.bootstrapAccountReq": {
+            email?: string;
+            password: string;
+            username: string;
+        };
+        "handler.bootstrapReq": {
+            sysadmin: components["schemas"]["handler.bootstrapAccountReq"];
+            tenant_admin: components["schemas"]["handler.bootstrapAccountReq"];
+            token: string;
+        };
         "handler.changePasswordReq": {
             new_password: string;
             old_password: string;
@@ -6275,6 +7399,11 @@ export interface components {
             password?: string;
             port?: number;
             username?: string;
+        };
+        "handler.featureFlagsPatchRequest": {
+            flags: {
+                [key: string]: boolean;
+            };
         };
         "handler.loginReq": {
             password: string;
@@ -6467,7 +7596,7 @@ export interface components {
             email?: string;
             /** @description 用户 ID */
             id?: number;
-            /** @description 是否管理员 */
+            /** @description 兼容：role != 0 */
             is_admin?: boolean;
             /** @description 所属知识库数量 */
             kb_count?: number;
@@ -6475,6 +7604,8 @@ export interface components {
             must_change_password?: boolean;
             /** @description 手机号（登录身份之一，可空） */
             phone?: string;
+            /** @description 0=普通用户 1=后台管理员 2=平台管理员 */
+            role?: number;
             /** @description 1=启用 2=禁用 */
             status?: number;
             /** @description 登录名（唯一，不可修改） */
@@ -6483,16 +7614,25 @@ export interface components {
         "service.AuthResult": {
             /** @description 昵称（空=未设置，前端回退显示登录名） */
             display_name?: string;
-            /** @description 是否管理员 */
+            /** @description 兼容字段：role != 0 */
             is_admin?: boolean;
             /** @description 首登强制改密标记：true 时除改密接口外一律 403 AUTH_07 */
             must_change_password?: boolean;
+            /** @description 0=普通用户 1=后台管理员 2=平台管理员 */
+            role?: number;
             /** @description JWT，后续请求以 Authorization: Bearer <token> 携带 */
             token?: string;
             /** @description 用户 ID */
             user_id?: number;
             /** @description 用户名 */
             username?: string;
+        };
+        "service.BootstrapStatus": {
+            mode?: string;
+            needs_setup?: boolean;
+            sysadmin_count?: number;
+            tenant_admin_count?: number;
+            web_setup_available?: boolean;
         };
         "service.ChatModelCatalog": {
             mine?: components["schemas"]["service.ChatModelItem"][];
@@ -6573,6 +7713,10 @@ export interface components {
             file_count?: number;
             /** @description 文件清单（git 仓库=仓库内文件，upload=上传文件，url=抓取页面） */
             files?: components["schemas"]["service.DocumentFileItem"][];
+            /** @description 是否进入大仓库懒加载模式（files_total 超过阈值） */
+            files_lazy?: boolean;
+            /** @description 文件总数（大仓库时 files 仅保留根级文件，完整清单走 /files 懒加载） */
+            files_total?: number;
             /** @description 分支/标签（仅 git，空=默认分支） */
             git_ref?: string;
             /** @description 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显） */
@@ -6602,6 +7746,14 @@ export interface components {
             /** @description 最近更新时间 RFC3339 UTC */
             updated_at?: string;
         };
+        "service.DocumentDirItem": {
+            /** @description 该目录下文件总数（递归） */
+            file_count?: number;
+            /** @description 目录名 */
+            name?: string;
+            /** @description 目录相对路径（不含尾部 /） */
+            path?: string;
+        };
         "service.DocumentFileItem": {
             /** @description 失败/排除原因（仅 failed/excluded 时可能携带） */
             error?: string;
@@ -6615,6 +7767,24 @@ export interface components {
             size?: number;
             /** @description 文件状态 */
             status?: string;
+        };
+        "service.DocumentFilesPage": {
+            /** @description 直接子目录 */
+            dirs?: components["schemas"]["service.DocumentDirItem"][];
+            /** @description 当前目录下的文件（分页） */
+            files?: components["schemas"]["service.DocumentFileItem"][];
+            /** @description 是否大仓库（文件总数超过懒加载阈值） */
+            lazy?: boolean;
+            /** @description 页码（从 1 开始） */
+            page?: number;
+            /** @description 每页条数 */
+            page_size?: number;
+            /** @description 当前目录（空=根） */
+            parent?: string;
+            /** @description 是否搜索模式（q 非空） */
+            search?: boolean;
+            /** @description 当前目录直接文件总数（分页依据；搜索模式为匹配总数） */
+            total_files?: number;
         };
         "service.DocumentItem": {
             /** @description 定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync */
@@ -6676,11 +7846,60 @@ export interface components {
             /** @description 任务类型 */
             type?: string;
         };
+        "service.EmailHealth": {
+            configured?: boolean;
+            error?: string;
+            failed_invites_24h?: number;
+            from?: string;
+            host?: string;
+            pending_invites?: number;
+            port?: number;
+            username?: string;
+        };
+        "service.FeatureFlagItem": {
+            description?: string;
+            enabled?: boolean;
+            key?: string;
+            updated_at?: string;
+        };
         "service.FeedbackItem": {
             /** @description 补充说明（可空） */
             comment?: string;
             /** @description 点踩原因 1-4：1 答案不相关 / 2 引用错误 / 3 内容过时 / 4 其他 */
             reason?: number;
+        };
+        "service.FilePreview": {
+            /** @description 文本内容（已截断到 512KB） */
+            content?: string;
+            /** @description 语言（代码文件按扩展名推断，可能为空） */
+            language?: string;
+            /** @description 仓库内相对路径 / 上传文件名 / 网页标题 */
+            path?: string;
+            /** @description 来源：raw=原始文件，indexed=入库索引快照（git/url 或原文不可用） */
+            source?: string;
+            /** @description 是否因体积上限被截断 */
+            truncated?: boolean;
+        };
+        "service.GlobalSearchConversationItem": {
+            id?: number;
+            kb_id?: number;
+            kb_name?: string;
+            title?: string;
+        };
+        "service.GlobalSearchDocumentItem": {
+            id?: number;
+            kb_id?: number;
+            kb_name?: string;
+            name?: string;
+        };
+        "service.GlobalSearchKBItem": {
+            id?: number;
+            name?: string;
+        };
+        "service.GlobalSearchResult": {
+            conversations?: components["schemas"]["service.GlobalSearchConversationItem"][];
+            documents?: components["schemas"]["service.GlobalSearchDocumentItem"][];
+            kbs?: components["schemas"]["service.GlobalSearchKBItem"][];
         };
         "service.GroupItem": {
             created_at?: string;
@@ -6702,16 +7921,21 @@ export interface components {
         "service.InviteItem": {
             created_at?: string;
             created_by?: number;
+            display_name?: string;
             email?: string;
             expires_at?: string;
             id?: number;
             /** @description 仅创建/重发响应携带（邮件丢失时手动转发）；列表为空 */
             link?: string;
+            phone?: string;
+            /** @description 0=普通用户 2=平台管理员 */
+            role?: number;
             send_error?: string;
             /** @description sent | failed | not_sent */
             send_status?: string;
             /** @description pending | accepted | revoked */
             status?: string;
+            username?: string;
         };
         "service.InviteResult": {
             email?: string;
@@ -6738,6 +7962,14 @@ export interface components {
             /** @description owner|editor|member */
             role?: string;
         };
+        "service.KBIconInfo": {
+            /** @description 内置图标颜色 #RRGGBB（kind=builtin） */
+            color?: string;
+            /** @description 内置图标 key（kind=builtin） */
+            key?: string;
+            /** @description 类型：upload=上传图片（走 GET /icon），builtin=内置图标 */
+            kind?: string;
+        };
         "service.KBItem": {
             /** @description 创建时间 RFC3339 UTC */
             created_at?: string;
@@ -6747,6 +7979,10 @@ export interface components {
             description?: string;
             /** @description 库内文档总数 */
             document_count?: number;
+            /** @description 是否已上传自定义图标（无则前端回退首字母） */
+            has_icon?: boolean;
+            /** @description 图标类型与内置图标参数 */
+            icon?: components["schemas"]["service.KBIconInfo"];
             /** @description 知识库 ID */
             id?: number;
             /** @description 请求者在库内的角色：owner=管理者 editor=编辑者 member=成员 org=全员可见只读访客 admin=管理员 */
@@ -6836,6 +8072,45 @@ export interface components {
             /** @description 最近更新时间 RFC3339 UTC */
             updated_at?: string;
         };
+        "service.NotificationItem": {
+            body?: string;
+            created_at?: string;
+            id?: number;
+            link?: string;
+            read?: boolean;
+            title?: string;
+            type?: string;
+        };
+        "service.NotificationList": {
+            items?: components["schemas"]["service.NotificationItem"][];
+            unread_count?: number;
+        };
+        "service.PlatformChecklist": {
+            has_conversation?: boolean;
+            has_document?: boolean;
+            has_kb?: boolean;
+            has_member?: boolean;
+            model_service_configured?: boolean;
+            smtp_configured?: boolean;
+        };
+        "service.PlatformOverview": {
+            checklist?: components["schemas"]["service.PlatformChecklist"];
+            conversations_total?: number;
+            documents_failed?: number;
+            documents_processing?: number;
+            documents_ready?: number;
+            documents_total?: number;
+            feedbacks_total?: number;
+            kbs_total?: number;
+            model_services_enabled?: number;
+            recent_feedbacks?: components["schemas"]["repo.FeedbackAdminRow"][];
+            users_active?: number;
+            users_total?: number;
+        };
+        "service.PlatformSettingsView": {
+            exclusion_rules?: string[];
+            exclusion_rules_customized?: boolean;
+        };
         "service.ProfileItem": {
             /** @description 1=本地密码 2=OIDC */
             auth_source?: number;
@@ -6847,11 +8122,14 @@ export interface components {
             /** @description 待验证验证码的过期时间 */
             email_code_expires_at?: string;
             has_avatar?: boolean;
+            /** @description 兼容：role != 0 */
             is_admin?: boolean;
             /** @description 待验证的新邮箱（改绑进行中） */
             pending_email?: string;
             /** @description 手机号（登录身份之一） */
             phone?: string;
+            /** @description 0=普通用户 1=后台管理员 2=平台管理员 */
+            role?: number;
             user_id?: number;
             /** @description 登录名（不可修改） */
             username?: string;

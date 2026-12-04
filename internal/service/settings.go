@@ -66,6 +66,37 @@ func (s *SettingsService) Get(ctx context.Context) (*SettingsView, error) {
 	return v, nil
 }
 
+// PlatformSettingsView 业务设置（平台管理员）：仅摄取排除规则。
+type PlatformSettingsView struct {
+	ExclusionRules  []string `json:"exclusion_rules"`
+	ExclusionCustom bool     `json:"exclusion_rules_customized"`
+}
+
+// GetPlatform 平台管理员可见的业务设置（不含自助注册等基础设施开关）。
+func (s *SettingsService) GetPlatform(ctx context.Context) (*PlatformSettingsView, error) {
+	v := &PlatformSettingsView{}
+	raw, err := s.settings.GetString(ctx, SettingExclusionRules, "")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(raw) != "" {
+		var parsed struct {
+			Patterns []string `json:"patterns"`
+		}
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			return nil, NewServiceError(CodeValidation, "排除规则 JSON 损坏，请重新保存")
+		}
+		v.ExclusionRules = parsed.Patterns
+		v.ExclusionCustom = true
+	}
+	return v, nil
+}
+
+// UpdateExclusionRules 平台管理员更新排除规则（记审计 setting.update）。
+func (s *SettingsService) UpdateExclusionRules(ctx context.Context, actorID int64, patterns []string, ip string) error {
+	return s.setExclusionRules(ctx, actorID, patterns, ip)
+}
+
 // UpdateRequest 设置变更（PATCH /admin/settings；nil=不改）。
 type UpdateRequest struct {
 	ExclusionRules *[]string `json:"exclusion_rules"`

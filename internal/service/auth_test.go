@@ -223,13 +223,16 @@ func TestAdminCreateListResetDisable(t *testing.T) {
 
 func TestAdminSetAdminLastAdminProtection(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
+	ctx := context.Background()
 	root := env.SeedUser(t, "root", "password8", true)
-	_, _, _ = env.AdminSvc.Create(context.Background(), root.ID, "root2", "password8", true, "ip")
-	require.NoError(t, env.AdminSvc.SetAdmin(context.Background(), root.ID, env.Users.Snapshot("root2").ID, false, "ip"))
+	root.AdminRole = model.UserRoleTenantAdmin
+	require.NoError(t, env.Users.Save(ctx, root))
+	_, _, _ = env.AdminSvc.Create(ctx, root.ID, "root2", "password8", true, "ip")
+	require.NoError(t, env.AdminSvc.SetAdmin(ctx, root.ID, env.Users.Snapshot("root2").ID, false, "ip"))
 
-	err := env.AdminSvc.SetStatus(context.Background(), env.Users.Snapshot("root2").ID, root.ID, true, "ip")
+	err := env.AdminSvc.SetStatus(ctx, env.Users.Snapshot("root2").ID, root.ID, true, "ip")
 	assert.Equal(t, service.CodeUserLastAdmin, svcErr(t, err).Code, "仅剩一个管理员时不可禁用")
-	err = env.AdminSvc.SetAdmin(context.Background(), env.Users.Snapshot("root2").ID, root.ID, false, "ip")
+	err = env.AdminSvc.SetAdmin(ctx, env.Users.Snapshot("root2").ID, root.ID, false, "ip")
 	assert.Equal(t, service.CodeUserLastAdmin, svcErr(t, err).Code)
 	assert.True(t, env.Users.Snapshot("root").IsAdmin)
 }
@@ -240,6 +243,8 @@ func TestAdminRevokeAfterDisableLastAdmin(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
 	ctx := context.Background()
 	a := env.SeedUser(t, "rootA", "password8", true)
+	a.AdminRole = model.UserRoleTenantAdmin
+	require.NoError(t, env.Users.Save(ctx, a))
 	_, b, err := env.AdminSvc.Create(ctx, a.ID, "rootB", "password8", true, "ip")
 	require.NoError(t, err)
 

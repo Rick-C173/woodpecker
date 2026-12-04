@@ -77,14 +77,28 @@ func (r *UserRepo) Count(ctx context.Context) (int64, error) {
 	return n, err
 }
 
-// CountAdmins 「可用管理员」计数：只数 is_admin=true 且 status=1（启用）。
-// 禁用会保留 is_admin=true（数据保留），故必须过滤 status，否则「最后一个管理员」保护
-// 会把已禁用管理员也算作有效管理员，导致系统可用管理员降到 0、后台永久锁死（P0-3）。
+// CountAdmins 「可用管理员」计数（管理类管理员）：只数 admin_role∈{1,2}（或旧 is_admin）且 status=1；
+// 运维员工只读（admin_role=3）不计入，避免阻止最后一名管理员的保护逻辑被绕过。
 func (r *UserRepo) CountAdmins(ctx context.Context) (int64, error) {
 	var n int64
 	err := r.dbx(ctx).Model(&model.User{}).
-		Where("is_admin = ? AND status = ?", true, model.UserStatusActive).
+		Where("(admin_role IN (?, ?) OR (admin_role = 0 AND is_admin = ?)) AND status = ?",
+			model.UserRoleSysAdmin, model.UserRoleTenantAdmin, true, model.UserStatusActive).
 		Count(&n).Error
+	return n, err
+}
+
+// CountActiveByRole 指定管理员角色的可用人数（status=1）；用于「最后一个平台管理员」保护。
+func (r *UserRepo) CountActiveByRole(ctx context.Context, role int16) (int64, error) {
+	var n int64
+	q := r.dbx(ctx).Model(&model.User{}).Where("status = ?", model.UserStatusActive)
+	if role == model.UserRoleSysAdmin {
+		// 兼容未迁移的旧管理员行（is_admin=true 且 admin_role=0）
+		q = q.Where("admin_role = ? OR (admin_role = 0 AND is_admin = ?)", role, true)
+	} else {
+		q = q.Where("admin_role = ?", role)
+	}
+	err := q.Count(&n).Error
 	return n, err
 }
 
@@ -128,6 +142,13 @@ func (r *UserRepo) CountByEmail(ctx context.Context, email string) (int64, error
 	var n int64
 	err := r.dbx(ctx).Model(&model.User{}).Where("email = ?", email).
 		Count(&n).Error
+	return n, err
+}
+
+// CountByUsername 用户名是否已被占用（P1 邀请预校验）。
+func (r *UserRepo) CountByUsername(ctx context.Context, username string) (int64, error) {
+	var n int64
+	err := r.dbx(ctx).Model(&model.User{}).Where("username = ?", username).Count(&n).Error
 	return n, err
 }
 
@@ -191,6 +212,18 @@ func (r *UserRepo) List(ctx context.Context, q UserListQuery) ([]model.User, int
 
 func (r *UserRepo) Create(ctx context.Context, u *model.User) error {
 	return asUniqueConflict(r.dbx(ctx).Create(u).Error)
+}
+
+// CreateUsers 事务内批量创建用户（启动引导的两个管理员原子落库）。
+func (r *UserRepo) CreateUsers(ctx context.Context, users []*model.User) error {
+	return asUniqueConflict(r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, u := range users {
+			if err := tx.Create(u).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
 }
 
 func (r *UserRepo) Save(ctx context.Context, u *model.User) error {

@@ -1,12 +1,22 @@
 name: e2e
 
-# P2-C：跨层冒烟（登录 → 建库 → 上传摄取 → 检索 → SSE 问答）。
-# 非阻塞：仅 nightly / 手动触发，不挂在 PR 门禁上；稳定后再评估是否阻塞合并。
+# P2-C / E2E 改造：@core 在 PR 门禁运行（认证守卫、知识库权限、应用壳层、五步冒烟），
+# @nightly 与全量在 nightly / 手动运行。
 on:
   schedule:
     # UTC 18:00 = Asia/Shanghai 02:00
     - cron: '0 18 * * *'
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'web/**'
+      - 'internal/**'
+      - 'cmd/**'
+      - 'scripts/**'
+      - 'migrations/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/e2e.yml'
 
 concurrency:
   group: e2e-${{ github.ref }}
@@ -102,9 +112,17 @@ jobs:
           tail -200 /tmp/server.log
           exit 1
 
-      - name: Run Playwright smoke
+      - name: Run Playwright
         working-directory: web
-        run: npm run test:e2e
+        env:
+          E2E_WEB_ORIGIN: http://localhost:5173
+          E2E_API_URL: http://127.0.0.1:8080/api/v1
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            npm run test:e2e -- --grep @core
+          else
+            npm run test:e2e
+          fi
 
       - name: Upload E2E artifacts
         if: failure()
@@ -113,6 +131,7 @@ jobs:
           name: e2e-artifacts
           path: |
             web/test-results
+            web/playwright-report
             /tmp/server.log
             /tmp/mock-llm.log
           if-no-files-found: ignore

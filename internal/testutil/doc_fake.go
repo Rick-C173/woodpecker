@@ -3,6 +3,7 @@ package testutil
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -219,6 +220,35 @@ func (f *FakeDocRepo) ListFiles(_ context.Context, documentID int64) ([]model.Do
 	defer f.mu.Unlock()
 	out := make([]model.DocumentFile, 0, len(f.files[documentID]))
 	out = append(out, f.files[documentID]...)
+	return out, nil
+}
+
+// GetFileByID 按主键取文件（预览归属校验）。
+func (f *FakeDocRepo) GetFileByID(_ context.Context, id int64) (*model.DocumentFile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, list := range f.files {
+		for i := range list {
+			if list[i].ID == id {
+				cp := list[i]
+				return &cp, nil
+			}
+		}
+	}
+	return nil, repo.ErrNotFound
+}
+
+// ListChunksByFile 按文件内序号取分块。
+func (f *FakeDocRepo) ListChunksByFile(_ context.Context, documentID, fileID int64) ([]model.Chunk, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []model.Chunk
+	for _, c := range f.chunks[documentID] {
+		if c.FileID != nil && *c.FileID == fileID {
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ChunkIndex < out[j].ChunkIndex })
 	return out, nil
 }
 

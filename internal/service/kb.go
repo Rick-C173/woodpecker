@@ -23,6 +23,10 @@ type KBRepo interface {
 	Save(ctx context.Context, kb *model.KnowledgeBase) error
 	GetByID(ctx context.Context, id int64) (*model.KnowledgeBase, error)
 	GetByName(ctx context.Context, name string) (*model.KnowledgeBase, error)
+	// HasIcon 是否已设置自定义图标（列表查询已带 has_icon；详情单独查询）
+	HasIcon(ctx context.Context, kbID int64) (bool, error)
+	// GetIconMeta 图标元信息（内置 key/color；上传图 key 为空）
+	GetIconMeta(ctx context.Context, kbID int64) (iconKey, color string, exists bool, err error)
 	Delete(ctx context.Context, id int64) error
 	CountDocuments(ctx context.Context, kbID int64) (int64, error)
 	ListForUser(ctx context.Context, userID int64) ([]repo.KBRow, error)
@@ -38,15 +42,17 @@ type KBRepo interface {
 
 // KBItem 知识库列表/详情响应。
 type KBItem struct {
-	ID            int64  `json:"id"`             // 知识库 ID
-	Name          string `json:"name"`           // 名称（同账号内唯一，≤50 字符）
-	Description   string `json:"description"`    // 描述
-	DocumentCount int64  `json:"document_count"` // 库内文档总数
-	MyRole        string `json:"my_role"`        // 请求者在库内的角色：owner=管理者 editor=编辑者 member=成员 org=全员可见只读访客 admin=管理员
-	Visibility    int16  `json:"visibility"`     // 可见性：1=私有 2=全员可见（FR-17）
-	CreatedBy     int64  `json:"created_by"`     // 创建人用户 ID
-	CreatedAt     string `json:"created_at"`     // 创建时间 RFC3339 UTC
-	UpdatedAt     string `json:"updated_at"`     // 最近更新时间 RFC3339 UTC
+	ID            int64       `json:"id"`             // 知识库 ID
+	Name          string      `json:"name"`           // 名称（同账号内唯一，≤50 字符）
+	Description   string      `json:"description"`    // 描述
+	DocumentCount int64       `json:"document_count"` // 库内文档总数
+	MyRole        string      `json:"my_role"`        // 请求者在库内的角色：owner=管理者 editor=编辑者 member=成员 org=全员可见只读访客 admin=管理员
+	Visibility    int16       `json:"visibility"`     // 可见性：1=私有 2=全员可见（FR-17）
+	CreatedBy     int64       `json:"created_by"`     // 创建人用户 ID
+	HasIcon       bool        `json:"has_icon"`       // 是否已上传自定义图标（无则前端回退首字母）
+	Icon          *KBIconInfo `json:"icon,omitempty"` // 图标类型与内置图标参数
+	CreatedAt     string      `json:"created_at"`     // 创建时间 RFC3339 UTC
+	UpdatedAt     string      `json:"updated_at"`     // 最近更新时间 RFC3339 UTC
 }
 
 // KBMemberItem 成员列表响应。
@@ -74,7 +80,7 @@ func NewKBService(kbs KBRepo, audit *AuditService) *KBService {
 func (s *KBService) SetClock(now func() time.Time) { s.now = now }
 
 func (s *KBService) toItem(row repo.KBRow, role string) KBItem {
-	return KBItem{
+	item := KBItem{
 		ID:            row.ID,
 		Name:          row.Name,
 		Description:   row.Description,
@@ -82,9 +88,18 @@ func (s *KBService) toItem(row repo.KBRow, role string) KBItem {
 		MyRole:        role,
 		Visibility:    row.Visibility,
 		CreatedBy:     row.CreatedBy,
+		HasIcon:       row.HasIcon,
 		CreatedAt:     row.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:     row.UpdatedAt.UTC().Format(time.RFC3339),
 	}
+	if row.HasIcon {
+		if row.IconKey != "" {
+			item.Icon = &KBIconInfo{Kind: "builtin", Key: row.IconKey, Color: row.IconColor}
+		} else {
+			item.Icon = &KBIconInfo{Kind: "upload"}
+		}
+	}
+	return item
 }
 
 // myRoleName 列表行 → 对外角色名（FR-17）：0=无成员行（org 访客或管理员）。
@@ -151,12 +166,19 @@ func (s *KBService) Get(ctx context.Context, kbID, userID int64, isAdmin bool) (
 	if err != nil {
 		return nil, err
 	}
+	iconKey, iconColor, hasIcon, err := s.kbs.GetIconMeta(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
 	item := s.toItem(repo.KBRow{
 		ID:          kb.ID,
 		Name:        kb.Name,
 		Description: kb.Description,
 		Visibility:  kb.Visibility,
 		CreatedBy:   kb.CreatedBy,
+		HasIcon:     hasIcon,
+		IconKey:     iconKey,
+		IconColor:   iconColor,
 		CreatedAt:   kb.CreatedAt,
 		UpdatedAt:   kb.UpdatedAt,
 		DocCount:    docCount,
@@ -274,12 +296,19 @@ func (s *KBService) Update(ctx context.Context, actorID, kbID int64, name, descr
 	if err != nil {
 		return nil, err
 	}
+	iconKey, iconColor, hasIcon, err := s.kbs.GetIconMeta(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
 	item := s.toItem(repo.KBRow{
 		ID:          kb.ID,
 		Name:        kb.Name,
 		Description: kb.Description,
 		Visibility:  kb.Visibility,
 		CreatedBy:   kb.CreatedBy,
+		HasIcon:     hasIcon,
+		IconKey:     iconKey,
+		IconColor:   iconColor,
 		CreatedAt:   kb.CreatedAt,
 		UpdatedAt:   kb.UpdatedAt,
 		DocCount:    docCount,

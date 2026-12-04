@@ -3,7 +3,8 @@
  * 数据获取全部归 TanStack Query；守卫用「路由包装组件 + <Navigate replace>」。
  *
  * 守卫流程：有 token? → 无 → /login?from=当前路径；must_change_password → /change-password
- * （除该页外全部拦截）；路径以 /admin 开头 → 非 is_admin → forbidden 403 页。
+ * （除该页外全部拦截）；/backoffice/* 仅 sysadmin，/platform/* 仅 tenant_admin，
+ * 普通用户/错角色 → forbidden 403 页；旧 /admin/* 按角色重定向到新前缀。
  * 双保险：client 中间件对 AUTH_007 全局广播跳改密（AuthEventBridge 统一导航）。
  */
 
@@ -14,9 +15,10 @@ import { AppShell } from '@/components/layout/app-shell';
 import { CommandPaletteHost } from '@/components/layout/command-palette';
 import { AdminShell } from '@/components/layout/admin-shell';
 import { useAuth } from '@/hooks/use-auth';
-import { onAuthEvent } from '@/lib/auth';
+import { adminRoleOf, onAuthEvent } from '@/lib/auth';
 
 import { LoginPage } from '@/pages/login';
+import { SetupPage } from '@/pages/setup';
 import { RegisterPage } from '@/pages/register';
 import { ChatHomePage } from '@/pages/chat-home';
 import { ChangePasswordPage } from '@/pages/change-password';
@@ -32,8 +34,14 @@ import { AdminGroupsPage } from '@/pages/admin/groups';
 import { AdminOidcSettingsPage } from '@/pages/admin/oidc-settings';
 import { AdminModelServicesPage } from '@/pages/admin/model-services';
 import { AdminAuditLogsPage } from '@/pages/admin/audit-logs';
-import { AdminSettingsPage } from '@/pages/admin/settings';
 import { AdminFeedbacksPage } from '@/pages/admin/feedbacks';
+import { BackofficeDashboardPage } from '@/pages/backoffice/dashboard';
+import { BackofficeOpsPage } from '@/pages/backoffice/ops';
+import { BackofficeFeatureFlagsPage } from '@/pages/backoffice/feature-flags';
+import { BackofficeSettingsPage } from '@/pages/backoffice/system-settings';
+import { BackofficeEmailHealthPage } from '@/pages/backoffice/email-health';
+import { PlatformDashboardPage } from '@/pages/platform/dashboard';
+import { PlatformSettingsPage } from '@/pages/platform/settings';
 import { NotFoundPage } from '@/pages/not-found';
 import { ForbiddenPage } from '@/pages/forbidden';
 import { DesignPage } from '@/pages/design';
@@ -64,13 +72,56 @@ function LoginGuard({ children }: { children: ReactElement }) {
   return children;
 }
 
-/** 管理端守卫（内层）：非 is_admin → forbidden 页（不 redirect，明确告知无权）。 */
-function AdminGuard({ children }: { children: ReactElement }) {
+/** 后台守卫：后台管理员或运维员工（只读）；平台管理员/普通用户 → forbidden 页。 */
+function BackofficeGuard({ children }: { children: ReactElement }) {
   const { user } = useAuth();
-  if (!user?.is_admin) {
+  const role = adminRoleOf(user);
+  if (role !== 1 && role !== 3) {
     return <ForbiddenPage />;
   }
   return children;
+}
+
+/** 平台管理员守卫：仅 tenant_admin。 */
+function TenantAdminGuard({ children }: { children: ReactElement }) {
+  const { user } = useAuth();
+  if (adminRoleOf(user) !== 2) {
+    return <ForbiddenPage />;
+  }
+  return children;
+}
+
+/** 旧 /admin/* 按角色重定向到 /backoffice 或 /platform（保留一个版本的兼容）。 */
+function legacyAdminTarget(pathname: string, role: 0 | 1 | 2 | 3): string {
+  if (role === 1 || role === 3) {
+    const map: Record<string, string> = {
+      '/admin/oidc': '/backoffice/oidc',
+      '/admin/audit': '/backoffice/audit',
+      '/admin/settings': '/backoffice/settings',
+      '/admin/email': '/backoffice/email-health',
+    };
+    return map[pathname] ?? '/backoffice';
+  }
+  if (role === 2) {
+    const map: Record<string, string> = {
+      '/admin/users': '/platform/users',
+      '/admin/invitations': '/platform/invitations',
+      '/admin/groups': '/platform/groups',
+      '/admin/email': '/platform/email',
+      '/admin/models': '/platform/models',
+      '/admin/feedbacks': '/platform/feedbacks',
+      '/admin/audit': '/platform/audit',
+      '/admin/settings': '/platform/settings',
+    };
+    return map[pathname] ?? '/platform';
+  }
+  return '/';
+}
+
+function LegacyAdminRedirect() {
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  return <Navigate replace to={legacyAdminTarget(pathname, adminRoleOf(user))} />;
 }
 
 /**
@@ -124,6 +175,7 @@ function AuthEventBridge() {
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginGuard><LoginPage /></LoginGuard> },
+  { path: '/setup', element: <SetupPage /> }, // 首次启动引导（BOOTSTRAP_MODE=web，公开）
   { path: '/register', element: <RegisterPage /> }, // FR-16 持邀注册（公开）
   { path: '/change-password', element: <ChangePasswordPage /> },
   { path: '/design', element: <DesignPage /> }, // 设计系统演示页（阶段 A 验收，公开）
@@ -181,84 +233,48 @@ export const router = createBrowserRouter([
         ),
       },
       {
-        path: 'admin',
-        element: <AdminShell />,
+        path: 'backoffice',
+        element: (
+          <AuthGuard>
+            <BackofficeGuard>
+              <AdminShell />
+            </BackofficeGuard>
+          </AuthGuard>
+        ),
         children: [
-          { index: true, element: <Navigate replace to="/admin/users" /> },
-          {
-            path: 'users',
-            element: (
-              <AuthGuard>
-                <AdminGuard><AdminUsersPage /></AdminGuard>
-              </AuthGuard>
-            ),
-          },
-          {
-            path: 'invitations',
-            element: (
-              <AuthGuard>
-                <AdminGuard><AdminInvitationsPage /></AdminGuard>
-              </AuthGuard>
-            ),
-          },
-          {
-            path: 'groups',
-            element: (
-              <AuthGuard>
-                <AdminGuard><AdminGroupsPage /></AdminGuard>
-              </AuthGuard>
-            ),
-          },
-          {
-            path: 'email',
-            element: (
-              <AuthGuard>
-                <AdminGuard><AdminEmailSettingsPage /></AdminGuard>
-              </AuthGuard>
-            ),
-          },
-          {
-            path: 'oidc',
-            element: (
-              <AuthGuard>
-                <AdminGuard><AdminOidcSettingsPage /></AdminGuard>
-              </AuthGuard>
-            ),
-          },
-          {
-            path: 'models',
-            element: (
-              <AuthGuard>
-                <AdminGuard><AdminModelServicesPage /></AdminGuard>
-              </AuthGuard>
-            ),
-          },
-          {
-            path: 'audit',
-            element: (
-              <AuthGuard>
-                <AdminGuard><AdminAuditLogsPage /></AdminGuard>
-              </AuthGuard>
-            ),
-          },
-          {
-            path: 'settings',
-            element: (
-              <AuthGuard>
-                <AdminGuard><AdminSettingsPage /></AdminGuard>
-              </AuthGuard>
-            ),
-          },
-          {
-            path: 'feedbacks',
-            element: (
-              <AuthGuard>
-                <AdminGuard><AdminFeedbacksPage /></AdminGuard>
-              </AuthGuard>
-            ),
-          },
+          { index: true, element: <BackofficeDashboardPage /> },
+          { path: 'ops', element: <BackofficeOpsPage /> },
+          { path: 'feature-flags', element: <BackofficeFeatureFlagsPage /> },
+          { path: 'settings', element: <BackofficeSettingsPage /> },
+          { path: 'oidc', element: <AdminOidcSettingsPage /> },
+          { path: 'audit', element: <AdminAuditLogsPage /> },
+          { path: 'email-health', element: <BackofficeEmailHealthPage /> },
         ],
       },
+      {
+        path: 'platform',
+        element: (
+          <AuthGuard>
+            <TenantAdminGuard>
+              <AdminShell />
+            </TenantAdminGuard>
+          </AuthGuard>
+        ),
+        children: [
+          { index: true, element: <PlatformDashboardPage /> },
+          { path: 'users', element: <AdminUsersPage /> },
+          { path: 'invitations', element: <AdminInvitationsPage /> },
+          { path: 'groups', element: <AdminGroupsPage /> },
+          { path: 'email', element: <AdminEmailSettingsPage /> },
+          { path: 'models', element: <AdminModelServicesPage /> },
+          { path: 'audit', element: <AdminAuditLogsPage /> },
+          { path: 'settings', element: <PlatformSettingsPage /> },
+          { path: 'feedbacks', element: <AdminFeedbacksPage /> },
+        ],
+      },
+      // 旧 /admin/*：按角色重定向到新分壳（保留一个版本兼容）
+      { path: 'admin', element: <AuthGuard><LegacyAdminRedirect /></AuthGuard> },
+      { path: 'admin/*', element: <AuthGuard><LegacyAdminRedirect /></AuthGuard> },
       { path: '*', element: <AuthGuard><NotFoundPage /></AuthGuard> },
     ],
   },

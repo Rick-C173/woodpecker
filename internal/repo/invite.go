@@ -57,11 +57,12 @@ func (r *InviteRepo) Save(ctx context.Context, m *model.Invite) error {
 	return r.dbx(ctx).Save(m).Error
 }
 
-// Create 幂等插入：邮箱已存在时更新为一次全新邀请（覆盖 token/重置状态）。
+// Create 幂等插入：邮箱已存在时更新为一次全新邀请（覆盖 token/重置状态/目标资料）。
 func (r *InviteRepo) Upsert(ctx context.Context, m *model.Invite) error {
 	return r.dbx(ctx).Exec(`
-INSERT INTO invites (email, token_hash, status, expires_at, send_status, send_count, created_by, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO invites (email, token_hash, status, expires_at, send_status, send_count,
+    admin_role, username, display_name, phone, created_by, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (email) DO UPDATE SET
     token_hash = EXCLUDED.token_hash,
     status     = EXCLUDED.status,
@@ -70,8 +71,13 @@ ON CONFLICT (email) DO UPDATE SET
     accepted_by = NULL,
     send_status = EXCLUDED.send_status,
     send_error  = NULL,
+    admin_role  = EXCLUDED.admin_role,
+    username    = EXCLUDED.username,
+    display_name = EXCLUDED.display_name,
+    phone       = EXCLUDED.phone,
     updated_at  = EXCLUDED.updated_at
-`, m.Email, m.TokenHash, m.Status, m.ExpiresAt, m.SendStatus, m.SendCount, m.CreatedBy, time.Now(), time.Now()).Error
+`, m.Email, m.TokenHash, m.Status, m.ExpiresAt, m.SendStatus, m.SendCount,
+		m.AdminRole, m.Username, m.DisplayName, m.Phone, m.CreatedBy, time.Now(), time.Now()).Error
 }
 
 // MarkSent 记录发送结果（成功/失败）。
@@ -102,6 +108,29 @@ func (r *InviteRepo) MarkAccepted(ctx context.Context, id, userID int64) error {
 func (r *InviteRepo) Revoke(ctx context.Context, id int64) error {
 	return r.dbx(ctx).Model(&model.Invite{}).Where("id = ?", id).
 		Updates(map[string]any{"status": model.InviteStatusRevoked, "updated_at": time.Now()}).Error
+}
+
+// CountPendingByUsername 待接受邀请中是否已占用该用户名（P1 邀请预校验）。
+func (r *InviteRepo) CountPendingByUsername(ctx context.Context, username string) (int64, error) {
+	var n int64
+	err := r.dbx(ctx).Model(&model.Invite{}).
+		Where("status = ? AND username = ?", model.InviteStatusPending, username).
+		Count(&n).Error
+	return n, err
+}
+
+// HealthStats 邮件发送健康（P1 后台只读）：待接受邀请数 + 近 24h 发送失败数。
+func (r *InviteRepo) HealthStats(ctx context.Context, since time.Time) (pending, failed int64, err error) {
+	if err := r.dbx(ctx).Model(&model.Invite{}).Where("status = ?", model.InviteStatusPending).
+		Count(&pending).Error; err != nil {
+		return 0, 0, err
+	}
+	if err := r.dbx(ctx).Model(&model.Invite{}).
+		Where("send_status = ? AND updated_at >= ?", model.InviteSentFailed, since).
+		Count(&failed).Error; err != nil {
+		return 0, 0, err
+	}
+	return pending, failed, nil
 }
 
 // InviteListQuery 邀请列表查询条件。
