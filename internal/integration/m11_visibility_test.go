@@ -108,7 +108,7 @@ func TestM11VisibilityAndOwnerGrant(t *testing.T) {
 	assert.Equal(t, 403, sc, "editor 不能管理成员")
 
 	// 11. 审计：visibility 变更与成员授权均落审计
-	n := e.count(t, "SELECT count(*) FROM audit_logs WHERE action = 'kb.update' AND detail::text LIKE '%visibility%'")
+	n := e.count(t, "SELECT count(*) FROM audit_logs WHERE action = 'kb.update' AND CAST(detail AS TEXT) LIKE '%visibility%'")
 	assert.GreaterOrEqual(t, n, int64(2), "两次可见性切换应记审计")
 	n = e.count(t, "SELECT count(*) FROM audit_logs WHERE action IN ('member.grant','member.role_change')")
 	assert.GreaterOrEqual(t, n, int64(3))

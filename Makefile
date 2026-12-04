@@ -36,7 +36,7 @@ help:
 	@echo   make test                      全量单元测试
 	@echo   make cover                     单测 + 语句覆盖率汇总
 	@echo   make cover-html                生成 coverage.html 覆盖率详情
-	@echo   make integration               集成测试(连 .env.test 指定的测试库 woodpecker_test,可用 TEST_DSN 环境变量覆盖)
+	@echo   make integration               集成测试(默认临时 SQLite,无需 PostgreSQL;TEST_DSN 可切 PG 对拍)
 	@echo   make seed-dev                  开发库种子数据(初始 root/root 与各角色演示账号,幂等)
 	@echo   make seed-prod                 正式库种子数据(仅初始 root/root 管理员,幂等)
 	@echo   make lint                      golangci-lint run(配置见 .golangci.yml)
@@ -102,11 +102,11 @@ cover-html:
 	@echo 已生成 $(COVER_HTML)
 	@-chcp 936 >nul
 
-# 集成测试连独立测试库 woodpecker_test（DSN 来自 .env.test，可用 TEST_DSN 环境变量覆盖）；
-# 测试库需预先以超级用户安装 vector 扩展：CREATE EXTENSION vector;
-# -p 1：多个 IT 包(integration/repo/qa_probe)串行跑,避免并行 itTruncate 互相清表。
+# 集成测试默认使用临时 SQLite（internal/testdb.Open），无需 PostgreSQL；
+# TEST_DSN 非空时切回旧 PostgreSQL 路径（手工对拍，见 .env.test）。
+# -p 1：多包串行，避免同时创建临时库造成资源峰值。
 integration:
-	go test -count=1 -p 1 -tags=integration ./internal/integration ./internal/repo ./internal/qa_probe
+	go test -count=1 -p 1 -tags=integration ./...
 
 ## ---- 种子数据(migrations/seed/) ----
 # 初始账号：正式环境仅 root/root 管理员；开发环境额外预置各角色演示账号(密码均 root)。

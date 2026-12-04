@@ -71,7 +71,7 @@ curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization:
 make help          # 全部命令
 make build         # 编译到 bin/
 make test          # 全量单元测试
-make integration   # 集成测试（连 127.0.0.1:5432，可用 TEST_DSN 覆盖）
+make integration   # 集成测试（默认临时 SQLite，无需 PostgreSQL；TEST_DSN 可切 PG 对拍）
 make lint          # golangci-lint run
 make vet / fmt     # 静态检查 / 格式化
 make clean         # 清理编译与运行产物（白名单制，不动 docs/ 与 md/）
@@ -119,7 +119,7 @@ docs/                  swag 生成的 OpenAPI spec
 
 ## 已知限制
 
-- 开发服务连 `woodpecker_dev`，集成/探针测试连独立测试库 `woodpecker_test`（DSN 由 `.env.test` 提供，建库后需以超级用户安装 `vector` 扩展，`pg_trgm` 可由普通用户自装）；测试会清空全表，与开发库数据互不影响；CI 或其他环境用 `TEST_DSN` 覆盖
+- 集成/探针测试默认使用临时 SQLite（纯 Go 驱动，每个包/用例独立库，无需 PostgreSQL）；设置 `TEST_DSN` 可切回 PostgreSQL 对拍。生产/开发服务仍强制 PostgreSQL + pgvector
 - 模型连通性测试接口对 embedding+chat 双模型串行冷启动可能超过客户端超时
 - 引用事件在生成完成落库后才发送；客户端中途断开时正文仍带 `[n]` 标记可自行解析
 

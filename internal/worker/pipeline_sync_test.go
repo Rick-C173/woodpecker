@@ -1,3 +1,5 @@
+//go:build integration
+
 package worker_test
 
 // P0-1 回归探针（审计 2026-11-24，原为 /tmp 下的缺陷复现用例，修复后固化为回归测试）：
@@ -18,10 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"woodpecker/internal/database"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
 	"woodpecker/internal/repo"
+	"woodpecker/internal/testdb"
 	"woodpecker/internal/testutil"
 	"woodpecker/internal/worker"
 )
@@ -42,37 +44,15 @@ func (p *probeEmbedder) Embed(_ context.Context, _ llm.ResolvedConfig, texts []s
 	return out, nil
 }
 
-// probeDSN 测试库 DSN（可用 TEST_DSN 覆盖）。
-func probeDSN() string {
-	if dsn := os.Getenv("TEST_DSN"); dsn != "" {
-		return dsn
-	}
-	return "postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_test?sslmode=disable"
-}
-
-// probeOpenDB 连接测试库；PG 不可达时跳过（不硬编码、不 os.Exit）。
-// 用例会 TRUNCATE 业务表，故先取跨包互斥锁，避免与 internal/probe 的探针互相清数据。
+// probeOpenDB 打开用例独立测试库（默认 SQLite；TEST_DSN 可切 PostgreSQL）。
+// 用例会清空业务表，故先取跨包互斥锁（SQLite 下为空操作）。
 func probeOpenDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := probeDSN()
-	db, err := database.Open(dsn, 20, 5, 30)
-	if err != nil {
-		t.Skipf("P0 回归探针需要 PostgreSQL（设置 TEST_DSN）: %v", err)
-	}
-	sqlDB, derr := db.DB()
-	if derr != nil {
-		t.Skipf("P0 回归探针需要 PostgreSQL（设置 TEST_DSN）: %v", derr)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if perr := sqlDB.PingContext(ctx); perr != nil {
-		t.Skipf("P0 回归探针需要 PostgreSQL（设置 TEST_DSN）: %v", perr)
-	}
+	db := testdb.OpenT(t)
 	testutil.AcquireDBProbeLock(t, db)
-	require.NoError(t, database.Migrate(dsn), "迁移")
-	require.NoError(t, db.Exec(`TRUNCATE users, audit_logs, settings, model_services, model_entries,
-		knowledge_bases, kb_members, documents, document_files, ingest_tasks, chunks,
-		conversations, messages, message_citations, feedbacks RESTART IDENTITY CASCADE`).Error)
+	if err := testdb.TruncateAll(db); err != nil {
+		t.Fatalf("清空表失败: %v", err)
+	}
 	return db
 }
 

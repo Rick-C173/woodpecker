@@ -4,6 +4,7 @@ package repo
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -37,7 +38,29 @@ func asUniqueConflict(err error) error {
 	if errors.As(err, &pgErr) && pgErr.SQLState() == "23505" {
 		return &UniqueConflictError{Constraint: pgErr.ConstraintName}
 	}
+	if c := sqliteUniqueConstraint(err); c != "" {
+		return &UniqueConflictError{Constraint: c}
+	}
 	return err
+}
+
+// sqliteUniqueConstraint 把 SQLite 唯一冲突文本映射回 PG 索引名。
+// SQLite 不暴露约束名，报错形如 UNIQUE constraint failed: users.email。
+func sqliteUniqueConstraint(err error) string {
+	msg := err.Error()
+	if !strings.Contains(msg, "UNIQUE constraint failed") {
+		return ""
+	}
+	switch {
+	case strings.Contains(msg, "users.username"):
+		return UniqueUsername
+	case strings.Contains(msg, "users.email"):
+		return UniqueEmail
+	case strings.Contains(msg, "users.phone"):
+		return UniquePhone
+	default:
+		return ""
+	}
 }
 
 func isNoRows(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) }
@@ -140,10 +163,17 @@ func (r *UserRepo) List(ctx context.Context, q UserListQuery) ([]model.User, int
 	if q.Keyword != "" {
 		// 管理端搜索：登录名 / 昵称 / 邮箱 / 手机号任一匹配
 		kw := "%" + q.Keyword + "%"
-		tx = tx.Where(
-			`(username ILIKE ? OR display_name ILIKE ? OR email ILIKE ? OR phone ILIKE ?)`,
-			kw, kw, kw, kw,
-		)
+		if isSQLiteDB(r.db) {
+			tx = tx.Where(
+				`(LOWER(username) LIKE LOWER(?) OR LOWER(display_name) LIKE LOWER(?) OR LOWER(email) LIKE LOWER(?) OR LOWER(phone) LIKE LOWER(?))`,
+				kw, kw, kw, kw,
+			)
+		} else {
+			tx = tx.Where(
+				`(username ILIKE ? OR display_name ILIKE ? OR email ILIKE ? OR phone ILIKE ?)`,
+				kw, kw, kw, kw,
+			)
+		}
 	}
 	if q.Status != 0 {
 		tx = tx.Where("status = ?", q.Status)
@@ -246,9 +276,9 @@ func (r *UserRepo) ConfirmEmailChange(ctx context.Context, userID int64, codeHas
 		 SET email = pending_email,
 		     pending_email = NULL, email_code_hash = NULL, email_code_expires_at = NULL,
 		     email_code_attempts = 0, email_code_sent_at = NULL,
-		     updated_at = now()
+		     updated_at = ?
 		 WHERE id = ? AND email_code_hash = ? AND email_code_expires_at > ?`,
-		userID, codeHash, now,
+		time.Now(), userID, codeHash, now,
 	)
 	if err := asUniqueConflict(res.Error); err != nil {
 		return false, err

@@ -70,7 +70,7 @@ ON CONFLICT (email) DO UPDATE SET
     accepted_by = NULL,
     send_status = EXCLUDED.send_status,
     send_error  = NULL,
-    updated_at  = now()
+    updated_at  = EXCLUDED.updated_at
 `, m.Email, m.TokenHash, m.Status, m.ExpiresAt, m.SendStatus, m.SendCount, m.CreatedBy, time.Now(), time.Now()).Error
 }
 

@@ -117,10 +117,17 @@ func (r *AuditRepo) List(ctx context.Context, q AuditQuery) ([]AuditRow, int64, 
 
 // Set 写入设置（Upsert：键存在则更新值与更新人）。
 func (r *SettingRepo) Set(ctx context.Context, key string, value []byte, updatedBy int64) error {
+	now := time.Now()
+	if isSQLiteDB(r.db) {
+		return r.db.WithContext(ctx).Exec(`INSERT INTO settings (key, value, updated_at, updated_by)
+			VALUES (?, ?, ?, ?)
+			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`,
+			key, string(value), now, updatedBy).Error
+	}
 	return r.db.WithContext(ctx).Exec(`INSERT INTO settings (key, value, updated_at, updated_by)
-		VALUES (?, ?::jsonb, now(), ?)
-		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by`,
-		key, string(value), updatedBy).Error
+		VALUES (?, ?::jsonb, ?, ?)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`,
+		key, string(value), now, updatedBy).Error
 }
 
 // FeedbackQuery 管理端反馈筛选（FR-14）。
@@ -190,16 +197,18 @@ type FeedbackStats struct {
 // FeedbackStats 聚合点踩反馈（G5）：总量/近 7/30 天 + 原因分布 + 按库 Top-10。
 func (r *ConversationRepo) FeedbackStats(ctx context.Context) (*FeedbackStats, error) {
 	// 单条聚合：total / 近 7 天 / 近 30 天——平铺结构体承接（FeedbackStats 含 slice 字段，
-	// 直接 Scan 会被 GORM 当关联关系解析而报错）
+	// 直接 Scan 会被 GORM 当关联关系解析而报错）。
+	// 用 SUM(CASE) 而非 PG 专属的 COUNT(*) FILTER + interval，保证 SQLite 测试库可执行。
+	now := time.Now()
 	var agg struct {
 		Total      int64 `gorm:"column:total"`
 		Last7Days  int64 `gorm:"column:last_7_days"`
 		Last30Days int64 `gorm:"column:last_30_days"`
 	}
 	if err := r.dbx(ctx).Raw(`SELECT COUNT(*) AS total,
-			COUNT(*) FILTER (WHERE created_at >= now() - interval '7 days') AS last_7_days,
-			COUNT(*) FILTER (WHERE created_at >= now() - interval '30 days') AS last_30_days
-		FROM feedbacks`).Scan(&agg).Error; err != nil {
+			COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS last_7_days,
+			COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0) AS last_30_days
+		FROM feedbacks`, now.AddDate(0, 0, -7), now.AddDate(0, 0, -30)).Scan(&agg).Error; err != nil {
 		return nil, err
 	}
 	st := &FeedbackStats{

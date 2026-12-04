@@ -1,7 +1,8 @@
 //go:build integration
 
 // Package qa_probe 是 QA 的**独立** P0 回归验收（不复用仓库既有探针）。
-// 运行：TEST_DSN=... go test -tags=integration -p 1 -count=1 -run TestQA -v ./internal/qa_probe/
+// 运行：go test -tags=integration -p 1 -count=1 -run TestQA -v ./internal/qa_probe/
+// （默认临时 SQLite；TEST_DSN 非空时切 PostgreSQL 对拍）
 //
 // 与既有 probe 的区别：场景由 QA 自行构造（3 文件真实上传目录 + 真实向量化替身 + 真库），
 // 断言到「每文件分块数」这一级，可直接被第三方复现。
@@ -19,39 +20,31 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"woodpecker/internal/database"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
 	"woodpecker/internal/repo"
 	"woodpecker/internal/service"
+	"woodpecker/internal/testdb"
 	"woodpecker/internal/worker"
 )
 
 func openDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := os.Getenv("TEST_DSN")
-	if dsn == "" {
-		dsn = "postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_test?sslmode=disable"
-	}
-	db, err := database.Open(dsn, 10, 5, 30)
-	require.NoError(t, err)
-	require.NoError(t, database.Migrate(dsn))
-	return db
+	return testdb.OpenT(t)
 }
 
 func truncate(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	require.NoError(t, db.Exec(`TRUNCATE users, audit_logs, settings, model_services, model_entries,
-		knowledge_bases, kb_members, documents, document_files, ingest_tasks, chunks,
-		conversations, messages, message_citations, feedbacks RESTART IDENTITY CASCADE`).Error)
+	require.NoError(t, testdb.TruncateAll(db))
 }
 
 func seedUserKB(t *testing.T, db *gorm.DB) {
 	t.Helper()
+	// 清表后自增从 1 开始：显式依赖 id=1（本文件其余用例沿用该约定）
 	require.NoError(t, db.Exec(
-		`INSERT INTO users (id, username, password_hash) OVERRIDING SYSTEM VALUE VALUES (1, 'qa', 'x')`).Error)
+		`INSERT INTO users (username, password_hash) VALUES ('qa', 'x')`).Error)
 	require.NoError(t, db.Exec(
-		`INSERT INTO knowledge_bases (id, name, created_by) OVERRIDING SYSTEM VALUE VALUES (1, 'qa-kb', 1)`).Error)
+		`INSERT INTO knowledge_bases (name, created_by) VALUES ('qa-kb', 1)`).Error)
 }
 
 // ---- 替身：向量化与默认模型配置（与向量维度无关，只验证管道行为） ----
@@ -279,11 +272,11 @@ func (fakeSearch) SearchTopN(context.Context, int64, string, int) ([]service.Sea
 
 func seedConversation(t *testing.T, db *gorm.DB) (convID int64) {
 	t.Helper()
-	require.NoError(t, db.Exec(
-		`INSERT INTO conversations (id, kb_id, user_id, title) OVERRIDING SYSTEM VALUE VALUES (1, 1, 1, NULL)`).Error)
+	require.NoError(t, db.Raw(
+		`INSERT INTO conversations (kb_id, user_id, title) VALUES (1, 1, NULL) RETURNING id`).Scan(&convID).Error)
 	require.NoError(t, db.Exec(
 		`INSERT INTO kb_members (kb_id, user_id, role) VALUES (1, 1, 1)`).Error)
-	return 1
+	return convID
 }
 
 func waitAssistant(t *testing.T, db *gorm.DB, convID int64, timeout time.Duration) (content string, interrupted bool, ok bool) {
@@ -376,8 +369,8 @@ func TestQA_P0_3_LastAvailableAdminProtection(t *testing.T) {
 	db := openDB(t)
 	truncate(t, db)
 	// A=启用管理员，B=禁用管理员
-	require.NoError(t, db.Exec(`INSERT INTO users (id, username, password_hash, is_admin, status)
-		OVERRIDING SYSTEM VALUE VALUES (1,'adminA','x',TRUE,1), (2,'adminB','x',TRUE,2), (3,'plain','x',FALSE,1)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO users (username, password_hash, is_admin, status)
+		VALUES ('adminA','x',TRUE,1), ('adminB','x',TRUE,2), ('plain','x',FALSE,1)`).Error)
 
 	users := repo.NewUserRepo(db)
 	audit := service.NewAuditService(repo.NewAuditRepo(db))
@@ -436,10 +429,10 @@ func TestQA_P1_8_WorkerIDChangedAcrossRestartReclaimsTask(t *testing.T) {
 
 	// 上一实例（pod-aaa）处理到一半就崩了：任务 running、归属 pod-aaa，最后一次心跳在 10 分钟前
 	var staleTaskID int64
+	stale := time.Now().Add(-10 * time.Minute)
 	require.NoError(t, db.Raw(`UPDATE ingest_tasks
-		SET status = 2, worker_id = 'pod-aaa', started_at = now() - interval '10 minutes',
-		    heartbeat_at = now() - interval '10 minutes'
-		WHERE document_id = ? RETURNING id`, docID).Scan(&staleTaskID).Error)
+		SET status = 2, worker_id = 'pod-aaa', started_at = ?, heartbeat_at = ?
+		WHERE document_id = ? RETURNING id`, stale, stale, docID).Scan(&staleTaskID).Error)
 	require.NoError(t, db.Exec(`UPDATE documents SET status = 2, stage = 1 WHERE id = ?`, docID).Error)
 
 	// 新实例（pod-bbb）启动 → 重启恢复（默认阈值 5 分钟）

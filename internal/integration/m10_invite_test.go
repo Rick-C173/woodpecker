@@ -166,7 +166,7 @@ func TestM10InviteAcceptance(t *testing.T) {
 	linkC2, _ := sb["link"].(string)
 	require.NotEmpty(t, linkC2)
 	tokenC2 := inviteByToken(t, linkC2)
-	assert.Equal(t, int64(0), e.count(t, "SELECT count(*) FROM invites WHERE id = "+i64(carolInviteID)+" AND expires_at < now()"), "重发应重置有效期")
+	assert.Equal(t, int64(0), e.count(t, "SELECT count(*) FROM invites WHERE id = "+i64(carolInviteID)+" AND expires_at < ?", time.Now()), "重发应重置有效期")
 	sc, sb = e.call(t, "GET", "/api/v1/auth/invitations/"+tokenC, "", nil)
 	assert.Equal(t, 410, sc, "旧 token 应失效")
 	sc, sb = e.call(t, "GET", "/api/v1/auth/invitations/"+tokenC2, "", nil)
@@ -213,7 +213,8 @@ func TestM10InviteAcceptance(t *testing.T) {
 	var aliceEmail *string
 	require.NoError(t, e.db.Raw("SELECT email FROM users WHERE username = 'alice'").Scan(&aliceEmail).Error)
 	require.NotNil(t, aliceEmail, "持邀注册应写入 email")
-	err := e.db.Exec("INSERT INTO users (username, password_hash, is_admin, status, email, must_change_password, created_at, updated_at) VALUES ('dup', 'x', false, 1, $1, false, now(), now())", *aliceEmail).Error
+	now := time.Now()
+	err := e.db.Exec("INSERT INTO users (username, password_hash, is_admin, status, email, must_change_password, created_at, updated_at) VALUES ('dup', 'x', false, 1, ?, false, ?, ?)", *aliceEmail, now, now).Error
 	require.Error(t, err, "users.email 唯一索引应拦截重复")
 }
 
@@ -251,7 +252,7 @@ func TestM10EmailSettings(t *testing.T) {
 	assert.Equal(t, "noreply@corp.com", sb["username"])
 	enc, ok := sb["password_enc"]
 	assert.True(t, !ok || enc == "", "密码不得回显")
-	assert.Equal(t, int64(0), e.count(t, "SELECT count(*) FROM settings WHERE key = 'email_smtp' AND value::text LIKE '%smtp-secret%'"), "密码必须密文落库")
+	assert.Equal(t, int64(0), e.count(t, "SELECT count(*) FROM settings WHERE key = 'email_smtp' AND CAST(value AS TEXT) LIKE '%smtp-secret%'"), "密码必须密文落库")
 
 	// 3. 测试邮件 → 不可达 SMTP → 422 EMAIL_001（真实拨号失败路径）
 	sc, sb = e.call(t, "POST", "/api/v1/admin/email-settings/test", rootToken, map[string]any{"to": "x@corp.com"})
