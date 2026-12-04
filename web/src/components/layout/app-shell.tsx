@@ -66,7 +66,7 @@ const SIDEBAR_KB_LIMIT = 8;
 type KBItem = components['schemas']['service.KBItem'];
 
 const COLLAPSE_SPAN =
-  'overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)]';
+  'min-w-0 overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)]';
 
 /** 可折叠文字 span：基态展开（移动端抽屉恒展开）；折叠仅在 ≥lg 桌面生效。 */
 function CollapsibleSpan({
@@ -159,8 +159,8 @@ function NavGroup({ label, collapsed }: { label: string; collapsed: boolean }) {
   return (
     <div
       className={cn(
-        'flex items-center gap-2 overflow-hidden px-2.5 pb-1 pt-4',
-        // 折叠态去掉文字与分割线之间的 gap，线段才能占满内宽并居中
+        'relative flex items-center gap-2 overflow-hidden px-2.5 pb-1 pt-4',
+        // 折叠态去掉文字与分割线之间的 gap
         collapsed && 'lg:gap-0',
       )}
     >
@@ -172,8 +172,10 @@ function NavGroup({ label, collapsed }: { label: string; collapsed: boolean }) {
       </CollapsibleSpan>
       <span
         aria-hidden
+        data-testid="nav-group-divider"
         className={cn(
-          'h-px flex-1 transition-opacity duration-200',
+          // 绝对定位铺满分组内宽（外层 nav 与分组自身都有 px，flex 子项只会剩 15px）
+          'absolute inset-x-0 top-1/2 h-px -translate-y-1/2 transition-opacity duration-200',
           collapsed
             ? 'bg-[var(--border-strong)] opacity-0 lg:opacity-100'
             : 'bg-[var(--border)] opacity-0',
@@ -306,6 +308,7 @@ function ShellInner() {
 
       {/* ---------- 侧栏（双变体；<lg 为 off-canvas 抽屉） ---------- */}
       <aside
+        data-testid="sidebar"
         className={cn(
           'fixed inset-y-0 left-0 z-50 flex h-full w-[min(var(--side-w),85vw)] flex-none flex-col border-r border-[var(--border)] bg-[var(--card)]',
           'transition-[transform,width] duration-200 ease-[cubic-bezier(0.2,0,0,1)]',
