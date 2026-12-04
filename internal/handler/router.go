@@ -70,6 +70,8 @@ type Deps struct {
 	Ops *OpsHandler
 	// 平台首页概览（P1，平台管理员）；nil=不注册路由
 	PlatformOverview *PlatformOverviewHandler
+	// 全局搜索（P2，登录用户）；nil=不注册路由
+	GlobalSearch *GlobalSearchHandler
 
 	KBLookup middleware.KBLookup
 	// OnAdminKBAccess 管理员以非成员身份访问库时回调（审计）

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -120,8 +121,43 @@ type DocumentDetail struct {
 	DocumentItem
 	// 文件清单（git 仓库=仓库内文件，upload=上传文件，url=抓取页面）
 	Files []DocumentFileItem `json:"files"`
+	// 文件总数（大仓库时 files 仅保留根级文件，完整清单走 /files 懒加载）
+	FilesTotal int `json:"files_total"`
+	// 是否进入大仓库懒加载模式（files_total 超过阈值）
+	FilesLazy bool `json:"files_lazy"`
 	// 任务历史（新到旧）
 	Tasks []DocumentTaskItem `json:"tasks"`
+}
+
+// DocumentDirItem 文件树目录节点（懒加载响应）。
+type DocumentDirItem struct {
+	// 目录名
+	Name string `json:"name"`
+	// 目录相对路径（不含尾部 /）
+	Path string `json:"path"`
+	// 该目录下文件总数（递归）
+	FileCount int `json:"file_count"`
+}
+
+// DocumentFilesPage 文件清单懒加载响应：按目录返回直接子目录与文件，
+// q 非空时返回跨全目录的路径搜索结果（dirs 为空）。
+type DocumentFilesPage struct {
+	// 当前目录（空=根）
+	Parent string `json:"parent"`
+	// 直接子目录
+	Dirs []DocumentDirItem `json:"dirs"`
+	// 当前目录下的文件（分页）
+	Files []DocumentFileItem `json:"files"`
+	// 当前目录直接文件总数（分页依据；搜索模式为匹配总数）
+	TotalFiles int `json:"total_files"`
+	// 页码（从 1 开始）
+	Page int `json:"page"`
+	// 每页条数
+	PageSize int `json:"page_size"`
+	// 是否大仓库（文件总数超过懒加载阈值）
+	Lazy bool `json:"lazy"`
+	// 是否搜索模式（q 非空）
+	Search bool `json:"search"`
 }
 
 // DocumentFileItem 文件清单条目。
@@ -240,6 +276,13 @@ func (s *DocumentService) List(ctx context.Context, kbID int64, typ, status int1
 	return items, total, nil
 }
 
+// fileListLazyThreshold 文件清单懒加载阈值：超过后详情只返回根级文件，
+// 完整树走 GET /kbs/{kb}/documents/{doc}/files（按目录分页）。
+const fileListLazyThreshold = 2000
+
+// filesPageMax 文件清单懒加载单页上限。
+const filesPageMax = 200
+
 // Get 文档详情（成员）：状态、错误、文件清单（含已排除）、任务历史。
 func (s *DocumentService) Get(ctx context.Context, kbID, docID int64) (*DocumentDetail, error) {
 	d, err := s.getOwned(ctx, kbID, docID)
@@ -251,18 +294,14 @@ func (s *DocumentService) Get(ctx context.Context, kbID, docID int64) (*Document
 	if err != nil {
 		return nil, err
 	}
+	detail.FilesTotal = len(files)
+	detail.FilesLazy = detail.FilesTotal > fileListLazyThreshold
 	for _, f := range files {
-		item := DocumentFileItem{ID: f.ID, Path: f.Path, Status: fileStatusName(f.Status)}
-		if f.Language != nil {
-			item.Language = *f.Language
+		// 大仓库：详情只保留根级文件（无子目录）；完整清单按目录懒加载。
+		if detail.FilesLazy && strings.Contains(strings.TrimPrefix(f.Path, "/"), "/") {
+			continue
 		}
-		if f.Size != nil {
-			item.Size = *f.Size
-		}
-		if f.Error != nil {
-			item.Error = *f.Error
-		}
-		detail.Files = append(detail.Files, item)
+		detail.Files = append(detail.Files, toDocumentFileItem(f))
 	}
 	tasks, err := s.docs.ListTaskHistory(ctx, docID, 20)
 	if err != nil {
@@ -279,6 +318,113 @@ func (s *DocumentService) Get(ctx context.Context, kbID, docID int64) (*Document
 		detail.Tasks = append(detail.Tasks, item)
 	}
 	return detail, nil
+}
+
+// toDocumentFileItem 文件记录 → API 条目。
+func toDocumentFileItem(f model.DocumentFile) DocumentFileItem {
+	item := DocumentFileItem{ID: f.ID, Path: f.Path, Status: fileStatusName(f.Status)}
+	if f.Language != nil {
+		item.Language = *f.Language
+	}
+	if f.Size != nil {
+		item.Size = *f.Size
+	}
+	if f.Error != nil {
+		item.Error = *f.Error
+	}
+	return item
+}
+
+// ListFilesPage 文件清单懒加载（成员）：parent 返回直接子目录与分页文件；
+// q 非空时跨全部目录按路径搜索（返回扁平文件列表）。
+func (s *DocumentService) ListFilesPage(ctx context.Context, kbID, docID int64, parent, q string, page, pageSize int) (*DocumentFilesPage, error) {
+	if _, err := s.getOwned(ctx, kbID, docID); err != nil {
+		return nil, err
+	}
+	files, err := s.docs.ListFiles(ctx, docID)
+	if err != nil {
+		return nil, err
+	}
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > filesPageMax {
+		pageSize = filesPageMax
+	}
+	out := &DocumentFilesPage{
+		Parent: parent, Dirs: []DocumentDirItem{}, Files: []DocumentFileItem{},
+		Page: page, PageSize: pageSize, Lazy: len(files) > fileListLazyThreshold,
+	}
+
+	// 搜索模式：路径包含关键词（大小写不敏感），返回扁平结果。
+	if kw := strings.ToLower(strings.TrimSpace(q)); kw != "" {
+		matches := make([]model.DocumentFile, 0, 32)
+		for _, f := range files {
+			if strings.Contains(strings.ToLower(f.Path), kw) {
+				matches = append(matches, f)
+			}
+		}
+		out.Search = true
+		out.TotalFiles = len(matches)
+		start, end := pageWindow(len(matches), page, pageSize)
+		for _, f := range matches[start:end] {
+			out.Files = append(out.Files, toDocumentFileItem(f))
+		}
+		return out, nil
+	}
+
+	// 目录模式：规范 parent（去首尾 /），返回直接子目录与直接文件。
+	parent = strings.Trim(strings.TrimSpace(parent), "/")
+	prefix := ""
+	if parent != "" {
+		prefix = parent + "/"
+	}
+	out.Parent = parent
+	dirCounts := map[string]int{}
+	directFiles := make([]model.DocumentFile, 0, 64)
+	for _, f := range files {
+		p := strings.TrimPrefix(f.Path, "/")
+		if !strings.HasPrefix(p, prefix) {
+			continue
+		}
+		rest := strings.TrimPrefix(p, prefix)
+		if rest == "" {
+			continue
+		}
+		if i := strings.Index(rest, "/"); i >= 0 {
+			dirCounts[rest[:i]]++
+			continue
+		}
+		directFiles = append(directFiles, f)
+	}
+	for name, count := range dirCounts {
+		p := name
+		if parent != "" {
+			p = parent + "/" + name
+		}
+		out.Dirs = append(out.Dirs, DocumentDirItem{Name: name, Path: p, FileCount: count})
+	}
+	sort.Slice(out.Dirs, func(i, j int) bool { return out.Dirs[i].Name < out.Dirs[j].Name })
+	sort.Slice(directFiles, func(i, j int) bool { return directFiles[i].Path < directFiles[j].Path })
+	out.TotalFiles = len(directFiles)
+	start, end := pageWindow(len(directFiles), page, pageSize)
+	for _, f := range directFiles[start:end] {
+		out.Files = append(out.Files, toDocumentFileItem(f))
+	}
+	return out, nil
+}
+
+// pageWindow 计算分页切片边界（越界返回空区间）。
+func pageWindow(total, page, pageSize int) (int, int) {
+	start := (page - 1) * pageSize
+	if start > total {
+		start = total
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	return start, end
 }
 
 // Delete 删除文档（管理者+，R4：分块/文件清单/任务级联）。

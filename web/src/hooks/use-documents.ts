@@ -13,6 +13,7 @@ import type { components } from '@/api/schema';
 
 type DocumentItem = components['schemas']['service.DocumentItem'];
 type DocumentDetail = components['schemas']['service.DocumentDetail'];
+type DocumentFilesPage = components['schemas']['service.DocumentFilesPage'];
 type FilePreview = components['schemas']['service.FilePreview'];
 
 /** 上传响应：items + rejected（DOC_002 逐个报错）。 */
@@ -84,6 +85,63 @@ function useInvalidateDocuments(kbId: number) {
   return () => {
     void qc.invalidateQueries({ queryKey: ['kbs', kbId, 'documents'] });
   };
+}
+
+/** 大仓库文件清单查询选项（按目录懒加载；虚拟树用 useQueries 动态展开）。 */
+export function documentFilesQueryOptions(kbId: number, docId: number, parent: string) {
+  return {
+    queryKey: ['kbs', kbId, 'documents', docId, 'files', parent] as const,
+    queryFn: async (): Promise<DocumentFilesPage> => {
+      const { data, response } = await api.GET('/api/v1/kbs/{kb}/documents/{doc}/files', {
+        params: { path: { kb: kbId, doc: docId }, query: { parent, page_size: 200 } },
+      });
+      if (!response.ok || !data) throw new Error('文件清单加载失败');
+      return {
+        parent: data.parent ?? parent,
+        dirs: data.dirs ?? [],
+        files: data.files ?? [],
+        total_files: data.total_files ?? 0,
+        page: data.page ?? 1,
+        page_size: data.page_size ?? 200,
+        lazy: data.lazy ?? false,
+        search: data.search ?? false,
+      };
+    },
+    staleTime: 30_000,
+  };
+}
+
+/** 大仓库文件清单：按目录懒加载（P2）。parent 空=根目录。 */
+export function useDocumentFiles(kbId: number, docId: number, parent: string, enabled = true) {
+  return useQuery({
+    ...documentFilesQueryOptions(kbId, docId, parent),
+    enabled: enabled && Number.isFinite(kbId) && kbId > 0 && Number.isFinite(docId) && docId > 0,
+  });
+}
+
+/** 大仓库文件路径搜索：跨全部目录（P2）。 */
+export function useDocumentFileSearch(kbId: number, docId: number, q: string, enabled = true) {
+  return useQuery({
+    queryKey: ['kbs', kbId, 'documents', docId, 'files-search', q],
+    queryFn: async (): Promise<DocumentFilesPage> => {
+      const { data, response } = await api.GET('/api/v1/kbs/{kb}/documents/{doc}/files', {
+        params: { path: { kb: kbId, doc: docId }, query: { q, page_size: 200 } },
+      });
+      if (!response.ok || !data) throw new Error('文件搜索失败');
+      return {
+        parent: '',
+        dirs: data.dirs ?? [],
+        files: data.files ?? [],
+        total_files: data.total_files ?? 0,
+        page: data.page ?? 1,
+        page_size: data.page_size ?? 200,
+        lazy: data.lazy ?? false,
+        search: data.search ?? true,
+      };
+    },
+    staleTime: 30_000,
+    enabled: enabled && q.trim().length > 0,
+  });
 }
 
 /** 单文件预览内容（点击时才请求；文件内容在文档生命周期内不变，缓存 5 分钟）。 */

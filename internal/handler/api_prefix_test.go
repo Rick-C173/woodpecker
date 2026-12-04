@@ -57,6 +57,7 @@ func fullRouter(t *testing.T) *gin.Engine {
 		FeatureFlags:     handler.NewFeatureFlagHandler(nil),
 		Ops:              handler.NewOpsHandler(&config.Config{}, nil, nil, nil),
 		PlatformOverview: handler.NewPlatformOverviewHandler(nil),
+		GlobalSearch:     handler.NewGlobalSearchHandler(service.NewGlobalSearchService(nil, nil, nil)),
 	})
 }
 

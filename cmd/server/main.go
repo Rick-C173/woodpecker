@@ -300,6 +300,8 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 
 	// P1：平台首页概览（业务计数 + 引导清单 + 最近反馈）
 	platformOverviewSvc := service.NewPlatformOverviewService(repo.NewOverviewRepo(db), repo.NewConversationRepo(db), smtpStore)
+	// P2：全局搜索（知识库/文档名称 + 我的会话标题，按权限过滤）
+	globalSearchSvc := service.NewGlobalSearchService(kbs, repo.NewDocumentRepo(db), repo.NewConversationRepo(db))
 
 	// M15：个人 API Token（FR-20）——机器访问凭证（脚本/CI/CLI，MCP 前置依赖）
 	tokenSvc := service.NewAPITokenService(repo.NewAPITokenRepo(db), auditSvc)
@@ -328,6 +330,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		FeatureFlags:     handler.NewFeatureFlagHandler(flagSvc),
 		Ops:              handler.NewOpsHandler(cfg, db, kvCache.Ping, flagSvc),
 		PlatformOverview: handler.NewPlatformOverviewHandler(platformOverviewSvc),
+		GlobalSearch:     handler.NewGlobalSearchHandler(globalSearchSvc),
 		UserRepo:         users,
 		Issuer:           issuer,
 		KBLookup:         kbs,

@@ -293,6 +293,35 @@ func (h *DocumentHandler) Get(c *gin.Context) {
 	httpx.OK(c, item)
 }
 
+// ListFiles GET /api/v1/kbs/{kb}/documents/{doc}/files（成员）：文件清单懒加载。
+//
+//	@Summary	文件清单懒加载（目录/搜索分页）
+//	@Description	大仓库文件清单：parent 返回直接子目录与分页文件；q 非空时跨全部目录按路径搜索。
+//	@Description	DocumentDetail 在文件数超过 2000 时只返回根级文件并置 files_lazy=true，前端改用本接口。
+//	@Tags		documents
+//	@Produce	json
+//	@Param		kb			path	integer	true	"知识库 ID"
+//	@Param		doc			path	integer	true	"文档 ID"
+//	@Param		parent		query	string	false	"目录相对路径（空=根）"
+//	@Param		q			query	string	false	"路径关键词（非空=搜索模式）"
+//	@Param		page		query	integer	false	"页码，默认 1"
+//	@Param		page_size	query	integer	false	"每页条数，默认/最大 200"
+//	@Success	200	{object}	service.DocumentFilesPage
+//	@Failure	404	{object}	httpx.ErrorBody	"文档不存在或已删除（NOT_FOUND）"
+//	@Router		/api/v1/kbs/{kb}/documents/{doc}/files [get]
+//	@Security	BearerAuth
+func (h *DocumentHandler) ListFiles(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "200"))
+	item, err := h.svc.ListFilesPage(c.Request.Context(), middleware.KBID(c), parseDocID(c),
+		c.Query("parent"), c.Query("q"), page, pageSize)
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, item)
+}
+
 // PreviewFile GET /api/v1/kbs/{kb}/documents/{doc}/files/{file}/content（成员）。
 //
 //	@Summary	预览文档内单个文件

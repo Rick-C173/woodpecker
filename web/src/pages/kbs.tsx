@@ -3,8 +3,8 @@
  * 删库（管理员，输入库名确认）。卡片展示名称/描述/文档数/角色徽标/相对更新时间。
  */
 
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -182,12 +182,30 @@ export function KbsPage() {
   const { user } = useAuth();
   const isAdmin = user?.is_admin ?? false;
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const list = useKbsList();
 
-  const [formOpen, setFormOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(searchParams.get('new') === '1');
   const [editing, setEditing] = useState<KBItem | null>(null);
   const [deleting, setDeleting] = useState<KBItem | null>(null);
   const deleteKb = useDeleteKb();
+
+  // 顶栏全局新建入口：/kbs?new=1 自动打开新建弹窗
+  useEffect(() => {
+    if (searchParams.get('new') === '1') {
+      setEditing(null);
+      setFormOpen(true);
+    }
+  }, [searchParams]);
+
+  const handleFormOpenChange = (open: boolean) => {
+    setFormOpen(open);
+    if (!open && searchParams.get('new')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('new');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   // P1-6：客户端搜索 / 可见性筛选 / 排序（列表规模增长后可定位目标库）
   const [kw, setKw] = useState('');
@@ -396,7 +414,7 @@ export function KbsPage() {
         }}
       </QueryBoundary>
 
-      <KbFormDialog open={formOpen} onOpenChange={setFormOpen} editing={editing} />
+      <KbFormDialog open={formOpen} onOpenChange={handleFormOpenChange} editing={editing} />
 
       <ConfirmDialog
         open={deleting !== null}

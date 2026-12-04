@@ -241,3 +241,69 @@ func TestDocRepoErrorPaths(t *testing.T) {
 	_, err = e.svc.Get(ctx, 10, d.ID)
 	require.ErrorIs(t, err, boom)
 }
+
+func TestDocFilesLazyPage(t *testing.T) {
+	e := newDocEnv(t)
+	ctx := context.Background()
+	d := e.docs.SeedDoc(10, model.DocTypeGit, model.DocStatusReady)
+	for _, p := range []string{"README.md", "src/main.go", "src/a/b.go", "docs/x.md"} {
+		require.NoError(t, e.docs.UpsertFile(ctx, &model.DocumentFile{
+			DocumentID: d.ID, Path: p, Status: model.FileStatusIndexed,
+		}))
+	}
+
+	root, err := e.svc.ListFilesPage(ctx, 10, d.ID, "", "", 1, 200)
+	require.NoError(t, err)
+	require.Len(t, root.Dirs, 2, "直接子目录 docs/src")
+	assert.Equal(t, "docs", root.Dirs[0].Name)
+	assert.Equal(t, 1, root.Dirs[0].FileCount)
+	assert.Equal(t, "src", root.Dirs[1].Name)
+	assert.Equal(t, 2, root.Dirs[1].FileCount, "递归文件数")
+	require.Len(t, root.Files, 1)
+	assert.Equal(t, "README.md", root.Files[0].Path)
+
+	src, err := e.svc.ListFilesPage(ctx, 10, d.ID, "src", "", 1, 200)
+	require.NoError(t, err)
+	require.Len(t, src.Dirs, 1)
+	assert.Equal(t, "a", src.Dirs[0].Name)
+	require.Len(t, src.Files, 1)
+	assert.Equal(t, "src/main.go", src.Files[0].Path)
+
+	// 搜索模式：大小写不敏感、跨全部目录
+	found, err := e.svc.ListFilesPage(ctx, 10, d.ID, "", "MAIN", 1, 200)
+	require.NoError(t, err)
+	assert.True(t, found.Search)
+	assert.Equal(t, 1, found.TotalFiles)
+	require.Len(t, found.Files, 1)
+	assert.Equal(t, "src/main.go", found.Files[0].Path)
+	assert.Empty(t, found.Dirs)
+}
+
+func TestDocDetailLazyThreshold(t *testing.T) {
+	e := newDocEnv(t)
+	ctx := context.Background()
+	d := e.docs.SeedDoc(10, model.DocTypeGit, model.DocStatusReady)
+	// 2001 个文件：根级 1 个 + 子目录 2000 个
+	require.NoError(t, e.docs.UpsertFile(ctx, &model.DocumentFile{
+		DocumentID: d.ID, Path: "README.md", Status: model.FileStatusIndexed,
+	}))
+	for i := 0; i < 2000; i++ {
+		require.NoError(t, e.docs.UpsertFile(ctx, &model.DocumentFile{
+			DocumentID: d.ID, Path: "src/f" + strconv.Itoa(i) + ".go", Status: model.FileStatusIndexed,
+		}))
+	}
+
+	detail, err := e.svc.Get(ctx, 10, d.ID)
+	require.NoError(t, err)
+	assert.True(t, detail.FilesLazy, "超过阈值进入懒加载")
+	assert.Equal(t, 2001, detail.FilesTotal)
+	require.Len(t, detail.Files, 1, "详情仅保留根级文件")
+	assert.Equal(t, "README.md", detail.Files[0].Path)
+
+	root, err := e.svc.ListFilesPage(ctx, 10, d.ID, "", "", 1, 200)
+	require.NoError(t, err)
+	assert.True(t, root.Lazy)
+	assert.Equal(t, 1, root.TotalFiles, "根目录直接文件仅 README")
+	require.Len(t, root.Dirs, 1)
+	assert.Equal(t, 2000, root.Dirs[0].FileCount)
+}

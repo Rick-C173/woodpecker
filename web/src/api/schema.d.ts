@@ -4501,6 +4501,69 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/kbs/{kb}/documents/{doc}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 文件清单懒加载（目录/搜索分页）
+         * @description 大仓库文件清单：parent 返回直接子目录与分页文件；q 非空时跨全部目录按路径搜索。
+         *     DocumentDetail 在文件数超过 2000 时只返回根级文件并置 files_lazy=true，前端改用本接口。
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description 目录相对路径（空=根） */
+                    parent?: string;
+                    /** @description 路径关键词（非空=搜索模式） */
+                    q?: string;
+                    /** @description 页码，默认 1 */
+                    page?: number;
+                    /** @description 每页条数，默认/最大 200 */
+                    page_size?: number;
+                };
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                    /** @description 文档 ID */
+                    doc: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.DocumentFilesPage"];
+                    };
+                };
+                /** @description 文档不存在或已删除（NOT_FOUND） */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/kbs/{kb}/documents/{doc}/files/{file}/content": {
         parameters: {
             query?: never;
@@ -6725,6 +6788,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全局搜索（名称/标题）
+         * @description 按权限过滤：知识库=成员库 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；
+         *     会话=本人的标题匹配。一期仅名称/标题包含匹配，每类最多 limit 条。
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description 关键词 */
+                    q: string;
+                    /** @description 每类条数，默认 5，最大 20 */
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.GlobalSearchResult"];
+                    };
+                };
+                /** @description 未登录 / token 失效 */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup/bootstrap": {
         parameters: {
             query?: never;
@@ -7455,6 +7572,10 @@ export interface components {
             file_count?: number;
             /** @description 文件清单（git 仓库=仓库内文件，upload=上传文件，url=抓取页面） */
             files?: components["schemas"]["service.DocumentFileItem"][];
+            /** @description 是否进入大仓库懒加载模式（files_total 超过阈值） */
+            files_lazy?: boolean;
+            /** @description 文件总数（大仓库时 files 仅保留根级文件，完整清单走 /files 懒加载） */
+            files_total?: number;
             /** @description 分支/标签（仅 git，空=默认分支） */
             git_ref?: string;
             /** @description 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显） */
@@ -7484,6 +7605,14 @@ export interface components {
             /** @description 最近更新时间 RFC3339 UTC */
             updated_at?: string;
         };
+        "service.DocumentDirItem": {
+            /** @description 该目录下文件总数（递归） */
+            file_count?: number;
+            /** @description 目录名 */
+            name?: string;
+            /** @description 目录相对路径（不含尾部 /） */
+            path?: string;
+        };
         "service.DocumentFileItem": {
             /** @description 失败/排除原因（仅 failed/excluded 时可能携带） */
             error?: string;
@@ -7497,6 +7626,24 @@ export interface components {
             size?: number;
             /** @description 文件状态 */
             status?: string;
+        };
+        "service.DocumentFilesPage": {
+            /** @description 直接子目录 */
+            dirs?: components["schemas"]["service.DocumentDirItem"][];
+            /** @description 当前目录下的文件（分页） */
+            files?: components["schemas"]["service.DocumentFileItem"][];
+            /** @description 是否大仓库（文件总数超过懒加载阈值） */
+            lazy?: boolean;
+            /** @description 页码（从 1 开始） */
+            page?: number;
+            /** @description 每页条数 */
+            page_size?: number;
+            /** @description 当前目录（空=根） */
+            parent?: string;
+            /** @description 是否搜索模式（q 非空） */
+            search?: boolean;
+            /** @description 当前目录直接文件总数（分页依据；搜索模式为匹配总数） */
+            total_files?: number;
         };
         "service.DocumentItem": {
             /** @description 定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync */
@@ -7591,6 +7738,27 @@ export interface components {
             source?: string;
             /** @description 是否因体积上限被截断 */
             truncated?: boolean;
+        };
+        "service.GlobalSearchConversationItem": {
+            id?: number;
+            kb_id?: number;
+            kb_name?: string;
+            title?: string;
+        };
+        "service.GlobalSearchDocumentItem": {
+            id?: number;
+            kb_id?: number;
+            kb_name?: string;
+            name?: string;
+        };
+        "service.GlobalSearchKBItem": {
+            id?: number;
+            name?: string;
+        };
+        "service.GlobalSearchResult": {
+            conversations?: components["schemas"]["service.GlobalSearchConversationItem"][];
+            documents?: components["schemas"]["service.GlobalSearchDocumentItem"][];
+            kbs?: components["schemas"]["service.GlobalSearchKBItem"][];
         };
         "service.GroupItem": {
             created_at?: string;

@@ -205,6 +205,8 @@ export function KbDocumentDetailPage() {
                 kbId={kbIdNum}
                 docId={doc.id as number}
                 tree={doc.type === 'git'}
+                lazy={doc.files_lazy === true}
+                filesTotal={doc.files_total}
               />
             </section>
 

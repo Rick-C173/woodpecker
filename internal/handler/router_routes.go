@@ -93,9 +93,9 @@ func registerUserScope(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) 
 	}
 
 	// 对话模型选择（一期）：系统 + 我的模型。目录只读；我的模型增删改与测试仅本人。
+	// model_selection 开关仅影响前端入口显隐（P2 接入）；目录读取保持可用，
+	// 避免开关关闭时问答页目录请求 403 造成页面异常。
 	if d.ModelCfg != nil {
-		// model_selection 开关仅影响前端入口显隐（P2 接入）；目录读取保持可用，
-		// 避免开关关闭时问答页目录请求 403 造成页面异常。
 		mustChangeOK.GET("/chat-models", d.ModelCfg.ListChatModels)
 		my := mustChangeOK.Group("/me/chat-models")
 		my.GET("", d.ModelCfg.ListMyChatModels)
@@ -104,6 +104,11 @@ func registerUserScope(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) 
 		my.DELETE("/:id", d.ModelCfg.DeleteMyChatModel)
 		testLimiter := middleware.NewRateLimiter(10, time.Minute)
 		my.POST("/:id/test", testLimiter.Handler(middleware.UserKey), d.ModelCfg.TestMyChatModel)
+	}
+
+	// 全局搜索（P2）：知识库/文档名称 + 我的会话标题，按权限过滤。
+	if d.GlobalSearch != nil {
+		mustChangeOK.GET("/search", featureGate(d, service.FeatureGlobalSearch), d.GlobalSearch.Get)
 	}
 	return mustChangeOK
 }
@@ -179,6 +184,7 @@ func registerKB(v1, mustChangeOK *gin.RouterGroup, d Deps) {
 		docs := kb.Group("/documents")
 		docs.GET("", d.Document.List)
 		docs.GET("/:doc", d.Document.Get)
+		docs.GET("/:doc/files", d.Document.ListFiles)
 		docs.GET("/:doc/files/:file/content", featureGate(d, service.FeatureFilePreview), d.Document.PreviewFile)
 		docs.POST("/git", middleware.RequireKBEditor(), d.Document.CreateGit)
 		docs.POST("/upload", middleware.RequireKBEditor(), d.Document.CreateUpload)

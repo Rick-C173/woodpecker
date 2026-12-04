@@ -4234,6 +4234,77 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/kbs/{kb}/documents/{doc}/files": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "大仓库文件清单：parent 返回直接子目录与分页文件；q 非空时跨全部目录按路径搜索。\nDocumentDetail 在文件数超过 2000 时只返回根级文件并置 files_lazy=true，前端改用本接口。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "summary": "文件清单懒加载（目录/搜索分页）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "文档 ID",
+                        "name": "doc",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "目录相对路径（空=根）",
+                        "name": "parent",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "路径关键词（非空=搜索模式）",
+                        "name": "q",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "页码，默认 1",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每页条数，默认/最大 200",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.DocumentFilesPage"
+                        }
+                    },
+                    "404": {
+                        "description": "文档不存在或已删除（NOT_FOUND）",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/kbs/{kb}/documents/{doc}/files/{file}/content": {
             "get": {
                 "security": [
@@ -6312,6 +6383,52 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/search": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "按权限过滤：知识库=成员库 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；\n会话=本人的标题匹配。一期仅名称/标题包含匹配，每类最多 limit 条。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "search"
+                ],
+                "summary": "全局搜索（名称/标题）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "关键词",
+                        "name": "q",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "每类条数，默认 5，最大 20",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.GlobalSearchResult"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/setup/bootstrap": {
             "post": {
                 "description": "仅 BOOTSTRAP_MODE=web 且系统无管理员时可用；必须携带一次性 token。\n两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。",
@@ -7650,6 +7767,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/service.DocumentFileItem"
                     }
                 },
+                "files_lazy": {
+                    "description": "是否进入大仓库懒加载模式（files_total 超过阈值）",
+                    "type": "boolean"
+                },
+                "files_total": {
+                    "description": "文件总数（大仓库时 files 仅保留根级文件，完整清单走 /files 懒加载）",
+                    "type": "integer"
+                },
                 "git_ref": {
                     "description": "分支/标签（仅 git，空=默认分支）",
                     "type": "string"
@@ -7711,6 +7836,23 @@ const docTemplate = `{
                 }
             }
         },
+        "service.DocumentDirItem": {
+            "type": "object",
+            "properties": {
+                "file_count": {
+                    "description": "该目录下文件总数（递归）",
+                    "type": "integer"
+                },
+                "name": {
+                    "description": "目录名",
+                    "type": "string"
+                },
+                "path": {
+                    "description": "目录相对路径（不含尾部 /）",
+                    "type": "string"
+                }
+            }
+        },
         "service.DocumentFileItem": {
             "type": "object",
             "properties": {
@@ -7737,6 +7879,49 @@ const docTemplate = `{
                 "status": {
                     "description": "文件状态",
                     "type": "string"
+                }
+            }
+        },
+        "service.DocumentFilesPage": {
+            "type": "object",
+            "properties": {
+                "dirs": {
+                    "description": "直接子目录",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.DocumentDirItem"
+                    }
+                },
+                "files": {
+                    "description": "当前目录下的文件（分页）",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.DocumentFileItem"
+                    }
+                },
+                "lazy": {
+                    "description": "是否大仓库（文件总数超过懒加载阈值）",
+                    "type": "boolean"
+                },
+                "page": {
+                    "description": "页码（从 1 开始）",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "description": "每页条数",
+                    "type": "integer"
+                },
+                "parent": {
+                    "description": "当前目录（空=根）",
+                    "type": "string"
+                },
+                "search": {
+                    "description": "是否搜索模式（q 非空）",
+                    "type": "boolean"
+                },
+                "total_files": {
+                    "description": "当前目录直接文件总数（分页依据；搜索模式为匹配总数）",
+                    "type": "integer"
                 }
             }
         },
@@ -7943,6 +8128,74 @@ const docTemplate = `{
                 "truncated": {
                     "description": "是否因体积上限被截断",
                     "type": "boolean"
+                }
+            }
+        },
+        "service.GlobalSearchConversationItem": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "kb_id": {
+                    "type": "integer"
+                },
+                "kb_name": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.GlobalSearchDocumentItem": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "kb_id": {
+                    "type": "integer"
+                },
+                "kb_name": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.GlobalSearchKBItem": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "service.GlobalSearchResult": {
+            "type": "object",
+            "properties": {
+                "conversations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.GlobalSearchConversationItem"
+                    }
+                },
+                "documents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.GlobalSearchDocumentItem"
+                    }
+                },
+                "kbs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/service.GlobalSearchKBItem"
+                    }
                 }
             }
         },

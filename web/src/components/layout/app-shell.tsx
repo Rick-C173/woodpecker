@@ -16,6 +16,7 @@ import {
   BookMarked,
   Bot,
   ChevronUp,
+  FolderPlus,
   KeyRound,
   LibraryBig,
   LogOut,
@@ -23,8 +24,11 @@ import {
   MessageCircle,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   Search,
   ShieldCheck,
+  Upload,
+  UserPlus,
   UserRound,
   X,
 } from 'lucide-react';
@@ -278,8 +282,8 @@ function ShellInner() {
     pathname.startsWith('/admin');
   const breadcrumbs = breadcrumbsFor(pathname);
 
-  // 未登录（守卫跳转瞬间）不发列表请求，避免 401 噪音
-  const kbs = useKbsList(!isAdminRoute && isLoggedIn());
+  // 未登录（守卫跳转瞬间）不发列表请求，避免 401 噪音；管理端也需要知识库列表（全局新建入口）
+  const kbs = useKbsList(isLoggedIn());
 
   // P1-3：真实「最近访问」——按 localStorage 记录的访问顺序置顶，其余保持服务端顺序
   const orderedKbs = useMemo(() => {
@@ -319,6 +323,15 @@ function ShellInner() {
   const roleName = role === 1 ? '后台管理员' : role === 2 ? '平台管理员' : '普通用户';
   const navGroups = adminNavGroups(role === 1 ? 'sysadmin' : role === 2 ? 'tenant_admin' : null);
   const adminHome = adminHomeFor(role === 1 ? 'sysadmin' : role === 2 ? 'tenant_admin' : null);
+
+  // 顶栏全局新建（P2）：知识库/邀请成员仅平台管理员；接入知识源需至少一个可编辑库。
+  const editableKb = useMemo(() => {
+    const all = kbs.data ?? [];
+    if (role === 1) return null;
+    if (role === 2) return all[0] ?? null;
+    return all.find((kb) => kb.my_role === 'owner' || kb.my_role === 'editor') ?? null;
+  }, [kbs.data, role]);
+  const showCreateMenu = role === 2 || editableKb !== null;
 
   return (
     <div className="flex h-screen bg-[var(--background)] text-[var(--foreground)]">
@@ -533,6 +546,41 @@ function ShellInner() {
             <span className="flex-1 text-left">搜索或跳转…</span>
             <kbd className="rounded border border-[var(--border)] px-1 text-[10px]">Ctrl K</kbd>
           </button>
+          {showCreateMenu ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="global-create"
+                  aria-label="新建"
+                  title="新建"
+                  className="flex size-8 flex-none items-center justify-center rounded-[var(--radius-sm)] text-[var(--muted)] transition-colors hover:bg-[var(--hover-bg)] hover:text-[var(--foreground)]"
+                >
+                  <Plus className="size-4" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-48">
+                {role === 2 ? (
+                  <>
+                    <DropdownMenuItem onSelect={() => navigate('/kbs?new=1')}>
+                      <FolderPlus aria-hidden />
+                      新建知识库
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => navigate('/platform/invitations')}>
+                      <UserPlus aria-hidden />
+                      邀请成员
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+                {editableKb ? (
+                  <DropdownMenuItem onSelect={() => navigate(`/kbs/${editableKb.id}?wizard=1`)}>
+                    <Upload aria-hidden />
+                    接入知识源
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
           {breadcrumbs && (
             <Breadcrumb>
               <BreadcrumbList>

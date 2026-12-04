@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -127,6 +128,42 @@ func (r *ConversationRepo) ListRecentByUser(ctx context.Context, userID int64, l
 	args = append(args, limit)
 
 	var rows []RecentConversationRow
+	err := r.dbx(ctx).Raw(sql, args...).Scan(&rows).Error
+	return rows, err
+}
+
+// ConversationSearchRow 全局搜索会话行（P2）。
+type ConversationSearchRow struct {
+	ID     int64
+	KBID   int64
+	KBName string
+	Title  *string
+}
+
+// SearchConversations 我的会话标题搜索（大小写不敏感，最近更新优先）；
+// 权限与 ListRecentByUser 一致：非管理员仅返回仍可访问库中的自己的会话。
+func (r *ConversationRepo) SearchConversations(ctx context.Context, userID int64, q string, limit int, isAdmin bool) ([]ConversationSearchRow, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return []ConversationSearchRow{}, nil
+	}
+	if limit < 1 || limit > 50 {
+		limit = 10
+	}
+	sql := `
+		SELECT c.id, c.kb_id, kb.name AS kb_name, c.title
+		FROM conversations c
+		JOIN knowledge_bases kb ON kb.id = c.kb_id
+		WHERE c.user_id = ? AND LOWER(c.title) LIKE ?`
+	args := []any{userID, "%" + strings.ToLower(q) + "%"}
+	if !isAdmin {
+		sql += ` AND (kb.visibility = ? OR EXISTS (
+			SELECT 1 FROM kb_members km WHERE km.kb_id = c.kb_id AND km.user_id = ?))`
+		args = append(args, model.KBVisibilityOrg, userID)
+	}
+	sql += ` ORDER BY c.updated_at DESC LIMIT ?`
+	args = append(args, limit)
+	rows := make([]ConversationSearchRow, 0, limit)
 	err := r.dbx(ctx).Raw(sql, args...).Scan(&rows).Error
 	return rows, err
 }
