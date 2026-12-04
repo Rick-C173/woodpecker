@@ -82,7 +82,7 @@ export function AdminInvitationsPage() {
   const loadList = async (p: number, st: string) => {
     setLoading(true);
     try {
-      const { data, response } = await api.GET('/api/v1/admin/invitations', {
+      const { data, response } = await api.GET('/api/v1/admin/platform/invitations', {
         params: { query: { status: st || undefined, page: p, page_size: pageSize } },
       });
       if (!response.ok) {
@@ -110,7 +110,7 @@ export function AdminInvitationsPage() {
     }
     setSending(true);
     try {
-      const { data, response } = await api.POST('/api/v1/admin/invitations', { body: { emails } });
+      const { data, response } = await api.POST('/api/v1/admin/platform/invitations', { body: { emails } });
       if (!response.ok || !data?.results) {
         toast.error('邀请发起失败');
         return;
@@ -139,7 +139,7 @@ export function AdminInvitationsPage() {
 
   const handleResend = async (id: number) => {
     try {
-      const { response, data } = await api.POST('/api/v1/admin/invitations/{id}/resend', {
+      const { response, data } = await api.POST('/api/v1/admin/platform/invitations/{id}/resend', {
         params: { path: { id } },
       });
       if (!response.ok) {
@@ -157,7 +157,7 @@ export function AdminInvitationsPage() {
   const handleRevoke = async () => {
     if (!pendingRevoke) return;
     try {
-      const { response } = await api.DELETE('/api/v1/admin/invitations/{id}', {
+      const { response } = await api.DELETE('/api/v1/admin/platform/invitations/{id}', {
         params: { path: { id: pendingRevoke.id ?? 0 } },
       });
       if (!response.ok) {
@@ -180,7 +180,7 @@ export function AdminInvitationsPage() {
         description={
           <>
             通过邮箱邀请成员加入；被邀请人点击邮件中的链接自设密码完成注册。
-            <Link to="/admin/email" className="ml-1 underline">配置邮件服务器 →</Link>
+            <Link to="/platform/email" className="ml-1 underline">配置邮件服务器 →</Link>
           </>
         }
       />

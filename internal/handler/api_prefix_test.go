@@ -54,6 +54,9 @@ func fullRouter(t *testing.T) *gin.Engine {
 		Setup: handler.NewSetupHandler(service.NewBootstrapService(env.Users, env.AuditSvc, service.BootstrapConfig{
 			Mode: "web", Token: "test-bootstrap-token-123456",
 		})),
+		FeatureFlags:     handler.NewFeatureFlagHandler(nil),
+		Ops:              handler.NewOpsHandler(&config.Config{}, nil, nil, nil),
+		PlatformOverview: handler.NewPlatformOverviewHandler(nil),
 	})
 }
 

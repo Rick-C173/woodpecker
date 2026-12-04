@@ -16,7 +16,7 @@ export function useGroupsList() {
   return useQuery({
     queryKey: ['admin', 'groups'],
     queryFn: async (): Promise<GroupItem[]> => {
-      const { data } = await api.GET('/api/v1/admin/groups', {});
+      const { data } = await api.GET('/api/v1/admin/platform/groups', {});
       return data?.items ?? [];
     },
     staleTime: 30_000,
@@ -28,7 +28,7 @@ export function useGroupMembers(groupId: number, enabled = true) {
   return useQuery({
     queryKey: ['admin', 'groups', groupId, 'members'],
     queryFn: async (): Promise<GroupMemberItem[]> => {
-      const { data } = await api.GET('/api/v1/admin/groups/{id}/members', {
+      const { data } = await api.GET('/api/v1/admin/platform/groups/{id}/members', {
         params: { path: { id: groupId } },
       });
       return data?.items ?? [];
@@ -42,7 +42,7 @@ export function useCreateGroup() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (body: { name: string; description?: string }): Promise<GroupItem> => {
-      const { data, response } = await api.POST('/api/v1/admin/groups', { body });
+      const { data, response } = await api.POST('/api/v1/admin/platform/groups', { body });
       if (!response.ok || !data) throw new Error('创建用户组失败');
       return data;
     },
@@ -60,7 +60,7 @@ export function useUpdateGroup() {
       id: number;
       body: { name?: string; description?: string };
     }): Promise<GroupItem> => {
-      const { data, response } = await api.PATCH('/api/v1/admin/groups/{id}', {
+      const { data, response } = await api.PATCH('/api/v1/admin/platform/groups/{id}', {
         params: { path: { id: input.id } },
         body: input.body,
       });
@@ -79,7 +79,7 @@ export function useDeleteGroup() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: number): Promise<void> => {
-      const { response } = await api.DELETE('/api/v1/admin/groups/{id}', { params: { path: { id } } });
+      const { response } = await api.DELETE('/api/v1/admin/platform/groups/{id}', { params: { path: { id } } });
       if (!response.ok) throw new Error('删除用户组失败');
     },
     onSuccess: () => {
@@ -94,7 +94,7 @@ export function useAddGroupMember() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: { groupId: number; userId: number }): Promise<GroupMemberItem> => {
-      const { data, response } = await api.POST('/api/v1/admin/groups/{id}/members', {
+      const { data, response } = await api.POST('/api/v1/admin/platform/groups/{id}/members', {
         params: { path: { id: input.groupId } },
         body: { user_id: input.userId },
       });
@@ -113,7 +113,7 @@ export function useRemoveGroupMember() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (input: { groupId: number; userId: number }): Promise<void> => {
-      const { response } = await api.DELETE('/api/v1/admin/groups/{id}/members/{user}', {
+      const { response } = await api.DELETE('/api/v1/admin/platform/groups/{id}/members/{user}', {
         params: { path: { id: input.groupId, user: input.userId } },
       });
       if (!response.ok) throw new Error('移除成员失败');

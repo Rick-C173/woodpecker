@@ -205,9 +205,22 @@ function breadcrumbsFor(
   }
   m = /^\/kbs\/([^/]+)/.exec(pathname);
   if (m) return [{ label: '知识库', to: '/kbs' }, { label: '知识库详情' }];
-  if (pathname.startsWith('/admin')) {
+  if (pathname.startsWith('/backoffice')) {
+    if (pathname === '/backoffice') return null;
     const label = ADMIN_LABELS[pathname];
-    return label ? [{ label: '管理后台', to: '/admin' }, { label }] : [{ label: '管理后台' }];
+    return label
+      ? [{ label: '后台管理', to: '/backoffice' }, { label }]
+      : [{ label: '后台管理', to: '/backoffice' }];
+  }
+  if (pathname.startsWith('/platform')) {
+    if (pathname === '/platform') return null;
+    const label = ADMIN_LABELS[pathname];
+    return label
+      ? [{ label: '平台管理', to: '/platform' }, { label }]
+      : [{ label: '平台管理', to: '/platform' }];
+  }
+  if (pathname.startsWith('/admin')) {
+    return [{ label: '管理后台' }];
   }
   return null;
 }
@@ -259,7 +272,10 @@ function ShellInner() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
 
-  const isAdminRoute = pathname.startsWith('/admin');
+  const isAdminRoute =
+    pathname.startsWith('/backoffice') ||
+    pathname.startsWith('/platform') ||
+    pathname.startsWith('/admin');
   const breadcrumbs = breadcrumbsFor(pathname);
 
   // 未登录（守卫跳转瞬间）不发列表请求，避免 401 噪音
@@ -363,7 +379,7 @@ function ShellInner() {
                 <div key={group.label}>
                   <NavGroup label={group.label} collapsed={collapsed} />
                   {group.items.map((item) => (
-                    <NavRow key={item.to} to={item.to} icon={item.icon} label={item.label} collapsed={collapsed} />
+                    <NavRow key={item.to} to={item.to} icon={item.icon} label={item.label} collapsed={collapsed} end={item.end} />
                   ))}
                 </div>
               ))}

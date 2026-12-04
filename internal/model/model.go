@@ -88,9 +88,14 @@ type Invite struct {
 	SendStatus int16      `gorm:"column:send_status"` // 1=已发送 2=发送失败 3=未发送
 	SendError  *string    `gorm:"column:send_error"`
 	SendCount  int        `gorm:"column:send_count"`
-	CreatedBy  int64      `gorm:"column:created_by"`
-	CreatedAt  time.Time  `gorm:"column:created_at"`
-	UpdatedAt  time.Time  `gorm:"column:updated_at"`
+	// 目标用户资料（P1 平台管理员添加用户）：受邀人只需设置密码。
+	AdminRole   int16     `gorm:"column:admin_role"` // 0=普通用户 2=平台管理员（不邀请 sysadmin）
+	Username    string    `gorm:"column:username;size:64"`
+	DisplayName string    `gorm:"column:display_name;size:64"`
+	Phone       string    `gorm:"column:phone;size:32"`
+	CreatedBy   int64     `gorm:"column:created_by"`
+	CreatedAt   time.Time `gorm:"column:created_at"`
+	UpdatedAt   time.Time `gorm:"column:updated_at"`
 }
 
 func (Invite) TableName() string { return "invites" }

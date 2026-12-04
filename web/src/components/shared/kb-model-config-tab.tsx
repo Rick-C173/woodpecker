@@ -105,7 +105,7 @@ function EmbeddingSection({ kbId }: { kbId: number }) {
         <div className="rounded-[var(--radius)] border border-dashed border-[var(--border)] px-4 py-5 text-center text-sm text-[var(--muted)]">
           还没有可用的向量模型。
           <Link
-            to="/admin/models"
+            to="/platform/models"
             className="mx-1 inline-flex items-center gap-0.5 text-[var(--accent-text)] hover:underline"
           >
             去模型服务配置
@@ -216,7 +216,7 @@ function RerankSection({ kbId }: { kbId: number }) {
         <div className="rounded-[var(--radius)] border border-dashed border-[var(--border)] px-4 py-5 text-center text-sm text-[var(--muted)]">
           还没有可用的重排模型。
           <Link
-            to="/admin/models"
+            to="/platform/models"
             className="mx-1 inline-flex items-center gap-0.5 text-[var(--accent-text)] hover:underline"
           >
             去模型服务配置

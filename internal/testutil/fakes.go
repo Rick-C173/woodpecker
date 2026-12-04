@@ -127,6 +127,16 @@ func (f *FakeUserRepo) CountByEmail(_ context.Context, email string) (int64, err
 	return n, nil
 }
 
+// CountByUsername 用户名占用计数（P1 邀请预校验）。
+func (f *FakeUserRepo) CountByUsername(_ context.Context, username string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.byName[username]; ok {
+		return 1, nil
+	}
+	return 0, nil
+}
+
 func (f *FakeUserRepo) GetByID(_ context.Context, id int64) (*model.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -279,6 +279,10 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	settingsSvc := service.NewSettingsService(repo.NewSettingRepo(db), auditSvc)
 	adminQuerySvc := service.NewAdminQueryService(repo.NewAuditRepo(db), repo.NewConversationRepo(db))
 
+	// P1：功能开关（后台管理员维护；自助注册等入口以开关为准）
+	flagSvc := service.NewFeatureFlagService(repo.NewFeatureFlagRepo(db), auditSvc)
+	authSvc.SetFeatureFlags(flagSvc.Enabled)
+
 	// M10：邮箱邀请制注册（FR-16）—— SMTP 配置（密码加密落 settings）+ 邀请生命周期
 	inviteRepo := repo.NewInviteRepo(db)
 	groupRepo := repo.NewGroupRepo(db)
@@ -294,6 +298,9 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	inviteSvc := service.NewInviteService(inviteRepo, users, smtpSender, smtpStore, cfg.InviteBaseURL, auditSvc)
 	authSvc.SetInvites(inviteRepo)
 
+	// P1：平台首页概览（业务计数 + 引导清单 + 最近反馈）
+	platformOverviewSvc := service.NewPlatformOverviewService(repo.NewOverviewRepo(db), repo.NewConversationRepo(db), smtpStore)
+
 	// M15：个人 API Token（FR-20）——机器访问凭证（脚本/CI/CLI，MCP 前置依赖）
 	tokenSvc := service.NewAPITokenService(repo.NewAPITokenRepo(db), auditSvc)
 
@@ -301,26 +308,29 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	profileSvc := service.NewProfileService(users, repo.NewUserAvatarRepo(db), smtpSender, auditSvc)
 
 	router := handler.NewRouter(handler.Deps{
-		Cfg:           cfg,
-		DB:            db,
-		Auth:          handler.NewAuthHandler(authSvc),
-		Admin:         handler.NewAdminUsersHandler(adminSvc),
-		KB:            handler.NewKBHandler(kbSvc),
-		KBIcon:        handler.NewKBIconHandler(kbIconSvc),
-		ModelCfg:      handler.NewModelCfgHandler(modelCfgSvc),
-		Document:      handler.NewDocumentHandler(docSvc),
-		Search:        handler.NewSearchHandler(searchSvc),
-		Chat:          handler.NewChatHandler(chatSvc),
-		AdminSettings: handler.NewAdminSettingsHandler(settingsSvc, adminQuerySvc),
-		Invite:        handler.NewInviteHandler(inviteSvc, authSvc, smtpStore, smtpSender),
-		Groups:        handler.NewGroupHandler(groupSvc),
-		OIDC:          handler.NewOIDCHandler(oidcSvc),
-		Tokens:        handler.NewAPITokenHandler(tokenSvc),
-		Profile:       handler.NewProfileHandler(profileSvc),
-		Setup:         handler.NewSetupHandler(bootstrapSvc),
-		UserRepo:      users,
-		Issuer:        issuer,
-		KBLookup:      kbs,
+		Cfg:              cfg,
+		DB:               db,
+		Auth:             handler.NewAuthHandler(authSvc),
+		Admin:            handler.NewAdminUsersHandler(adminSvc),
+		KB:               handler.NewKBHandler(kbSvc),
+		KBIcon:           handler.NewKBIconHandler(kbIconSvc),
+		ModelCfg:         handler.NewModelCfgHandler(modelCfgSvc),
+		Document:         handler.NewDocumentHandler(docSvc),
+		Search:           handler.NewSearchHandler(searchSvc),
+		Chat:             handler.NewChatHandler(chatSvc),
+		AdminSettings:    handler.NewAdminSettingsHandler(settingsSvc, adminQuerySvc),
+		Invite:           handler.NewInviteHandler(inviteSvc, authSvc, smtpStore, smtpSender),
+		Groups:           handler.NewGroupHandler(groupSvc),
+		OIDC:             handler.NewOIDCHandler(oidcSvc),
+		Tokens:           handler.NewAPITokenHandler(tokenSvc),
+		Profile:          handler.NewProfileHandler(profileSvc),
+		Setup:            handler.NewSetupHandler(bootstrapSvc),
+		FeatureFlags:     handler.NewFeatureFlagHandler(flagSvc),
+		Ops:              handler.NewOpsHandler(cfg, db, kvCache.Ping, flagSvc),
+		PlatformOverview: handler.NewPlatformOverviewHandler(platformOverviewSvc),
+		UserRepo:         users,
+		Issuer:           issuer,
+		KBLookup:         kbs,
 		// 全局限流后端（阶段三）：RATE_LIMIT_BACKEND=redis → 分布式固定窗口（复用缓存连接），
 		// 默认 memory 进程内；Redis 故障 fail-open（middleware.RateLimiterFromConfig）
 		RateLimiter: middleware.NewRateLimiterFromConfig(cfg, kvCache.Client()),

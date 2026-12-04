@@ -121,15 +121,19 @@ function CommandPalette({
 
     const role = adminRoleOf(user);
     if (role === 2) {
-      list.push({ id: 'adm:users', label: '用户管理', group: '管理', icon: Users, run: () => navigate('/admin/users') });
-      list.push({ id: 'adm:inv', label: '邀请管理', group: '管理', icon: MailPlus, run: () => navigate('/admin/invitations') });
-      list.push({ id: 'adm:email', label: '邮件配置', group: '管理', icon: MailPlus, run: () => navigate('/admin/email') });
-      list.push({ id: 'adm:models', label: '模型服务', group: '管理', icon: Wrench, run: () => navigate('/admin/models') });
-      list.push({ id: 'adm:fb', label: '反馈列表', group: '管理', icon: MessagesSquare, run: () => navigate('/admin/feedbacks') });
+      list.push({ id: 'adm:users', label: '用户管理', group: '管理', icon: Users, run: () => navigate('/platform/users') });
+      list.push({ id: 'adm:inv', label: '邀请管理', group: '管理', icon: MailPlus, run: () => navigate('/platform/invitations') });
+      list.push({ id: 'adm:email', label: '邮件配置', group: '管理', icon: MailPlus, run: () => navigate('/platform/email') });
+      list.push({ id: 'adm:models', label: '模型服务', group: '管理', icon: Wrench, run: () => navigate('/platform/models') });
+      list.push({ id: 'adm:fb', label: '反馈列表', group: '管理', icon: MessagesSquare, run: () => navigate('/platform/feedbacks') });
+      list.push({ id: 'adm:settings', label: '业务设置', group: '管理', icon: Cog, run: () => navigate('/platform/settings') });
     } else if (role === 1) {
-      list.push({ id: 'adm:oidc', label: 'SSO / OIDC', group: '管理', icon: Wrench, run: () => navigate('/admin/oidc') });
-      list.push({ id: 'adm:audit', label: '审计日志', group: '管理', icon: ClipboardList, run: () => navigate('/admin/audit') });
-      list.push({ id: 'adm:settings', label: '系统设置', group: '管理', icon: Cog, run: () => navigate('/admin/settings') });
+      list.push({ id: 'adm:ops', label: '运维监控', group: '管理', icon: Cog, run: () => navigate('/backoffice/ops') });
+      list.push({ id: 'adm:flags', label: '功能开关', group: '管理', icon: Cog, run: () => navigate('/backoffice/feature-flags') });
+      list.push({ id: 'adm:oidc', label: 'SSO / OIDC', group: '管理', icon: Wrench, run: () => navigate('/backoffice/oidc') });
+      list.push({ id: 'adm:audit', label: '审计日志', group: '管理', icon: ClipboardList, run: () => navigate('/backoffice/audit') });
+      list.push({ id: 'adm:settings', label: '系统设置', group: '管理', icon: Cog, run: () => navigate('/backoffice/settings') });
+      list.push({ id: 'adm:email', label: '邮件发送健康', group: '管理', icon: MailPlus, run: () => navigate('/backoffice/email-health') });
     }
 
     list.push({ id: 'act:theme', label: '切换明暗主题', group: '动作', icon: theme.icon, hint: theme.label, run: theme.run });

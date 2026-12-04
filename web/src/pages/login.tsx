@@ -27,11 +27,11 @@ const loginSchema = z.object({
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
-/** 登录后默认落点：后台管理员去系统设置，平台管理员去用户管理，普通用户去问答首页。 */
+/** 登录后默认落点：后台管理员去 /backoffice，平台管理员去 /platform，普通用户去问答首页。 */
 function defaultHome(user: AuthUser): string {
   const role = adminRoleOf(user);
-  if (role === 1) return '/admin/settings';
-  if (role === 2) return '/admin/users';
+  if (role === 1) return '/backoffice';
+  if (role === 2) return '/platform';
   return '/';
 }
 

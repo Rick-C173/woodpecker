@@ -184,13 +184,13 @@ type oidcSettingsRequest struct {
 	AdminClaimValue string   `json:"admin_claim_value"`
 }
 
-// GetOidcSettings GET /api/v1/admin/oidc-settings（管理员）：密码不回显。
+// GetOidcSettings GET /api/v1/admin/system/oidc-settings（管理员）：密码不回显。
 //
 //	@Summary	读取 OIDC 配置（管理员）
 //	@Tags		oidc
 //	@Produce	json
 //	@Success	200	{object}	object{enabled=bool,issuer=string,client_id=string,redirect_uri=string,frontend_uri=string,scopes=[]string,groups_claim=string,admin_claim=string,admin_claim_value=string,configured=bool}
-//	@Router		/api/v1/admin/oidc-settings [get]
+//	@Router		/api/v1/admin/system/oidc-settings [get]
 //	@Security	BearerAuth
 func (h *OIDCHandler) GetOidcSettings(c *gin.Context) {
 	cfg, err := h.svc.LoadConfig(c.Request.Context())
@@ -206,7 +206,7 @@ func (h *OIDCHandler) GetOidcSettings(c *gin.Context) {
 	httpx.OK(c, cfg)
 }
 
-// PatchOidcSettings PATCH /api/v1/admin/oidc-settings（管理员）。
+// PatchOidcSettings PATCH /api/v1/admin/system/oidc-settings（管理员）。
 //
 //	@Summary	保存 OIDC 配置（管理员）
 //	@Description	client_secret 空=不修改；保存记审计。
@@ -215,7 +215,7 @@ func (h *OIDCHandler) GetOidcSettings(c *gin.Context) {
 //	@Produce	json
 //	@Param		body	body	oidcSettingsRequest	true	"OIDC 配置"
 //	@Success	200		{object}	object{message=string}
-//	@Router		/api/v1/admin/oidc-settings [patch]
+//	@Router		/api/v1/admin/system/oidc-settings [patch]
 //	@Security	BearerAuth
 func (h *OIDCHandler) PatchOidcSettings(c *gin.Context) {
 	var req oidcSettingsRequest
@@ -241,7 +241,7 @@ func (h *OIDCHandler) PatchOidcSettings(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "OIDC 配置已保存"})
 }
 
-// TestOidcSettings POST /api/v1/admin/oidc-settings/test（管理员）。
+// TestOidcSettings POST /api/v1/admin/system/oidc-settings/test（管理员）。
 //
 //	@Summary	OIDC 连接测试（管理员）
 //	@Description	拉取 IdP 发现文档并报告可达性与关键端点。
@@ -249,7 +249,7 @@ func (h *OIDCHandler) PatchOidcSettings(c *gin.Context) {
 //	@Produce	json
 //	@Success	200	{object}	object{issuer=string,authorization_endpoint=string,token_endpoint=string,userinfo_endpoint=string}
 //	@Failure	422	{object}	httpx.ErrorBody
-//	@Router		/api/v1/admin/oidc-settings/test [post]
+//	@Router		/api/v1/admin/system/oidc-settings/test [post]
 //	@Security	BearerAuth
 func (h *OIDCHandler) TestOidcSettings(c *gin.Context) {
 	result, err := h.svc.TestConnection(c.Request.Context())

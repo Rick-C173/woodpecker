@@ -63,7 +63,9 @@ type AuthService struct {
 	// allowLegacyBootstrap 旧行为：系统零用户时首个注册者自动成为管理员。
 	// 生产组合根在启用正式启动引导（env/web）后关闭；测试保持默认 true 以减少夹具改动。
 	allowLegacyBootstrap bool
-	now                  func() time.Time
+	// features 功能开关（P1）：非 nil 时自助注册以开关为准，settings 仅作回退。
+	features FeatureGate
+	now      func() time.Time
 }
 
 func NewAuthService(users UserRepo, settings SettingRepo, audit *AuditService, issuer *jwt.Issuer) *AuthService {
@@ -75,6 +77,9 @@ func (s *AuthService) SetAllowFirstUserAdmin(v bool) { s.allowLegacyBootstrap = 
 
 // SetInvites 注入邀请存储（FR-16 持邀注册）。
 func (s *AuthService) SetInvites(invites InviteLookup) { s.invites = invites }
+
+// SetFeatureFlags 注入功能开关（P1）：自助注册以开关表为准，nil 时回退 settings 旧键。
+func (s *AuthService) SetFeatureFlags(features FeatureGate) { s.features = features }
 
 // SetClock 注入时钟（测试用）。
 func (s *AuthService) SetClock(now func() time.Time) { s.now = now }
@@ -183,9 +188,14 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 		return nil, NewServiceError(CodeRegisterClosed, "系统尚未初始化，请使用启动引导或管理员创建的账号")
 	}
 	if !isBootstrap {
-		enabled, err := s.settings.GetBool(ctx, "self_register_enabled", false)
-		if err != nil {
-			return nil, err
+		var enabled bool
+		if s.features != nil {
+			enabled = s.features(ctx, FeatureSelfRegister)
+		} else {
+			enabled, err = s.settings.GetBool(ctx, "self_register_enabled", false)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if !enabled {
 			s.audit.Record(ctx, nil, "auth.register_denied", "user", nil,
@@ -231,14 +241,11 @@ func (s *AuthService) NeedsBootstrap(ctx context.Context) (bool, error) {
 }
 
 // RegisterInvited 持邀注册（FR-16）：校验邀请 token（一次性、未过期）→ 创建用户
-// （email 绑定邀请邮箱，非管理员）→ 标记邀请已接受。首管理员引导不走此路径
-// （创建邀请需要管理员登录，系统零用户时必然无邀请，走 /auth/register）。
+// （email 绑定邀请邮箱；用户名/昵称/手机号/角色可随邀请锁定）→ 标记邀请已接受。
+// 首管理员引导不走此路径（创建邀请需要管理员登录，系统零用户时必然无邀请，走 /auth/register）。
 func (s *AuthService) RegisterInvited(ctx context.Context, token, username, password, ip string) (*AuthResult, error) {
 	if s.invites == nil {
 		return nil, NewServiceError(CodeNotFound, "邀请功能未启用")
-	}
-	if err := validateCredentials(username, password, s.policy.MinLen); err != nil {
-		return nil, err
 	}
 	m, err := s.invites.GetByTokenHash(ctx, mail.HashToken(token))
 	if err != nil {
@@ -250,6 +257,18 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 	if m.Status == model.InviteStatusRevoked || s.now().After(m.ExpiresAt) {
 		return nil, NewServiceError(CodeInviteInvalid, "邀请无效或已过期")
 	}
+
+	// 邀请锁定的用户名优先；未锁定时采用注册页输入。
+	lockedUsername := strings.TrimSpace(m.Username)
+	if lockedUsername != "" {
+		if username != "" && username != lockedUsername {
+			return nil, NewServiceError(CodeValidation, "该邀请已锁定用户名")
+		}
+		username = lockedUsername
+	}
+	if err := validateCredentials(username, password, s.policy.MinLen); err != nil {
+		return nil, err
+	}
 	if _, err := s.users.GetByUsername(ctx, username); err == nil {
 		return nil, NewServiceError(CodeUserExists, "用户名已存在")
 	} else if !errors.Is(err, repo.ErrNotFound) {
@@ -260,13 +279,23 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 	if err != nil {
 		return nil, err
 	}
+	// 防御：邀请只能创建普通用户或平台管理员，绝不允许后台管理员。
+	role := m.AdminRole
+	if role != model.UserRoleTenantAdmin {
+		role = model.UserRoleUser
+	}
 	email := m.Email
 	u := &model.User{
 		Username:     username,
 		PasswordHash: hash,
-		IsAdmin:      false, // 邀请注册一律普通用户，管理员由管理员提升
+		IsAdmin:      role != 0, // 兼容字段
+		AdminRole:    role,
+		DisplayName:  m.DisplayName,
 		Status:       model.UserStatusActive,
 		Email:        &email,
+	}
+	if phone := strings.TrimSpace(m.Phone); phone != "" {
+		u.Phone = &phone
 	}
 	if err := s.users.Create(ctx, u); err != nil {
 		return nil, err
@@ -275,7 +304,7 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 		return nil, err
 	}
 	s.audit.Record(ctx, &u.ID, "user.register", "user", &u.ID,
-		map[string]any{"username": username, "email": email, "via_invite": true}, ip)
+		map[string]any{"username": username, "email": email, "via_invite": true, "role": role}, ip)
 	return s.result(u)
 }
 

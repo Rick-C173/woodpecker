@@ -25,27 +25,36 @@ func NewInviteHandler(svc *service.InviteService, auth *service.AuthService, ema
 	return &InviteHandler{svc: svc, auth: auth, emailStore: emailStore, emailSender: emailSender}
 }
 
-// CreateInvitations POST /api/v1/admin/invitations（管理员）：单个/批量发起邀请。
+// CreateInvitations POST /api/v1/admin/platform/invitations（平台管理员）：单个/批量发起邀请。
 //
-//	@Summary	发起邀请（管理员）
+//	@Summary	发起邀请（平台管理员）
 //	@Description	邮箱小写化去重后逐个发送；已注册邮箱拒绝；SMTP 未配置或发送失败不阻断创建（invite.send_status 标记，降级返回明文链接）。
+//	@Description	可携带目标用户资料与角色（普通用户/平台管理员）与激活方式（发邮件/仅生成链接）。
 //	@Tags		invitations
 //	@Accept		json
 //	@Produce	json
-//	@Param		body	body		object{emails=[]string}	true	"邮箱列表（单次 ≤50）"
+//	@Param		body	body		object{emails=[]string,role=string,username=string,display_name=string,phone=string,send_email=bool}	true	"邮箱列表与目标资料（批量 ≤50）"
 //	@Success	200		{object}	object{results=[]service.InviteResult}
 //	@Failure	422		{object}	httpx.ErrorBody
-//	@Router		/api/v1/admin/invitations [post]
+//	@Router		/api/v1/admin/platform/invitations [post]
 //	@Security	BearerAuth
 func (h *InviteHandler) CreateInvitations(c *gin.Context) {
 	var req struct {
-		Emails []string `json:"emails" binding:"required"`
+		Emails      []string `json:"emails" binding:"required"`
+		Role        string   `json:"role"`
+		Username    string   `json:"username"`
+		DisplayName string   `json:"display_name"`
+		Phone       string   `json:"phone"`
+		SendEmail   *bool    `json:"send_email"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.Fail(c, httpx.CodeValidation, "emails 不能为空")
 		return
 	}
-	results, err := h.svc.Create(c.Request.Context(), middleware.UserID(c), req.Emails, c.ClientIP())
+	results, err := h.svc.CreateWithRequest(c.Request.Context(), middleware.UserID(c), service.CreateRequest{
+		Emails: req.Emails, Role: req.Role, Username: req.Username,
+		DisplayName: req.DisplayName, Phone: req.Phone, SendEmail: req.SendEmail,
+	}, c.ClientIP())
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return
@@ -53,7 +62,7 @@ func (h *InviteHandler) CreateInvitations(c *gin.Context) {
 	httpx.OK(c, gin.H{"results": results})
 }
 
-// ListInvitations GET /api/v1/admin/invitations（管理员）：邀请列表。
+// ListInvitations GET /api/v1/admin/platform/invitations（管理员）：邀请列表。
 //
 //	@Summary	邀请列表（管理员）
 //	@Description	按状态/时间筛选，created_at 倒序分页。
@@ -63,7 +72,7 @@ func (h *InviteHandler) CreateInvitations(c *gin.Context) {
 //	@Param		page	query		int		false	"页码（默认 1）"
 //	@Param		page_size	query	int		false	"页大小（默认 20）"
 //	@Success	200	{object}	object{items=[]service.InviteItem,total=int,page=int,page_size=int}
-//	@Router		/api/v1/admin/invitations [get]
+//	@Router		/api/v1/admin/platform/invitations [get]
 //	@Security	BearerAuth
 func (h *InviteHandler) ListInvitations(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
@@ -76,7 +85,7 @@ func (h *InviteHandler) ListInvitations(c *gin.Context) {
 	httpx.PageOK(c, items, total, page, size)
 }
 
-// ResendInvitation POST /api/v1/admin/invitations/{id}/resend（管理员）：重发邀请。
+// ResendInvitation POST /api/v1/admin/platform/invitations/{id}/resend（管理员）：重发邀请。
 //
 //	@Summary	重发邀请（管理员）
 //	@Description	覆盖 token、重置 7 天有效期与发送状态；已接受邀请 409 AUTH_009。
@@ -85,7 +94,7 @@ func (h *InviteHandler) ListInvitations(c *gin.Context) {
 //	@Param		id	path	int	true	"邀请 ID"
 //	@Success	200	{object}	service.InviteItem
 //	@Failure	409	{object}	httpx.ErrorBody
-//	@Router		/api/v1/admin/invitations/{id}/resend [post]
+//	@Router		/api/v1/admin/platform/invitations/{id}/resend [post]
 //	@Security	BearerAuth
 func (h *InviteHandler) ResendInvitation(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -101,7 +110,7 @@ func (h *InviteHandler) ResendInvitation(c *gin.Context) {
 	httpx.OK(c, item)
 }
 
-// RevokeInvitation DELETE /api/v1/admin/invitations/{id}（管理员）：撤销未接受邀请。
+// RevokeInvitation DELETE /api/v1/admin/platform/invitations/{id}（管理员）：撤销未接受邀请。
 //
 //	@Summary	撤销邀请（管理员）
 //	@Description	已接受邀请不可撤销（409 AUTH_009）。
@@ -109,7 +118,7 @@ func (h *InviteHandler) ResendInvitation(c *gin.Context) {
 //	@Produce	json
 //	@Param		id	path	int	true	"邀请 ID"
 //	@Success	200	{object}	object{message=string}
-//	@Router		/api/v1/admin/invitations/{id} [delete]
+//	@Router		/api/v1/admin/platform/invitations/{id} [delete]
 //	@Security	BearerAuth
 func (h *InviteHandler) RevokeInvitation(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -127,21 +136,23 @@ func (h *InviteHandler) RevokeInvitation(c *gin.Context) {
 // ValidateInvitation GET /api/v1/auth/invitations/{token}（公开）：注册页加载时校验邀请。
 //
 //	@Summary	邀请校验（公开）
-//	@Description	返回邀请邮箱（只读展示）与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。
+//	@Description	返回邀请邮箱（只读展示）、锁定用户名/昵称与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。
 //	@Tags		auth
 //	@Produce	json
 //	@Param		token	path	string	true	"邀请 token"
-//	@Success	200	{object}	object{email=string,expires_at=string}
+//	@Success	200	{object}	object{email=string,username=string,display_name=string,expires_at=string}
 //	@Router		/api/v1/auth/invitations/{token} [get]
 func (h *InviteHandler) ValidateInvitation(c *gin.Context) {
-	email, expiresAt, err := h.svc.Validate(c.Request.Context(), c.Param("token"))
+	info, err := h.svc.ValidateInfo(c.Request.Context(), c.Param("token"))
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return
 	}
 	httpx.OK(c, gin.H{
-		"email":      email,
-		"expires_at": expiresAt.UTC().Format(time.RFC3339),
+		"email":        info.Email,
+		"username":     info.Username,
+		"display_name": info.DisplayName,
+		"expires_at":   info.ExpiresAt.UTC().Format(time.RFC3339),
 	})
 }
 
@@ -174,13 +185,13 @@ func (h *InviteHandler) RegisterInvited(c *gin.Context) {
 	httpx.OK(c, result)
 }
 
-// GetEmailSettings GET /api/v1/admin/email-settings（管理员）：SMTP 发件配置（密码不回显）。
+// GetEmailSettings GET /api/v1/admin/platform/email-settings（管理员）：SMTP 发件配置（密码不回显）。
 //
 //	@Summary	读取邮件配置（管理员）
 //	@Tags		email
 //	@Produce	json
 //	@Success	200	{object}	mail.Config
-//	@Router		/api/v1/admin/email-settings [get]
+//	@Router		/api/v1/admin/platform/email-settings [get]
 //	@Security	BearerAuth
 func (h *InviteHandler) GetEmailSettings(c *gin.Context) {
 	cfg, err := h.emailStore.Load(c.Request.Context())
@@ -205,7 +216,7 @@ type emailSettingsUpdateRequest struct {
 	From     string `json:"from"`
 }
 
-// UpdateEmailSettings PATCH /api/v1/admin/email-settings（管理员）：保存 SMTP 配置。
+// UpdateEmailSettings PATCH /api/v1/admin/platform/email-settings（管理员）：保存 SMTP 配置。
 //
 //	@Summary	保存邮件配置（管理员）
 //	@Description	password 为空表示不修改现有密码；保存记审计。
@@ -214,7 +225,7 @@ type emailSettingsUpdateRequest struct {
 //	@Produce	json
 //	@Param		body	body	emailSettingsUpdateRequest	true	"SMTP 配置"
 //	@Success	200	{object}	object{message=string}
-//	@Router		/api/v1/admin/email-settings [patch]
+//	@Router		/api/v1/admin/platform/email-settings [patch]
 //	@Security	BearerAuth
 func (h *InviteHandler) UpdateEmailSettings(c *gin.Context) {
 	var req emailSettingsUpdateRequest
@@ -239,7 +250,7 @@ func (h *InviteHandler) UpdateEmailSettings(c *gin.Context) {
 	httpx.OK(c, gin.H{"message": "邮件配置已保存"})
 }
 
-// TestEmail POST /api/v1/admin/email-settings/test（管理员）：发送测试邮件。
+// TestEmail POST /api/v1/admin/platform/email-settings/test（管理员）：发送测试邮件。
 //
 //	@Summary	测试邮件发送（管理员）
 //	@Tags		email
@@ -248,7 +259,7 @@ func (h *InviteHandler) UpdateEmailSettings(c *gin.Context) {
 //	@Param		body	body	object{to=string}	true	"收件邮箱"
 //	@Success	200	{object}	object{message=string}
 //	@Failure	422	{object}	httpx.ErrorBody
-//	@Router		/api/v1/admin/email-settings/test [post]
+//	@Router		/api/v1/admin/platform/email-settings/test [post]
 //	@Security	BearerAuth
 func (h *InviteHandler) TestEmail(c *gin.Context) {
 	var req struct {
@@ -264,4 +275,22 @@ func (h *InviteHandler) TestEmail(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, gin.H{"message": "测试邮件已发送，请查收"})
+}
+
+// EmailHealth GET /api/v1/admin/system/email-health（后台只读）：邮件发送健康。
+//
+//	@Summary	邮件发送健康（后台管理员只读）
+//	@Description	SMTP 是否配置（主机/发件人，不含密码）+ 待接受邀请数 + 近 24h 发送失败数。
+//	@Tags		email
+//	@Produce	json
+//	@Success	200	{object}	service.EmailHealth
+//	@Router		/api/v1/admin/system/email-health [get]
+//	@Security	BearerAuth
+func (h *InviteHandler) EmailHealth(c *gin.Context) {
+	health, err := h.svc.Health(c.Request.Context())
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, health)
 }

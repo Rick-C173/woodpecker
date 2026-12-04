@@ -12,7 +12,13 @@ import (
 
 	"woodpecker/internal/mcpserver"
 	"woodpecker/internal/middleware"
+	"woodpecker/internal/service"
 )
+
+// featureGate 功能开关路由门槛（P1）：d.FeatureFlags 为 nil 时一律放行。
+func featureGate(d Deps, key string) gin.HandlerFunc {
+	return middleware.FeatureGate(d.FeatureFlags.Enabled, key)
+}
 
 // registerAuth 认证公开端点：账密/自助注册/首管理员引导（P0-3）、邀请校验与持邀注册
 // （FR-16）、SSO / OIDC 全流程（FR-19；未启用时 login 404、前端按钮隐藏）。
@@ -88,6 +94,8 @@ func registerUserScope(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) 
 
 	// 对话模型选择（一期）：系统 + 我的模型。目录只读；我的模型增删改与测试仅本人。
 	if d.ModelCfg != nil {
+		// model_selection 开关仅影响前端入口显隐（P2 接入）；目录读取保持可用，
+		// 避免开关关闭时问答页目录请求 403 造成页面异常。
 		mustChangeOK.GET("/chat-models", d.ModelCfg.ListChatModels)
 		my := mustChangeOK.Group("/me/chat-models")
 		my.GET("", d.ModelCfg.ListMyChatModels)
@@ -171,7 +179,7 @@ func registerKB(v1, mustChangeOK *gin.RouterGroup, d Deps) {
 		docs := kb.Group("/documents")
 		docs.GET("", d.Document.List)
 		docs.GET("/:doc", d.Document.Get)
-		docs.GET("/:doc/files/:file/content", d.Document.PreviewFile)
+		docs.GET("/:doc/files/:file/content", featureGate(d, service.FeatureFilePreview), d.Document.PreviewFile)
 		docs.POST("/git", middleware.RequireKBEditor(), d.Document.CreateGit)
 		docs.POST("/upload", middleware.RequireKBEditor(), d.Document.CreateUpload)
 		docs.POST("/url", middleware.RequireKBEditor(), d.Document.CreateURL)
@@ -182,7 +190,7 @@ func registerKB(v1, mustChangeOK *gin.RouterGroup, d Deps) {
 		// G1 入门清单：置顶/取消「必读」（管理者+，与删除/重建同档；审计 document.pin）
 		docs.PATCH("/:doc/pinned", middleware.RequireKBOwner(), d.Document.SetPinned)
 		// M14 Git 自动同步：定时拉取开关 + webhook 验签 token（编辑者+）
-		docs.PATCH("/:doc/auto-sync", middleware.RequireKBEditor(), d.Document.SetAutoSync)
+		docs.PATCH("/:doc/auto-sync", featureGate(d, service.FeatureAutoSync), middleware.RequireKBEditor(), d.Document.SetAutoSync)
 		docs.POST("/:doc/webhook-secret", middleware.RequireKBEditor(), d.Document.RotateWebhookSecret)
 		// M14 webhook 回调：公开路由（Git 平台调用，X-Woodpecker-Token 校验替代用户认证）
 		v1.POST("/kbs/:kb/documents/:doc/webhook", d.Document.Webhook)
@@ -204,8 +212,8 @@ func registerConversations(mustChangeOK *gin.RouterGroup, d Deps) {
 	mustChangeOK.POST("/messages/:m/regenerate", d.Chat.Regenerate)
 	// P2-A 继续生成：与重新生成同档限流（SSE 生成类端点）
 	mustChangeOK.POST("/messages/:m/continue", middleware.NewRateLimiter(10, time.Minute).Handler(middleware.UserKey), d.Chat.Continue)
-	mustChangeOK.POST("/messages/:m/feedback", d.Chat.Feedback)
-	mustChangeOK.DELETE("/messages/:m/feedback", d.Chat.DeleteFeedback)
+	mustChangeOK.POST("/messages/:m/feedback", featureGate(d, service.FeatureFeedback), d.Chat.Feedback)
+	mustChangeOK.DELETE("/messages/:m/feedback", featureGate(d, service.FeatureFeedback), d.Chat.DeleteFeedback)
 }
 
 // registerAdmin 管理员域：用户/邀请/邮件配置/用户组/OIDC 配置/模型服务/系统设置与审计反馈。
@@ -221,6 +229,9 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 	)
 	{
 		au := d.Admin
+		// 旧路径兼容期：系统/安全类接口收紧为后台管理员；业务接口保持任一管理员，
+		// 前端已全部切换到 /admin/platform/* 与 /admin/system/*。
+		requireSys := middleware.RequireSysAdmin()
 		admin.GET("/users", au.List)
 		admin.POST("/users", au.Create)
 		admin.PATCH("/users/:id", au.Patch)
@@ -248,11 +259,11 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 			admin.DELETE("/groups/:id/members/:user", gp.RemoveMember)
 		}
 
-		// M13：OIDC 配置（FR-19，管理员）
+		// M13：OIDC 配置（FR-19，后台管理员）
 		if d.OIDC != nil {
-			admin.GET("/oidc-settings", d.OIDC.GetOidcSettings)
-			admin.PATCH("/oidc-settings", d.OIDC.PatchOidcSettings)
-			admin.POST("/oidc-settings/test", d.OIDC.TestOidcSettings)
+			admin.GET("/oidc-settings", requireSys, d.OIDC.GetOidcSettings)
+			admin.PATCH("/oidc-settings", requireSys, d.OIDC.PatchOidcSettings)
+			admin.POST("/oidc-settings/test", requireSys, d.OIDC.TestOidcSettings)
 		}
 
 		// 模型服务配置（FR-12）
@@ -270,15 +281,16 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 		// 系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15，API设计.md §3.4）
 		if d.AdminSettings != nil {
 			as := d.AdminSettings
-			admin.GET("/settings", as.Get)
-			admin.PATCH("/settings", as.Update)
-			admin.GET("/audit-logs", as.ListAuditLogs)
+			admin.GET("/settings", requireSys, as.Get)
+			admin.PATCH("/settings", requireSys, as.Update)
+			admin.GET("/audit-logs", requireSys, as.ListAuditLogs)
 			admin.GET("/feedbacks", as.ListFeedbacks)
 			// G5 反馈统计：总量/近 7/30 天 + 原因分布 + 按库 Top-10
 			admin.GET("/feedbacks/stats", as.FeedbackStats)
 		}
 
-		// 双管理员分壳（P0 过渡：旧 /admin/* 保留任一管理员兼容，新前缀按角色严格守卫）
+		// 双管理员分壳（P0/P1）：旧 /admin/* 保留一个版本兼容（系统类已收紧为后台管理员），
+		// 新前缀 /admin/system/* 与 /admin/platform/* 按角色严格守卫。
 		system := admin.Group("/system", middleware.RequireSysAdmin())
 		if d.AdminSettings != nil {
 			system.GET("/settings", d.AdminSettings.Get)
@@ -290,16 +302,44 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 			system.PATCH("/oidc-settings", d.OIDC.PatchOidcSettings)
 			system.POST("/oidc-settings/test", d.OIDC.TestOidcSettings)
 		}
+		// P1：运维概览、功能开关、邮件健康、反馈聚合（后台管理员只读统计，不看正文）
+		if d.Ops != nil {
+			system.GET("/ops/overview", d.Ops.Overview)
+		}
+		if d.FeatureFlags != nil {
+			system.GET("/feature-flags", d.FeatureFlags.List)
+			system.PATCH("/feature-flags", d.FeatureFlags.Patch)
+		}
+		if d.Invite != nil {
+			system.GET("/email-health", d.Invite.EmailHealth)
+		}
+		if d.AdminSettings != nil {
+			system.GET("/feedback-stats", d.AdminSettings.SystemFeedbackStats)
+		}
 
 		platform := admin.Group("/platform", middleware.RequireTenantAdmin())
+		// P1：平台首页（业务计数 + 引导清单 + 最近反馈）
+		if d.PlatformOverview != nil {
+			platform.GET("/overview", d.PlatformOverview.Get)
+		}
 		platform.GET("/users", au.List)
 		platform.POST("/users", au.Create)
 		platform.PATCH("/users/:id", au.Patch)
 		platform.POST("/users/:id/reset-password", au.ResetPassword)
 		if d.Invite != nil {
+			// 邀请创建限流 10 req/min（防批量刷邀请/邮件）
+			platform.POST("/invitations", middleware.NewRateLimiter(10, time.Minute).Handler(middleware.UserKey), d.Invite.CreateInvitations)
+			platform.GET("/invitations", d.Invite.ListInvitations)
+			platform.POST("/invitations/:id/resend", d.Invite.ResendInvitation)
+			platform.DELETE("/invitations/:id", d.Invite.RevokeInvitation)
 			platform.GET("/email-settings", d.Invite.GetEmailSettings)
 			platform.PATCH("/email-settings", d.Invite.UpdateEmailSettings)
 			platform.POST("/email-settings/test", d.Invite.TestEmail)
+		}
+		if d.AdminSettings != nil {
+			platform.GET("/settings", d.AdminSettings.GetPlatformSettings)
+			platform.PATCH("/settings", d.AdminSettings.UpdatePlatformSettings)
+			platform.GET("/audit-logs", d.AdminSettings.ListPlatformAuditLogs)
 		}
 		if d.Groups != nil {
 			platform.GET("/groups", d.Groups.List)
@@ -334,7 +374,8 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 func registerMCP(v1 *gin.RouterGroup, d Deps) {
 	// v1.Any 覆盖 POST/GET/DELETE——GET/DELETE 由 SDK 的 stateless 模式回 405。
 	if d.Tokens != nil {
-		v1.Any("/mcp", middleware.MCPAuth(apiTokenLookup(d.Tokens)),
+		v1.Any("/mcp", featureGate(d, service.FeatureMCP),
+			middleware.MCPAuth(apiTokenLookup(d.Tokens)),
 			gin.WrapH(mcpserver.NewHTTPHandler(d.Cfg.MCPSelfURL, d.Cfg.MCPDisableLocalhostProtection)))
 	}
 }

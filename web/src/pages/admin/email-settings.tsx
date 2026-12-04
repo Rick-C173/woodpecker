@@ -34,7 +34,7 @@ export function AdminEmailSettingsPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const { data, response } = await api.GET('/api/v1/admin/email-settings');
+        const { data, response } = await api.GET('/api/v1/admin/platform/email-settings');
         if (!response.ok) return;
         // SMTP 未配置时后端返回 {configured: false}（契约声明为 mail.Config，不含 configured 字段）
         if (data && 'configured' in data && (data as { configured?: boolean }).configured === false) return;
@@ -55,7 +55,7 @@ export function AdminEmailSettingsPage() {
     }
     setSaving(true);
     try {
-      const { response } = await api.PATCH('/api/v1/admin/email-settings', {
+      const { response } = await api.PATCH('/api/v1/admin/platform/email-settings', {
         body: { ...cfg, password: password || undefined },
       });
       if (!response.ok) {
@@ -79,7 +79,7 @@ export function AdminEmailSettingsPage() {
     }
     setTesting(true);
     try {
-      const { response } = await api.POST('/api/v1/admin/email-settings/test', {
+      const { response } = await api.POST('/api/v1/admin/platform/email-settings/test', {
         body: { to: testTo.trim() },
       });
       if (!response.ok) {

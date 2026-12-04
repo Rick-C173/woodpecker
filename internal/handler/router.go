@@ -64,6 +64,13 @@ type Deps struct {
 	// 首次启动引导（env/web）；nil=不注册 setup 端点
 	Setup *SetupHandler
 
+	// 功能开关（P1）：nil=不注册路由，入口校验一律放行（最小组装/测试兼容）
+	FeatureFlags *FeatureFlagHandler
+	// 运维概览（P1，后台管理员）；nil=不注册路由
+	Ops *OpsHandler
+	// 平台首页概览（P1，平台管理员）；nil=不注册路由
+	PlatformOverview *PlatformOverviewHandler
+
 	KBLookup middleware.KBLookup
 	// OnAdminKBAccess 管理员以非成员身份访问库时回调（审计）
 	OnAdminKBAccess func(ctx context.Context, userID, kbID int64, method, path, ip string)

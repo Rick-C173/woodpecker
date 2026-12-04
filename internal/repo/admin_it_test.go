@@ -67,6 +67,15 @@ func TestAuditListIT(t *testing.T) {
 	assert.Equal(t, int64(3), total)
 	assert.Len(t, rows, 1, "第二页只剩 1 条")
 
+	// 平台业务范围（P1）：仅前缀命中，系统动作不可见
+	rows, total, err = r.List(ctx, AuditQuery{ActionPrefixes: []string{"kb."}})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	assert.Equal(t, "kb.create", rows[0].Action)
+	_, total, err = r.List(ctx, AuditQuery{ActionPrefixes: []string{"kb."}, ExcludeActions: []string{"kb.create"}})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), total, "ExcludeActions 精确排除")
+
 	// detail JSON 解析（用独特动作避免与首段 kb.create 混淆）
 	require.NoError(t, r.Add(ctx, &model.AuditLog{UserID: &u.ID, Action: "setting.update", ObjectType: "setting",
 		Detail: []byte(`{"key":"exclusion_rules"}`)}))

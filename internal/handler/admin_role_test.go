@@ -49,4 +49,14 @@ func TestAdminScopeRouteGuards(t *testing.T) {
 	assert.Equal(t, 200, sc)
 	sc, _ = get(t, h.ts, "/api/v1/admin/system/settings", tenantToken)
 	assert.Equal(t, 403, sc)
+
+	// P1：功能开关仅后台管理员；业务审计仅平台管理员
+	sc, _ = get(t, h.ts, "/api/v1/admin/system/feature-flags", sysToken)
+	assert.Equal(t, 200, sc)
+	sc, _ = get(t, h.ts, "/api/v1/admin/system/feature-flags", tenantToken)
+	assert.Equal(t, 403, sc)
+	sc, _ = get(t, h.ts, "/api/v1/admin/platform/audit-logs", tenantToken)
+	assert.Equal(t, 200, sc)
+	sc, _ = get(t, h.ts, "/api/v1/admin/platform/audit-logs", sysToken)
+	assert.Equal(t, 403, sc)
 }

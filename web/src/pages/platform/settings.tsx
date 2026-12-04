@@ -1,6 +1,6 @@
 /**
- * 系统设置（FR-13，/admin/settings）：排除规则编辑（glob 每行一条，支持恢复默认清单）
- * + 自助注册开关 toggle。保存走 PATCH（记审计 setting.update），成功后 invalidate。
+ * 业务设置（/platform/settings，P1）：摄取排除规则（glob 每行一条，支持恢复默认清单）。
+ * 自助注册等基础设施开关归后台管理员；每次保存记审计 setting.update。
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -10,34 +10,28 @@ import { QueryBoundary } from '@/components/states/query-boundary';
 import { Skeleton } from '@/components/ui/skeleton';
 import { PageHeader } from '@/components/shared/page-header';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { useAdminSettings, usePatchSettings } from '@/hooks/use-admin';
-import { ThemeSettingsSection } from '@/components/theme/theme-controls';
+import { usePatchPlatformSettings, usePlatformSettings } from '@/hooks/use-admin';
 
-export function AdminSettingsPage() {
-  const settings = useAdminSettings();
-  const patchSettings = usePatchSettings();
+export function PlatformSettingsPage() {
+  const settings = usePlatformSettings();
+  const patchSettings = usePatchPlatformSettings();
 
   const [rulesText, setRulesText] = useState('');
-  const [selfRegister, setSelfRegister] = useState(false);
   const [loaded, setLoaded] = useState(false);
   // P1-5：载入时快照基线，用于「未保存更改」提示
   const baselineRef = useRef('');
 
-  // 数据到达后同步一次表单（后续以本地编辑态为准，避免保存后被 refetch 覆盖输入）
   useEffect(() => {
     if (settings.data && !loaded) {
-      const rulesTextNext = (settings.data.exclusion_rules ?? []).join('\n');
-      const selfRegisterNext = settings.data.self_register === true;
-      setRulesText(rulesTextNext);
-      setSelfRegister(selfRegisterNext);
-      baselineRef.current = JSON.stringify({ rulesText: rulesTextNext, selfRegister: selfRegisterNext });
+      const next = (settings.data.exclusion_rules ?? []).join('\n');
+      setRulesText(next);
+      baselineRef.current = JSON.stringify({ rulesText: next });
       setLoaded(true);
     }
   }, [settings.data, loaded]);
 
-  const dirty = loaded && JSON.stringify({ rulesText, selfRegister }) !== baselineRef.current;
+  const dirty = loaded && JSON.stringify({ rulesText }) !== baselineRef.current;
 
   const handleSave = () => {
     const rules = rulesText
@@ -45,11 +39,11 @@ export function AdminSettingsPage() {
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
     patchSettings.mutate(
-      { exclusion_rules: rules, self_register: selfRegister },
+      { exclusion_rules: rules },
       {
         onSuccess: () => {
           toast.success('设置已保存（已记入审计）');
-          baselineRef.current = JSON.stringify({ rulesText, selfRegister });
+          baselineRef.current = JSON.stringify({ rulesText });
         },
         onError: (e) => toast.error(e instanceof Error ? e.message : '保存失败'),
       },
@@ -74,20 +68,9 @@ export function AdminSettingsPage() {
   return (
     <div className="w-full max-w-3xl">
       <PageHeader
-        title="系统设置"
-        description="外观偏好、摄取排除规则与自助注册开关；数据项每次保存均记录审计（setting.update）。"
+        title="业务设置"
+        description="摄取排除规则；每次保存均记录审计（setting.update）。"
       />
-
-      {/* 外观设置（主题/配色为本地浏览器偏好，不走服务端） */}
-      <section className="mb-6 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
-        <div className="mb-3">
-          <h2 className="text-base font-semibold">外观设置</h2>
-          <p className="text-xs text-[var(--muted)]">
-            明暗主题与配色方案，保存于当前浏览器，立即生效。
-          </p>
-        </div>
-        <ThemeSettingsSection />
-      </section>
 
       <QueryBoundary
         query={settings}
@@ -101,7 +84,6 @@ export function AdminSettingsPage() {
       >
         {(data) => (
           <div className="space-y-6">
-            {/* 排除规则 */}
             <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
               <div className="mb-3 flex items-center justify-between">
                 <div>
@@ -141,28 +123,6 @@ export function AdminSettingsPage() {
               )}
             </section>
 
-            {/* 自助注册开关 */}
-            <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--card)] p-4 shadow-[var(--shadow)]">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-semibold">自助注册</h2>
-                  <p className="text-xs text-[var(--muted)]">
-                    开启后登录页允许自助创建账号（默认关闭，FR-01）。
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Switch
-                    checked={selfRegister}
-                    onCheckedChange={setSelfRegister}
-                    aria-label="自助注册开关"
-                    data-testid="self-register-toggle"
-                  />
-                  <span className="text-sm text-[var(--muted)]">{selfRegister ? '已开启' : '已关闭'}</span>
-                </div>
-              </div>
-            </section>
-
-            {/* 粘性保存栏（P1-5）：含未保存更改提示 */}
             <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-end gap-3 border-t border-[var(--border)] bg-[var(--card)] px-4 py-3 sm:-mx-4">
               {dirty ? (
                 <span

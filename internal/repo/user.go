@@ -143,6 +143,13 @@ func (r *UserRepo) CountByEmail(ctx context.Context, email string) (int64, error
 	return n, err
 }
 
+// CountByUsername 用户名是否已被占用（P1 邀请预校验）。
+func (r *UserRepo) CountByUsername(ctx context.Context, username string) (int64, error) {
+	var n int64
+	err := r.dbx(ctx).Model(&model.User{}).Where("username = ?", username).Count(&n).Error
+	return n, err
+}
+
 // UserExists 用户存在性（FR-18 组员添加前置校验）。
 func (r *UserRepo) UserExists(ctx context.Context, userID int64) (bool, error) {
 	var n int64
