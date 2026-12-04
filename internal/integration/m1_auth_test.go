@@ -143,10 +143,10 @@ func code(t *testing.T, body map[string]any) string {
 
 func i64(v int64) string { return strconv.FormatInt(v, 10) }
 
-func (e *env) count(t *testing.T, sql string) int64 {
+func (e *env) count(t *testing.T, sql string, args ...any) int64 {
 	t.Helper()
 	var n int64
-	require.NoError(t, e.db.Raw(sql).Scan(&n).Error)
+	require.NoError(t, e.db.Raw(sql, args...).Scan(&n).Error)
 	return n
 }
 

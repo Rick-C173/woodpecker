@@ -18,9 +18,7 @@ import (
 	"fmt"
 	"math"
 	"testing"
-	"time"
 
-	"github.com/pgvector/pgvector-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -112,13 +110,10 @@ func TestRetrievalEvalIT(t *testing.T) {
 				content = d.content + "（续）本节为该主题的补充说明与边界条件描述。"
 			}
 			fp := d.path
-			// embedding 为 pgvector 列：与 repo.insertChunks 相同，显式 ::vector 转换写入
-			require.NoError(t, itDB.Exec(`INSERT INTO chunks
-				(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?)`,
-				doc.ID, kb.ID, nil, content, c, nil, &fp, nil, nil, nil,
-				pgvector.NewVector(evalUnitVec(i)), time.Now(), time.Now()).Error,
-				"doc %d chunk %d", i, c)
+			itInsertChunk(t, itDB, &model.Chunk{
+				DocumentID: doc.ID, KBID: kb.ID, Content: content, ChunkIndex: c,
+				FilePath: &fp, Embedding: evalUnitVec(i),
+			})
 		}
 	}
 

@@ -71,6 +71,9 @@ func (r *SearchRepo) HybridSearch(
 	if candidates <= 0 || candidates > 100 {
 		candidates = 50
 	}
+	if isSQLiteDB(r.db) {
+		return r.hybridSearchSQLite(ctx, kbID, queryVec, keyword, candidates, embeddingEntryID)
+	}
 	var rows []SearchHit
 	err := r.db.WithContext(ctx).Raw(hybridSearchSQL, map[string]any{
 		"kb":                 kbID,
@@ -92,8 +95,12 @@ func (r *SearchRepo) CountChunksNotUsingEntry(ctx context.Context, kbID, entryID
 		return 0, nil
 	}
 	var n int64
+	op := "IS DISTINCT FROM"
+	if isSQLiteDB(r.db) {
+		op = "IS NOT" // SQLite 的 IS NOT 等价于 NULL 安全不等式
+	}
 	err := r.db.WithContext(ctx).Model(&model.Chunk{}).
-		Where("kb_id = ? AND embedding_entry_id IS DISTINCT FROM ?", kbID, entryID).
+		Where("kb_id = ? AND embedding_entry_id "+op+" ?", kbID, entryID).
 		Count(&n).Error
 	return n, err
 }

@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -232,6 +233,7 @@ func (r *DocumentRepo) ListReadyIDsByKB(ctx context.Context, kbID int64) ([]int6
 
 func insertChunks(tx *gorm.DB, documentID int64, chunks []model.Chunk) error {
 	now := time.Now()
+	sqlite := isSQLiteDB(tx)
 	for i := range chunks {
 		c := &chunks[i]
 		if c.DocumentID == 0 {
@@ -241,12 +243,24 @@ func insertChunks(tx *gorm.DB, documentID int64, chunks []model.Chunk) error {
 			c.CreatedAt = now
 		}
 		c.UpdatedAt = now
-		if err := tx.Exec(`INSERT INTO chunks
-			(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_entry_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?, ?)`,
-			c.DocumentID, c.KBID, c.FileID, c.Content, c.ChunkIndex, c.TokenCount, c.FilePath,
-			c.LineStart, c.LineEnd, c.HeadingPath, pgvector.NewVector(c.Embedding), c.EmbeddingEntryID,
-			c.CreatedAt, c.UpdatedAt).Error; err != nil {
+		var err error
+		if sqlite {
+			// SQLite 测试库：embedding 存 BLOB（little-endian float32），无 ::vector 语法
+			err = tx.Exec(`INSERT INTO chunks
+				(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_entry_id, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				c.DocumentID, c.KBID, c.FileID, c.Content, c.ChunkIndex, c.TokenCount, c.FilePath,
+				c.LineStart, c.LineEnd, c.HeadingPath, model.EncodeVector(c.Embedding), c.EmbeddingEntryID,
+				c.CreatedAt, c.UpdatedAt).Error
+		} else {
+			err = tx.Exec(`INSERT INTO chunks
+				(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_entry_id, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?, ?)`,
+				c.DocumentID, c.KBID, c.FileID, c.Content, c.ChunkIndex, c.TokenCount, c.FilePath,
+				c.LineStart, c.LineEnd, c.HeadingPath, pgvector.NewVector(c.Embedding), c.EmbeddingEntryID,
+				c.CreatedAt, c.UpdatedAt).Error
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -280,7 +294,11 @@ func isTaskRunningConflict(err error) bool {
 	if errors.As(err, &pgErr) {
 		return pgErr.SQLState() == sqlStateUniqueViolation && pgErr.ConstraintName == ingestTaskRunningIndex
 	}
-	return false
+	// SQLite 部分唯一索引报错文本形如：
+	// UNIQUE constraint failed: ingest_tasks.document_id
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") &&
+		strings.Contains(msg, "ingest_tasks.document_id")
 }
 
 // SaveTask 全字段落库，但**不覆盖 heartbeat_at**：该列只由 HeartbeatTask 维护。

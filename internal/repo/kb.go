@@ -183,8 +183,12 @@ func (r *KBRepo) GetMemberRole(ctx context.Context, kbID, userID int64) (int16, 
 // 直接授权(kb_members) 与组授权(kb_group_roles ∩ group_members) 的最高者（数值越小权限越高）；
 // 无任何角色 → ErrNotFound。实时查询，组员/授权变化即时生效。
 func (r *KBRepo) GetEffectiveRole(ctx context.Context, kbID, userID int64) (int16, error) {
-	const q = `
-SELECT LEAST(
+	least := "LEAST"
+	if isSQLiteDB(r.db) {
+		least = "MIN" // SQLite 无 LEAST，MIN(a,b) 为标量函数
+	}
+	q := `
+SELECT ` + least + `(
   COALESCE((SELECT role FROM kb_members WHERE kb_id = ? AND user_id = ?), 99),
   COALESCE((SELECT MIN(r.role) FROM kb_group_roles r
             JOIN group_members m ON m.group_id = r.group_id

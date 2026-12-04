@@ -20,21 +20,6 @@ jobs:
 
   backend:
     runs-on: ubuntu-latest
-    services:
-      # 集成测试用 PG（pgvector 镜像；POSTGRES_USER 即超级用户，可装扩展）
-      postgres:
-        image: pgvector/pgvector:pg17
-        env:
-          POSTGRES_USER: woodpecker
-          POSTGRES_PASSWORD: woodpecker
-          POSTGRES_DB: woodpecker
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U woodpecker"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -48,10 +33,9 @@ jobs:
       - run: go install github.com/swaggo/swag/cmd/swag@v1.16.6
       - run: swag init -g cmd/server/main.go -o docs --parseInternal
       - run: git diff --exit-code -- docs/docs.go
-      # 集成测试共享同一 PostgreSQL，必须 -p 1 串行（repo 直测与 HTTP 流测试互不踩数据）
+      # 集成测试默认使用临时 SQLite（internal/testdb），无需 PostgreSQL service；
+      # -p 1 保留：避免多个包同时创建临时库造成资源峰值。
       - run: go test -tags=integration -p 1 ./...
-        env:
-          TEST_DSN: postgres://woodpecker:woodpecker@localhost:5432/woodpecker?sslmode=disable
 
   # M4 风险前置：tree-sitter 绑定依赖 cgo，先用独立模块冒烟验证（不影响主模块构建）
   cgo-smoke:

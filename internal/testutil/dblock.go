@@ -17,6 +17,9 @@ const dbProbeLockKey int64 = 0x777070726f626501 // "wpprobe" + 0x01
 // 测试二进制——两个包的 TRUNCATE 会互相清掉对方正在断言的数据。加锁把这类破坏性探针串行化。
 func AcquireDBProbeLock(t *testing.T, db *gorm.DB) {
 	t.Helper()
+	if db.Name() == "sqlite" {
+		return // SQLite 每个用例独立库，不存在跨包清表冲突
+	}
 	sqlDB, err := db.DB()
 	if err != nil {
 		t.Fatalf("获取底层 sql.DB: %v", err)

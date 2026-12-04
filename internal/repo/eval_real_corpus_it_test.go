@@ -26,9 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/pgvector/pgvector-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -122,17 +120,15 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 		require.NoError(t, docs.CreateDocument(ctx, doc))
 		for ci, b := range blocks {
 			fp := "md/" + name
-			var hp any
+			var hp *string
 			if b.HeadingPath != "" {
-				hp = b.HeadingPath
+				hp = &b.HeadingPath
 			}
-			// embedding 为 pgvector 列：显式 ::vector 转换写入（与 G10 合成评测同口径）
-			require.NoError(t, itDB.Exec(`INSERT INTO chunks
-				(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?)`,
-				doc.ID, kb.ID, nil, b.Content, ci, nil, &fp, &b.LineStart, &b.LineEnd, hp,
-				pgvector.NewVector(realEvalUnitVec(i)), time.Now(), time.Now()).Error,
-				"%s chunk %d", name, ci)
+			itInsertChunk(t, itDB, &model.Chunk{
+				DocumentID: doc.ID, KBID: kb.ID, Content: b.Content, ChunkIndex: ci,
+				FilePath: &fp, LineStart: &b.LineStart, LineEnd: &b.LineEnd,
+				HeadingPath: hp, Embedding: realEvalUnitVec(i),
+			})
 			totalChunks++
 		}
 	}

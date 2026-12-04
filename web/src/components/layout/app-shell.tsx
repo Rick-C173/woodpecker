@@ -157,7 +157,13 @@ function NavRow({
 /** 分组标题：折叠时文字收起、分割线淡入（仅 ≥lg；移动端恒展开）。 */
 function NavGroup({ label, collapsed }: { label: string; collapsed: boolean }) {
   return (
-    <div className="flex items-center gap-2 overflow-hidden px-2.5 pb-1 pt-4">
+    <div
+      className={cn(
+        'flex items-center gap-2 overflow-hidden px-2.5 pb-1 pt-4',
+        // 折叠态去掉文字与分割线之间的 gap，线段才能占满内宽并居中
+        collapsed && 'lg:gap-0',
+      )}
+    >
       <CollapsibleSpan
         collapsed={collapsed}
         className="text-[11px] font-semibold uppercase tracking-wider text-[var(--faint)]"
@@ -167,8 +173,10 @@ function NavGroup({ label, collapsed }: { label: string; collapsed: boolean }) {
       <span
         aria-hidden
         className={cn(
-          'h-px flex-1 bg-[var(--border)] transition-opacity duration-200',
-          collapsed ? 'opacity-0 lg:opacity-100' : 'opacity-0',
+          'h-px flex-1 transition-opacity duration-200',
+          collapsed
+            ? 'bg-[var(--border-strong)] opacity-0 lg:opacity-100'
+            : 'bg-[var(--border)] opacity-0',
         )}
       />
     </div>
@@ -405,10 +413,14 @@ function ShellInner() {
                 data-testid="user-menu-trigger"
                 aria-label="用户菜单"
                 title={user?.username ?? ''}
-                className="flex h-11 w-full items-center gap-2.5 rounded-[var(--radius-sm)] px-1.5 transition-colors hover:bg-[var(--hover-bg)]"
+                className={cn(
+                  'flex h-11 w-full items-center gap-2.5 rounded-[var(--radius-sm)] px-1.5 transition-colors hover:bg-[var(--hover-bg)]',
+                  // 折叠态只保留头像：隐藏文字/箭头占位并居中，hover 底色与头像对齐
+                  collapsed && 'lg:h-9 lg:justify-center lg:gap-0 lg:px-0',
+                )}
               >
                 <UserAvatar userId={user?.user_id} name={displayName} size={32} />
-                <span className="min-w-0 flex-1 text-left">
+                <span className={cn('min-w-0 flex-1 text-left', collapsed && 'lg:hidden')}>
                   <CollapsibleSpan collapsed={collapsed} className="block text-[13px] font-semibold leading-tight">
                     {displayName}
                   </CollapsibleSpan>
@@ -419,7 +431,7 @@ function ShellInner() {
                 <ChevronUp
                   className={cn(
                     'size-3.5 shrink-0 text-[var(--faint)] transition-opacity duration-200',
-                    collapsed ? 'lg:opacity-0' : 'opacity-100',
+                    collapsed ? 'lg:hidden' : 'opacity-100',
                   )}
                   aria-hidden
                 />

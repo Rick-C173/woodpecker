@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pgvector/pgvector-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -133,20 +132,22 @@ func TestSearchRepoIT(t *testing.T) {
 		vec := make([]float32, 1024)
 		vec[0] = float32(first)
 		vec[1] = float32(1 - first)
-		var id int64
-		require.NoError(t, itDB.Raw(`INSERT INTO chunks (document_id, kb_id, content, chunk_index, file_path, line_start, line_end, embedding)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?::vector) RETURNING id`,
-			doc.ID, kbID, content, idx, filePath, 10, 20, pgvector.NewVector(vec)).Scan(&id).Error)
+		lineStart, lineEnd := 10, 20
+		itInsertChunk(t, itDB, &model.Chunk{
+			DocumentID: doc.ID, KBID: kbID, Content: content, ChunkIndex: idx,
+			FilePath: &filePath, LineStart: &lineStart, LineEnd: &lineEnd, Embedding: vec,
+		})
 	}
 	// A：向量+关键词双命中；B：仅近似；C：正交向量（都不该命中）
 	seed(kb.ID, 0, "限流中间件实现，使用固定窗口算法", "internal/middleware/ratelimit.go", 0.95)
 	seed(kb.ID, 1, "完全不同的内容关于部署流程", "docs/deploy.md", 0.05)
 	ortho := make([]float32, 1024)
 	ortho[500] = 1
-	var cid int64
-	require.NoError(t, itDB.Raw(`INSERT INTO chunks (document_id, kb_id, content, chunk_index, file_path, line_start, line_end, embedding)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?::vector) RETURNING id`,
-		doc.ID, kb.ID, "无关内容其它", 2, "other/x.txt", 10, 20, pgvector.NewVector(ortho)).Scan(&cid).Error)
+	lineStart, lineEnd := 10, 20
+	itInsertChunk(t, itDB, &model.Chunk{
+		DocumentID: doc.ID, KBID: kb.ID, Content: "无关内容其它", ChunkIndex: 2,
+		FilePath: itStr("other/x.txt"), LineStart: &lineStart, LineEnd: &lineEnd, Embedding: ortho,
+	})
 	// 隔离库：同名关键词不应跨库命中
 	seed(kb2.ID, 3, "另一个库的限流实现", "other/x.go", 0.9)
 

@@ -19,9 +19,9 @@ func (r *UserAvatarRepo) dbx(ctx context.Context) *gorm.DB { return r.db.WithCon
 // Upsert 写入头像（替换同一用户的旧头像）。
 func (r *UserAvatarRepo) Upsert(ctx context.Context, userID int64, data []byte) error {
 	return r.dbx(ctx).Exec(
-		`INSERT INTO user_avatars (user_id, data, updated_at) VALUES (?, ?, now())
-		 ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
-		userID, data,
+		`INSERT INTO user_avatars (user_id, data, updated_at) VALUES (?, ?, ?)
+		 ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = EXCLUDED.updated_at`,
+		userID, data, time.Now(),
 	).Error
 }
 

@@ -12,10 +12,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// TruncateAll 清空 public schema 下全部业务表（RESTART IDENTITY CASCADE）。
-// 清单由 information_schema 动态生成，排除迁移记录表 applied_migrations。
-// 仅集成测试（-tags=integration，独立测试库 woodpecker_test）使用。
+// TruncateAll 清空全部业务表：PostgreSQL 用 TRUNCATE ... RESTART IDENTITY CASCADE，
+// SQLite（集成测试默认）用 DELETE + sqlite_sequence 重置自增。
+// 仅集成测试（-tags=integration）使用。
 func TruncateAll(db *gorm.DB) error {
+	if db.Name() == "sqlite" {
+		return truncateSQLite(db)
+	}
 	var tables []string
 	err := db.Raw(`SELECT tablename FROM pg_tables
 		WHERE schemaname = 'public' AND tablename <> 'applied_migrations'
@@ -29,6 +32,31 @@ func TruncateAll(db *gorm.DB) error {
 	stmt := "TRUNCATE " + strings.Join(tables, ", ") + " RESTART IDENTITY CASCADE"
 	if err := db.Exec(stmt).Error; err != nil {
 		return fmt.Errorf("清空表: %w", err)
+	}
+	return nil
+}
+
+// truncateSQLite 关闭外键约束后逐表 DELETE，并重置 sqlite_sequence（AUTOINCREMENT 计数）。
+func truncateSQLite(db *gorm.DB) error {
+	var tables []string
+	if err := db.Raw(`SELECT name FROM sqlite_master
+		WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+		ORDER BY name`).Scan(&tables).Error; err != nil {
+		return fmt.Errorf("读取 SQLite 表清单: %w", err)
+	}
+	if err := db.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+		return fmt.Errorf("关闭外键约束: %w", err)
+	}
+	for _, t := range tables {
+		if err := db.Exec(`DELETE FROM "` + strings.ReplaceAll(t, `"`, `""`) + `"`).Error; err != nil {
+			_ = db.Exec("PRAGMA foreign_keys = ON")
+			return fmt.Errorf("清空表 %s: %w", t, err)
+		}
+	}
+	// sqlite_sequence 在尚未创建 AUTOINCREMENT 表时不存在，忽略错误即可
+	_ = db.Exec("DELETE FROM sqlite_sequence").Error
+	if err := db.Exec("PRAGMA foreign_keys = ON").Error; err != nil {
+		return fmt.Errorf("恢复外键约束: %w", err)
 	}
 	return nil
 }

@@ -16,22 +16,41 @@ import (
 // TestUserProfilePatchIT 增量迁移在已有库上生效：新列与新唯一索引都存在。
 func TestUserProfilePatchIT(t *testing.T) {
 	itTruncate(t)
+	ctx := context.Background()
 	var n int64
-	require.NoError(t, itDB.WithContext(context.Background()).Raw(`
-		SELECT count(*) FROM information_schema.columns
-		WHERE table_name = 'users'
-		  AND column_name IN ('display_name','phone','pending_email','email_code_hash',
-		                      'email_code_expires_at','email_code_attempts','email_code_sent_at')`).Scan(&n).Error)
-	assert.Equal(t, int64(7), n, "users 表应新增 7 个资料列")
+	if isSQLiteDB(itDB) {
+		require.NoError(t, itDB.WithContext(ctx).Raw(`
+			SELECT count(*) FROM pragma_table_info('users')
+			WHERE name IN ('display_name','phone','pending_email','email_code_hash',
+			               'email_code_expires_at','email_code_attempts','email_code_sent_at')`).Scan(&n).Error)
+		assert.Equal(t, int64(7), n, "users 表应新增 7 个资料列")
 
-	require.NoError(t, itDB.WithContext(context.Background()).Raw(`
-		SELECT count(*) FROM pg_indexes
-		WHERE tablename = 'users' AND indexname = 'uq_users_phone'`).Scan(&n).Error)
-	assert.Equal(t, int64(1), n, "uq_users_phone 部分唯一索引应存在")
+		require.NoError(t, itDB.WithContext(ctx).Raw(`
+			SELECT count(*) FROM sqlite_master
+			WHERE type = 'index' AND name = 'uq_users_phone'`).Scan(&n).Error)
+		assert.Equal(t, int64(1), n, "uq_users_phone 部分唯一索引应存在")
 
-	require.NoError(t, itDB.WithContext(context.Background()).Raw(`
-		SELECT count(*) FROM information_schema.tables WHERE table_name = 'user_avatars'`).Scan(&n).Error)
-	assert.Equal(t, int64(1), n, "user_avatars 表应存在")
+		require.NoError(t, itDB.WithContext(ctx).Raw(`
+			SELECT count(*) FROM sqlite_master
+			WHERE type = 'table' AND name = 'user_avatars'`).Scan(&n).Error)
+		assert.Equal(t, int64(1), n, "user_avatars 表应存在")
+	} else {
+		require.NoError(t, itDB.WithContext(ctx).Raw(`
+			SELECT count(*) FROM information_schema.columns
+			WHERE table_name = 'users'
+			  AND column_name IN ('display_name','phone','pending_email','email_code_hash',
+			                      'email_code_expires_at','email_code_attempts','email_code_sent_at')`).Scan(&n).Error)
+		assert.Equal(t, int64(7), n, "users 表应新增 7 个资料列")
+
+		require.NoError(t, itDB.WithContext(ctx).Raw(`
+			SELECT count(*) FROM pg_indexes
+			WHERE tablename = 'users' AND indexname = 'uq_users_phone'`).Scan(&n).Error)
+		assert.Equal(t, int64(1), n, "uq_users_phone 部分唯一索引应存在")
+
+		require.NoError(t, itDB.WithContext(ctx).Raw(`
+			SELECT count(*) FROM information_schema.tables WHERE table_name = 'user_avatars'`).Scan(&n).Error)
+		assert.Equal(t, int64(1), n, "user_avatars 表应存在")
+	}
 
 	// 存量行：新列取默认值（display_name 空串、phone NULL）
 	var count int64
