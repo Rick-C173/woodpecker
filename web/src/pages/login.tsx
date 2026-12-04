@@ -17,7 +17,7 @@ import { Bird } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { setAuth, type AuthUser } from '@/lib/auth';
+import { adminRoleOf, setAuth, type AuthUser } from '@/lib/auth';
 import { api } from '@/api/client';
 
 const loginSchema = z.object({
@@ -26,6 +26,14 @@ const loginSchema = z.object({
 });
 
 type LoginFormValues = z.infer<typeof loginSchema>;
+
+/** 登录后默认落点：后台管理员去系统设置，平台管理员去用户管理，普通用户去问答首页。 */
+function defaultHome(user: AuthUser): string {
+  const role = adminRoleOf(user);
+  if (role === 1) return '/admin/settings';
+  if (role === 2) return '/admin/users';
+  return '/';
+}
 
 // 首管理员引导（P0-3）：与后端 Register 校验一致（用户名 1~64、密码 ≥8）
 const bootstrapSchema = z.object({
@@ -63,7 +71,7 @@ export function LoginPage() {
         ? '/change-password'
         : from && from.startsWith('/') && !from.startsWith('//')
           ? from
-          : '/';
+          : defaultHome(user);
     navigate(target, { replace: true });
   };
 
@@ -79,6 +87,7 @@ export function LoginPage() {
         user_id: data.user_id ?? 0,
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
+        role: data.role === 1 || data.role === 2 ? data.role : data.is_admin ? 1 : 0,
         must_change_password: data.must_change_password ?? false,
         display_name: data.display_name ?? undefined,
       };
@@ -102,6 +111,7 @@ export function LoginPage() {
         user_id: data.user_id ?? 0,
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
+        role: data.role === 1 || data.role === 2 ? data.role : data.is_admin ? 1 : 0,
         must_change_password: data.must_change_password ?? false,
         display_name: data.display_name ?? undefined,
       };
@@ -114,7 +124,7 @@ export function LoginPage() {
           ? '/change-password'
           : from && from.startsWith('/') && !from.startsWith('//')
             ? from
-            : '/';
+            : defaultHome(user);
       navigate(target, { replace: true });
     } catch (e) {
       // AUTH_001/002/003 等已知码走 errors.ts 文案；未知兜底后端 message
@@ -150,11 +160,12 @@ export function LoginPage() {
           user_id: data.user_id ?? 0,
           username: data.username ?? '',
           is_admin: data.is_admin ?? false,
+          role: data.role === 1 || data.role === 2 ? data.role : data.is_admin ? 1 : 0,
           must_change_password: data.must_change_password ?? false,
           display_name: data.display_name ?? undefined,
         };
         setAuth(data.token, user);
-        navigate(user.must_change_password ? '/change-password' : '/', { replace: true });
+        navigate(user.must_change_password ? '/change-password' : defaultHome(user), { replace: true });
       } catch (e) {
         setError(e instanceof Error ? e.message : '企业账号登录失败，请重新发起登录');
       } finally {
@@ -177,18 +188,29 @@ export function LoginPage() {
     })();
   }, []);
 
-  // P0-3：系统初始化状态（公开端点；查询失败保持登录表单不变）
+  // 首次初始化：优先新引导（web 模式跳 /setup）；旧后端回退 /auth/bootstrap 内联表单
   useEffect(() => {
     void (async () => {
       try {
-        const { data } = await api.GET('/api/v1/auth/bootstrap');
-        const needs = data?.needs_bootstrap === true;
+        const { data } = await api.GET('/api/v1/setup/status', {});
         setBootstrapReady(true);
-        setShowBootstrap(needs);
+        if (data?.web_setup_available === true) {
+          navigate('/setup', { replace: true });
+          return;
+        }
+        setShowBootstrap(false);
       } catch {
-        setBootstrapReady(false);
+        try {
+          const { data } = await api.GET('/api/v1/auth/bootstrap');
+          setBootstrapReady(true);
+          setShowBootstrap(data?.needs_bootstrap === true);
+        } catch {
+          setBootstrapReady(false);
+        }
       }
     })();
+    // 仅在挂载时检查一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const submitting = form.formState.isSubmitting;

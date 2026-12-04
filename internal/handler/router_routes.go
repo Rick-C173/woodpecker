@@ -23,6 +23,11 @@ func registerAuth(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 	pub.POST("/auth/register", d.Auth.Register)
 	// 首管理员引导（P0-3）：公开端点，前端登录页据此显隐「初始化管理员」表单
 	pub.GET("/auth/bootstrap", d.Auth.BootstrapStatus)
+	// 双管理员首次引导（env/web）：仅 web 模式且无管理员时可用，token 校验在 service 层
+	if d.Setup != nil {
+		pub.GET("/setup/status", d.Setup.Status)
+		pub.POST("/setup/bootstrap", d.Setup.Bootstrap)
+	}
 	// M10：邮箱邀请制（FR-16）公开端点
 	if d.Invite != nil {
 		pub.GET("/auth/invitations/:token", d.Invite.ValidateInvitation)
@@ -113,6 +118,14 @@ func registerKB(v1, mustChangeOK *gin.RouterGroup, d Deps) {
 	kb.GET("", d.KB.Get)
 	kb.PATCH("", middleware.Admin(), d.KB.Update)
 	kb.DELETE("", middleware.Admin(), d.KB.Delete)
+	// 知识库自定义图标：成员可读；上传/内置选择/移除需管理员或库内管理者（owner）
+	if d.KBIcon != nil {
+		kb.GET("/icon", d.KBIcon.Get)
+		iconWrite := middleware.RequireKBOwner()
+		kb.PUT("/icon", iconWrite, d.KBIcon.Upload)
+		kb.PUT("/icon/builtin", iconWrite, d.KBIcon.SetBuiltin)
+		kb.DELETE("/icon", iconWrite, d.KBIcon.Remove)
+	}
 	// 成员管理（R6）：管理员或库内管理者（owner 可授权，FR-02 扩展）
 	members := kb.Group("/members", middleware.KBMemberManager())
 	members.GET("", d.KB.ListMembers)
@@ -158,6 +171,7 @@ func registerKB(v1, mustChangeOK *gin.RouterGroup, d Deps) {
 		docs := kb.Group("/documents")
 		docs.GET("", d.Document.List)
 		docs.GET("/:doc", d.Document.Get)
+		docs.GET("/:doc/files/:file/content", d.Document.PreviewFile)
 		docs.POST("/git", middleware.RequireKBEditor(), d.Document.CreateGit)
 		docs.POST("/upload", middleware.RequireKBEditor(), d.Document.CreateUpload)
 		docs.POST("/url", middleware.RequireKBEditor(), d.Document.CreateURL)
@@ -262,6 +276,52 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 			admin.GET("/feedbacks", as.ListFeedbacks)
 			// G5 反馈统计：总量/近 7/30 天 + 原因分布 + 按库 Top-10
 			admin.GET("/feedbacks/stats", as.FeedbackStats)
+		}
+
+		// 双管理员分壳（P0 过渡：旧 /admin/* 保留任一管理员兼容，新前缀按角色严格守卫）
+		system := admin.Group("/system", middleware.RequireSysAdmin())
+		if d.AdminSettings != nil {
+			system.GET("/settings", d.AdminSettings.Get)
+			system.PATCH("/settings", d.AdminSettings.Update)
+			system.GET("/audit-logs", d.AdminSettings.ListAuditLogs)
+		}
+		if d.OIDC != nil {
+			system.GET("/oidc-settings", d.OIDC.GetOidcSettings)
+			system.PATCH("/oidc-settings", d.OIDC.PatchOidcSettings)
+			system.POST("/oidc-settings/test", d.OIDC.TestOidcSettings)
+		}
+
+		platform := admin.Group("/platform", middleware.RequireTenantAdmin())
+		platform.GET("/users", au.List)
+		platform.POST("/users", au.Create)
+		platform.PATCH("/users/:id", au.Patch)
+		platform.POST("/users/:id/reset-password", au.ResetPassword)
+		if d.Invite != nil {
+			platform.GET("/email-settings", d.Invite.GetEmailSettings)
+			platform.PATCH("/email-settings", d.Invite.UpdateEmailSettings)
+			platform.POST("/email-settings/test", d.Invite.TestEmail)
+		}
+		if d.Groups != nil {
+			platform.GET("/groups", d.Groups.List)
+			platform.POST("/groups", d.Groups.Create)
+			platform.PATCH("/groups/:id", d.Groups.Update)
+			platform.DELETE("/groups/:id", d.Groups.Delete)
+			platform.GET("/groups/:id/members", d.Groups.ListMembers)
+			platform.POST("/groups/:id/members", d.Groups.AddMember)
+			platform.DELETE("/groups/:id/members/:user", d.Groups.RemoveMember)
+		}
+		platform.GET("/model-services", mc.ListServices)
+		platform.POST("/model-services", mc.CreateService)
+		platform.PATCH("/model-services/:id", mc.UpdateService)
+		platform.DELETE("/model-services/:id", mc.DeleteService)
+		platform.POST("/model-services/:id/test", mc.TestConnection)
+		platform.GET("/model-entries", mc.ListEntries)
+		platform.POST("/model-entries", mc.CreateEntry)
+		platform.PATCH("/model-entries/:id", mc.UpdateEntry)
+		platform.DELETE("/model-entries/:id", mc.DeleteEntry)
+		if d.AdminSettings != nil {
+			platform.GET("/feedbacks", d.AdminSettings.ListFeedbacks)
+			platform.GET("/feedbacks/stats", d.AdminSettings.FeedbackStats)
 		}
 	}
 }

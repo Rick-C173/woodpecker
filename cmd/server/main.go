@@ -208,9 +208,12 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	settings := repo.NewSettingRepo(db)
 	issuer := jwt.NewIssuer(cfg.JWTSecret, time.Duration(cfg.JWTTLHours)*time.Hour)
 	authSvc := service.NewAuthService(users, settings, auditSvc, issuer)
+	// 正式引导（env/web）接管首管理员创建：关闭旧的「首个注册者自动成为管理员」。
+	authSvc.SetAllowFirstUserAdmin(false)
 	adminSvc := service.NewUserAdminService(users, auditSvc)
 	kbs := repo.NewKBRepo(db)
 	kbSvc := service.NewKBService(kbs, auditSvc)
+	kbIconSvc := service.NewKBIconService(kbs, repo.NewKBIconRepo(db), auditSvc)
 	// 密码策略来自配置文件（PRD FR-01）
 	policy := service.PasswordPolicy{
 		MinLen:        cfg.PasswordMinLen,
@@ -220,6 +223,17 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	}
 	authSvc.SetPolicy(policy)
 	adminSvc.SetPolicy(policy)
+	bootstrapSvc := service.NewBootstrapService(users, auditSvc, service.BootstrapConfig{
+		Mode:                cfg.BootstrapMode,
+		Token:               cfg.BootstrapToken,
+		SysAdmin:            service.BootstrapAccount{Username: cfg.BootstrapSysAdminUsername, Email: cfg.BootstrapSysAdminEmail, Password: cfg.BootstrapSysAdminPassword},
+		TenantAdmin:         service.BootstrapAccount{Username: cfg.BootstrapTenantAdminUsername, Email: cfg.BootstrapTenantAdminEmail, Password: cfg.BootstrapTenantAdminPassword},
+		ForcePasswordChange: cfg.BootstrapForcePasswordChange,
+	})
+	bootstrapSvc.SetPolicy(policy)
+	if err := bootstrapSvc.EnsureFromEnv(ctx); err != nil {
+		return fmt.Errorf("首次启动引导失败: %w", err)
+	}
 
 	// M3：模型服务配置（FR-12）—— AES-GCM 加密 + Redis 默认配置缓存 + OpenAI 兼容 Provider
 	cipher, err := crypto.NewAESGCM(cfg.EncryptionKey)
@@ -292,6 +306,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		Auth:          handler.NewAuthHandler(authSvc),
 		Admin:         handler.NewAdminUsersHandler(adminSvc),
 		KB:            handler.NewKBHandler(kbSvc),
+		KBIcon:        handler.NewKBIconHandler(kbIconSvc),
 		ModelCfg:      handler.NewModelCfgHandler(modelCfgSvc),
 		Document:      handler.NewDocumentHandler(docSvc),
 		Search:        handler.NewSearchHandler(searchSvc),
@@ -302,6 +317,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		OIDC:          handler.NewOIDCHandler(oidcSvc),
 		Tokens:        handler.NewAPITokenHandler(tokenSvc),
 		Profile:       handler.NewProfileHandler(profileSvc),
+		Setup:         handler.NewSetupHandler(bootstrapSvc),
 		UserRepo:      users,
 		Issuer:        issuer,
 		KBLookup:      kbs,

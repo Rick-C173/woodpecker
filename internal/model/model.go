@@ -8,11 +8,36 @@ const (
 	UserStatusDisabled int16 = 2
 )
 
+// 管理员角色（双管理员模型）：0=普通用户 1=后台管理员(sysadmin) 2=平台管理员(tenant_admin)。
+// 两角色互斥，不设超级管理员；is_admin 仅作过渡期兼容字段，鉴权一律读 AdminRole。
+const (
+	UserRoleUser        int16 = 0
+	UserRoleSysAdmin    int16 = 1
+	UserRoleTenantAdmin int16 = 2
+)
+
+// EffectiveAdminRole 取有效管理员角色：
+// 新数据直接读 AdminRole；旧测试/存量数据若仅置 is_admin 且未迁移，按 sysadmin 处理。
+func (u *User) EffectiveAdminRole() int16 {
+	if u.AdminRole != 0 {
+		return u.AdminRole
+	}
+	if u.IsAdmin {
+		return UserRoleSysAdmin
+	}
+	return UserRoleUser
+}
+
+// IsSysAdmin / IsTenantAdmin 角色判定（含旧 is_admin 兼容）。
+func (u *User) IsSysAdmin() bool    { return u.EffectiveAdminRole() == UserRoleSysAdmin }
+func (u *User) IsTenantAdmin() bool { return u.EffectiveAdminRole() == UserRoleTenantAdmin }
+
 type User struct {
 	ID                 int64      `gorm:"primaryKey;column:id"`
 	Username           string     `gorm:"column:username;size:64;uniqueIndex"`
 	PasswordHash       string     `gorm:"column:password_hash"`
-	IsAdmin            bool       `gorm:"column:is_admin"`
+	IsAdmin            bool       `gorm:"column:is_admin"`   // 过渡兼容：不再参与鉴权
+	AdminRole          int16      `gorm:"column:admin_role"` // 0=user 1=sysadmin 2=tenant_admin
 	Status             int16      `gorm:"column:status"`
 	MustChangePassword bool       `gorm:"column:must_change_password"`
 	TokenVersion       int        `gorm:"column:token_version"`

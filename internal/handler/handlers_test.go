@@ -70,6 +70,7 @@ func setup(t *testing.T) *hEnv {
 		Auth:          handler.NewAuthHandler(env.AuthSvc),
 		Admin:         handler.NewAdminUsersHandler(env.AdminSvc),
 		KB:            handler.NewKBHandler(env.KBSvc),
+		KBIcon:        handler.NewKBIconHandler(service.NewKBIconService(env.KBs, testutil.NewFakeKBIcons(), env.AuditSvc)),
 		ModelCfg:      handler.NewModelCfgHandler(mcSvc),
 		Document:      handler.NewDocumentHandler(docSvc),
 		Search:        handler.NewSearchHandler(searchSvc),

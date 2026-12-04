@@ -13,10 +13,12 @@ import { useEffect } from 'react';
 import { AppShell } from '@/components/layout/app-shell';
 import { CommandPaletteHost } from '@/components/layout/command-palette';
 import { AdminShell } from '@/components/layout/admin-shell';
+import { adminHomeFor } from '@/components/layout/admin-shell';
 import { useAuth } from '@/hooks/use-auth';
-import { onAuthEvent } from '@/lib/auth';
+import { adminRoleOf, onAuthEvent } from '@/lib/auth';
 
 import { LoginPage } from '@/pages/login';
+import { SetupPage } from '@/pages/setup';
 import { RegisterPage } from '@/pages/register';
 import { ChatHomePage } from '@/pages/chat-home';
 import { ChangePasswordPage } from '@/pages/change-password';
@@ -64,13 +66,25 @@ function LoginGuard({ children }: { children: ReactElement }) {
   return children;
 }
 
-/** 管理端守卫（内层）：非 is_admin → forbidden 页（不 redirect，明确告知无权）。 */
+/** 管理端守卫（内层）：任一管理员角色；普通用户 → forbidden 页。 */
 function AdminGuard({ children }: { children: ReactElement }) {
   const { user } = useAuth();
-  if (!user?.is_admin) {
+  if (adminRoleOf(user) === 0) {
     return <ForbiddenPage />;
   }
   return children;
+}
+
+/** /admin 索引：按角色落到各自默认页（后台→设置，平台→用户）。 */
+function AdminIndexRedirect() {
+  const { user } = useAuth();
+  const role = adminRoleOf(user);
+  return (
+    <Navigate
+      replace
+      to={adminHomeFor(role === 1 ? 'sysadmin' : role === 2 ? 'tenant_admin' : null)}
+    />
+  );
 }
 
 /**
@@ -124,6 +138,7 @@ function AuthEventBridge() {
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginGuard><LoginPage /></LoginGuard> },
+  { path: '/setup', element: <SetupPage /> }, // 首次启动引导（BOOTSTRAP_MODE=web，公开）
   { path: '/register', element: <RegisterPage /> }, // FR-16 持邀注册（公开）
   { path: '/change-password', element: <ChangePasswordPage /> },
   { path: '/design', element: <DesignPage /> }, // 设计系统演示页（阶段 A 验收，公开）
@@ -184,7 +199,7 @@ export const router = createBrowserRouter([
         path: 'admin',
         element: <AdminShell />,
         children: [
-          { index: true, element: <Navigate replace to="/admin/users" /> },
+          { index: true, element: <AdminIndexRedirect /> },
           {
             path: 'users',
             element: (

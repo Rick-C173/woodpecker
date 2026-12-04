@@ -14,6 +14,7 @@ import type { paths } from './schema';
 import { ApiError } from '@/lib/errors';
 import { clearAuth, emitAuthEvent, getToken } from '@/lib/auth';
 import { clearAvatarCache } from '@/lib/avatar';
+import { clearKbIconCache } from '@/lib/kb-icon';
 
 /** 公开端点：其 401 是业务结果（如 AUTH_001 密码错误、AUTH_010 SSO 兑换过期），不得触发全局登出跳转。 */
 const PUBLIC_PATHS = [
@@ -60,6 +61,7 @@ const authMiddleware: Middleware = {
     if (response.status === 401 && !isPublicPath) {
       clearAuth();
       clearAvatarCache(); // 头像 object URL 随登录态失效，避免下一账号串图
+      clearKbIconCache(); // 知识库图标同理
       emitAuthEvent('logout');
     } else if (body.code === 'AUTH_007') {
       // 首登未改密的兜底：守卫与登录响应标记不一致时，由响应全局跳改密页（双保险）。

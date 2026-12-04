@@ -272,6 +272,16 @@ func (r *DocumentRepo) DeleteChunksByFile(ctx context.Context, documentID int64,
 	return r.dbx(ctx).Where("document_id = ? AND file_path = ?", documentID, filePath).Delete(&model.Chunk{}).Error
 }
 
+// ListChunksByFile 按文件内序号取分块（文件预览：无原文时拼接索引快照）。
+func (r *DocumentRepo) ListChunksByFile(ctx context.Context, documentID, fileID int64) ([]model.Chunk, error) {
+	var chunks []model.Chunk
+	err := r.dbx(ctx).
+		Where("document_id = ? AND file_id = ?", documentID, fileID).
+		Order("chunk_index ASC").
+		Find(&chunks).Error
+	return chunks, err
+}
+
 // ---- ingest_tasks ----
 
 // CreateTask 创建摄取任务。

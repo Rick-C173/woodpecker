@@ -20,10 +20,14 @@ import {
   Wrench,
 } from 'lucide-react';
 
+export type AdminRoleName = 'sysadmin' | 'tenant_admin';
+
 export interface AdminNavItem {
   to: string;
   label: string;
   icon: LucideIcon;
+  /** 可见角色：后台管理员(sysadmin) / 平台管理员(tenant_admin)。 */
+  roles: AdminRoleName[];
 }
 
 export interface AdminNavGroup {
@@ -31,33 +35,47 @@ export interface AdminNavGroup {
   items: AdminNavItem[];
 }
 
-/** 管理侧导航（批准 demo 结构：成员 / 集成 / 治理）。 */
+/** 管理侧导航（按角色过滤；P0 暂沿用 /admin/* 路径，P1 迁到 /backoffice 与 /platform）。 */
 export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
   {
     label: '成员',
     items: [
-      { to: '/admin/users', label: '用户管理', icon: Users },
-      { to: '/admin/invitations', label: '邀请管理', icon: MailPlus },
-      { to: '/admin/groups', label: '用户组', icon: UsersRound },
+      { to: '/admin/users', label: '用户管理', icon: Users, roles: ['tenant_admin'] },
+      { to: '/admin/invitations', label: '邀请管理', icon: MailPlus, roles: ['tenant_admin'] },
+      { to: '/admin/groups', label: '用户组', icon: UsersRound, roles: ['tenant_admin'] },
     ],
   },
   {
     label: '集成',
     items: [
-      { to: '/admin/email', label: '邮件配置', icon: Mail },
-      { to: '/admin/oidc', label: 'SSO / OIDC', icon: KeyRound },
-      { to: '/admin/models', label: '模型服务', icon: Wrench },
+      { to: '/admin/email', label: '邮件配置', icon: Mail, roles: ['tenant_admin'] },
+      { to: '/admin/oidc', label: 'SSO / OIDC', icon: KeyRound, roles: ['sysadmin'] },
+      { to: '/admin/models', label: '模型服务', icon: Wrench, roles: ['tenant_admin'] },
     ],
   },
   {
     label: '治理',
     items: [
-      { to: '/admin/audit', label: '审计日志', icon: ClipboardList },
-      { to: '/admin/settings', label: '系统设置', icon: Cog },
-      { to: '/admin/feedbacks', label: '反馈列表', icon: MessagesSquare },
+      { to: '/admin/audit', label: '审计日志', icon: ClipboardList, roles: ['sysadmin'] },
+      { to: '/admin/settings', label: '系统设置', icon: Cog, roles: ['sysadmin'] },
+      { to: '/admin/feedbacks', label: '反馈列表', icon: MessagesSquare, roles: ['tenant_admin'] },
     ],
   },
 ];
+
+/** 按角色过滤导航（空分组不渲染）。 */
+export function adminNavGroups(role: AdminRoleName | null): AdminNavGroup[] {
+  if (!role) return [];
+  return ADMIN_NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((i) => i.roles.includes(role)),
+  })).filter((g) => g.items.length > 0);
+}
+
+/** 角色默认管理页（登录落点/旧 /admin 索引跳转）。 */
+export function adminHomeFor(role: AdminRoleName | null): string {
+  return role === 'sysadmin' ? '/admin/settings' : '/admin/users';
+}
 
 /** 管理端路由 → 页面名（AppShell 顶栏面包屑用）。 */
 export const ADMIN_LABELS: Record<string, string> = Object.fromEntries(

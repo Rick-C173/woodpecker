@@ -55,6 +55,10 @@ type DocRepo interface {
 	DeleteDocument(ctx context.Context, id int64) error
 	UpsertFile(ctx context.Context, f *model.DocumentFile) error
 	ListFiles(ctx context.Context, documentID int64) ([]model.DocumentFile, error)
+	// GetFileByID 单个文件（预览时校验 file 属于该文档）
+	GetFileByID(ctx context.Context, id int64) (*model.DocumentFile, error)
+	// ListChunksByFile 按文件内序号取分块（无原文时拼接索引快照）
+	ListChunksByFile(ctx context.Context, documentID, fileID int64) ([]model.Chunk, error)
 	DeleteFilesByPath(ctx context.Context, documentID int64, paths []string) error
 	CreateTask(ctx context.Context, t *model.IngestTask) error
 	SaveTask(ctx context.Context, t *model.IngestTask) error

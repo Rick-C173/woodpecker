@@ -79,6 +79,7 @@ export function RegisterPage() {
         user_id: data.user_id ?? 0,
         username: data.username ?? '',
         is_admin: data.is_admin ?? false,
+        role: data.role === 1 || data.role === 2 ? data.role : data.is_admin ? 1 : 0,
         must_change_password: data.must_change_password ?? false,
         display_name: data.display_name ?? undefined,
       };

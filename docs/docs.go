@@ -3848,6 +3848,66 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/kbs/{kb}/documents/{doc}/files/{file}/content": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回文件文本内容（≤512KB，超出截断并标记 truncated）。\n\n来源：upload 类型优先原始文件（source=raw）；git/url 类型无原文，按分块拼接入库索引快照（source=indexed）。\nHTML 原文由前端 sandbox iframe 渲染，服务端不做内联渲染。\n\n权限：库成员（R6：非成员按 KBAccess 规则 404）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "documents"
+                ],
+                "summary": "预览文档内单个文件",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "文档 ID",
+                        "name": "doc",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "文件记录 ID",
+                        "name": "file",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.FilePreview"
+                        }
+                    },
+                    "404": {
+                        "description": "文档/文件不存在或暂无可预览内容",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "文件未索引或为二进制",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/kbs/{kb}/documents/{doc}/pinned": {
             "patch": {
                 "security": [
@@ -4531,6 +4591,225 @@ const docTemplate = `{
                                     "type": "string"
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/kbs/{kb}/icon": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回 256×256 PNG；未设置返回 404（前端回退名称首字母）。\n带 ETag 与 Cache-Control: private，浏览器重复加载走 304。\n\n权限：库成员（含全员可见库的登录访客；非成员按 KBAccess 规则 404）。",
+                "produces": [
+                    "image/png"
+                ],
+                "tags": [
+                    "kbs"
+                ],
+                "summary": "获取知识库图标",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "image/png",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在或未设置图标",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "multipart 字段 file；服务端居中裁剪并缩放为 256×256 PNG 入库。原图 ≤1MB，支持 PNG/JPEG/GIF/WebP。\n\n权限：管理员或库内管理者（owner）。",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "kbs"
+                ],
+                "summary": "上传知识库图标（管理员/库管理者）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "file",
+                        "description": "图标图片",
+                        "name": "file",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "has_icon": {
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "413": {
+                        "description": "图片超过 1MB",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "VALIDATION_FAILED 非图片或尺寸超限",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "移除后前端回退名称首字母；未设置时删除为幂等成功。\n\n权限：管理员或库内管理者（owner）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "kbs"
+                ],
+                "summary": "移除知识库图标（管理员/库管理者）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "has_icon": {
+                                    "type": "boolean"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/kbs/{kb}/icon/builtin": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "从内置图标库选择（key 白名单）并指定颜色（#RRGGBB）；服务端只存 key/color，由前端渲染。\n\n权限：管理员或库内管理者（owner）。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "kbs"
+                ],
+                "summary": "设置内置图标（管理员/库管理者）",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "知识库 ID",
+                        "name": "kb",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "内置图标 key 与颜色",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "color": {
+                                    "type": "string"
+                                },
+                                "key": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "icon": {
+                                    "$ref": "#/definitions/service.KBIconInfo"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "知识库不存在",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "key 或颜色非法",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
                         }
                     }
                 }
@@ -5647,6 +5926,77 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/setup/bootstrap": {
+            "post": {
+                "description": "仅 BOOTSTRAP_MODE=web 且系统无管理员时可用；必须携带一次性 token。\n两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "setup"
+                ],
+                "summary": "创建后台管理员与平台管理员（一次性）",
+                "parameters": [
+                    {
+                        "description": "引导 token 与两个管理员账号",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.bootstrapReq"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "message": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "未启用引导 / token 无效 / 系统已初始化",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
+                    "422": {
+                        "description": "账号密码或邮箱格式非法",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/setup/status": {
+            "get": {
+                "description": "返回部署的引导模式与是否仍需初始化；不返回 token 或账号信息。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "setup"
+                ],
+                "summary": "首次引导状态",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/service.BootstrapStatus"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/tokens": {
             "get": {
                 "security": [
@@ -5825,6 +6175,43 @@ const docTemplate = `{
                     ]
                 },
                 "secret": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.bootstrapAccountReq": {
+            "type": "object",
+            "required": [
+                "password",
+                "username"
+            ],
+            "properties": {
+                "email": {
+                    "type": "string"
+                },
+                "password": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.bootstrapReq": {
+            "type": "object",
+            "required": [
+                "sysadmin",
+                "tenant_admin",
+                "token"
+            ],
+            "properties": {
+                "sysadmin": {
+                    "$ref": "#/definitions/handler.bootstrapAccountReq"
+                },
+                "tenant_admin": {
+                    "$ref": "#/definitions/handler.bootstrapAccountReq"
+                },
+                "token": {
                     "type": "string"
                 }
             }
@@ -6464,7 +6851,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "is_admin": {
-                    "description": "是否管理员",
+                    "description": "兼容：role != 0",
                     "type": "boolean"
                 },
                 "kb_count": {
@@ -6478,6 +6865,10 @@ const docTemplate = `{
                 "phone": {
                     "description": "手机号（登录身份之一，可空）",
                     "type": "string"
+                },
+                "role": {
+                    "description": "0=普通用户 1=后台管理员 2=平台管理员",
+                    "type": "integer"
                 },
                 "status": {
                     "description": "1=启用 2=禁用",
@@ -6497,12 +6888,16 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "is_admin": {
-                    "description": "是否管理员",
+                    "description": "兼容字段：role != 0",
                     "type": "boolean"
                 },
                 "must_change_password": {
                     "description": "首登强制改密标记：true 时除改密接口外一律 403 AUTH_07",
                     "type": "boolean"
+                },
+                "role": {
+                    "description": "0=普通用户 1=后台管理员 2=平台管理员",
+                    "type": "integer"
                 },
                 "token": {
                     "description": "JWT，后续请求以 Authorization: Bearer \u003ctoken\u003e 携带",
@@ -6515,6 +6910,26 @@ const docTemplate = `{
                 "username": {
                     "description": "用户名",
                     "type": "string"
+                }
+            }
+        },
+        "service.BootstrapStatus": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string"
+                },
+                "needs_setup": {
+                    "type": "boolean"
+                },
+                "sysadmin_count": {
+                    "type": "integer"
+                },
+                "tenant_admin_count": {
+                    "type": "integer"
+                },
+                "web_setup_available": {
+                    "type": "boolean"
                 }
             }
         },
@@ -6925,6 +7340,31 @@ const docTemplate = `{
                 }
             }
         },
+        "service.FilePreview": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "description": "文本内容（已截断到 512KB）",
+                    "type": "string"
+                },
+                "language": {
+                    "description": "语言（代码文件按扩展名推断，可能为空）",
+                    "type": "string"
+                },
+                "path": {
+                    "description": "仓库内相对路径 / 上传文件名 / 网页标题",
+                    "type": "string"
+                },
+                "source": {
+                    "description": "来源：raw=原始文件，indexed=入库索引快照（git/url 或原文不可用）",
+                    "type": "string"
+                },
+                "truncated": {
+                    "description": "是否因体积上限被截断",
+                    "type": "boolean"
+                }
+            }
+        },
         "service.GroupItem": {
             "type": "object",
             "properties": {
@@ -7068,6 +7508,23 @@ const docTemplate = `{
                 }
             }
         },
+        "service.KBIconInfo": {
+            "type": "object",
+            "properties": {
+                "color": {
+                    "description": "内置图标颜色 #RRGGBB（kind=builtin）",
+                    "type": "string"
+                },
+                "key": {
+                    "description": "内置图标 key（kind=builtin）",
+                    "type": "string"
+                },
+                "kind": {
+                    "description": "类型：upload=上传图片（走 GET /icon），builtin=内置图标",
+                    "type": "string"
+                }
+            }
+        },
         "service.KBItem": {
             "type": "object",
             "properties": {
@@ -7086,6 +7543,18 @@ const docTemplate = `{
                 "document_count": {
                     "description": "库内文档总数",
                     "type": "integer"
+                },
+                "has_icon": {
+                    "description": "是否已上传自定义图标（无则前端回退首字母）",
+                    "type": "boolean"
+                },
+                "icon": {
+                    "description": "图标类型与内置图标参数",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/service.KBIconInfo"
+                        }
+                    ]
                 },
                 "id": {
                     "description": "知识库 ID",
@@ -7306,6 +7775,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "is_admin": {
+                    "description": "兼容：role != 0",
                     "type": "boolean"
                 },
                 "pending_email": {
@@ -7315,6 +7785,10 @@ const docTemplate = `{
                 "phone": {
                     "description": "手机号（登录身份之一）",
                     "type": "string"
+                },
+                "role": {
+                    "description": "0=普通用户 1=后台管理员 2=平台管理员",
+                    "type": "integer"
                 },
                 "user_id": {
                     "type": "integer"

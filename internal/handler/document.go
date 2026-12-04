@@ -293,6 +293,39 @@ func (h *DocumentHandler) Get(c *gin.Context) {
 	httpx.OK(c, item)
 }
 
+// PreviewFile GET /api/v1/kbs/{kb}/documents/{doc}/files/{file}/content（成员）。
+//
+//	@Summary	预览文档内单个文件
+//	@Description	返回文件文本内容（≤512KB，超出截断并标记 truncated）。
+//	@Description
+//	@Description	来源：upload 类型优先原始文件（source=raw）；git/url 类型无原文，按分块拼接入库索引快照（source=indexed）。
+//	@Description	HTML 原文由前端 sandbox iframe 渲染，服务端不做内联渲染。
+//	@Description
+//	@Description	权限：库成员（R6：非成员按 KBAccess 规则 404）。
+//	@Tags		documents
+//	@Produce	json
+//	@Param		kb		path	integer	true	"知识库 ID"
+//	@Param		doc		path	integer	true	"文档 ID"
+//	@Param		file	path	integer	true	"文件记录 ID"
+//	@Success	200		{object}	service.FilePreview
+//	@Failure	404		{object}	httpx.ErrorBody	"文档/文件不存在或暂无可预览内容"
+//	@Failure	422		{object}	httpx.ErrorBody	"文件未索引或为二进制"
+//	@Router		/api/v1/kbs/{kb}/documents/{doc}/files/{file}/content [get]
+//	@Security	BearerAuth
+func (h *DocumentHandler) PreviewFile(c *gin.Context) {
+	fileID, err := strconv.ParseInt(c.Param("file"), 10, 64)
+	if err != nil || fileID <= 0 {
+		httpx.FailWith(c, http.StatusNotFound, httpx.CodeNotFound, "文件不存在")
+		return
+	}
+	item, err := h.svc.PreviewFile(c.Request.Context(), middleware.KBID(c), parseDocID(c), fileID)
+	if err != nil {
+		httpx.FailServiceError(c, err)
+		return
+	}
+	httpx.OK(c, item)
+}
+
 // Delete DELETE /api/v1/kbs/{kb}/documents/{doc}（管理者+）
 //
 //	@Summary	删除文档（级联清分块/清单/任务）

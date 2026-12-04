@@ -1,0 +1,117 @@
+package service_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"woodpecker/internal/model"
+	"woodpecker/internal/service"
+	"woodpecker/internal/testutil"
+)
+
+func newBootstrapEnv(t *testing.T, cfg service.BootstrapConfig) (*testutil.FakeUserRepo, *service.BootstrapService) {
+	t.Helper()
+	env := testutil.NewTestEnv(t, nil)
+	svc := service.NewBootstrapService(env.Users, env.AuditSvc, cfg)
+	return env.Users, svc
+}
+
+func TestBootstrapEnvCreatesTwoAdmins(t *testing.T) {
+	users, svc := newBootstrapEnv(t, service.BootstrapConfig{
+		Mode: "env",
+		SysAdmin: service.BootstrapAccount{
+			Username: "ops", Email: "ops@example.com", Password: "password8",
+		},
+		TenantAdmin: service.BootstrapAccount{
+			Username: "tenant", Email: "tenant@example.com", Password: "password8",
+		},
+		ForcePasswordChange: true,
+	})
+	st, err := svc.Status(context.Background())
+	require.NoError(t, err)
+	assert.True(t, st.NeedsSetup)
+
+	require.NoError(t, svc.EnsureFromEnv(context.Background()))
+	ops := users.Snapshot("ops")
+	tenant := users.Snapshot("tenant")
+	require.NotNil(t, ops)
+	require.NotNil(t, tenant)
+	assert.Equal(t, model.UserRoleSysAdmin, ops.AdminRole)
+	assert.Equal(t, model.UserRoleTenantAdmin, tenant.AdminRole)
+	assert.True(t, ops.MustChangePassword)
+	assert.True(t, tenant.MustChangePassword)
+
+	st, err = svc.Status(context.Background())
+	require.NoError(t, err)
+	assert.False(t, st.NeedsSetup)
+	assert.Equal(t, int64(1), st.SysAdminCount)
+	assert.Equal(t, int64(1), st.TenantAdminCount)
+
+	// 幂等：再次执行不覆盖/不重复
+	require.NoError(t, svc.EnsureFromEnv(context.Background()))
+	n, err := users.Count(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+}
+
+func TestBootstrapEnvCreatesMissingRoleOnly(t *testing.T) {
+	users, svc := newBootstrapEnv(t, service.BootstrapConfig{
+		Mode: "env",
+		SysAdmin: service.BootstrapAccount{
+			Username: "ops2", Email: "ops2@example.com", Password: "password8",
+		},
+		TenantAdmin: service.BootstrapAccount{
+			Username: "tenant2", Email: "tenant2@example.com", Password: "password8",
+		},
+	})
+	require.NoError(t, users.Create(context.Background(), &model.User{
+		Username: "existing", PasswordHash: "x", AdminRole: model.UserRoleSysAdmin,
+		IsAdmin: true, Status: model.UserStatusActive,
+	}))
+	require.NoError(t, svc.EnsureFromEnv(context.Background()))
+	assert.NotNil(t, users.Snapshot("tenant2"))
+	assert.Nil(t, users.Snapshot("ops2"), "已有 sysadmin 时不重复创建")
+}
+
+func TestBootstrapWeb(t *testing.T) {
+	users, svc := newBootstrapEnv(t, service.BootstrapConfig{
+		Mode:  "web",
+		Token: "bootstrap-token-123456",
+	})
+	ctx := context.Background()
+
+	sys := service.BootstrapAccount{Username: "ops", Password: "password8"}
+	tenant := service.BootstrapAccount{Username: "tenant", Password: "password8"}
+
+	// token 错误 → 403
+	err := svc.BootstrapWeb(ctx, "wrong-token", sys, tenant, "ip")
+	assert.Equal(t, service.CodeForbidden, svcErr(t, err).Code)
+
+	// 正确 token → 两账号创建
+	require.NoError(t, svc.BootstrapWeb(ctx, "bootstrap-token-123456", sys, tenant, "ip"))
+	assert.Equal(t, model.UserRoleSysAdmin, users.Snapshot("ops").AdminRole)
+	assert.Equal(t, model.UserRoleTenantAdmin, users.Snapshot("tenant").AdminRole)
+
+	// 已初始化后再调用 → 403
+	err = svc.BootstrapWeb(ctx, "bootstrap-token-123456",
+		service.BootstrapAccount{Username: "ops2", Password: "password8"},
+		service.BootstrapAccount{Username: "tenant2", Password: "password8"}, "ip")
+	assert.Equal(t, service.CodeForbidden, svcErr(t, err).Code)
+}
+
+func TestBootstrapWebDisabledAndSameUsername(t *testing.T) {
+	_, envSvc := newBootstrapEnv(t, service.BootstrapConfig{Mode: "env"})
+	err := envSvc.BootstrapWeb(context.Background(), "x",
+		service.BootstrapAccount{Username: "a", Password: "password8"},
+		service.BootstrapAccount{Username: "b", Password: "password8"}, "ip")
+	assert.Equal(t, service.CodeForbidden, svcErr(t, err).Code)
+
+	_, webSvc := newBootstrapEnv(t, service.BootstrapConfig{Mode: "web", Token: "bootstrap-token-123456"})
+	err = webSvc.BootstrapWeb(context.Background(), "bootstrap-token-123456",
+		service.BootstrapAccount{Username: "same", Password: "password8"},
+		service.BootstrapAccount{Username: "same", Password: "password8"}, "ip")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+}

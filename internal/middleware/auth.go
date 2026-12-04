@@ -14,8 +14,9 @@ import (
 // M15（FR-20）双凭证：JWT 服务交互式会话；个人 API Token（wpk_ 前缀）服务机器客户端
 // （脚本/CI/CLI，MCP Server 前置）。管理页随前端整体重构落地（方向待办-3）。
 const (
-	CtxUserID  = "user_id"
-	CtxIsAdmin = "is_admin"
+	CtxUserID    = "user_id"
+	CtxIsAdmin   = "is_admin"   // 兼容：AdminRole != 0
+	CtxAdminRole = "admin_role" // 0=user 1=sysadmin 2=tenant_admin
 	// CtxMustChangePassword 当前会话是否被标记「首次登录必须修改初始密码」。
 	CtxMustChangePassword = "must_change_password"
 	// CtxTokenScope API Token 的权限范围（P2-B；JWT 会话固定 full）。
@@ -23,13 +24,14 @@ const (
 )
 
 // UserState Auth 中间件所需的用户状态快照。
-// status/token_version/must_change_password/is_admin 由**一次**查库取全，
+// status/token_version/must_change_password/admin_role 由**一次**查库取全，
 // 避免每个请求额外多一次查询（审计 P1-4 要求复用 userLookup 的既有回查）。
 type UserState struct {
 	Status             int16
 	TokenVersion       int
 	MustChangePassword bool
-	IsAdmin            bool // API Token 路径的 CtxIsAdmin 来源（JWT 路径仍取 claims）
+	AdminRole          int16
+	IsAdmin            bool // 兼容：AdminRole != 0
 }
 
 // UserLookup 按 user_id 取用户状态；找不到/出错视为登录状态失效。
@@ -70,8 +72,13 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 				httpx.AbortFailWith(c, http.StatusUnauthorized, httpx.CodeAuthDisabled, "账号已被禁用，请联系管理员")
 				return
 			}
+			role := state.AdminRole
+			if role == 0 && state.IsAdmin {
+				role = model.UserRoleSysAdmin // 兼容仅提供 IsAdmin 的旧夹具/令牌
+			}
 			c.Set(CtxUserID, userID)
-			c.Set(CtxIsAdmin, state.IsAdmin)
+			c.Set(CtxAdminRole, role)
+			c.Set(CtxIsAdmin, role != 0)
 			c.Set(CtxMustChangePassword, false)
 			c.Set(CtxTokenScope, scope)
 			c.Next()
@@ -96,7 +103,8 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 			return
 		}
 		c.Set(CtxUserID, claims.UserID)
-		c.Set(CtxIsAdmin, claims.IsAdmin)
+		c.Set(CtxAdminRole, claims.AdminRole)
+		c.Set(CtxIsAdmin, claims.AdminRole != 0)
 		c.Set(CtxMustChangePassword, state.MustChangePassword)
 		c.Set(CtxTokenScope, model.TokenScopeFull)
 		c.Next()
@@ -135,16 +143,56 @@ func RequirePasswordChanged() gin.HandlerFunc {
 	}
 }
 
-// Admin 管理员门槛（/admin/*），须挂在 Auth 之后。
+// Admin 管理员门槛（任一管理员角色），须挂在 Auth 之后。
 func Admin() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if adm, _ := c.Get(CtxIsAdmin); adm != true {
+		if AdminRole(c) == 0 {
 			httpx.AbortFailWith(c, http.StatusForbidden, httpx.CodeForbidden, "无权限执行该操作")
 			return
 		}
 		c.Next()
 	}
 }
+
+// RequireSysAdmin 后台管理员门槛（运维/平台配置）。
+func RequireSysAdmin() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if AdminRole(c) != model.UserRoleSysAdmin {
+			httpx.AbortFailWith(c, http.StatusForbidden, httpx.CodeForbidden, "无权限执行该操作（需后台管理员）")
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequireTenantAdmin 平台管理员门槛（业务管理）。
+func RequireTenantAdmin() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if AdminRole(c) != model.UserRoleTenantAdmin {
+			httpx.AbortFailWith(c, http.StatusForbidden, httpx.CodeForbidden, "无权限执行该操作（需平台管理员）")
+			return
+		}
+		c.Next()
+	}
+}
+
+// AdminRole 当前登录用户的管理员角色：0=普通用户 1=后台管理员 2=平台管理员。
+func AdminRole(c *gin.Context) int16 {
+	if v, ok := c.Get(CtxAdminRole); ok {
+		if r, ok := v.(int16); ok {
+			return r
+		}
+	}
+	// 兼容仅设置 CtxIsAdmin 的旧测试/中间件
+	if IsAdmin(c) {
+		return model.UserRoleSysAdmin
+	}
+	return model.UserRoleUser
+}
+
+// IsSysAdmin / IsTenantAdmin 角色判定（服务层用于管理员豁免/权限分支）。
+func IsSysAdmin(c *gin.Context) bool    { return AdminRole(c) == model.UserRoleSysAdmin }
+func IsTenantAdmin(c *gin.Context) bool { return AdminRole(c) == model.UserRoleTenantAdmin }
 
 // UserID 从 ctx 取当前登录用户 ID（handler 层使用）。
 func UserID(c *gin.Context) int64 {

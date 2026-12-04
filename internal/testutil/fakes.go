@@ -58,7 +58,20 @@ func (f *FakeUserRepo) CountAdmins(context.Context) (int64, error) {
 	}
 	var n int64
 	for _, u := range f.byName {
-		if u.IsAdmin && u.Status == model.UserStatusActive {
+		if u.EffectiveAdminRole() != 0 && u.Status == model.UserStatusActive {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// CountActiveByRole 指定角色可用人数（与 repo 同口径，兼容旧 is_admin）。
+func (f *FakeUserRepo) CountActiveByRole(_ context.Context, role int16) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for _, u := range f.byName {
+		if u.Status == model.UserStatusActive && u.EffectiveAdminRole() == role {
 			n++
 		}
 	}
@@ -182,6 +195,30 @@ func (f *FakeUserRepo) Create(_ context.Context, u *model.User) error {
 	cp := *u
 	f.byName[u.Username] = &cp
 	u.ID = cp.ID
+	return nil
+}
+
+// CreateUsers 事务语义替身：全部成功或全部失败（重复用户时不写入任何一条）。
+func (f *FakeUserRepo) CreateUsers(_ context.Context, users []*model.User) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnCreate != nil {
+		return f.ErrOnCreate
+	}
+	seen := make(map[string]bool, len(users))
+	for _, u := range users {
+		if _, ok := f.byName[u.Username]; ok || seen[u.Username] {
+			return errors.New("duplicate")
+		}
+		seen[u.Username] = true
+	}
+	for _, u := range users {
+		u.ID = f.nextID
+		f.nextID++
+		cp := *u
+		f.byName[u.Username] = &cp
+		u.ID = cp.ID
+	}
 	return nil
 }
 

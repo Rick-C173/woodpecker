@@ -33,6 +33,7 @@ func DefaultPasswordPolicy() PasswordPolicy {
 type UserRepo interface {
 	Count(ctx context.Context) (int64, error)
 	CountAdmins(ctx context.Context) (int64, error)
+	CountActiveByRole(ctx context.Context, role int16) (int64, error)
 	GetByUsername(ctx context.Context, username string) (*model.User, error)
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
 	GetByPhone(ctx context.Context, phone string) (*model.User, error)
@@ -59,12 +60,18 @@ type AuthService struct {
 	issuer   *jwt.Issuer
 	policy   PasswordPolicy
 	invites  InviteLookup // FR-16 持邀注册（nil=未启用邀请功能）
-	now      func() time.Time
+	// allowLegacyBootstrap 旧行为：系统零用户时首个注册者自动成为管理员。
+	// 生产组合根在启用正式启动引导（env/web）后关闭；测试保持默认 true 以减少夹具改动。
+	allowLegacyBootstrap bool
+	now                  func() time.Time
 }
 
 func NewAuthService(users UserRepo, settings SettingRepo, audit *AuditService, issuer *jwt.Issuer) *AuthService {
-	return &AuthService{users: users, settings: settings, audit: audit, issuer: issuer, policy: DefaultPasswordPolicy(), now: time.Now}
+	return &AuthService{users: users, settings: settings, audit: audit, issuer: issuer, policy: DefaultPasswordPolicy(), allowLegacyBootstrap: true, now: time.Now}
 }
+
+// SetAllowFirstUserAdmin 关闭/开启旧的首用户自动管理员行为（正式引导启用时必须关闭）。
+func (s *AuthService) SetAllowFirstUserAdmin(v bool) { s.allowLegacyBootstrap = v }
 
 // SetInvites 注入邀请存储（FR-16 持邀注册）。
 func (s *AuthService) SetInvites(invites InviteLookup) { s.invites = invites }
@@ -78,7 +85,8 @@ func (s *AuthService) SetPolicy(p PasswordPolicy) { s.policy = p }
 type AuthResult struct {
 	Token              string `json:"token"`                // JWT，后续请求以 Authorization: Bearer <token> 携带
 	MustChangePassword bool   `json:"must_change_password"` // 首登强制改密标记：true 时除改密接口外一律 403 AUTH_07
-	IsAdmin            bool   `json:"is_admin"`             // 是否管理员
+	IsAdmin            bool   `json:"is_admin"`             // 兼容字段：role != 0
+	AdminRole          int16  `json:"role"`                 // 0=普通用户 1=后台管理员 2=平台管理员
 	UserID             int64  `json:"user_id"`              // 用户 ID
 	Username           string `json:"username"`             // 用户名
 	DisplayName        string `json:"display_name"`         // 昵称（空=未设置，前端回退显示登录名）
@@ -92,7 +100,8 @@ func (s *AuthService) result(u *model.User) (*AuthResult, error) {
 	return &AuthResult{
 		Token:              token,
 		MustChangePassword: u.MustChangePassword,
-		IsAdmin:            u.IsAdmin,
+		IsAdmin:            u.EffectiveAdminRole() != 0,
+		AdminRole:          u.EffectiveAdminRole(),
 		UserID:             u.ID,
 		Username:           u.Username,
 		DisplayName:        u.DisplayName,
@@ -170,6 +179,9 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 		return nil, err
 	}
 	isBootstrap := total == 0
+	if isBootstrap && !s.allowLegacyBootstrap {
+		return nil, NewServiceError(CodeRegisterClosed, "系统尚未初始化，请使用启动引导或管理员创建的账号")
+	}
 	if !isBootstrap {
 		enabled, err := s.settings.GetBool(ctx, "self_register_enabled", false)
 		if err != nil {

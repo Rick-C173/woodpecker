@@ -13,6 +13,7 @@ import type { components } from '@/api/schema';
 
 type DocumentItem = components['schemas']['service.DocumentItem'];
 type DocumentDetail = components['schemas']['service.DocumentDetail'];
+type FilePreview = components['schemas']['service.FilePreview'];
 
 /** 上传响应：items + rejected（DOC_002 逐个报错）。 */
 type UploadResult = NonNullable<
@@ -83,6 +84,25 @@ function useInvalidateDocuments(kbId: number) {
   return () => {
     void qc.invalidateQueries({ queryKey: ['kbs', kbId, 'documents'] });
   };
+}
+
+/** 单文件预览内容（点击时才请求；文件内容在文档生命周期内不变，缓存 5 分钟）。 */
+export function useFilePreview(kbId: number, docId: number, fileId: number, enabled = true) {
+  return useQuery({
+    queryKey: qk.kbs.filePreview(kbId, docId, fileId),
+    queryFn: async (): Promise<FilePreview> => {
+      const { data, response } = await api.GET(
+        '/api/v1/kbs/{kb}/documents/{doc}/files/{file}/content',
+        {
+          params: { path: { kb: kbId, doc: docId, file: fileId } },
+        },
+      );
+      if (!response.ok || !data) throw new Error('文件预览加载失败');
+      return data;
+    },
+    staleTime: 5 * 60_000,
+    enabled: enabled && Number.isFinite(fileId) && fileId > 0,
+  });
 }
 
 /** Git 接入（编辑者+）：DOC_001/003 错误由调用方 toast 展示。 */

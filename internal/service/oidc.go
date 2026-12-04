@@ -315,6 +315,11 @@ func (s *OIDCService) upsertOIDCUser(ctx context.Context, claims *oidcClaims, cf
 		username = fmt.Sprintf("%s-%d", base, i)
 	}
 	isAdmin := cfg.AdminClaim != "" && cfg.AdminClaimValue != "" && claimsHasAdmin(claims, cfg)
+	adminRole := int16(model.UserRoleUser)
+	if isAdmin {
+		// OIDC 管理员映射只授予平台管理员（业务），绝不自动授予后台管理员（运维）。
+		adminRole = model.UserRoleTenantAdmin
+	}
 	hash, err := bcryptRandom()
 	if err != nil {
 		return 0, err
@@ -323,6 +328,7 @@ func (s *OIDCService) upsertOIDCUser(ctx context.Context, claims *oidcClaims, cf
 		Username:           username,
 		PasswordHash:       hash, // 随机不可知 → 本地无法密码登录
 		IsAdmin:            isAdmin,
+		AdminRole:          adminRole,
 		Status:             1,
 		MustChangePassword: false,
 		Email:              &email,
@@ -333,7 +339,7 @@ func (s *OIDCService) upsertOIDCUser(ctx context.Context, claims *oidcClaims, cf
 		return 0, err
 	}
 	s.audit.Record(ctx, &nu.ID, "oidc.user_provisioned", "user", &nu.ID,
-		map[string]any{"username": username, "email": email, "is_admin": isAdmin}, "")
+		map[string]any{"username": username, "email": email, "role": adminRole}, "")
 	return nu.ID, nil
 }
 
@@ -413,7 +419,8 @@ func (s *OIDCService) ExchangeToken(ctx context.Context, code string) (*AuthResu
 		UserID:             u.ID,
 		Username:           u.Username,
 		DisplayName:        u.DisplayName,
-		IsAdmin:            u.IsAdmin,
+		IsAdmin:            u.EffectiveAdminRole() != 0,
+		AdminRole:          u.EffectiveAdminRole(),
 		MustChangePassword: u.MustChangePassword,
 	}, nil
 }

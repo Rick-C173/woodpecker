@@ -3,7 +3,7 @@
  * - 侧栏变体按路由切换：用户侧（知识库 / 最近访问 / 个人）↔ /admin/*（管理侧三组导航），
  *   双栏不嵌套；折叠动画为 demo 批准模式——宽度过渡 + 文字 max-width 收起，
  *   图标位置两态恒定（padding/图标/行高不变），无跳动。
- * - 顶栏：命令面板入口（Ctrl+K）+ 面包屑（深度 ≥2 且有跳转意义才展示）+ 明暗切换。
+ * - 顶栏：命令面板入口（Ctrl+K）+ 面包屑（深度 ≥2 且有跳转意义才展示）；明暗切换收进用户菜单。
  * - 侧栏底部用户菜单：修改密码 / 外观（明暗·配色·密度）/ 退出登录。
  * - 管理端密度：AdminShell 内局部 data-density='compact' 覆盖，不落盘。
  */
@@ -32,14 +32,16 @@ import { toast } from 'sonner';
 import { useUiStore } from '@/stores/ui-store';
 import { useAuth } from '@/hooks/use-auth';
 import { useKbsList } from '@/hooks/use-kbs';
-import { isLoggedIn } from '@/lib/auth';
+import { adminRoleOf, isLoggedIn } from '@/lib/auth';
 import { clearAvatarCache } from '@/lib/avatar';
+import { clearKbIconCache } from '@/lib/kb-icon';
 import { displayNameOf } from '@/lib/display';
 import { getRecentKbIds } from '@/lib/recent-kbs';
 import type { components } from '@/api/schema';
 import { UserAvatar } from '@/components/shared/user-avatar';
+import { KbAvatar } from '@/components/shared/kb-avatar';
 import { useTheme, THEME_PREFERENCES } from '@/components/theme/theme-provider';
-import { ThemeToggleButton, PaletteDots } from '@/components/theme/theme-controls';
+import { PaletteDots } from '@/components/theme/theme-controls';
 import { DensityProvider, useDensity } from '@/components/theme/density-provider';
 import { DENSITIES, densityLabel } from '@/components/theme/density';
 import {
@@ -57,7 +59,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
-import { ADMIN_NAV_GROUPS, ADMIN_LABELS } from './admin-shell';
+import { adminNavGroups, adminHomeFor, ADMIN_LABELS } from './admin-shell';
 import { cn } from '@/lib/utils';
 
 /** 侧栏知识库导航最多展示数（更多走 /kbs 列表页）。 */
@@ -99,6 +101,7 @@ function CollapsibleSpan({
 function NavRow({
   to,
   icon: Icon,
+  leading,
   label,
   collapsed,
   end,
@@ -108,6 +111,8 @@ function NavRow({
 }: {
   to: string;
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
+  /** 自定义图标位（如知识库自定义图标）；提供时替代 icon。 */
+  leading?: React.ReactNode;
   label: string;
   collapsed: boolean;
   end?: boolean;
@@ -133,7 +138,7 @@ function NavRow({
           )
         }
       >
-        <Icon className="size-4 shrink-0" aria-hidden={true} />
+        {leading ?? <Icon className="size-4 shrink-0" aria-hidden={true} />}
         <CollapsibleSpan collapsed={collapsed}>{label}</CollapsibleSpan>
       </NavLink>
       {quickTo && quickLabel ? (
@@ -202,7 +207,7 @@ function breadcrumbsFor(
   if (m) return [{ label: '知识库', to: '/kbs' }, { label: '知识库详情' }];
   if (pathname.startsWith('/admin')) {
     const label = ADMIN_LABELS[pathname];
-    return label ? [{ label: '管理后台', to: '/admin/users' }, { label }] : [{ label: '管理后台' }];
+    return label ? [{ label: '管理后台', to: '/admin' }, { label }] : [{ label: '管理后台' }];
   }
   return null;
 }
@@ -286,6 +291,7 @@ function ShellInner() {
 
   const handleLogout = () => {
     clearAvatarCache(); // 头像 object URL 与登录态同生命周期，避免下一账号看到上一账号头像
+    clearKbIconCache();
     logout();
     toast.success('已退出登录');
     navigate('/login', { replace: true });
@@ -293,6 +299,10 @@ function ShellInner() {
 
   // 展示名：昵称优先，未设置回退登录名（资料页保存后经 updateAuthUser 即时刷新）
   const displayName = displayNameOf(user);
+  const role = adminRoleOf(user);
+  const roleName = role === 1 ? '后台管理员' : role === 2 ? '平台管理员' : '普通用户';
+  const navGroups = adminNavGroups(role === 1 ? 'sysadmin' : role === 2 ? 'tenant_admin' : null);
+  const adminHome = adminHomeFor(role === 1 ? 'sysadmin' : role === 2 ? 'tenant_admin' : null);
 
   return (
     <div className="flex h-screen bg-[var(--background)] text-[var(--foreground)]">
@@ -349,7 +359,7 @@ function ShellInner() {
           {isAdminRoute ? (
             <>
               <NavRow to="/kbs" icon={ArrowLeft} label="返回知识库" collapsed={collapsed} />
-              {ADMIN_NAV_GROUPS.map((group) => (
+              {navGroups.map((group) => (
                 <div key={group.label}>
                   <NavGroup label={group.label} collapsed={collapsed} />
                   {group.items.map((item) => (
@@ -380,6 +390,15 @@ function ShellInner() {
                         key={kb.id}
                         to={`/kbs/${kb.id}`}
                         icon={BookMarked}
+                        leading={
+                          <KbAvatar
+                            kbId={kb.id}
+                            name={kb.name}
+                            icon={kb.icon}
+                            size={18}
+                            className="rounded-[4px]"
+                          />
+                        }
                         label={kb.name ?? ''}
                         collapsed={collapsed}
                         quickTo={`/chat?kb=${kb.id}`}
@@ -397,10 +416,10 @@ function ShellInner() {
                   )}
                 </>
               )}
-              {user?.is_admin && (
+              {role !== 0 && (
                 <>
                   <NavGroup label="管理" collapsed={collapsed} />
-                  <NavRow to="/admin/users" icon={ShieldCheck} label="管理后台" collapsed={collapsed} />
+                  <NavRow to={adminHome} icon={ShieldCheck} label="管理后台" collapsed={collapsed} />
                 </>
               )}
             </>
@@ -428,7 +447,7 @@ function ShellInner() {
                     {displayName}
                   </CollapsibleSpan>
                   <CollapsibleSpan collapsed={collapsed} className="block text-[11px] leading-tight text-[var(--muted)]">
-                    {user?.is_admin ? '系统管理员' : '普通用户'}
+                    {roleName}
                   </CollapsibleSpan>
                 </span>
                 <ChevronUp
@@ -442,7 +461,7 @@ function ShellInner() {
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="start" className="w-64">
               <DropdownMenuLabel>
-                {displayName} · {user?.is_admin ? '系统管理员' : '普通用户'}
+                {displayName} · {roleName}
               </DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => navigate('/settings/profile')}>
                 <UserRound aria-hidden />
@@ -524,9 +543,6 @@ function ShellInner() {
               </BreadcrumbList>
             </Breadcrumb>
           )}
-          <div className="ml-auto flex items-center">
-            <ThemeToggleButton />
-          </div>
         </header>
         <main className="min-w-0 flex-1 overflow-auto">
           <Outlet />

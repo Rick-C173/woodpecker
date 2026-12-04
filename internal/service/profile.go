@@ -133,7 +133,8 @@ type ProfileItem struct {
 	EmailCodeExpiresAt *time.Time `json:"email_code_expires_at"` // 待验证验证码的过期时间
 	Phone              *string    `json:"phone"`                 // 手机号（登录身份之一）
 	HasAvatar          bool       `json:"has_avatar"`
-	IsAdmin            bool       `json:"is_admin"`
+	IsAdmin            bool       `json:"is_admin"`    // 兼容：role != 0
+	AdminRole          int16      `json:"role"`        // 0=普通用户 1=后台管理员 2=平台管理员
 	AuthSource         int16      `json:"auth_source"` // 1=本地密码 2=OIDC
 	CreatedAt          time.Time  `json:"created_at"`
 }
@@ -190,7 +191,8 @@ func toItem(u *model.User, hasAvatar bool) *ProfileItem {
 		EmailCodeExpiresAt: u.EmailCodeExpiresAt,
 		Phone:              u.Phone,
 		HasAvatar:          hasAvatar,
-		IsAdmin:            u.IsAdmin,
+		IsAdmin:            u.EffectiveAdminRole() != 0,
+		AdminRole:          u.EffectiveAdminRole(),
 		AuthSource:         u.AuthSource,
 		CreatedAt:          u.CreatedAt,
 	}

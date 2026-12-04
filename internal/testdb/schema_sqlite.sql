@@ -14,6 +14,7 @@ CREATE TABLE users (
     password_hash         TEXT    NOT NULL,
     email                 TEXT,
     is_admin              INTEGER NOT NULL DEFAULT 0,
+    admin_role            INTEGER NOT NULL DEFAULT 0,
     status                INTEGER NOT NULL DEFAULT 1,
     must_change_password  INTEGER NOT NULL DEFAULT 0,
     token_version         INTEGER NOT NULL DEFAULT 0,
@@ -73,6 +74,15 @@ CREATE TABLE knowledge_bases (
     embedding_entry_id INTEGER REFERENCES model_entries(id) ON DELETE SET NULL,
     created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE kb_icons (
+    kb_id      INTEGER PRIMARY KEY REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    data       BLOB,
+    icon_key   TEXT,
+    color      TEXT,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (data IS NOT NULL OR icon_key IS NOT NULL)
 );
 
 CREATE TABLE kb_members (

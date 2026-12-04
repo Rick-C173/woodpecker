@@ -4097,6 +4097,75 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/kbs/{kb}/documents/{doc}/files/{file}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 预览文档内单个文件
+         * @description 返回文件文本内容（≤512KB，超出截断并标记 truncated）。
+         *
+         *     来源：upload 类型优先原始文件（source=raw）；git/url 类型无原文，按分块拼接入库索引快照（source=indexed）。
+         *     HTML 原文由前端 sandbox iframe 渲染，服务端不做内联渲染。
+         *
+         *     权限：库成员（R6：非成员按 KBAccess 规则 404）。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                    /** @description 文档 ID */
+                    doc: number;
+                    /** @description 文件记录 ID */
+                    file: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.FilePreview"];
+                    };
+                };
+                /** @description 文档/文件不存在或暂无可预览内容 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 文件未索引或为二进制 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/kbs/{kb}/documents/{doc}/pinned": {
         parameters: {
             query?: never;
@@ -4829,6 +4898,238 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/v1/kbs/{kb}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取知识库图标
+         * @description 返回 256×256 PNG；未设置返回 404（前端回退名称首字母）。
+         *     带 ETag 与 Cache-Control: private，浏览器重复加载走 304。
+         *
+         *     权限：库成员（含全员可见库的登录访客；非成员按 KBAccess 规则 404）。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description image/png */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/png": string;
+                    };
+                };
+                /** @description 知识库不存在或未设置图标 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/png": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        /**
+         * 上传知识库图标（管理员/库管理者）
+         * @description multipart 字段 file；服务端居中裁剪并缩放为 256×256 PNG 入库。原图 ≤1MB，支持 PNG/JPEG/GIF/WebP。
+         *
+         *     权限：管理员或库内管理者（owner）。
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /**
+                         * Format: binary
+                         * @description 图标图片
+                         */
+                        file: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            has_icon?: boolean;
+                        };
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 图片超过 1MB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description VALIDATION_FAILED 非图片或尺寸超限 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        /**
+         * 移除知识库图标（管理员/库管理者）
+         * @description 移除后前端回退名称首字母；未设置时删除为幂等成功。
+         *
+         *     权限：管理员或库内管理者（owner）。
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            has_icon?: boolean;
+                        };
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kbs/{kb}/icon/builtin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 设置内置图标（管理员/库管理者）
+         * @description 从内置图标库选择（key 白名单）并指定颜色（#RRGGBB）；服务端只存 key/color，由前端渲染。
+         *
+         *     权限：管理员或库内管理者（owner）。
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description 知识库 ID */
+                    kb: number;
+                };
+                cookie?: never;
+            };
+            /** @description 内置图标 key 与颜色 */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        color?: string;
+                        key?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            icon?: components["schemas"]["service.KBIconInfo"];
+                        };
+                    };
+                };
+                /** @description 知识库不存在 */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description key 或颜色非法 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/kbs/{kb}/members": {
@@ -6020,6 +6321,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 创建后台管理员与平台管理员（一次性）
+         * @description 仅 BOOTSTRAP_MODE=web 且系统无管理员时可用；必须携带一次性 token。
+         *     两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            /** @description 引导 token 与两个管理员账号 */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["handler.bootstrapReq"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message?: string;
+                        };
+                    };
+                };
+                /** @description 未启用引导 / token 无效 / 系统已初始化 */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 账号密码或邮箱格式非法 */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 首次引导状态
+         * @description 返回部署的引导模式与是否仍需初始化；不返回 token 或账号信息。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["service.BootstrapStatus"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -6212,6 +6617,16 @@ export interface components {
             /** @enum {string} */
             kind: "token" | "ssh";
             secret: string;
+        };
+        "handler.bootstrapAccountReq": {
+            email?: string;
+            password: string;
+            username: string;
+        };
+        "handler.bootstrapReq": {
+            sysadmin: components["schemas"]["handler.bootstrapAccountReq"];
+            tenant_admin: components["schemas"]["handler.bootstrapAccountReq"];
+            token: string;
         };
         "handler.changePasswordReq": {
             new_password: string;
@@ -6467,7 +6882,7 @@ export interface components {
             email?: string;
             /** @description 用户 ID */
             id?: number;
-            /** @description 是否管理员 */
+            /** @description 兼容：role != 0 */
             is_admin?: boolean;
             /** @description 所属知识库数量 */
             kb_count?: number;
@@ -6475,6 +6890,8 @@ export interface components {
             must_change_password?: boolean;
             /** @description 手机号（登录身份之一，可空） */
             phone?: string;
+            /** @description 0=普通用户 1=后台管理员 2=平台管理员 */
+            role?: number;
             /** @description 1=启用 2=禁用 */
             status?: number;
             /** @description 登录名（唯一，不可修改） */
@@ -6483,16 +6900,25 @@ export interface components {
         "service.AuthResult": {
             /** @description 昵称（空=未设置，前端回退显示登录名） */
             display_name?: string;
-            /** @description 是否管理员 */
+            /** @description 兼容字段：role != 0 */
             is_admin?: boolean;
             /** @description 首登强制改密标记：true 时除改密接口外一律 403 AUTH_07 */
             must_change_password?: boolean;
+            /** @description 0=普通用户 1=后台管理员 2=平台管理员 */
+            role?: number;
             /** @description JWT，后续请求以 Authorization: Bearer <token> 携带 */
             token?: string;
             /** @description 用户 ID */
             user_id?: number;
             /** @description 用户名 */
             username?: string;
+        };
+        "service.BootstrapStatus": {
+            mode?: string;
+            needs_setup?: boolean;
+            sysadmin_count?: number;
+            tenant_admin_count?: number;
+            web_setup_available?: boolean;
         };
         "service.ChatModelCatalog": {
             mine?: components["schemas"]["service.ChatModelItem"][];
@@ -6682,6 +7108,18 @@ export interface components {
             /** @description 点踩原因 1-4：1 答案不相关 / 2 引用错误 / 3 内容过时 / 4 其他 */
             reason?: number;
         };
+        "service.FilePreview": {
+            /** @description 文本内容（已截断到 512KB） */
+            content?: string;
+            /** @description 语言（代码文件按扩展名推断，可能为空） */
+            language?: string;
+            /** @description 仓库内相对路径 / 上传文件名 / 网页标题 */
+            path?: string;
+            /** @description 来源：raw=原始文件，indexed=入库索引快照（git/url 或原文不可用） */
+            source?: string;
+            /** @description 是否因体积上限被截断 */
+            truncated?: boolean;
+        };
         "service.GroupItem": {
             created_at?: string;
             description?: string;
@@ -6738,6 +7176,14 @@ export interface components {
             /** @description owner|editor|member */
             role?: string;
         };
+        "service.KBIconInfo": {
+            /** @description 内置图标颜色 #RRGGBB（kind=builtin） */
+            color?: string;
+            /** @description 内置图标 key（kind=builtin） */
+            key?: string;
+            /** @description 类型：upload=上传图片（走 GET /icon），builtin=内置图标 */
+            kind?: string;
+        };
         "service.KBItem": {
             /** @description 创建时间 RFC3339 UTC */
             created_at?: string;
@@ -6747,6 +7193,10 @@ export interface components {
             description?: string;
             /** @description 库内文档总数 */
             document_count?: number;
+            /** @description 是否已上传自定义图标（无则前端回退首字母） */
+            has_icon?: boolean;
+            /** @description 图标类型与内置图标参数 */
+            icon?: components["schemas"]["service.KBIconInfo"];
             /** @description 知识库 ID */
             id?: number;
             /** @description 请求者在库内的角色：owner=管理者 editor=编辑者 member=成员 org=全员可见只读访客 admin=管理员 */
@@ -6847,11 +7297,14 @@ export interface components {
             /** @description 待验证验证码的过期时间 */
             email_code_expires_at?: string;
             has_avatar?: boolean;
+            /** @description 兼容：role != 0 */
             is_admin?: boolean;
             /** @description 待验证的新邮箱（改绑进行中） */
             pending_email?: string;
             /** @description 手机号（登录身份之一） */
             phone?: string;
+            /** @description 0=普通用户 1=后台管理员 2=平台管理员 */
+            role?: number;
             user_id?: number;
             /** @description 登录名（不可修改） */
             username?: string;

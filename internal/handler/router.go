@@ -21,11 +21,13 @@ type UserLookupRepo interface {
 
 // Deps 组合根注入：main.go 构造 repos/services 后传入（技术选型 §5 分层）。
 type Deps struct {
-	Cfg      *config.Config
-	DB       *gorm.DB
-	Auth     *AuthHandler
-	Admin    *AdminUsersHandler
-	KB       *KBHandler
+	Cfg   *config.Config
+	DB    *gorm.DB
+	Auth  *AuthHandler
+	Admin *AdminUsersHandler
+	KB    *KBHandler
+	// KBIcon 知识库自定义图标（方案 C）；nil=不注册路由（最小组装兼容）
+	KBIcon   *KBIconHandler
 	UserRepo UserLookupRepo
 	Issuer   *jwt.Issuer
 
@@ -58,6 +60,9 @@ type Deps struct {
 
 	// 个人资料（昵称/手机号/邮箱改绑/头像）；nil=不注册路由（最小组装兼容）
 	Profile *ProfileHandler
+
+	// 首次启动引导（env/web）；nil=不注册 setup 端点
+	Setup *SetupHandler
 
 	KBLookup middleware.KBLookup
 	// OnAdminKBAccess 管理员以非成员身份访问库时回调（审计）
@@ -155,7 +160,8 @@ func userLookup(users UserLookupRepo) middleware.UserLookup {
 			Status:             u.Status,
 			TokenVersion:       u.TokenVersion,
 			MustChangePassword: u.MustChangePassword,
-			IsAdmin:            u.IsAdmin,
+			AdminRole:          u.EffectiveAdminRole(),
+			IsAdmin:            u.EffectiveAdminRole() != 0,
 		}, nil
 	}
 }

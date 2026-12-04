@@ -34,7 +34,8 @@ type AdminUserItem struct {
 	DisplayName        string  `json:"display_name"`         // 昵称（空=未设置）
 	Email              *string `json:"email"`                // 邮箱（登录身份之一，可空）
 	Phone              *string `json:"phone"`                // 手机号（登录身份之一，可空）
-	IsAdmin            bool    `json:"is_admin"`             // 是否管理员
+	IsAdmin            bool    `json:"is_admin"`             // 兼容：role != 0
+	AdminRole          int16   `json:"role"`                 // 0=普通用户 1=后台管理员 2=平台管理员
 	Status             int16   `json:"status"`               // 1=启用 2=禁用
 	MustChangePassword bool    `json:"must_change_password"` // 首登强制改密标记
 	KBCount            int64   `json:"kb_count"`             // 所属知识库数量
@@ -58,7 +59,8 @@ func (s *UserAdminService) toItem(ctx context.Context, u *model.User) (*AdminUse
 		DisplayName:        u.DisplayName,
 		Email:              u.Email,
 		Phone:              u.Phone,
-		IsAdmin:            u.IsAdmin,
+		IsAdmin:            u.EffectiveAdminRole() != 0,
+		AdminRole:          u.EffectiveAdminRole(),
 		Status:             u.Status,
 		MustChangePassword: u.MustChangePassword,
 		KBCount:            kbCount,
@@ -109,15 +111,40 @@ func (s *UserAdminService) Create(ctx context.Context, actorID int64, username, 
 		Username:           username,
 		PasswordHash:       hash,
 		IsAdmin:            isAdmin,
+		AdminRole:          model.UserRoleUser,
 		Status:             model.UserStatusActive,
 		MustChangePassword: true,
+	}
+	if isAdmin {
+		// 平台管理员创建的“管理员”只能是平台管理员；sysadmin 仅由启动引导/CLI 产生。
+		u.AdminRole = model.UserRoleTenantAdmin
 	}
 	if err := s.users.Create(ctx, u); err != nil {
 		return "", nil, err
 	}
 	s.audit.Record(ctx, &actorID, "user.create", "user", &u.ID,
-		map[string]any{"username": username, "is_admin": isAdmin}, ip)
+		map[string]any{"username": username, "role": u.AdminRole}, ip)
 	return password, u, nil
+}
+
+// ensureCanManage 平台管理员不可操作后台管理员（防跨角色降级/禁用/重置密码）。
+func (s *UserAdminService) ensureCanManage(ctx context.Context, actorID, targetID int64) error {
+	if actorID == targetID {
+		return nil
+	}
+	actor, err := s.users.GetByID(ctx, actorID)
+	if err != nil {
+		return err
+	}
+	target, err := s.users.GetByID(ctx, targetID)
+	if err != nil {
+		return err
+	}
+	if actor.EffectiveAdminRole() == model.UserRoleTenantAdmin &&
+		target.EffectiveAdminRole() == model.UserRoleSysAdmin {
+		return NewServiceError(CodeForbidden, "平台管理员不能操作后台管理员")
+	}
+	return nil
 }
 
 // SetStatus 禁用/启用（FR-13）：禁用立即踢出（token_version+1），数据保留。
@@ -126,13 +153,17 @@ func (s *UserAdminService) SetStatus(ctx context.Context, actorID, targetID int6
 	if err != nil {
 		return NewServiceError(CodeNotFound, "用户不存在")
 	}
+	if err := s.ensureCanManage(ctx, actorID, targetID); err != nil {
+		return err
+	}
 	if disable {
 		if targetID == actorID {
 			return NewServiceError(CodeUserSelfDisable, "不能禁用自己")
 		}
 		// 只对「当前可用」的管理员做最后一名保护；重复禁用已禁用用户是幂等操作。
 		if target.IsAdmin && target.Status == model.UserStatusActive {
-			admins, err := s.users.CountAdmins(ctx) // 已过滤 status=1（P0-3）
+			role := target.EffectiveAdminRole()
+			admins, err := s.users.CountActiveByRole(ctx, role)
 			if err != nil {
 				return err
 			}
@@ -170,14 +201,23 @@ func (s *UserAdminService) SetAdmin(ctx context.Context, actorID, targetID int64
 	if err != nil {
 		return NewServiceError(CodeNotFound, "用户不存在")
 	}
+	if err := s.ensureCanManage(ctx, actorID, targetID); err != nil {
+		return err
+	}
 	if !makeAdmin && target.IsAdmin {
-		admins, err := s.users.CountAdmins(ctx) // 已过滤 status=1（P0-3）
+		role := target.EffectiveAdminRole()
+		admins, err := s.users.CountActiveByRole(ctx, role)
 		if err != nil {
 			return err
 		}
 		if admins <= 1 {
 			return NewServiceError(CodeUserLastAdmin, "最后一个管理员不可被降级")
 		}
+	}
+	if makeAdmin {
+		target.AdminRole = model.UserRoleTenantAdmin
+	} else {
+		target.AdminRole = model.UserRoleUser
 	}
 	target.IsAdmin = makeAdmin
 	// 权限变化即失效旧 token（审计 P1-2）：middleware 的 adm 取自 JWT claim，
@@ -189,7 +229,7 @@ func (s *UserAdminService) SetAdmin(ctx context.Context, actorID, targetID int64
 		return err
 	}
 	s.audit.Record(ctx, &actorID, "user.set_admin", "user", &targetID,
-		map[string]any{"username": target.Username, "is_admin": makeAdmin}, ip)
+		map[string]any{"username": target.Username, "role": target.AdminRole}, ip)
 	return nil
 }
 
@@ -198,6 +238,9 @@ func (s *UserAdminService) ResetPassword(ctx context.Context, actorID, targetID 
 	target, err := s.users.GetByID(ctx, targetID)
 	if err != nil {
 		return "", NewServiceError(CodeNotFound, "用户不存在")
+	}
+	if err := s.ensureCanManage(ctx, actorID, targetID); err != nil {
+		return "", err
 	}
 	newPw, err := crypto.RandomPassword(s.policy.InitialLen)
 	if err != nil {

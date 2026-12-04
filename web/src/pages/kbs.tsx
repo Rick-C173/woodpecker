@@ -35,6 +35,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
+import { KbAvatar } from '@/components/shared/kb-avatar';
+import { KbIconEditor } from '@/components/shared/kb-icon-editor';
 import { fromNow } from '@/lib/time';
 import { useAuth } from '@/hooks/use-auth';
 import { useCreateKb, useDeleteKb, useKbsList, useUpdateKb } from '@/hooks/use-kbs';
@@ -154,6 +156,13 @@ function KbFormDialog({
               全员可见适合公司规范、新人指南等共享内容；写操作仍按成员角色控制。
             </p>
           </div>
+
+          {editing ? (
+            <div className="space-y-1.5">
+              <Label>图标</Label>
+              <KbIconEditor key={editing.id} kbId={editing.id as number} name={editing.name} icon={editing.icon} />
+            </div>
+          ) : null}
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
@@ -311,12 +320,7 @@ export function KbsPage() {
                 >
                   {/* 标题行只留 avatar + name：名称为语义链接（键盘可达），整卡点击仅指针便捷入口 */}
                   <div className="flex items-start gap-3">
-                    <span
-                      className="flex size-10 shrink-0 items-center justify-center rounded-[var(--radius)] bg-[var(--accent-weak)] text-[15px] font-semibold text-[var(--accent-text)]"
-                      aria-hidden="true"
-                    >
-                      {kb.name?.charAt(0)?.toUpperCase() || 'K'}
-                    </span>
+                    <KbAvatar kbId={kb.id} name={kb.name} icon={kb.icon} size={40} />
                     <h2 className="line-clamp-2 min-w-0 flex-1 text-[15px] font-semibold leading-snug" title={kb.name ?? ''}>
                       <Link
                         to={`/kbs/${kb.id}`}
