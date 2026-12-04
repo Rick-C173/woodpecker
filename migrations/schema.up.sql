@@ -1,6 +1,7 @@
--- Woodpecker 初始表结构（v1 合并基线，2026-11-30 终态 schema，含 M15 API Token）。
---   已合并回基线的 patch：schema_patch_user_profile（用户资料扩展）、
---   schema_patch_document_pinned（文档置顶标记）——原 patch 文件已删除。
+-- Woodpecker 初始表结构（v1 合并基线，2026-12-04 终态 schema，含 P0-P3 改造）。
+--   已合并回基线的 patch（原文件均已删除）：user_profile、document_pinned、admin_roles、
+--   feature_flags、invite_profile、kb_icons、kb_embedding、kb_rerank、notifications、
+--   p2_continuation_token_scope、stage2_chat、chat_user_models。
 -- ⚠ 迁移纪律（migrations.go / 数据库设计.md 头部）：
 --   1. 本文件为基线：功能开发期可临时新增 schema_patch_<feature>.up.sql（"." 字典序小于
 --      "_"，保证基线先执行），功能验证完毕把 patch 内容合并回本文件并删除 patch 文件；
@@ -20,7 +21,8 @@ CREATE TABLE users (
     username             VARCHAR(64)  NOT NULL UNIQUE,
     password_hash        VARCHAR(255) NOT NULL,
     email                VARCHAR(255),                    -- 唯一（部分索引），可空
-    is_admin             BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_admin             BOOLEAN      NOT NULL DEFAULT FALSE, -- 过渡兼容字段，鉴权读 admin_role
+    admin_role           SMALLINT     NOT NULL DEFAULT 0,  -- 0=普通用户 1=后台管理员(sysadmin) 2=平台管理员(tenant_admin) 3=运维员工(ops_viewer，只读)
     status               SMALLINT     NOT NULL DEFAULT 1,  -- 1=启用 2=禁用
     must_change_password BOOLEAN      NOT NULL DEFAULT FALSE,
     token_version        INT          NOT NULL DEFAULT 0,
@@ -44,6 +46,8 @@ CREATE TABLE users (
 CREATE UNIQUE INDEX uq_users_email ON users(email) WHERE email IS NOT NULL;
 -- 手机号唯一：部分唯一索引，允许多个 NULL（与 uq_users_email 同写法）
 CREATE UNIQUE INDEX uq_users_phone ON users(phone) WHERE phone IS NOT NULL;
+-- 管理员角色部分索引（普通用户不占索引空间）
+CREATE INDEX idx_users_admin_role ON users(admin_role) WHERE admin_role <> 0;
 
 -- 用户头像：存库不存文件——每日备份只备份数据库、镜像只持久化上传目录一个卷，
 -- 存文件会漏备份。上传后统一裁剪缩放为 256×256 PNG。
@@ -60,9 +64,12 @@ CREATE TABLE model_services (
     base_url    VARCHAR(500) NOT NULL,
     api_key_enc BYTEA        NOT NULL,
     enabled     BOOLEAN      NOT NULL DEFAULT TRUE,
+    -- NULL=管理员全局服务；非空=用户私有服务（仅 purpose=chat，服务层强制）
+    owner_user_id BIGINT     REFERENCES users(id) ON DELETE CASCADE,
     created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
+CREATE INDEX idx_model_services_owner ON model_services(owner_user_id);
 
 CREATE TABLE model_entries (
     id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -84,8 +91,23 @@ CREATE TABLE knowledge_bases (
     description VARCHAR(500),
     visibility  SMALLINT     NOT NULL DEFAULT 1,
     created_by  BIGINT       NOT NULL REFERENCES users(id),
+    -- 知识库级模型覆盖（NULL=跟随全局默认）：rerank 查询期生效；embedding 切换后需重建索引
+    rerank_entry_id    BIGINT REFERENCES model_entries(id) ON DELETE SET NULL,
+    embedding_entry_id BIGINT REFERENCES model_entries(id) ON DELETE SET NULL,
     created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+-- 知识库自定义图标（方案 C：上传图片 或 内置图标）：与 user_avatars 同模式存库，
+-- 独立表避免知识库列表查询带 BLOB。data 非空=上传图片（256×256 PNG）；
+-- icon_key 非空=内置图标（前端按 key 渲染）。
+CREATE TABLE kb_icons (
+    kb_id      BIGINT PRIMARY KEY REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+    data       BYTEA,
+    icon_key   VARCHAR(50),
+    color      VARCHAR(20),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (data IS NOT NULL OR icon_key IS NOT NULL)
 );
 
 CREATE TABLE kb_members (
@@ -144,6 +166,11 @@ CREATE TABLE invites (
     send_status  SMALLINT     NOT NULL DEFAULT 3,       -- 1=已发送 2=发送失败 3=未发送（SMTP 未配置）
     send_error   TEXT,
     send_count   INT          NOT NULL DEFAULT 0,       -- 实际发送尝试次数
+    -- 邀请时确定的目标用户资料（受邀人只需设置密码）；角色仅允许普通用户(0)或平台管理员(2)
+    admin_role   SMALLINT     NOT NULL DEFAULT 0,
+    username     VARCHAR(64)  NOT NULL DEFAULT '',
+    display_name VARCHAR(64)  NOT NULL DEFAULT '',
+    phone        VARCHAR(32)  NOT NULL DEFAULT '',
     created_by   BIGINT       NOT NULL REFERENCES users(id),
     created_at   TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at   TIMESTAMPTZ  NOT NULL DEFAULT now()
@@ -212,6 +239,8 @@ CREATE TABLE chunks (
     line_end     INT,
     heading_path TEXT,
     embedding   vector(1024) NOT NULL,
+    -- 生成该分块的向量模型条目；切换知识库向量模型后按此重建索引
+    embedding_entry_id BIGINT REFERENCES model_entries(id) ON DELETE SET NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT chunks_document_id_file_path_chunk_index_key
@@ -221,6 +250,7 @@ CREATE INDEX idx_chunks_hnsw ON chunks
     USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64);
 CREATE INDEX idx_chunks_trgm ON chunks USING gin (content gin_trgm_ops);
 CREATE INDEX idx_chunks_kb ON chunks(kb_id);
+CREATE INDEX idx_chunks_kb_embedding_entry ON chunks(kb_id, embedding_entry_id);
 
 CREATE TABLE conversations (
     id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -238,11 +268,14 @@ CREATE TABLE messages (
     role            SMALLINT NOT NULL, -- 1=user 2=assistant
     content         TEXT     NOT NULL,
     interrupted     BOOLEAN  NOT NULL DEFAULT FALSE,
+    continuing      BOOLEAN  NOT NULL DEFAULT FALSE, -- 继续生成占位（P2-A，流式期间防重复发送）
     prompt_tokens     INT,
     completion_tokens INT,
     -- 「本次回答所用模型」快照引用；条目下线置空，溯源由 message_citations 承担。
     -- ON DELETE SET NULL：否则删除被引用过的模型条目会外键冲突 500。
     model_entry_id  BIGINT REFERENCES model_entries(id) ON DELETE SET NULL,
+    -- 生成该回答所用的 prompt 模板版本（如 v2）；空=更早的历史消息
+    prompt_version  VARCHAR(16),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_messages_conv ON messages(conversation_id, created_at);
@@ -252,6 +285,9 @@ CREATE TABLE message_citations (
     message_id  BIGINT   NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     document_id BIGINT,
     seq         INT      NOT NULL,
+    -- 正文 [n] 的原始资料编号（1 基）：Seq 按正文出现顺序重编号，与正文编号脱钩；
+    -- 历史数据 0 = 未知（前端降级为正文推断）
+    source_index INT     NOT NULL DEFAULT 0,
     chunk_id    BIGINT,
     file_path   VARCHAR(1000),
     line_start  INT,
@@ -321,17 +357,53 @@ CREATE TABLE settings (
 -- 个人 API Token（机器访问凭证，脚本/CI/CLI 鉴权；MCP Server 前置依赖）：
 -- 仅存 SHA-256 哈希（明文 wpk_<64hex> 仅创建响应返回一次）；prefix 为 64hex 前 8 字符
 -- （列表展示时拼 wpk_ 前缀）；token 权限=所属用户本人权限，禁用即时失效；
--- 不受 users.token_version 影响（改密不使机器凭证失效）。MVP 无细粒度 scope（二期扩展）。
+-- 不受 users.token_version 影响（改密不使机器凭证失效）。scope：full=读写 readonly=只读。
 CREATE TABLE api_tokens (
     id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id      BIGINT       NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name         VARCHAR(100) NOT NULL,
     token_hash   CHAR(64)     NOT NULL UNIQUE,
     prefix       CHAR(8)      NOT NULL,
+    scope        VARCHAR(16)  NOT NULL DEFAULT 'full', -- full=读写 readonly=只读（P2-B）
     last_used_at TIMESTAMPTZ,
     expires_at   TIMESTAMPTZ,                 -- NULL=永久
     created_at   TIMESTAMPTZ  NOT NULL DEFAULT now(),
     revoked_at   TIMESTAMPTZ                  -- NULL=有效；软吊销
 );
 CREATE INDEX idx_api_tokens_user ON api_tokens(user_id, created_at DESC);
+
+-- 功能开关（P1）：后台管理员可运行时启停高风险/可选能力。
+-- self_register 从 settings 迁入（settings 键保留一个版本作回退，读取以本表为准）；
+-- 初始值与 internal/service/feature_flags.go 的 defaultFeatureFlags 一致。
+CREATE TABLE feature_flags (
+  key         VARCHAR(64) PRIMARY KEY,
+  enabled     BOOLEAN NOT NULL DEFAULT false,
+  description VARCHAR(255) NOT NULL DEFAULT '',
+  updated_by  BIGINT,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO feature_flags (key, enabled, description) VALUES
+  ('self_register', false, '自助注册（登录页允许自助创建账号）'),
+  ('file_preview', true, '文件预览（文档内文件内容预览）'),
+  ('model_selection', true, '对话模型选择（问答页切换模型）'),
+  ('auto_sync', true, 'Git 定时同步（M14 自动拉取）'),
+  ('mcp', true, 'MCP 服务（/api/v1/mcp 端点）'),
+  ('global_search', true, '全局搜索（顶栏跨域搜索）'),
+  ('feedback', true, '问答反馈（点踩与反馈列表）');
+
+-- 通知中心（P3）：站内通知，按用户隔离；read_at 为空=未读。
+CREATE TABLE notifications (
+    id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id    BIGINT       NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type       VARCHAR(64)  NOT NULL,
+    title      VARCHAR(255) NOT NULL,
+    body       TEXT,
+    link       VARCHAR(512),
+    read_at    TIMESTAMPTZ,
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+CREATE INDEX idx_notifications_user_created ON notifications(user_id, created_at DESC);
+CREATE INDEX idx_notifications_user_unread ON notifications(user_id) WHERE read_at IS NULL;
 

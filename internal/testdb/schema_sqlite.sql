@@ -1,5 +1,5 @@
 -- SQLite 集成测试库全量 schema（仅测试使用，生产仍为 migrations/schema.up.sql）。
--- 与 migrations/schema.up.sql + 全部 schema_patch_*.up.sql 等价翻译：
+-- 与 migrations/schema.up.sql 等价翻译（开发期 patch 已全部合并回基线）：
 --   BIGINT IDENTITY -> INTEGER PRIMARY KEY AUTOINCREMENT
 --   TIMESTAMPTZ     -> DATETIME
 --   JSONB/TEXT[]    -> TEXT
@@ -135,7 +135,11 @@ CREATE TABLE invites (
     accepted_by INTEGER REFERENCES users(id),
     send_status INTEGER NOT NULL DEFAULT 3,
     send_error  TEXT,
-    send_count  INTEGER NOT NULL DEFAULT 0,
+    send_count   INTEGER NOT NULL DEFAULT 0,
+    admin_role   INTEGER NOT NULL DEFAULT 0,
+    username     TEXT    NOT NULL DEFAULT '',
+    display_name TEXT    NOT NULL DEFAULT '',
+    phone        TEXT    NOT NULL DEFAULT '',
     created_by  INTEGER NOT NULL REFERENCES users(id),
     created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -312,13 +316,7 @@ CREATE TABLE api_tokens (
 );
 CREATE INDEX idx_api_tokens_user ON api_tokens(user_id, created_at DESC);
 
--- P1：邀请携带目标用户资料与角色（schema_patch_invite_profile）
-ALTER TABLE invites ADD COLUMN admin_role INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE invites ADD COLUMN username TEXT NOT NULL DEFAULT '';
-ALTER TABLE invites ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
-ALTER TABLE invites ADD COLUMN phone TEXT NOT NULL DEFAULT '';
-
--- P1：功能开关（schema_patch_feature_flags）
+-- P1：功能开关
 CREATE TABLE feature_flags (
     key         TEXT PRIMARY KEY,
     enabled     INTEGER NOT NULL DEFAULT 0,
@@ -327,7 +325,7 @@ CREATE TABLE feature_flags (
     updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- P3：站内通知（schema_patch_notifications）
+-- P3：站内通知
 CREATE TABLE notifications (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
