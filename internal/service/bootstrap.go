@@ -11,6 +11,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 
 	"woodpecker/internal/crypto"
@@ -23,6 +25,28 @@ type BootstrapAccount struct {
 	Username string
 	Email    string
 	Password string
+}
+
+// complete 引导账号至少需要登录名与密码；邮箱可选。
+func (a BootstrapAccount) complete() bool {
+	return strings.TrimSpace(a.Username) != "" && a.Password != ""
+}
+
+// configured 用于区分“完全未配置”和“只填了一部分”。
+func (a BootstrapAccount) configured() bool {
+	return strings.TrimSpace(a.Username) != "" || strings.TrimSpace(a.Email) != "" || a.Password != ""
+}
+
+// missingBootstrapAccounts 列出仍缺失且配置不完整的管理员角色。
+func missingBootstrapAccounts(cfg BootstrapConfig, sysCount, tenantCount int64) []string {
+	var missing []string
+	if sysCount == 0 && !cfg.SysAdmin.complete() {
+		missing = append(missing, "BOOTSTRAP_SYSADMIN_USERNAME/PASSWORD")
+	}
+	if tenantCount == 0 && !cfg.TenantAdmin.complete() {
+		missing = append(missing, "BOOTSTRAP_TENANT_ADMIN_USERNAME/PASSWORD")
+	}
+	return missing
 }
 
 // BootstrapConfig 引导配置（由 config.Config 映射，避免 service 依赖 config 包）。
@@ -64,6 +88,11 @@ func NewBootstrapService(users BootstrapRepo, audit *AuditService, cfg Bootstrap
 	return &BootstrapService{users: users, audit: audit, policy: DefaultPasswordPolicy(), cfg: cfg}
 }
 
+// mode 引导模式统一去空白并转小写，与 config.Validate 的容忍口径保持一致。
+func (s *BootstrapService) mode() string {
+	return strings.ToLower(strings.TrimSpace(s.cfg.Mode))
+}
+
 // SetPolicy 注入密码策略（与登录/管理端保持一致）。
 func (s *BootstrapService) SetPolicy(p PasswordPolicy) { s.policy = p }
 
@@ -81,7 +110,7 @@ func (s *BootstrapService) Status(ctx context.Context) (*BootstrapStatus, error)
 	if err != nil {
 		return nil, err
 	}
-	web := s.cfg.Mode == "web" && total == 0
+	web := s.mode() == "web" && total == 0
 	return &BootstrapStatus{
 		Mode:              s.cfg.Mode,
 		NeedsSetup:        web || sys == 0 || tenant == 0,
@@ -93,7 +122,7 @@ func (s *BootstrapService) Status(ctx context.Context) (*BootstrapStatus, error)
 
 // EnsureFromEnv env 模式启动钩子：只创建缺失的角色；已有角色不覆盖。
 func (s *BootstrapService) EnsureFromEnv(ctx context.Context) error {
-	if s.cfg.Mode != "env" {
+	if s.mode() != "env" {
 		return nil
 	}
 	sys, err := s.users.CountActiveByRole(ctx, model.UserRoleSysAdmin)
@@ -107,21 +136,51 @@ func (s *BootstrapService) EnsureFromEnv(ctx context.Context) error {
 	if sys > 0 && tenant > 0 {
 		return nil
 	}
+	// 已填写但不完整通常是部署笔误，应明确报错；完全未配置的升级库则在下面告警跳过。
+	if sys == 0 && s.cfg.SysAdmin.configured() && !s.cfg.SysAdmin.complete() {
+		return errors.New("BOOTSTRAP_SYSADMIN_* 配置不完整：登录名与密码必须同时提供；如不创建后台管理员，请清空该组配置或改用 BOOTSTRAP_MODE=disabled")
+	}
+	if tenant == 0 && s.cfg.TenantAdmin.configured() && !s.cfg.TenantAdmin.complete() {
+		return errors.New("BOOTSTRAP_TENANT_ADMIN_* 配置不完整：登录名与密码必须同时提供；如不创建平台管理员，请清空该组配置或改用 BOOTSTRAP_MODE=disabled")
+	}
+	// 区分全新空库与已有用户的升级库：
+	//   - 空库缺任一账号配置：快速失败，提示完整的初始化方式，避免用空密码/半套管理员启动；
+	//   - 已有用户但只缺某类管理员：未配置对应账号时告警跳过，不能因此让整个升级无法启动。
+	total, err := s.users.Count(ctx)
+	if err != nil {
+		return err
+	}
+	if total == 0 {
+		if missing := missingBootstrapAccounts(s.cfg, sys, tenant); len(missing) > 0 {
+			return fmt.Errorf("首次启动引导配置不完整：%s；请配置完整的 BOOTSTRAP_SYSADMIN_* 与 BOOTSTRAP_TENANT_ADMIN_*，或改用 BOOTSTRAP_MODE=web/disabled（参考 .env.example）", strings.Join(missing, "、"))
+		}
+	}
 	var accounts []struct {
 		acc  BootstrapAccount
 		role int16
 	}
 	if sys == 0 {
-		accounts = append(accounts, struct {
-			acc  BootstrapAccount
-			role int16
-		}{s.cfg.SysAdmin, model.UserRoleSysAdmin})
+		if !s.cfg.SysAdmin.complete() {
+			slog.Warn("缺少后台管理员，且未配置 BOOTSTRAP_SYSADMIN_*；本次跳过创建，可稍后用 adminctl 或补齐配置处理")
+		} else {
+			accounts = append(accounts, struct {
+				acc  BootstrapAccount
+				role int16
+			}{s.cfg.SysAdmin, model.UserRoleSysAdmin})
+		}
 	}
 	if tenant == 0 {
-		accounts = append(accounts, struct {
-			acc  BootstrapAccount
-			role int16
-		}{s.cfg.TenantAdmin, model.UserRoleTenantAdmin})
+		if !s.cfg.TenantAdmin.complete() {
+			slog.Warn("缺少平台管理员，且未配置 BOOTSTRAP_TENANT_ADMIN_*；本次跳过创建，可稍后用 adminctl 或补齐配置处理")
+		} else {
+			accounts = append(accounts, struct {
+				acc  BootstrapAccount
+				role int16
+			}{s.cfg.TenantAdmin, model.UserRoleTenantAdmin})
+		}
+	}
+	if len(accounts) == 0 {
+		return nil
 	}
 	users := make([]*model.User, 0, len(accounts))
 	for _, item := range accounts {
@@ -138,9 +197,9 @@ func (s *BootstrapService) EnsureFromEnv(ctx context.Context) error {
 	return nil
 }
 
-// BootstrapWeb web 模式：一次性 token + 无任何管理员，原子创建两个账号。
+// BootstrapWeb web 模式：一次性 token + 零用户空库，原子创建两个管理员账号。
 func (s *BootstrapService) BootstrapWeb(ctx context.Context, token string, sys, tenant BootstrapAccount, ip string) error {
-	if s.cfg.Mode != "web" {
+	if s.mode() != "web" {
 		return NewServiceError(CodeForbidden, "当前部署未启用 Web 首次引导")
 	}
 	if s.cfg.Token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.Token)) != 1 {

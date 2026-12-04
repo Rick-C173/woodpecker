@@ -253,7 +253,10 @@ func TestAuthHandlerFlows(t *testing.T) {
 	assert.Equal(t, 403, sc)
 	assert.Equal(t, "AUTH_005", jcode(t, body))
 
-	// 管理员建用户
+	// 管理员建用户（root 是旧注册兼容出的 sysadmin，业务接口需切换为平台管理员）
+	h.env.Users.Mutate("root", func(u *model.User) { u.AdminRole = model.UserRoleTenantAdmin })
+	_, body = post(t, h.ts, "/api/v1/auth/login", "", map[string]any{"username": "root", "password": "password8"})
+	rootToken, _ = body["token"].(string)
 	sc, body = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "dev01"})
 	assert.Equal(t, 201, sc)
 	initial, _ := body["initial_password"].(string)
@@ -307,7 +310,7 @@ func TestAuthHandlerFlows(t *testing.T) {
 
 func TestAdminUserHandlerFlows(t *testing.T) {
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	rootID := int64(body["user_id"].(float64))
 
@@ -353,6 +356,35 @@ func TestAdminUserHandlerFlows(t *testing.T) {
 	assert.Equal(t, "USER_001", jcode(t, body))
 }
 
+// registerTenantAdminForTest 创建测试用平台管理员并返回登录响应。
+// 旧注册接口在测试环境仍保留“首个用户为管理员”的兼容行为，但其角色为 sysadmin；
+// 需要调用用户/模型/反馈等业务管理接口的夹具必须显式使用 tenant_admin。
+func registerTenantAdminForTest(t *testing.T, h *hEnv) map[string]any {
+	t.Helper()
+	const (
+		username = "root"
+		password = "password8"
+	)
+	sc, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{
+		"username": username, "password": password,
+	})
+	require.Equal(t, 201, sc, body)
+	user := h.env.Users.Snapshot(username)
+	require.NotNil(t, user)
+	h.env.Users.Mutate(username, func(u *model.User) {
+		u.AdminRole = model.UserRoleTenantAdmin
+		u.IsAdmin = true
+	})
+	token := loginToken(t, h.ts, username, password)
+	require.NotEmpty(t, token)
+	return map[string]any{
+		"token":    token,
+		"user_id":  float64(user.ID),
+		"role":     float64(model.UserRoleTenantAdmin),
+		"username": username,
+	}
+}
+
 func i64(v int64) string { return strconv.FormatInt(v, 10) }
 
 // TestAuthBindFailures 注册与改密的请求体绑定失败分支（边界：非法/缺字段）。
@@ -381,7 +413,7 @@ func TestAuthBindFailures(t *testing.T) {
 // TestAdminListPaginationBounds 管理员列表分页参数归一化（边界值）。
 func TestAdminListPaginationBounds(t *testing.T) {
 	h := setup(t)
-	_, _ = post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	registerTenantAdminForTest(t, h)
 	token := loginToken(t, h.ts, "root", "password8")
 
 	// page=0 / page_size 超上限 101 → 归一化 page=1、page_size=20
@@ -412,7 +444,7 @@ func TestAdminListPaginationBounds(t *testing.T) {
 // TestAdminBindFailures 创建用户与重置密码的绑定失败分支。
 func TestAdminBindFailures(t *testing.T) {
 	h := setup(t)
-	_, _ = post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	registerTenantAdminForTest(t, h)
 	token := loginToken(t, h.ts, "root", "password8")
 
 	// 创建用户：非 JSON / 缺用户名 → 422 请求校验

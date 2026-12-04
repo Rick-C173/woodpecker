@@ -17,7 +17,7 @@ import (
 func newBoundaryEnv(t *testing.T) (*hEnv, string) {
 	t.Helper()
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	token, _ := body["token"].(string)
 	require.NotEmpty(t, token)
 	return h, token
@@ -163,7 +163,10 @@ func TestBoundarySearchQuery(t *testing.T) {
 // ---- 审计时间窗边界（from==to 空窗、from>to 逆序、非法格式） ----
 
 func TestBoundaryAuditTimeWindow(t *testing.T) {
-	h, token := newBoundaryEnv(t)
+	h := setup(t)
+	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	token, _ := body["token"].(string)
+	require.NotEmpty(t, token)
 	_, _ = post(t, h.ts, "/api/v1/kbs", token, map[string]any{"name": "边界库"}) // 产生一条 kb.create
 
 	// from==to → 排他窗口为空

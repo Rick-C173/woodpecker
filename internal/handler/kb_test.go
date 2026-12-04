@@ -40,7 +40,7 @@ func loginReadyToken(t *testing.T, ts *httptest.Server, username, initial, newPa
 
 func TestKBAdminCRUDAndVisibility(t *testing.T) {
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 
 	// 建库
@@ -124,7 +124,7 @@ func TestKBAdminCRUDAndVisibility(t *testing.T) {
 
 func TestKBMembersFlows(t *testing.T) {
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	_, body = post(t, h.ts, "/api/v1/kbs", rootToken, map[string]any{"name": "权限测试库"})
 	kbID := int64(body["id"].(float64))

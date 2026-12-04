@@ -23,9 +23,8 @@ func TestM2KnowledgeBaseAndMembers(t *testing.T) {
 	e := setup(t)
 
 	// 管理员引导 + 普通用户
-	sc, body := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc, body)
-	rootToken, _ := body["token"].(string)
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, body := 0, map[string]any{}
 
 	sc, body = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "dev", "password": "dev-pass-123"})
 	require.Equal(t, 201, sc, body)

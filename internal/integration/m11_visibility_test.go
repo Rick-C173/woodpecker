@@ -16,10 +16,9 @@ import (
 func TestM11VisibilityAndOwnerGrant(t *testing.T) {
 	e := setup(t)
 
-	// 1. bootstrap + 建库（私有缺省 / org 显式）
-	sc, sb := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc, sb)
-	rootToken, _ := sb["token"].(string)
+	// 1. 管理员 + 建库（私有缺省 / org 显式）
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, sb := 0, map[string]any{}
 
 	sc, sb = e.call(t, "POST", "/api/v1/kbs", rootToken, map[string]any{"name": "私有项目库"})
 	require.Equal(t, 201, sc, sb)

@@ -79,12 +79,11 @@ func TestProfileAuthRequired(t *testing.T) {
 // TestProfileFlow 昵称 / 资料 / 手机号 / 三方式登录 / 头像的完整 HTTP 流。
 func TestProfileFlow(t *testing.T) {
 	h := setup(t)
-	sc, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc)
+	body := registerTenantAdminForTest(t, h)
 	token := body["token"].(string)
 
 	// GET /me：新账号昵称为空、无头像
-	sc, body = get(t, h.ts, "/api/v1/auth/me", token)
+	sc, body := get(t, h.ts, "/api/v1/auth/me", token)
 	require.Equal(t, 200, sc)
 	assert.Equal(t, "root", body["username"])
 	assert.Empty(t, body["display_name"])
@@ -199,7 +198,7 @@ func TestProfileEmailChangeNotConfigured(t *testing.T) {
 // TestProfileMustChangePasswordGate 首登未改密：资料读取放行（白名单），修改被拦（AUTH_07）。
 func TestProfileMustChangePasswordGate(t *testing.T) {
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken := body["token"].(string)
 
 	sc, _ := post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "newbie", "password": "nb-pass-8"})

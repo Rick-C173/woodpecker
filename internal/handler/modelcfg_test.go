@@ -203,7 +203,7 @@ func TestMCChatModelsUserFlow(t *testing.T) {
 func mcSetupHandler(t *testing.T) *hEnv {
 	t.Helper()
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	require.NotEmpty(t, rootToken)
 	h.rootToken = rootToken

@@ -13,9 +13,18 @@ import (
 func newAdminEnv(t *testing.T) (*hEnv, string) {
 	t.Helper()
 	h := setup(t)
+	// 系统设置/全量审计归 sysadmin；反馈用例在同夹具中单独换成平台管理员。
 	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
 	token, _ := body["token"].(string)
 	require.NotEmpty(t, token)
+	return h, token
+}
+
+func newTenantAdminEnv(t *testing.T) (*hEnv, string) {
+	t.Helper()
+	h := setup(t)
+	body := registerTenantAdminForTest(t, h)
+	token, _ := body["token"].(string)
 	return h, token
 }
 
@@ -50,8 +59,8 @@ func TestSettingsAPI(t *testing.T) {
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "VALIDATION_FAILED", jcode(t, body))
 
-	// 非管理员 → 403
-	_, _ = post(t, h.ts, "/api/v1/admin/users", token, map[string]any{"username": "staff", "password": "staff-pass-1"})
+	// 非管理员 → 403（用户由测试仓储直接准备；sysadmin 不再能调用旧用户管理接口）
+	h.env.SeedUser(t, "staff", "staff-pass-1", false)
 	staffToken := loginReadyToken(t, h.ts, "staff", "staff-pass-1", "staff-pass-2")
 	sc, _ = get(t, h.ts, "/api/v1/admin/settings", staffToken)
 	assert.Equal(t, 403, sc)
@@ -114,7 +123,7 @@ func TestAuditLogsAPI(t *testing.T) {
 }
 
 func TestFeedbacksAPI(t *testing.T) {
-	h, token := newAdminEnv(t)
+	h, token := newTenantAdminEnv(t)
 	h.feedbackRepo.Rows = []repo.FeedbackAdminRow{
 		{ID: 1, MessageID: 11, ConvID: 5, KBID: 1, Reason: 1, Username: "alice", MessageText: "回答一", CreatedAt: time.Now().Add(-time.Hour)},
 		{ID: 2, MessageID: 12, ConvID: 5, KBID: 1, Reason: 4, Username: "bob", MessageText: "回答二", CreatedAt: time.Now()},

@@ -31,11 +31,9 @@ func inviteByToken(t *testing.T, link string) string {
 func TestM10InviteAcceptance(t *testing.T) {
 	e := setup(t)
 
-	// 1. bootstrap：首个注册管理员
-	sc, sb := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc, sb)
-	rootToken, _ := sb["token"].(string)
-	require.NotEmpty(t, rootToken)
+	// 1. 平台管理员（邀请与用户管理归平台域）
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, sb := 0, map[string]any{}
 
 	// 2. 非管理员不能邀请 → 403
 	sc, sb = e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "plain", "password": "password8"})
@@ -230,9 +228,8 @@ func fiftyOne() []string {
 func TestM10EmailSettings(t *testing.T) {
 	e := setup(t)
 
-	sc, sb := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc, sb)
-	rootToken, _ := sb["token"].(string)
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, sb := 0, map[string]any{}
 
 	// 1. 未配置：GET configured=false；测试发送 → EMAIL_001（未配置不可发）
 	sc, sb = e.call(t, "GET", "/api/v1/admin/email-settings", rootToken, nil)

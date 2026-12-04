@@ -241,35 +241,36 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 	)
 	{
 		au := d.Admin
-		// 旧路径兼容期：仅管理类管理员可访问（运维员工只读不进入旧接口）。
+		// 旧路径兼容期：先通过管理类管理员门槛（普通用户得到 FORBIDDEN，而非 AUTH_07），
+		// 再执行强制改密与具体角色校验；业务接口仅平台管理员，系统/安全接口仅后台管理员。
 		legacy := admin.Group("", middleware.Admin(), middleware.RequirePasswordChanged())
-		// 旧系统/安全类接口收紧为后台管理员；业务接口保持管理类管理员。
 		requireSys := middleware.RequireSysAdmin()
-		legacy.GET("/users", au.List)
-		legacy.POST("/users", au.Create)
-		legacy.PATCH("/users/:id", au.Patch)
-		legacy.POST("/users/:id/reset-password", au.ResetPassword)
+		requireTenant := middleware.RequireTenantAdmin()
+		legacy.GET("/users", requireTenant, au.List)
+		legacy.POST("/users", requireTenant, au.Create)
+		legacy.PATCH("/users/:id", requireTenant, au.Patch)
+		legacy.POST("/users/:id/reset-password", requireTenant, au.ResetPassword)
 		// M10：邮箱邀请制（FR-16）
 		if d.Invite != nil {
-			legacy.POST("/invitations", d.Invite.CreateInvitations)
-			legacy.GET("/invitations", d.Invite.ListInvitations)
-			legacy.POST("/invitations/:id/resend", d.Invite.ResendInvitation)
-			legacy.DELETE("/invitations/:id", d.Invite.RevokeInvitation)
-			legacy.GET("/email-settings", d.Invite.GetEmailSettings)
-			legacy.PATCH("/email-settings", d.Invite.UpdateEmailSettings)
-			legacy.POST("/email-settings/test", d.Invite.TestEmail)
+			legacy.POST("/invitations", requireTenant, d.Invite.CreateInvitations)
+			legacy.GET("/invitations", requireTenant, d.Invite.ListInvitations)
+			legacy.POST("/invitations/:id/resend", requireTenant, d.Invite.ResendInvitation)
+			legacy.DELETE("/invitations/:id", requireTenant, d.Invite.RevokeInvitation)
+			legacy.GET("/email-settings", requireTenant, d.Invite.GetEmailSettings)
+			legacy.PATCH("/email-settings", requireTenant, d.Invite.UpdateEmailSettings)
+			legacy.POST("/email-settings/test", requireTenant, d.Invite.TestEmail)
 		}
 
 		// M12：用户组（FR-18，管理员）
 		if d.Groups != nil {
 			gp := d.Groups
-			legacy.GET("/groups", gp.List)
-			legacy.POST("/groups", gp.Create)
-			legacy.PATCH("/groups/:id", gp.Update)
-			legacy.DELETE("/groups/:id", gp.Delete)
-			legacy.GET("/groups/:id/members", gp.ListMembers)
-			legacy.POST("/groups/:id/members", gp.AddMember)
-			legacy.DELETE("/groups/:id/members/:user", gp.RemoveMember)
+			legacy.GET("/groups", requireTenant, gp.List)
+			legacy.POST("/groups", requireTenant, gp.Create)
+			legacy.PATCH("/groups/:id", requireTenant, gp.Update)
+			legacy.DELETE("/groups/:id", requireTenant, gp.Delete)
+			legacy.GET("/groups/:id/members", requireTenant, gp.ListMembers)
+			legacy.POST("/groups/:id/members", requireTenant, gp.AddMember)
+			legacy.DELETE("/groups/:id/members/:user", requireTenant, gp.RemoveMember)
 		}
 
 		// M13：OIDC 配置（FR-19，后台管理员）
@@ -279,17 +280,17 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 			legacy.POST("/oidc-settings/test", requireSys, d.OIDC.TestOidcSettings)
 		}
 
-		// 模型服务配置（FR-12）
+		// 模型服务配置（FR-12，平台管理员）
 		mc := d.ModelCfg
-		legacy.GET("/model-services", mc.ListServices)
-		legacy.POST("/model-services", mc.CreateService)
-		legacy.PATCH("/model-services/:id", mc.UpdateService)
-		legacy.DELETE("/model-services/:id", mc.DeleteService)
-		legacy.POST("/model-services/:id/test", mc.TestConnection)
-		legacy.GET("/model-entries", mc.ListEntries)
-		legacy.POST("/model-entries", mc.CreateEntry)
-		legacy.PATCH("/model-entries/:id", mc.UpdateEntry)
-		legacy.DELETE("/model-entries/:id", mc.DeleteEntry)
+		legacy.GET("/model-services", requireTenant, mc.ListServices)
+		legacy.POST("/model-services", requireTenant, mc.CreateService)
+		legacy.PATCH("/model-services/:id", requireTenant, mc.UpdateService)
+		legacy.DELETE("/model-services/:id", requireTenant, mc.DeleteService)
+		legacy.POST("/model-services/:id/test", requireTenant, mc.TestConnection)
+		legacy.GET("/model-entries", requireTenant, mc.ListEntries)
+		legacy.POST("/model-entries", requireTenant, mc.CreateEntry)
+		legacy.PATCH("/model-entries/:id", requireTenant, mc.UpdateEntry)
+		legacy.DELETE("/model-entries/:id", requireTenant, mc.DeleteEntry)
 
 		// 系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15，API设计.md §3.4）
 		if d.AdminSettings != nil {
@@ -297,9 +298,9 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 			legacy.GET("/settings", requireSys, as.Get)
 			legacy.PATCH("/settings", requireSys, as.Update)
 			legacy.GET("/audit-logs", requireSys, as.ListAuditLogs)
-			legacy.GET("/feedbacks", as.ListFeedbacks)
+			legacy.GET("/feedbacks", requireTenant, as.ListFeedbacks)
 			// G5 反馈统计：总量/近 7/30 天 + 原因分布 + 按库 Top-10
-			legacy.GET("/feedbacks/stats", as.FeedbackStats)
+			legacy.GET("/feedbacks/stats", requireTenant, as.FeedbackStats)
 		}
 
 		// 后台分壳（P1/P3）：/admin/system 读接口允许后台管理员与运维员工（只读）；

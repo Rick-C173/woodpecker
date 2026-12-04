@@ -37,8 +37,8 @@ help:
 	@echo   make cover                     单测 + 语句覆盖率汇总
 	@echo   make cover-html                生成 coverage.html 覆盖率详情
 	@echo   make integration               集成测试(默认临时 SQLite,无需 PostgreSQL;TEST_DSN 可切 PG 对拍)
-	@echo   make seed-dev                  开发库种子数据(初始 root/root 与各角色演示账号,幂等)
-	@echo   make seed-prod                 正式库种子数据(仅初始 root/root 管理员,幂等)
+	@echo   make seed-dev                  开发库演示数据(账号/密码见 seed_dev.sql,幂等)
+	@echo   make seed-prod                 兼容恢复用 root/root 管理员(不建议生产,幂等)
 	@echo   make lint                      golangci-lint run(配置见 .golangci.yml)
 	@echo   make lint-fix                  golangci-lint run --fix(含 gofmt/goimports 自动修复)
 	@echo   make fmt                       golangci-lint fmt(格式化)
@@ -109,7 +109,8 @@ integration:
 	go test -count=1 -p 1 -tags=integration ./...
 
 ## ---- 种子数据(migrations/seed/) ----
-# 初始账号：正式环境仅 root/root 管理员；开发环境额外预置各角色演示账号(密码均 root)。
+# 初始账号：seed-prod 仅创建固定 root/root 兼容管理员（不建议生产使用）；
+# seed-dev 额外预置各角色演示账号（密码以 seed_dev.sql 注释为准）。
 # 脚本幂等：先跑 schema.up.sql 建表,再单事务执行种子 SQL,唯一键冲突自动跳过。
 seed-dev:
 	@-chcp 65001 >nul

@@ -19,11 +19,10 @@ import (
 func TestP1MessageModelEntryOnDeleteSetNull(t *testing.T) {
 	e := setup(t)
 
-	// 管理员引导 + 建库
-	sc, body := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, http.StatusCreated, sc, body)
-	rootToken, _ := body["token"].(string)
-	rootID := int64(body["user_id"].(float64))
+	// 平台管理员 + 建库
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	rootID := e.userID(t, "root")
+	sc, body := 0, map[string]any{}
 
 	sc, body = e.call(t, "POST", "/api/v1/kbs", rootToken, map[string]any{"name": "溯源库"})
 	require.Equal(t, http.StatusCreated, sc, body)

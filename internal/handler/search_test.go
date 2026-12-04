@@ -41,7 +41,7 @@ func TestSearchAPIFlows(t *testing.T) {
 		{ChunkID: 31, DocumentID: 12, FilePath: strPtrH("internal/middleware/ratelimit.go"), LineStart: intptr(20), LineEnd: intptr(48), Content: "限流实现", Score: 0.0317},
 	}
 
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	require.NotEmpty(t, rootToken)
 	sc, body := post(t, h.ts, "/api/v1/kbs", rootToken, map[string]any{"name": "检索库"})
@@ -78,7 +78,7 @@ func TestSearchAPIFlows(t *testing.T) {
 
 func TestSearchNotMemberInvisible(t *testing.T) {
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	_, kbBody := post(t, h.ts, "/api/v1/kbs", rootToken, map[string]any{"name": "私密库"})
 	kbID := int64(kbBody["id"].(float64))

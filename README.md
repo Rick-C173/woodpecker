@@ -24,6 +24,9 @@ Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（vector(1024)）· Redis 
 ```bash
 # 1. 准备配置
 cp .env.example .env    # 按需修改；开发默认连本机 5432/6379
+#    .env.example 默认 BOOTSTRAP_MODE=env，并提供本机开发用的
+#    sysadmin / tenant_admin 两个初始账号（密码 password8，首次登录强制改密）。
+#    生产部署必须替换全部初始密码与密钥；已有用户的升级库可设 BOOTSTRAP_MODE=disabled。
 
 # 2. 启动（API + Worker 同进程；数据库迁移自动执行）
 make run                # 等价于 go run ./cmd/server --mode=all
@@ -36,29 +39,40 @@ curl http://127.0.0.1:8080/api/v1/readyz   # {"db":"up","redis":"up"}
 
 > 生产环境必须显式注入 `JWT_SECRET` 与 `ENCRYPTION_KEY`（AES-256-GCM，32 字节）并将 `APP_ENV=production`，否则拒绝启动。
 
-### 首次登录（无默认账号）
+### 首次登录与管理员初始化
 
-系统**没有内置账号**：`POST /api/v1/auth/register` 注册的**第一个用户自动成为管理员**（首个用户只能由 API 直接注册产生）。本机开发环境当前管理员为：
+系统**没有硬编码的默认管理员**，也不再允许“第一个注册用户自动成为管理员”。首次初始化有三种方式，由 `BOOTSTRAP_MODE` 选择：
 
-| 用户名 | 密码 | 说明 |
+| 模式 | 行为 |
+|---|---|
+| `env`（默认） | 空库必须同时配置 `BOOTSTRAP_SYSADMIN_*` 与 `BOOTSTRAP_TENANT_ADMIN_*`，启动时创建后台管理员与平台管理员；已有角色不会被覆盖。已有用户但缺少某角色、且未配置对应账号时会告警跳过，不阻断升级启动 |
+| `web` | 不自动创建账号；配置至少 16 字符的 `BOOTSTRAP_TOKEN` 后访问 `/setup`，一次性创建两个管理员。仅空库可用 |
+| `disabled` | 关闭自动引导，适用于由 `cmd/adminctl`、种子脚本或已有完整管理员的部署 |
+
+`.env.example` 提供的**本机开发示例账号**如下（仅用于开发，首次登录强制改密）：
+
+| 用户名 | 密码 | 角色 |
 |--------|------|------|
-| `root` | `password8` | 开发库 bootstrap 注册的管理员（仅本机测试环境） |
+| `sysadmin` | `password8` | 后台管理员（运维 / 系统配置） |
+| `tenant_admin` | `password8` | 平台管理员（用户 / 知识库 / 模型 / 反馈） |
 
-管理员创建的用户（`POST /api/v1/admin/users`）首次登录强制改密（AUTH_007）。
+> `make seed-dev` 是另一套可选的演示数据：会创建 `root`、`kb_owner`、`kb_editor`、`kb_member`，其默认密码以 `migrations/seed/seed_dev.sql` 与 `Makefile` 说明为准；不要与 `.env.example` 的引导账号混用。`make seed-prod` 会创建固定的 `root/root` 兼容管理员，**不建议在生产使用**，生产优先使用上述引导配置并设置强密码。
+
+平台管理员创建的用户（`POST /api/v1/admin/users`）首次登录强制改密（AUTH_007）。自助注册是否开放由功能开关控制；邀请注册走 `/register?invite=<token>`。
 
 ### 模型服务配置
 
-登录管理员后在管理端配置（OpenAI 兼容 API，`api_key` 任意值也可）：
+使用**平台管理员**（`tenant_admin`，`.env.example` 中为 `tenant_admin`）登录后，在「平台管理 → 模型服务」配置；下列 curl 的 `<tenant-admin-token>` 也必须是平台管理员 token（OpenAI 兼容 API，`api_key` 任意值也可）：
 
 ```bash
 # 例：接本机 Ollama（需先 ollama pull bge-m3 qwen2.5:7b）
-curl -X POST http://127.0.0.1:8080/api/v1/admin/model-services -H "Authorization: Bearer <token>" \
+curl -X POST http://127.0.0.1:8080/api/v1/admin/model-services -H "Authorization: Bearer <tenant-admin-token>" \
   -H "Content-Type: application/json" \
   -d '{"name":"ollama-local","base_url":"http://127.0.0.1:11434/v1","api_key":"ollama"}'
-curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization: Bearer <token>" \
+curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization: Bearer <tenant-admin-token>" \
   -H "Content-Type: application/json" \
   -d '{"service_id":1,"purpose":"embedding","model_name":"bge-m3","is_default":true}'
-curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization: Bearer <token>" \
+curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization: Bearer <tenant-admin-token>" \
   -H "Content-Type: application/json" \
   -d '{"service_id":1,"purpose":"chat","model_name":"qwen2.5:7b","is_default":true}'
 ```

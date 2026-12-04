@@ -2287,7 +2287,7 @@ const docTemplate = `{
         },
         "/api/v1/auth/bootstrap": {
             "get": {
-                "description": "返回系统是否尚未初始化（零用户）。前端登录页据此展示「初始化管理员」表单：\n首个注册用户自动成为管理员（POST /auth/register，FR-01 首管理员引导）。\n\n权限：公开。",
+                "description": "返回系统是否零用户（旧版引导状态）。当前登录页使用 /setup/status 判断是否展示 Web 初始化入口；\n正式部署的管理员由 BOOTSTRAP_MODE=env/web 创建，首个注册用户不再自动成为管理员。\n\n权限：公开。",
                 "produces": [
                     "application/json"
                 ],
@@ -2927,7 +2927,7 @@ const docTemplate = `{
         },
         "/api/v1/auth/register": {
             "post": {
-                "description": "自助注册（FR-01，默认关闭，系统设置 self_register 控制）。首个注册用户自动成为管理员。\n\n错误：403 AUTH_005 自助注册未开放；409 USER_001 用户名已存在；422 AUTH_006 密码不符合规则（至少 8 位）。\n\n权限：公开（设置开启时）。",
+                "description": "自助注册（FR-01，默认关闭，功能开关 self_register 控制）。正式部署的首个管理员由 BOOTSTRAP_MODE=env/web 创建；零用户且未开放旧引导时返回 AUTH_005。\n\n错误：403 AUTH_005 自助注册未开放；409 USER_001 用户名已存在；422 AUTH_006 密码不符合规则（至少 8 位）。\n\n权限：公开（设置开启时）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -2937,7 +2937,7 @@ const docTemplate = `{
                 "tags": [
                     "auth"
                 ],
-                "summary": "自助注册（首个用户自动成为管理员；默认关闭，见 FR-01）",
+                "summary": "自助注册（默认关闭；首个用户不再自动成为管理员）",
                 "parameters": [
                     {
                         "description": "用户名与密码",
@@ -6549,7 +6549,7 @@ const docTemplate = `{
         },
         "/api/v1/setup/bootstrap": {
             "post": {
-                "description": "仅 BOOTSTRAP_MODE=web 且系统无管理员时可用；必须携带一次性 token。\n两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。",
+                "description": "仅 BOOTSTRAP_MODE=web 且系统零用户（空库）时可用；必须携带一次性 token。\n两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。",
                 "consumes": [
                     "application/json"
                 ],

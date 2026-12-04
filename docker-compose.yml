@@ -1,8 +1,9 @@
 # Woodpecker 生产编排：postgres(pgvector) + redis + api + worker + nginx
 # 用法：
-#   cp deploy/.env.production.example .env && vim .env   # 必改全部 CHANGE_ME
+#   cp deploy/.env.production.example .env && vim .env   # 必改全部 CHANGE_ME（含两个初始管理员密码）
 #   docker compose up -d
-#   浏览器打开 http://<host>/ → 注册首个账号（自动成为管理员）
+#   使用 .env 中 BOOTSTRAP_SYSADMIN_* / BOOTSTRAP_TENANT_ADMIN_* 登录并按提示改密；
+#   若选择 BOOTSTRAP_MODE=web，则打开 http://<host>/setup 使用 BOOTSTRAP_TOKEN 初始化。
 #
 # 依赖说明：
 #   - 迁移由 api/worker 启动时自动执行（自研 runner：幂等 + advisory lock 并发安全）

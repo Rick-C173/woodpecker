@@ -56,8 +56,8 @@ type registerReq struct {
 
 // Register POST /api/v1/auth/register
 //
-//	@Summary	自助注册（首个用户自动成为管理员；默认关闭，见 FR-01）
-//	@Description	自助注册（FR-01，默认关闭，系统设置 self_register 控制）。首个注册用户自动成为管理员。
+//	@Summary	自助注册（默认关闭；首个用户不再自动成为管理员）
+//	@Description	自助注册（FR-01，默认关闭，功能开关 self_register 控制）。正式部署的首个管理员由 BOOTSTRAP_MODE=env/web 创建；零用户且未开放旧引导时返回 AUTH_005。
 //	@Description
 //	@Description	错误：403 AUTH_005 自助注册未开放；409 USER_001 用户名已存在；422 AUTH_006 密码不符合规则（至少 8 位）。
 //	@Description
@@ -126,8 +126,8 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 // BootstrapStatus GET /api/v1/auth/bootstrap：系统初始化状态（首管理员引导，P0-3）。
 //
 //	@Summary	系统初始化状态
-//	@Description	返回系统是否尚未初始化（零用户）。前端登录页据此展示「初始化管理员」表单：
-//	@Description	首个注册用户自动成为管理员（POST /auth/register，FR-01 首管理员引导）。
+//	@Description	返回系统是否零用户（旧版引导状态）。当前登录页使用 /setup/status 判断是否展示 Web 初始化入口；
+//	@Description	正式部署的管理员由 BOOTSTRAP_MODE=env/web 创建，首个注册用户不再自动成为管理员。
 //	@Description
 //	@Description	权限：公开。
 //	@Tags		auth

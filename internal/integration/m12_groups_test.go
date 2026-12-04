@@ -26,10 +26,9 @@ func (e *env) token(t *testing.T, username string) string {
 func TestM12Groups(t *testing.T) {
 	e := setup(t)
 
-	// 1. bootstrap + 测试用户（密码均约定为 <name>pass88）
-	sc, sb := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc, sb)
-	rootToken, _ := sb["token"].(string)
+	// 1. 平台管理员 + 测试用户（密码均约定为 <name>pass88）
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, sb := 0, map[string]any{}
 
 	users := map[string]int64{}
 	for _, name := range []string{"u1", "u2", "u3", "u4"} {

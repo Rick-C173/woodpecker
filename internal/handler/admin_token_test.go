@@ -15,7 +15,7 @@ import (
 // 而不是靠中间件每请求回查 DB。
 func TestRevokeAdminInvalidatesToken(t *testing.T) {
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 
 	// 建一个普通用户并改密（清除首登标记，排除 AUTH_07 干扰）

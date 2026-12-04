@@ -19,8 +19,8 @@ func docSetupHandler(t *testing.T) (*hEnv, *testutil.FakeDocRepo, *testutil.Fake
 func TestDocAPIFlows(t *testing.T) {
 	h, docs, queue := docSetupHandler(t)
 
-	// bootstrap 管理员（owner）
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	// 平台管理员（owner），同时需要调用用户管理接口准备成员夹具
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	require.NotEmpty(t, rootToken)
 

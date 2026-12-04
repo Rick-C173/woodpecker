@@ -295,7 +295,7 @@ func strPtrChat(v string) *string { return &v }
 func newChatEnv(t *testing.T) (*hEnv, string, int64) {
 	t.Helper()
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	token, _ := body["token"].(string)
 	require.NotEmpty(t, token)
 	sc, kb := post(t, h.ts, "/api/v1/kbs", token, map[string]any{"name": "问答库"})
