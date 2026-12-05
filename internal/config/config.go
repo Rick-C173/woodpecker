@@ -200,7 +200,7 @@ func Load() *Config {
 		JWTSecret:     envStr("JWT_SECRET", ""),
 		EncryptionKey: envStr("ENCRYPTION_KEY", ""),
 		LogLevel:      envStr("LOG_LEVEL", "info"),
-		CORSOrigins:   envStr("CORS_ORIGINS", "*"),
+		CORSOrigins:   envStr("CORS_ORIGINS", defaultCORSOrigins(env)),
 		JWTTLHours:    envInt("JWT_TTL_HOURS", 24),
 
 		BannerEnabled: envBool("BANNER_ENABLED", true),
@@ -210,7 +210,7 @@ func Load() *Config {
 		RateLimitPerMin:       envInt("RATE_LIMIT_PER_MIN", 100),
 		PublicRateLimitPerMin: envInt("PUBLIC_RATE_LIMIT_PER_MIN", 60),
 		RateLimitBackend:      envStr("RATE_LIMIT_BACKEND", "memory"),
-		MetricsAllowCIDRs:     envStr("METRICS_ALLOW_CIDRS", ""),
+		MetricsAllowCIDRs:     envStr("METRICS_ALLOW_CIDRS", defaultMetricsAllowCIDRs(env)),
 
 		PasswordMinLen:        envInt("PASSWORD_MIN_LEN", 8),
 		PasswordLockThreshold: envInt("PASSWORD_LOCK_THRESHOLD", 5),
@@ -285,6 +285,27 @@ func Load() *Config {
 		}
 	}
 	return cfg
+}
+
+// 生产默认收敛跨域与指标来源：同源 SPA/反代不需要 CORS；指标仅允许本机抓取。
+// 显式配置 CORS_ORIGINS / METRICS_ALLOW_CIDRS 时优先使用环境变量；
+// METRICS_ALLOW_CIDRS=* 可显式表示不限制（仅建议在受控内网/反代后使用）。
+func defaultCORSOrigins(env string) string {
+	switch strings.ToLower(strings.TrimSpace(env)) {
+	case EnvProduction, EnvProdAlias:
+		return ""
+	default:
+		return "*"
+	}
+}
+
+func defaultMetricsAllowCIDRs(env string) string {
+	switch strings.ToLower(strings.TrimSpace(env)) {
+	case EnvProduction, EnvProdAlias:
+		return "127.0.0.1/32,::1/128"
+	default:
+		return ""
+	}
 }
 
 // IsProduction 生产环境判定（APP_ENV=production，别名 prod；大小写不敏感）。

@@ -36,7 +36,7 @@ func TestLoadDefaults(t *testing.T) {
 	// 限流 / 密码策略 / 连接池默认值
 	assert.Equal(t, 100, cfg.RateLimitPerMin)
 	assert.Equal(t, 60, cfg.PublicRateLimitPerMin, "公开认证端点 IP 限流缺省 60/min")
-	assert.Empty(t, cfg.MetricsAllowCIDRs, "指标端点缺省不限制来源")
+	assert.Empty(t, cfg.MetricsAllowCIDRs, "开发环境指标端点缺省不限制来源")
 	assert.False(t, cfg.QueryRewriteEnabled, "查询改写缺省关闭")
 	assert.Equal(t, 800, cfg.QueryRewriteTimeoutMS)
 	assert.Equal(t, 10, cfg.QueryRewriteMinRunes)
@@ -171,6 +171,8 @@ func TestEnvDefaultsAndIsProduction(t *testing.T) {
 		t.Setenv("APP_ENV", env)
 		cfg = Load()
 		assert.True(t, cfg.IsProduction(), "APP_ENV=%q 应判定为生产", env)
+		assert.Empty(t, cfg.CORSOrigins, "生产默认不开放跨域")
+		assert.Equal(t, "127.0.0.1/32,::1/128", cfg.MetricsAllowCIDRs, "生产指标默认仅本机")
 	}
 
 	clearEnv(t)

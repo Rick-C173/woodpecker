@@ -30,7 +30,11 @@ Push-Location $Repo
 try {
   go run scripts/embed_web.go; if ($LASTEXITCODE) { Die "拷贝 embed 产物失败" }
   $env:CGO_ENABLED = '0'
-  go build -trimpath -ldflags "-s -w" -o "$Repo\bin\woodpecker.exe" .\cmd\server
+  $version = git describe --tags --always --dirty; if ($LASTEXITCODE -ne 0 -or -not $version) { $version = 'dev' }
+  $commit = git rev-parse --short HEAD; if ($LASTEXITCODE -ne 0 -or -not $commit) { $commit = 'unknown' }
+  $buildTime = [DateTime]::UtcNow.ToString('o')
+  $ldflags = "-s -w -X woodpecker/internal/handler.BuildVersion=$version -X woodpecker/internal/handler.BuildCommit=$commit -X woodpecker/internal/handler.BuildTime=$buildTime"
+  go build -trimpath -ldflags $ldflags -o "$Repo\bin\woodpecker.exe" .\cmd\server
   if ($LASTEXITCODE) { Die "后端构建失败" }
 } finally { Pop-Location }
 

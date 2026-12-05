@@ -20,6 +20,7 @@ func TestIPAllowlist(t *testing.T) {
 		status int
 	}{
 		{"空配置不限制", "", "203.0.113.9", "", http.StatusOK},
+		{"星号显式不限制", "*", "203.0.113.9", "", http.StatusOK},
 		{"CIDR 命中", "192.0.2.0/24", "192.0.2.10", "", http.StatusOK},
 		{"CIDR 未命中", "192.0.2.0/24", "198.51.100.1", "", http.StatusForbidden},
 		{"精确 IP 命中", "192.0.2.10", "192.0.2.10", "", http.StatusOK},

@@ -11,6 +11,23 @@ COVER_OUT  := coverage.out
 COVER_HTML := coverage.html
 MODE       ?= all
 
+# 构建信息：release/CI 可显式传 VERSION/COMMIT/BUILD_TIME。
+VERSION    ?= $(shell git describe --tags --always --dirty)
+COMMIT     ?= $(shell git rev-parse --short HEAD)
+ifeq ($(strip $(VERSION)),)
+VERSION := dev
+endif
+ifeq ($(strip $(COMMIT)),)
+COMMIT := unknown
+endif
+ifeq ($(OS),Windows_NT)
+BUILD_TIME ?= $(shell powershell -NoProfile -Command "[DateTime]::UtcNow.ToString('o')")
+else
+BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+endif
+BUILD_PKG  := woodpecker/internal/handler
+LDFLAGS    := -s -w -X $(BUILD_PKG).BuildVersion=$(VERSION) -X $(BUILD_PKG).BuildCommit=$(COMMIT) -X $(BUILD_PKG).BuildTime=$(BUILD_TIME)
+
 # 测试库配置：.env.test 提供 TEST_DSN（集成/探针测试专用库 woodpecker_test）。
 # shell 已设置的 TEST_DSN（如 CI 注入）优先生效；文件缺失时回退测试代码内置 DSN。
 -include .env.test
@@ -77,7 +94,7 @@ worker:
 ## ---- 构建 ----
 build:
 	@-chcp 65001 >nul
-	go build -o $(BIN) $(SERVER_DIR)
+	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) $(SERVER_DIR)
 	@echo 已生成 $(BIN)
 	@-chcp 936 >nul
 

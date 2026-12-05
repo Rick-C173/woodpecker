@@ -44,7 +44,11 @@ say "构建中（npm ci + vite build + go build）..."
 (cd "$REPO_DIR/web" && npm run build --silent)
 (cd "$REPO_DIR" && go run scripts/embed_web.go)
 BIN_SRC="$REPO_DIR/bin/woodpecker"
-(cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$BIN_SRC" ./cmd/server)
+VERSION="$(git -C "$REPO_DIR" describe --tags --always --dirty 2>/dev/null || echo dev)"
+COMMIT="$(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+LDFLAGS="-s -w -X woodpecker/internal/handler.BuildVersion=$VERSION -X woodpecker/internal/handler.BuildCommit=$COMMIT -X woodpecker/internal/handler.BuildTime=$BUILD_TIME"
+(cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "$BIN_SRC" ./cmd/server)
 [[ -x "$BIN_SRC" ]] || die "构建失败：未生成 $BIN_SRC"
 say "构建完成：$BIN_SRC"
 

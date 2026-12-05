@@ -19,6 +19,9 @@ RUN npm run build
 # 模块代理与校验库：goproxy.cn（阿里云镜像曾出现缓存损坏的 zip 包，实测 goproxy.cn 可靠）
 ARG GOPROXY=https://goproxy.cn,direct
 ARG GOSUMDB=sum.golang.org
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG BUILD_TIME=unknown
 ENV GOPROXY=${GOPROXY} GOSUMDB=${GOSUMDB}
 
 WORKDIR /src
@@ -30,7 +33,11 @@ COPY internal ./internal
 COPY migrations ./migrations
 # 内嵌前端产物（覆盖 internal/web/dist 的 .gitkeep 占位）
 COPY --from=web-builder /web/dist ./internal/web/dist
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o /out/woodpecker ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w \
+    -X woodpecker/internal/handler.BuildVersion=${VERSION} \
+    -X woodpecker/internal/handler.BuildCommit=${COMMIT} \
+    -X woodpecker/internal/handler.BuildTime=${BUILD_TIME}" \
+    -o /out/woodpecker ./cmd/server
 
 # 运行镜像：alpine + CA 证书（模型 API / Git HTTPS 需要）+ tzdata（中文时间显示）
 FROM alpine:3.21
