@@ -2,12 +2,15 @@ package handler
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	"woodpecker/internal/config"
+	"woodpecker/internal/httpx"
 	"woodpecker/internal/jwt"
 	"woodpecker/internal/metrics"
 	"woodpecker/internal/middleware"
@@ -144,6 +147,9 @@ func NewRouter(d Deps) *gin.Engine {
 		publicLimiter = middleware.NewRateLimiter(cfg.PublicRateLimitPerMin, time.Minute)
 	}
 
+	// 接口文档仅开发环境可见；生产环境不注册 /api/v1/docs 路由。
+	registerAPIDocs(v1, cfg.Env)
+
 	// 各业务域（注册顺序与拆分前逐行等价）
 	registerAuth(v1, d, publicLimiter)
 	mustChangeOK := registerUserScope(v1, d, limiter)
@@ -152,11 +158,24 @@ func NewRouter(d Deps) *gin.Engine {
 	registerAdmin(v1, d, limiter)
 	registerMCP(v1, d)
 
-	if d.NoRoute != nil {
-		r.NoRoute(d.NoRoute)
-	}
-
+	registerNoRoute(r, d)
 	return r
+}
+
+func registerNoRoute(r *gin.Engine, d Deps) {
+	r.NoRoute(func(c *gin.Context) {
+		// 未知 API（含生产环境关闭的 /docs、已下线的旧 admin 路径）必须返回 JSON 404，
+		// 不能交给 SPA 回退成 index.html 造成“页面存在”的假象。
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			httpx.FailWith(c, http.StatusNotFound, httpx.CodeNotFound, "接口不存在")
+			return
+		}
+		if d.NoRoute != nil {
+			d.NoRoute(c)
+			return
+		}
+		c.Status(http.StatusNotFound)
+	})
 }
 
 // userLookup Auth 中间件的用户状态查询：一次回查同时提供 token_version 比对、

@@ -58,7 +58,7 @@ curl http://127.0.0.1:8080/api/v1/readyz   # {"db":"up","redis":"up"}
 
 > `make seed-dev` 是另一套可选的演示数据：会创建 `root`、`kb_owner`、`kb_editor`、`kb_member`，其默认密码以 `migrations/seed/seed_dev.sql` 与 `Makefile` 说明为准；不要与 `.env.example` 的引导账号混用。`make seed-prod` 会创建固定的 `root/root` 兼容管理员，**不建议在生产使用**，生产优先使用上述引导配置并设置强密码。
 
-平台管理员创建的用户（`POST /api/v1/admin/users`）首次登录强制改密（AUTH_007）。自助注册是否开放由功能开关控制；邀请注册走 `/register?invite=<token>`。
+平台管理员创建的用户（`POST /api/v1/admin/platform/users`）首次登录强制改密（AUTH_007）。自助注册是否开放由功能开关控制；邀请注册走 `/register?invite=<token>`。
 
 ### 模型服务配置
 
@@ -66,13 +66,13 @@ curl http://127.0.0.1:8080/api/v1/readyz   # {"db":"up","redis":"up"}
 
 ```bash
 # 例：接本机 Ollama（需先 ollama pull bge-m3 qwen2.5:7b）
-curl -X POST http://127.0.0.1:8080/api/v1/admin/model-services -H "Authorization: Bearer <tenant-admin-token>" \
+curl -X POST http://127.0.0.1:8080/api/v1/admin/platform/model-services -H "Authorization: Bearer <tenant-admin-token>" \
   -H "Content-Type: application/json" \
   -d '{"name":"ollama-local","base_url":"http://127.0.0.1:11434/v1","api_key":"ollama"}'
-curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization: Bearer <tenant-admin-token>" \
+curl -X POST http://127.0.0.1:8080/api/v1/admin/platform/model-entries -H "Authorization: Bearer <tenant-admin-token>" \
   -H "Content-Type: application/json" \
   -d '{"service_id":1,"purpose":"embedding","model_name":"bge-m3","is_default":true}'
-curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization: Bearer <tenant-admin-token>" \
+curl -X POST http://127.0.0.1:8080/api/v1/admin/platform/model-entries -H "Authorization: Bearer <tenant-admin-token>" \
   -H "Content-Type: application/json" \
   -d '{"service_id":1,"purpose":"chat","model_name":"qwen2.5:7b","is_default":true}'
 ```
@@ -94,6 +94,7 @@ make api-docs      # swag init 生成 docs/swagger.json（OpenAPI 事实源）
 
 ## API 文档
 
+- 在线接口列表：`APP_ENV=development` 启动后访问 `/api/v1/docs/index.html`；`production`/`prod` 等非开发环境不注册该路由（返回 404）
 - OpenAPI 事实源：`docs/swagger.json`（由 handler 注解 `make api-docs` 生成）
 - 接口契约同步 Apifox：`make api-sync`（只新增）/ `make api-sync-overwrite`（全量覆盖），同步前自动备份
 - 统一响应：成功直接返回数据对象/分页信封；失败 `{"code","message","request_id"}`，错误码见 `internal/httpx/errcode.go`
