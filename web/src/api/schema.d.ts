@@ -841,7 +841,7 @@ export interface paths {
          * 新建模型条目（管理员）
          * @description 新建模型条目。purpose: chat|embedding|rerank；params 为模型参数 JSON（temperature/top_p/dimensions/top_n 等）；is_default=true 直接设为该用途默认。
          *
-         *     向量化条目的维度须与库内 vector(1024) 一致或显式声明 dimensions。
+         *     支持不同维度的 embedding 模型；建议在 params.dimensions 显式声明实际输出维度（1～16000），未声明时以首批返回向量长度为准并校验整批一致。
          *
          *     权限：管理员。
          */
@@ -2436,6 +2436,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 公开功能开关（登录/注册页）
+         * @description 目前仅返回 self_register，用于登录页与注册页；不暴露其他内部能力配置。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            self_register?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/invitations/{token}": {
         parameters: {
             query?: never;
@@ -3556,6 +3597,58 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前登录用户可用的功能开关
+         * @description 返回全部已知开关的有效布尔值（DB 覆盖 + 内置默认），用于前端隐藏入口；写操作仍由后端独立强制校验。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            flags?: {
+                                [key: string]: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description 未登录 / token 失效 */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5114,7 +5207,7 @@ export interface paths {
          * 知识库向量模型配置（管理员）
          * @description 返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。
          *
-         *     chunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。
+         *     向量按模型条目与维度隔离，支持 768/1024/1536 等不同维度；切换后需重建索引，旧向量不参与新模型检索。
          *
          *     权限：管理员。
          */
@@ -5159,7 +5252,7 @@ export interface paths {
          * 设置知识库向量模型（管理员）
          * @description 设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。
          *
-         *     仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。
+         *     仅允许启用中的系统 embedding 条目；dimensions 可省略，显式配置时须为 1～16000。切换后需重建索引。
          *
          *     权限：管理员。
          */
@@ -5200,7 +5293,7 @@ export interface paths {
                         "application/json": components["schemas"]["httpx.ErrorBody"];
                     };
                 };
-                /** @description 用途非 embedding / 服务未启用 / 维度非 1024 */
+                /** @description 用途非 embedding / 服务未启用 / dimensions 非法 */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -6695,7 +6788,7 @@ export interface paths {
          *     混合检索耗时（search_hybrid）、检索降级计数、对话首 token 时延（TTFT）、
          *     asynq 队列深度（worker/all 模式周期采集）。
          *
-         *     无需鉴权：仅含聚合统计，不含业务数据；公网暴露时可在反代层拦截该路径。
+         *     无需业务鉴权：仅含聚合统计，不含业务数据。来源由 METRICS_ALLOW_CIDRS 控制；生产默认仅允许本机（127.0.0.1/::1），跨容器抓取需显式配置网段。
          */
         get: {
             parameters: {
@@ -7303,7 +7396,9 @@ export interface components {
             total_24h?: number;
         };
         "handler.OpsOverview": {
+            build_time?: string;
             checks?: components["schemas"]["handler.OpsChecks"];
+            commit?: string;
             db?: components["schemas"]["handler.OpsCheck"];
             env?: string;
             ingest?: components["schemas"]["handler.OpsIngest"];

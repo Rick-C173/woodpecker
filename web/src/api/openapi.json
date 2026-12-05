@@ -1021,7 +1021,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "新建模型条目。purpose: chat|embedding|rerank；params 为模型参数 JSON（temperature/top_p/dimensions/top_n 等）；is_default=true 直接设为该用途默认。\n\n向量化条目的维度须与库内 vector(1024) 一致或显式声明 dimensions。\n\n权限：管理员。",
+                "description": "新建模型条目。purpose: chat|embedding|rerank；params 为模型参数 JSON（temperature/top_p/dimensions/top_n 等）；is_default=true 直接设为该用途默认。\n\n支持不同维度的 embedding 模型；建议在 params.dimensions 显式声明实际输出维度（1～16000），未声明时以首批返回向量长度为准并校验整批一致。\n\n权限：管理员。",
                 "tags": [
                     "model-config"
                 ],
@@ -2715,6 +2715,32 @@
                 }
             }
         },
+        "/api/v1/auth/features": {
+            "get": {
+                "description": "目前仅返回 self_register，用于登录页与注册页；不暴露其他内部能力配置。",
+                "tags": [
+                    "feature-flags"
+                ],
+                "summary": "公开功能开关（登录/注册页）",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "self_register": {
+                                            "type": "boolean"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/auth/invitations/{token}": {
             "get": {
                 "description": "返回邀请邮箱（只读展示）、锁定用户名/昵称与过期时间；无效/过期 410 AUTH_008，已使用 409 AUTH_009。",
@@ -3712,6 +3738,50 @@
                         "description": "问答限流 10 req/min/用户（RATE_LIMITED）",
                         "content": {
                             "text/event-stream": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/httpx.ErrorBody"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/features": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回全部已知开关的有效布尔值（DB 覆盖 + 内置默认），用于前端隐藏入口；写操作仍由后端独立强制校验。",
+                "tags": [
+                    "feature-flags"
+                ],
+                "summary": "当前登录用户可用的功能开关",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "flags": {
+                                            "type": "object",
+                                            "additionalProperties": {
+                                                "type": "boolean"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "未登录 / token 失效",
+                        "content": {
+                            "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/httpx.ErrorBody"
                                 }
@@ -5450,7 +5520,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。\n\nchunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。\n\n权限：管理员。",
+                "description": "返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。\n\n向量按模型条目与维度隔离，支持 768/1024/1536 等不同维度；切换后需重建索引，旧向量不参与新模型检索。\n\n权限：管理员。",
                 "tags": [
                     "model-config"
                 ],
@@ -5495,7 +5565,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。\n\n仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。\n\n权限：管理员。",
+                "description": "设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。\n\n仅允许启用中的系统 embedding 条目；dimensions 可省略，显式配置时须为 1～16000。切换后需重建索引。\n\n权限：管理员。",
                 "tags": [
                     "model-config"
                 ],
@@ -5549,7 +5619,7 @@
                         }
                     },
                     "422": {
-                        "description": "用途非 embedding / 服务未启用 / 维度非 1024",
+                        "description": "用途非 embedding / 服务未启用 / dimensions 非法",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -7254,7 +7324,7 @@
         },
         "/api/v1/metrics": {
             "get": {
-                "description": "输出 text/plain 格式的运行指标：HTTP 请求计数/耗时（method/route/status）、\n在途请求数、LLM 调用耗时与失败（llm_chat/llm_embed/llm_rerank）、\n混合检索耗时（search_hybrid）、检索降级计数、对话首 token 时延（TTFT）、\nasynq 队列深度（worker/all 模式周期采集）。\n\n无需鉴权：仅含聚合统计，不含业务数据；公网暴露时可在反代层拦截该路径。",
+                "description": "输出 text/plain 格式的运行指标：HTTP 请求计数/耗时（method/route/status）、\n在途请求数、LLM 调用耗时与失败（llm_chat/llm_embed/llm_rerank）、\n混合检索耗时（search_hybrid）、检索降级计数、对话首 token 时延（TTFT）、\nasynq 队列深度（worker/all 模式周期采集）。\n\n无需业务鉴权：仅含聚合统计，不含业务数据。来源由 METRICS_ALLOW_CIDRS 控制；生产默认仅允许本机（127.0.0.1/::1），跨容器抓取需显式配置网段。",
                 "tags": [
                     "health"
                 ],
@@ -7895,8 +7965,14 @@
             "handler.OpsOverview": {
                 "type": "object",
                 "properties": {
+                    "build_time": {
+                        "type": "string"
+                    },
                     "checks": {
                         "$ref": "#/components/schemas/handler.OpsChecks"
+                    },
+                    "commit": {
+                        "type": "string"
                     },
                     "db": {
                         "$ref": "#/components/schemas/handler.OpsCheck"
