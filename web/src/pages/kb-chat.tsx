@@ -213,6 +213,7 @@ export function KbChatPage() {
     selectedId: modelEntryId,
     selected: selectedModel,
     select: selectModel,
+    selectionEnabled: modelSelectionEnabled,
   } = useChatModelSelection(pendingModelEntryId);
   const systemDefaultModel =
     modelCatalog.data?.system?.find((m) => m.is_default) ?? modelCatalog.data?.system?.[0] ?? null;
@@ -687,13 +688,15 @@ export function KbChatPage() {
           }}
           onStop={stop}
           toolbar={
-            <ModelSelector
-              catalog={modelCatalog}
-              selectedId={modelEntryId}
-              selected={selectedModel}
-              onChange={selectModel}
-              disabled={view.status === 'streaming' || startingConversation}
-            />
+            modelSelectionEnabled ? (
+              <ModelSelector
+                catalog={modelCatalog}
+                selectedId={modelEntryId}
+                selected={selectedModel}
+                onChange={selectModel}
+                disabled={view.status === 'streaming' || startingConversation}
+              />
+            ) : null
           }
         />
 

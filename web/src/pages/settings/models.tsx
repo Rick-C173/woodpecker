@@ -37,6 +37,7 @@ import {
   useUpdateUserChatModel,
 } from '@/hooks/use-chat-models';
 import { fromNow } from '@/lib/time';
+import { useFeatureFlag } from '@/hooks/use-feature-flags';
 
 const modelSchema = z.object({
   name: z.string().min(1, '请输入模型名称').max(100, '名称不超过 100 字符'),
@@ -61,6 +62,7 @@ const EMPTY_FORM: ModelFormValues = {
 };
 
 export function SettingsModelsPage() {
+  const selectionEnabled = useFeatureFlag('model_selection');
   const list = useMyChatModels();
   const mine = list.data ?? [];
   const createModel = useCreateUserChatModel();
@@ -174,13 +176,22 @@ export function SettingsModelsPage() {
         title="我的模型"
         description="自定义对话模型仅自己可用；API Key 加密保存、不会回显。"
         actions={
-          <Button onClick={openCreate}>
-            <Plus aria-hidden="true" />
-            添加模型
-          </Button>
+          selectionEnabled ? (
+            <Button onClick={openCreate}>
+              <Plus aria-hidden="true" />
+              添加模型
+            </Button>
+          ) : undefined
         }
       />
 
+      {!selectionEnabled ? (
+        <p className="mb-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--muted-bg)] px-3 py-2 text-sm text-[var(--muted)]">
+          管理员已关闭对话模型选择。问答将使用系统默认模型，私有模型管理暂不可用；已有模型与历史记录仍会保留。
+        </p>
+      ) : null}
+
+      {selectionEnabled ? (
       <QueryBoundary
         query={list}
         skeleton={
@@ -249,8 +260,9 @@ export function SettingsModelsPage() {
           </div>
         )}
       </QueryBoundary>
+      ) : null}
 
-      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+      <Dialog open={formOpen && selectionEnabled} onOpenChange={setFormOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{editing ? '编辑模型' : '添加模型'}</DialogTitle>

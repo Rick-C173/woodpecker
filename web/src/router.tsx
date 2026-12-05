@@ -176,7 +176,7 @@ function AuthEventBridge() {
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginGuard><LoginPage /></LoginGuard> },
   { path: '/setup', element: <SetupPage /> }, // 首次启动引导（BOOTSTRAP_MODE=web，公开）
-  { path: '/register', element: <RegisterPage /> }, // FR-16 持邀注册（公开）
+  { path: '/register', element: <RegisterPage /> }, // 自助注册或 FR-16 持邀注册（公开，按 invite 参数区分）
   { path: '/change-password', element: <ChangePasswordPage /> },
   { path: '/design', element: <DesignPage /> }, // 设计系统演示页（阶段 A 验收，公开）
   {

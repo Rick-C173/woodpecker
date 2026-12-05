@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { setAuth, adminRoleOf, type AuthUser } from '@/lib/auth';
 import { api } from '@/api/client';
+import { usePublicSelfRegister } from '@/hooks/use-feature-flags';
 
 const registerSchema = z.object({
   username: z.string().min(1, '请输入用户名'),
@@ -40,6 +41,7 @@ export function RegisterPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('invite') ?? '';
+  const selfRegister = usePublicSelfRegister(!token);
   const [load, setLoad] = useState<LoadState>({ kind: 'loading' });
   const [error, setError] = useState<string | null>(null);
 
@@ -50,7 +52,7 @@ export function RegisterPage() {
 
   useEffect(() => {
     if (!token) {
-      setLoad({ kind: 'invalid', message: '缺少邀请参数，请通过邮件中的链接访问。' });
+      // 无邀请参数时等待公开开关；开启后渲染普通自助注册表单。
       return;
     }
     void (async () => {
@@ -79,13 +81,13 @@ export function RegisterPage() {
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
     try {
-      const { data, response } = await api.POST('/api/v1/auth/register/invited', {
-        body: {
-          token,
-          username: values.username,
-          password: values.password,
-        },
-      });
+      const { data, response } = token
+        ? await api.POST('/api/v1/auth/register/invited', {
+            body: { token, username: values.username, password: values.password },
+          })
+        : await api.POST('/api/v1/auth/register', {
+            body: { username: values.username, password: values.password },
+          });
       if (!response.ok || !data?.token) {
         setError('注册失败，请稍后重试');
         return;
@@ -111,13 +113,47 @@ export function RegisterPage() {
         <ThemeToggleButton />
       </div>
       <div className="w-full max-w-sm rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)] p-8 shadow-[var(--shadow)]">
-        <h1 className="text-lg font-semibold">完成注册</h1>
+        <h1 className="text-lg font-semibold">{token ? '完成注册' : '注册账号'}</h1>
 
-        {load.kind === 'loading' && (
+        {!token && selfRegister.isLoading ? (
+          <p className="mt-4 text-sm text-[var(--faint)]">检查注册状态…</p>
+        ) : null}
+
+        {!token && selfRegister.data === false ? (
+          <div className="mt-4 space-y-3">
+            <p className="text-sm text-[var(--destructive)]">自助注册未开放，请联系管理员创建账号或使用邀请链接。</p>
+            <Link to="/login" className="text-sm underline">返回登录</Link>
+          </div>
+        ) : null}
+
+        {!token && selfRegister.data === true ? (
+          <form className="mt-4 space-y-4" onSubmit={onSubmit} data-testid="self-register-form">
+            <div className="grid gap-2">
+              <Label htmlFor="reg-username">用户名</Label>
+              <Input id="reg-username" {...form.register('username')} placeholder="登录用户名" />
+              {form.formState.errors.username ? (
+                <p className="text-xs text-[var(--destructive)]">{form.formState.errors.username.message}</p>
+              ) : null}
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="reg-password">密码（至少 8 位）</Label>
+              <Input id="reg-password" type="password" {...form.register('password')} placeholder="自设登录密码" />
+              {form.formState.errors.password ? (
+                <p className="text-xs text-[var(--destructive)]">{form.formState.errors.password.message}</p>
+              ) : null}
+            </div>
+            {error ? <p className="text-sm text-[var(--destructive)]">{error}</p> : null}
+            <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
+              {form.formState.isSubmitting ? '注册中…' : '注册并登录'}
+            </Button>
+          </form>
+        ) : null}
+
+        {token && load.kind === 'loading' && (
           <p className="mt-4 text-sm text-[var(--faint)]">正在校验邀请…</p>
         )}
 
-        {load.kind === 'invalid' && (
+        {token && load.kind === 'invalid' && (
           <div className="mt-4 space-y-3">
             <p className="text-sm text-[var(--destructive)]">{load.message}</p>
             <Link to="/login" className="text-sm underline">
@@ -126,7 +162,7 @@ export function RegisterPage() {
           </div>
         )}
 
-        {load.kind === 'valid' && (
+        {token && load.kind === 'valid' && (
           <form className="mt-4 space-y-4" onSubmit={onSubmit}>
             <div className="grid gap-2">
               <Label htmlFor="reg-email">受邀邮箱</Label>

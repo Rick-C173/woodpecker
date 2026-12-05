@@ -51,8 +51,9 @@ func TestSettingsAPI(t *testing.T) {
 	require.Len(t, rules, 2)
 	assert.Equal(t, "drafts/", rules[1], "清洗首尾空白")
 
-	// 审计：每项一次 setting.update
-	assert.Equal(t, 2, h.env.Audit.CountAction("setting.update"))
+	// 排除规则记 setting.update；自助注册统一记 feature_flag.update。
+	assert.Equal(t, 1, h.env.Audit.CountAction("setting.update"))
+	assert.Equal(t, 1, h.env.Audit.CountAction("feature_flag.update"))
 
 	// 空请求体 → 422
 	sc, body = patch(t, h.ts, "/api/v1/admin/settings", token, map[string]any{})

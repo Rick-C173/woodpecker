@@ -36,6 +36,7 @@ import {
   useRotateWebhookSecret,
   useSyncDocument,
 } from '@/hooks/use-documents';
+import { useFeatureFlag } from '@/hooks/use-feature-flags';
 import { useKbDetail } from '@/hooks/use-kbs';
 import { useRole } from '@/hooks/use-role';
 import { ApiError } from '@/lib/errors';
@@ -297,10 +298,12 @@ function DeleteDocButton({
 
 /** M14 Git 自动同步区块：定时拉取开关 + webhook（token 明文仅生成时弹窗展示一次）。 */
 function AutoSyncSection({ kbId, doc }: { kbId: number; doc: DocumentDetail }) {
+  const autoSyncEnabled = useFeatureFlag('auto_sync');
   const docId = doc.id as number;
   const setAutoSync = useSetAutoSync(kbId);
   const rotate = useRotateWebhookSecret(kbId);
   const [issued, setIssued] = useState<{ token: string; url: string } | null>(null);
+  if (!autoSyncEnabled) return null;
 
   const handleToggle = (checked: boolean) => {
     setAutoSync.mutate(

@@ -283,8 +283,11 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	adminQuerySvc := service.NewAdminQueryService(repo.NewAuditRepo(db), repo.NewConversationRepo(db))
 
 	// P1：功能开关（后台管理员维护；自助注册等入口以开关为准）
-	flagSvc := service.NewFeatureFlagService(repo.NewFeatureFlagRepo(db), auditSvc)
+	flagStore := repo.NewFeatureFlagRepo(db)
+	flagSvc := service.NewFeatureFlagService(flagStore, auditSvc)
 	authSvc.SetFeatureFlags(flagSvc.Enabled)
+	chatSvc.SetModelSelectionGate(flagSvc.Enabled)
+	settingsSvc.SetFeatureFlagStore(flagStore)
 
 	// M10：邮箱邀请制注册（FR-16）—— SMTP 配置（密码加密落 settings）+ 邀请生命周期
 	inviteRepo := repo.NewInviteRepo(db)

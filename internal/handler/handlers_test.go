@@ -36,6 +36,7 @@ type hEnv struct {
 	chatSearch   *fakeChatSearchH
 	feedbackRepo *testutil.FakeFeedbackRepo
 	avatars      *testutil.FakeAvatarRepo
+	flagStore    *fakeFlagStore
 }
 
 // fakeFlagStore 功能开关内存存储（P1 路由/权限测试）。
@@ -89,6 +90,10 @@ func setup(t *testing.T) *hEnv {
 	// M7：系统设置与审计/反馈查询 handler（fake 查询仓储）
 	feedbackRepo := &testutil.FakeFeedbackRepo{}
 	settingsSvc := service.NewSettingsService(env.Settings, env.AuditSvc)
+	flagStore := newFakeFlagStore()
+	settingsSvc.SetFeatureFlagStore(flagStore)
+	flagSvc := service.NewFeatureFlagService(flagStore, env.AuditSvc)
+	env.AuthSvc.SetFeatureFlags(flagSvc.Enabled)
 	adminQuerySvc := service.NewAdminQueryService(env.Audit, feedbackRepo)
 	// 个人资料：sender nil → 邮箱改绑返回「邮件服务未配置」（本套测试覆盖失败路径）
 	avatars := testutil.NewFakeAvatars()
@@ -105,7 +110,7 @@ func setup(t *testing.T) *hEnv {
 		Chat:          handler.NewChatHandler(chatSvc),
 		AdminSettings: handler.NewAdminSettingsHandler(settingsSvc, adminQuerySvc),
 		Profile:       handler.NewProfileHandler(profileSvc),
-		FeatureFlags:  handler.NewFeatureFlagHandler(service.NewFeatureFlagService(newFakeFlagStore(), env.AuditSvc)),
+		FeatureFlags:  handler.NewFeatureFlagHandler(flagSvc),
 		UserRepo:      env.Users,
 		Issuer:        env.Issuer,
 		KBLookup:      env.KBs,
@@ -118,7 +123,7 @@ func setup(t *testing.T) *hEnv {
 	})
 	ts := httptest.NewServer(router)
 	t.Cleanup(ts.Close)
-	return &hEnv{ts: ts, env: env, mcTester: mcTester, mcRepo: mcRepo, docDocs: docDocs, docQueue: docQueue, docSvc: docSvc, searchStore: searchStore, chatStore: chatStore, chatStream: chatStream, chatSearch: chatSearch, feedbackRepo: feedbackRepo, avatars: avatars}
+	return &hEnv{ts: ts, env: env, mcTester: mcTester, mcRepo: mcRepo, docDocs: docDocs, docQueue: docQueue, docSvc: docSvc, searchStore: searchStore, chatStore: chatStore, chatStream: chatStream, chatSearch: chatSearch, feedbackRepo: feedbackRepo, avatars: avatars, flagStore: flagStore}
 }
 
 // postMultipart 提交 multipart/form-data（files[] 字段）。

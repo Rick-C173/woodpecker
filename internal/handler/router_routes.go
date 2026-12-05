@@ -47,6 +47,9 @@ func registerAuth(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 		pub.GET("/auth/oidc/callback", d.OIDC.Callback)
 		pub.POST("/auth/oidc/token", d.OIDC.TokenExchange)
 	}
+	if d.FeatureFlags != nil {
+		pub.GET("/auth/features", d.FeatureFlags.PublicEffective)
+	}
 }
 
 // registerUserScope 登录态端点：全局限流 → Auth → 改密/资料读取（改密白名单）→
@@ -92,12 +95,17 @@ func registerUserScope(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) 
 		mustChangeOK.DELETE("/tokens/:id", d.Tokens.Revoke)
 	}
 
+	// 当前登录用户的有效功能开关：首登未改密也允许读取，避免改密页/布局因 403 异常。
+	if d.FeatureFlags != nil {
+		authed.GET("/features", d.FeatureFlags.Effective)
+	}
+
 	// 对话模型选择（一期）：系统 + 我的模型。目录只读；我的模型增删改与测试仅本人。
-	// model_selection 开关仅影响前端入口显隐（P2 接入）；目录读取保持可用，
-	// 避免开关关闭时问答页目录请求 403 造成页面异常。
+	// 关闭 model_selection 后，目录与私有模型管理接口均返回 403；问答服务同时回退系统默认。
 	if d.ModelCfg != nil {
-		mustChangeOK.GET("/chat-models", d.ModelCfg.ListChatModels)
-		my := mustChangeOK.Group("/me/chat-models")
+		modelSelection := featureGate(d, service.FeatureModelSelect)
+		mustChangeOK.GET("/chat-models", modelSelection, d.ModelCfg.ListChatModels)
+		my := mustChangeOK.Group("/me/chat-models", modelSelection)
 		my.GET("", d.ModelCfg.ListMyChatModels)
 		my.POST("", d.ModelCfg.CreateMyChatModel)
 		my.PATCH("/:id", d.ModelCfg.UpdateMyChatModel)

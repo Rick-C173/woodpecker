@@ -198,15 +198,8 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 		return nil, NewServiceError(CodeRegisterClosed, "系统尚未初始化，请使用启动引导或管理员创建的账号")
 	}
 	if !isBootstrap {
-		var enabled bool
-		if s.features != nil {
-			enabled = s.features(ctx, FeatureSelfRegister)
-		} else {
-			enabled, err = s.settings.GetBool(ctx, "self_register_enabled", false)
-			if err != nil {
-				return nil, err
-			}
-		}
+		// 唯一事实源为 feature_flags.self_register；未注入开关时按默认关闭处理。
+		enabled := s.features != nil && s.features(ctx, FeatureSelfRegister)
 		if !enabled {
 			s.audit.Record(ctx, nil, "auth.register_denied", "user", nil,
 				map[string]any{"username": username, "reason": "register_closed"}, ip)

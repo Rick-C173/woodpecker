@@ -25,6 +25,7 @@ import { FilePreviewDialog, type PreviewFileTarget } from '@/components/document
 import { FileStatusBadge } from '@/components/shared/status-badge';
 import { EmptyState } from '@/components/states/empty-state';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useFeatureFlag } from '@/hooks/use-feature-flags';
 import {
   documentFilesQueryOptions,
   useDocumentFileSearch,
@@ -369,7 +370,8 @@ export function FileList({
   const [preview, setPreview] = useState<PreviewFileTarget | null>(null);
   const [keyword, setKeyword] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const canPreview = typeof kbId === 'number' && typeof docId === 'number';
+  const previewEnabled = useFeatureFlag('file_preview');
+  const canPreview = previewEnabled && typeof kbId === 'number' && typeof docId === 'number';
   const list = useMemo(() => files ?? [], [files]);
 
   const filtered = useMemo(() => {

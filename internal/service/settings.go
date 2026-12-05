@@ -35,20 +35,36 @@ type SettingsView struct {
 type SettingsService struct {
 	settings SettingStore
 	audit    *AuditService
+	// features 可选：自助注册的唯一事实源；nil 时该字段按关闭处理（旧测试/最小装配）。
+	features FeatureFlagStore
 }
 
 func NewSettingsService(settings SettingStore, audit *AuditService) *SettingsService {
 	return &SettingsService{settings: settings, audit: audit}
 }
 
+// SetFeatureFlagStore 注入功能开关存储，使旧 /admin/settings 的 self_register 与新开关页同源。
+func (s *SettingsService) SetFeatureFlagStore(store FeatureFlagStore) { s.features = store }
+
+func (s *SettingsService) selfRegisterEnabled(ctx context.Context) bool {
+	if s.features == nil {
+		return false
+	}
+	rows, err := s.features.List(ctx)
+	if err != nil {
+		return false
+	}
+	for _, r := range rows {
+		if r.Key == FeatureSelfRegister {
+			return r.Enabled
+		}
+	}
+	return false
+}
+
 // Get 设置当前值（缺省值直接展示，前端一次拉全）。
 func (s *SettingsService) Get(ctx context.Context) (*SettingsView, error) {
-	v := &SettingsView{SelfRegister: false}
-	enabled, err := s.settings.GetBool(ctx, SettingSelfRegister, false)
-	if err != nil {
-		return nil, err
-	}
-	v.SelfRegister = enabled
+	v := &SettingsView{SelfRegister: s.selfRegisterEnabled(ctx)}
 	raw, err := s.settings.GetString(ctx, SettingExclusionRules, "")
 	if err != nil {
 		return nil, err
@@ -111,15 +127,14 @@ func (s *SettingsService) Update(ctx context.Context, actorID int64, req UpdateR
 		}
 	}
 	if req.SelfRegister != nil {
-		v, err := json.Marshal(*req.SelfRegister)
-		if err != nil {
+		if s.features == nil {
+			return NewServiceError(CodeValidation, "功能开关存储未配置，无法更新自助注册")
+		}
+		if err := s.features.Upsert(ctx, FeatureSelfRegister, *req.SelfRegister, actorID); err != nil {
 			return err
 		}
-		if err := s.settings.Set(ctx, SettingSelfRegister, v, actorID); err != nil {
-			return err
-		}
-		s.audit.Record(ctx, &actorID, "setting.update", "setting", nil,
-			map[string]any{"key": SettingSelfRegister, "value": *req.SelfRegister}, ip)
+		s.audit.Record(ctx, &actorID, "feature_flag.update", "feature_flag", nil,
+			map[string]any{"key": FeatureSelfRegister, "enabled": *req.SelfRegister}, ip)
 	}
 	return nil
 }

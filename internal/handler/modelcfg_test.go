@@ -1,6 +1,7 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"woodpecker/internal/model"
+	"woodpecker/internal/service"
 )
 
 func jsonOf(v any) string {
@@ -106,15 +108,20 @@ func TestMCKBEmbeddingConfig(t *testing.T) {
 	require.Equal(t, 200, sc, body)
 	assert.Equal(t, entryID, int64(body["embedding_entry_id"].(float64)))
 
-	// 维度非法 → 422
+	// 768 维可用于知识库级覆盖；0 维在模型条目创建时即拒绝。
 	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
-		"service_id": svcID, "purpose": "embedding", "model_name": "bad-dim",
+		"service_id": svcID, "purpose": "embedding", "model_name": "bge-768",
 		"params": map[string]any{"dimensions": 768},
 	})
 	require.Equal(t, 201, sc, body)
 	badID := int64(body["id"].(float64))
-	sc, _ = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"embedding_entry_id": badID})
-	assert.Equal(t, 422, sc)
+	sc, body = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"embedding_entry_id": badID})
+	require.Equal(t, 200, sc, body)
+	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "embedding", "model_name": "bad-dim",
+		"params": map[string]any{"dimensions": 0},
+	})
+	assert.Equal(t, 422, sc, body)
 
 	// 全库重建：仅 ready 文档入队
 	h.docDocs.SeedDoc(kbID, model.DocTypeGit, model.DocStatusReady)
@@ -198,6 +205,13 @@ func TestMCChatModelsUserFlow(t *testing.T) {
 	require.Equal(t, 200, sc, body)
 	mine, _ = body["mine"].([]any)
 	assert.Empty(t, mine)
+
+	// 关闭 model_selection：目录与私有模型管理均由后端强制 403。
+	require.NoError(t, h.flagStore.Upsert(context.Background(), service.FeatureModelSelect, false, 1))
+	sc, _ = get(t, h.ts, "/api/v1/chat-models", token)
+	assert.Equal(t, http.StatusForbidden, sc)
+	sc, _ = get(t, h.ts, "/api/v1/me/chat-models", token)
+	assert.Equal(t, http.StatusForbidden, sc)
 }
 
 func mcSetupHandler(t *testing.T) *hEnv {

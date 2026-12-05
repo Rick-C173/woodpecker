@@ -39,7 +39,8 @@ func TestRegisterBootstrapFirstAdmin(t *testing.T) {
 	assert.Equal(t, service.CodeRegisterClosed, svcErr(t, err).Code)
 
 	// 开关打开 → 放行（先种 bootstrap 用户，再注册的应为普通用户）
-	env2 := testutil.NewTestEnv(t, map[string]bool{"self_register_enabled": true})
+	env2 := testutil.NewTestEnv(t, nil)
+	env2.AuthSvc.SetFeatureFlags(func(context.Context, string) bool { return true })
 	_, err = env2.AuthSvc.Register(context.Background(), "seed", "password8", "ip")
 	require.NoError(t, err)
 	res2, err := env2.AuthSvc.Register(context.Background(), "open-user", "password8", "ip")
@@ -49,7 +50,8 @@ func TestRegisterBootstrapFirstAdmin(t *testing.T) {
 }
 
 func TestRegisterDuplicateAndWeak(t *testing.T) {
-	env := testutil.NewTestEnv(t, map[string]bool{"self_register_enabled": true})
+	env := testutil.NewTestEnv(t, nil)
+	env.AuthSvc.SetFeatureFlags(func(context.Context, string) bool { return true })
 	_, err := env.AuthSvc.Register(context.Background(), "alice", "password8", "ip")
 	require.NoError(t, err)
 
@@ -61,17 +63,6 @@ func TestRegisterDuplicateAndWeak(t *testing.T) {
 
 	_, err = env.AuthSvc.Register(context.Background(), "", "password8", "ip")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code, "空用户名")
-}
-
-func TestRegisterSettingsError(t *testing.T) {
-	env := testutil.NewTestEnv(t, nil)
-	env.Settings.Err = errors.New("db down")
-	// 已有一个用户，走开关路径，GetBool 出错 → 透传
-	_, err := env.AuthSvc.Register(context.Background(), "seed", "password8", "ip")
-	require.NoError(t, err)
-	_, err = env.AuthSvc.Register(context.Background(), "other", "password8", "ip")
-	require.Error(t, err)
-	assert.Nil(t, svcErrNil(t, err), "非业务错误应透传")
 }
 
 func svcErrNil(t *testing.T, err error) *service.ServiceError {

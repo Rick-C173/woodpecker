@@ -48,7 +48,8 @@ func TestRepoErrorPropagation(t *testing.T) {
 	})
 
 	t.Run("Register Create 失败", func(t *testing.T) {
-		env := testutil.NewTestEnv(t, map[string]bool{"self_register_enabled": true})
+		env := testutil.NewTestEnv(t, nil)
+		env.AuthSvc.SetFeatureFlags(func(context.Context, string) bool { return true })
 		env.SeedUser(t, "seed", "password8", false)
 		env.Users.ErrOnCreate = boom
 		_, err := env.AuthSvc.Register(context.Background(), "other", "password8", "ip")

@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { adminRoleOf, setAuth, type AuthUser } from '@/lib/auth';
 import { api } from '@/api/client';
+import { usePublicSelfRegister } from '@/hooks/use-feature-flags';
 
 const loginSchema = z.object({
   username: z.string().min(1, '请输入用户名'),
@@ -43,6 +44,7 @@ export function LoginPage() {
   const [exchanging, setExchanging] = useState(false);
   // 仅当部署启用了 Web 首次引导且系统仍为空时展示 /setup 入口。
   const [webSetupAvailable, setWebSetupAvailable] = useState(false);
+  const selfRegister = usePublicSelfRegister();
 
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -239,6 +241,18 @@ export function LoginPage() {
             ) : null}
 
         <p className="mt-4 text-center text-xs text-[var(--faint)]">
+          {selfRegister.data ? (
+            <>
+              <Link
+                to="/register"
+                className="underline underline-offset-2 hover:text-[var(--foreground)]"
+                data-testid="self-register-link"
+              >
+                注册账号
+              </Link>
+              {' · '}
+            </>
+          ) : null}
           账号由管理员统一创建 · 忘记密码请联系管理员
           {webSetupAvailable ? (
             <>

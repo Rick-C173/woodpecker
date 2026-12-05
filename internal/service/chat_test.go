@@ -303,12 +303,14 @@ type fakeChatStream struct {
 	err      error
 	mu       sync.Mutex
 	gotReq   llm.ChatRequest
+	lastCfg  llm.ResolvedConfig
 	calls    int
 }
 
-func (f *fakeChatStream) ChatStream(ctx context.Context, _ llm.ResolvedConfig, req llm.ChatRequest) (<-chan llm.ChatDelta, error) {
+func (f *fakeChatStream) ChatStream(ctx context.Context, cfg llm.ResolvedConfig, req llm.ChatRequest) (<-chan llm.ChatDelta, error) {
 	f.mu.Lock()
 	f.gotReq = req
+	f.lastCfg = cfg
 	err := f.err
 	idx := f.calls
 	f.calls++
@@ -1091,6 +1093,27 @@ func TestAskWithModelEntry(t *testing.T) {
 	require.Len(t, msgs, 2)
 	require.NotNil(t, msgs[1].ModelEntryID)
 	assert.Equal(t, int64(17), *msgs[1].ModelEntryID, "回答须记录所选模型条目")
+}
+
+func TestModelSelectionDisabledFallsBackToSystemDefault(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	resolver := &fakeChatEntryResolver{entries: map[int64]llm.ResolvedConfig{
+		17: {EntryID: 17, ModelName: "private-model"},
+	}}
+	stream := &fakeChatStream{deltas: []string{"回答"}}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, resolver, &fakeChatSearch{})
+	svc.SetModelSelectionGate(func(context.Context, string) bool { return false })
+
+	events, err := svc.AskWithModel(context.Background(), c.ID, 100, false, "问题", int64Ptr(17))
+	require.NoError(t, err)
+	drainEvents(t, events)
+
+	msgs, _ := store.ListMessages(context.Background(), c.ID)
+	require.Len(t, msgs, 2)
+	require.NotNil(t, msgs[1].ModelEntryID)
+	assert.Equal(t, int64(7), *msgs[1].ModelEntryID, "关闭选择后应使用系统默认条目")
+	assert.Equal(t, int64(7), stream.lastCfg.EntryID, "流式请求应使用默认配置条目")
 }
 
 func TestAskWithInvalidModelDoesNotPersist(t *testing.T) {

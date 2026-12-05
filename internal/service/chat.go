@@ -153,10 +153,23 @@ type ChatService struct {
 	streamer ChatStreamer
 	search   ChatSearcher
 	now      func() time.Time
+	// modelSelectionEnabled 运行时判断 model_selection 开关；nil=保持测试/旧装配的启用语义。
+	modelSelectionEnabled func(ctx context.Context) bool
 }
 
 func NewChatService(store ConvStore, members ChatMemberChecker, resolver ChatConfigResolver, streamer ChatStreamer, search ChatSearcher) *ChatService {
 	return &ChatService{store: store, members: members, resolver: resolver, streamer: streamer, search: search, now: time.Now}
+}
+
+// SetModelSelectionGate 注入 model_selection 开关判断（仅影响显式/历史模型选择，不影响系统默认问答）。
+func (s *ChatService) SetModelSelectionGate(enabled func(ctx context.Context, key string) bool) {
+	if enabled == nil {
+		s.modelSelectionEnabled = nil
+		return
+	}
+	s.modelSelectionEnabled = func(ctx context.Context) bool {
+		return enabled(ctx, FeatureModelSelect)
+	}
 }
 
 // chatEntryResolver 可选能力：按条目解析用户可用的对话模型（对话模型选择一期）。
@@ -169,6 +182,10 @@ type chatEntryResolver interface {
 func (s *ChatService) resolveChatConfig(
 	ctx context.Context, userID int64, explicit, recorded *int64,
 ) (llm.ResolvedConfig, error) {
+	selectionEnabled := s.modelSelectionEnabled == nil || s.modelSelectionEnabled(ctx)
+	if !selectionEnabled {
+		return s.resolver.GetDefault(ctx, model.ModelPurposeChat)
+	}
 	if explicit != nil && *explicit > 0 {
 		r, ok := s.resolver.(chatEntryResolver)
 		if !ok {
