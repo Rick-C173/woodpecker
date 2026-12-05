@@ -1,0 +1,93 @@
+name: release
+
+# 发布流程（打 tag 由维护者手动执行，本工作流只负责从 tag 产出制品与 Release 说明）：
+#   1. 更新 CHANGELOG.md（把「未发布」改成版本号与日期）
+#   2. git tag -a v0.2.0 -m "v0.2.0" && git push origin v0.2.0
+#   3. 本工作流构建多平台二进制 + 镜像并创建 GitHub Release
+#
+# 版本号沿用语义化版本；预发布用 v0.2.0-rc.1 形式的 tag（自动标记为 prerelease）。
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64, ext: '.exe' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # 单二进制：内嵌前端产物（与 scripts/deploy 同一链路）
+      - run: cd web && npm ci && npm run build
+      - run: go run scripts/embed_web.go
+      - name: build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w \
+              -X woodpecker/internal/handler.BuildVersion=${VERSION} \
+              -X woodpecker/internal/handler.BuildCommit=${COMMIT:0:7} \
+              -X woodpecker/internal/handler.BuildTime=${BUILD_TIME}" \
+            -o woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }} ./cmd/server
+      - uses: actions/upload-artifact@v4
+        with:
+          name: woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}
+          path: woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }}
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: build image
+        run: |
+          docker build \
+            --build-arg VERSION=${{ github.ref_name }} \
+            --build-arg COMMIT=${{ github.sha }} \
+            --build-arg BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+            -t woodpecker-server:${{ github.ref_name }} .
+          docker save woodpecker-server:${{ github.ref_name }} | gzip > woodpecker-server-image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: woodpecker-server-image
+          path: woodpecker-server-image.tar.gz
+
+  release:
+    needs: [binaries, image]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: github release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 预发布 tag（含 -rc / -beta）自动标记 prerelease
+          PRE=""
+          case "${{ github.ref_name }}" in *-*) PRE="--prerelease" ;; esac
+          gh release create "${{ github.ref_name }}" dist/* \
+            --title "${{ github.ref_name }}" \
+            --generate-notes $PRE

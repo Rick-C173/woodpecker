@@ -171,7 +171,8 @@ func TestFetchGitTokenSendsBasicAuth(t *testing.T) {
 	defer ts.Close()
 
 	_, err := FetchGit(context.Background(), ts.URL+"/repo.git", "",
-		Credential{Kind: CredentialKindToken, Secret: "MYTOKEN"}, 1<<30, 1000, nil, ExclusionRules{})
+		Credential{Kind: CredentialKindToken, Secret: "MYTOKEN"}, 1<<30, 1000, nil, ExclusionRules{},
+		loopbackPolicy(t))
 	if err == nil {
 		t.Fatal("401 应返回错误")
 	}

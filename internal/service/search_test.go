@@ -22,14 +22,16 @@ type fakeSearchStore struct {
 	gotKB               int64
 	gotKW               string
 	gotEmbeddingEntryID int64
+	gotTH               repo.SearchThresholds
 }
 
-func (f *fakeSearchStore) HybridSearch(_ context.Context, kbID int64, _ []float32, keyword string, _ int, embeddingEntryID int64) ([]repo.SearchHit, error) {
+func (f *fakeSearchStore) HybridSearch(_ context.Context, kbID int64, _ []float32, keyword string, _ int, embeddingEntryID int64, th repo.SearchThresholds) ([]repo.SearchHit, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	f.gotKB, f.gotKW = kbID, keyword
 	f.gotEmbeddingEntryID = embeddingEntryID
+	f.gotTH = th
 	return f.hits, nil
 }
 
@@ -51,8 +53,10 @@ func (f *fakeSearchEmbedder) Embed(_ context.Context, _ llm.ResolvedConfig, text
 }
 
 type fakeSearchResolver struct {
-	embedErr  error
-	rerankErr error
+	embedErr     error
+	rerankErr    error
+	embedParams  string // 向量条目 params（JSON）
+	rerankParams string // 重排条目 params（JSON）
 }
 
 func (f *fakeSearchResolver) GetDefault(_ context.Context, purpose int16) (llm.ResolvedConfig, error) {
@@ -61,12 +65,12 @@ func (f *fakeSearchResolver) GetDefault(_ context.Context, purpose int16) (llm.R
 		if f.embedErr != nil {
 			return llm.ResolvedConfig{}, f.embedErr
 		}
-		return llm.ResolvedConfig{ModelName: "bge-m3"}, nil
+		return llm.ResolvedConfig{ModelName: "bge-m3", Params: f.embedParams}, nil
 	case model.ModelPurposeRerank:
 		if f.rerankErr != nil {
 			return llm.ResolvedConfig{}, f.rerankErr
 		}
-		return llm.ResolvedConfig{ModelName: "bge-reranker"}, nil
+		return llm.ResolvedConfig{ModelName: "bge-reranker", Params: f.rerankParams}, nil
 	}
 	return llm.ResolvedConfig{}, errors.New("unexpected purpose")
 }
@@ -285,6 +289,58 @@ func TestSearchRerankErrorFallsBack(t *testing.T) {
 	require.NoError(t, err, "rerank 失败应降级而非报错")
 	assert.False(t, res.Reranked, "rerank 失败 → 降级标记（阶段一：不再静默）")
 	assert.Equal(t, int64(1), res.Items[0].ChunkID, "保持 RRF 顺序")
+}
+
+// 阈值按模型校准：向量条目 params.min_similarity 换算成距离上限传给存储层；重排条目
+// params.min_relevance 低于阈值的分块被剔除。未配置或缺省时不改变行为。
+func TestSearchPerModelThresholds(t *testing.T) {
+	three := func() []repo.SearchHit {
+		return []repo.SearchHit{mkHit(1, "a"), mkHit(2, "b"), mkHit(3, "c")}
+	}
+
+	// 配置了阈值
+	store := &fakeSearchStore{hits: three()}
+	rerank := &fakeSearchReranker{scores: []float64{0.9, 0.2, 0.7}}
+	resolver := &fakeSearchResolver{embedParams: `{"min_similarity":0.5}`, rerankParams: `{"min_relevance":0.6}`}
+	res, err := newSearchSvc(store, &fakeSearchEmbedder{}, resolver, rerank).Search(context.Background(), 10, "q", 1, 20)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.5, store.gotTH.MaxDistance, 1e-9, "相似度下限 0.5 → 距离上限 0.5")
+	require.Len(t, res.Items, 2, "重排分 0.2 的分块被截断")
+	assert.Equal(t, int64(1), res.Items[0].ChunkID)
+	assert.Equal(t, int64(3), res.Items[1].ChunkID)
+
+	// 数字字符串同样接受
+	store = &fakeSearchStore{hits: three()}
+	resolver = &fakeSearchResolver{embedParams: `{"min_similarity":"0.35"}`}
+	_, err = newSearchSvc(store, &fakeSearchEmbedder{}, resolver, nil).Search(context.Background(), 10, "q", 1, 20)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.65, store.gotTH.MaxDistance, 1e-9)
+
+	// 未配置：存储层缺省阈值、不截断
+	store = &fakeSearchStore{hits: three()}
+	rerank = &fakeSearchReranker{scores: []float64{0.9, 0.2, 0.7}}
+	res, err = newSearchSvc(store, &fakeSearchEmbedder{}, &fakeSearchResolver{}, rerank).Search(context.Background(), 10, "q", 1, 20)
+	require.NoError(t, err)
+	assert.Zero(t, store.gotTH.MaxDistance, "零值 → 存储层缺省 0.85")
+	assert.Len(t, res.Items, 3)
+
+	// params 写坏了不致检索失败：按未配置处理
+	store = &fakeSearchStore{hits: three()}
+	rerank = &fakeSearchReranker{scores: []float64{0.9, 0.2, 0.7}}
+	resolver = &fakeSearchResolver{embedParams: `{"min_similarity":"abc"}`, rerankParams: `not json`}
+	res, err = newSearchSvc(store, &fakeSearchEmbedder{}, resolver, rerank).Search(context.Background(), 10, "q", 1, 20)
+	require.NoError(t, err)
+	assert.Zero(t, store.gotTH.MaxDistance)
+	assert.Len(t, res.Items, 3)
+
+	// 截断后全部剔除 → 空态（问答据此直接回答"未找到相关资料"）
+	store = &fakeSearchStore{hits: three()}
+	rerank = &fakeSearchReranker{scores: []float64{0.1, 0.2, 0.15}}
+	resolver = &fakeSearchResolver{rerankParams: `{"min_relevance":0.3}`}
+	res, err = newSearchSvc(store, &fakeSearchEmbedder{}, resolver, rerank).Search(context.Background(), 10, "q", 1, 20)
+	require.NoError(t, err)
+	assert.Empty(t, res.Items)
+	assert.True(t, res.Reranked)
 }
 
 func TestSearchTopN(t *testing.T) {

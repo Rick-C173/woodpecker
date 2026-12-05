@@ -414,6 +414,9 @@ func writeEvent(w http.ResponseWriter, e service.ChatEvent) {
 	case "delta":
 		_, _ = fmt.Fprint(w, "event: delta\ndata: ")
 		mustWriteJSON(w, map[string]string{"content": e.Content})
+	case "reset":
+		// 重新生成：清空前端已展示的上一版增量，避免两份答案拼接
+		_, _ = fmt.Fprint(w, "event: reset\ndata: {}")
 	case "citations":
 		_, _ = fmt.Fprint(w, "event: citations\ndata: ")
 		mustWriteJSON(w, map[string]any{"items": e.Items})

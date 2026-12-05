@@ -194,9 +194,13 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 			resp, err := stream.Recv()
 			if err != nil {
 				if !errors.Is(err, io.EOF) && ctx.Err() == nil {
-					// 上游异常：把错误注入通道后结束（消费方感知内容中断）
+					// 上游异常：以 Err 增量告知消费方（消费方发 error 事件并保留已生成部分）。
+					// 以前是把「[生成中断] …」拼进内容通道，错误文案会落库成回答的一部分。
 					metrics.StageFailure("llm_chat", "error")
-					ch <- ChatDelta{Content: "\n[生成中断] " + classifyErr(err, "对话").Error()}
+					select {
+					case ch <- ChatDelta{Err: classifyErr(err, "对话")}:
+					case <-ctx.Done():
+					}
 				}
 				return
 			}

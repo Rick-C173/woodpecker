@@ -18,6 +18,7 @@ import (
 	"woodpecker/internal/config"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/rag"
 	"woodpecker/internal/repo"
 )
@@ -114,8 +115,13 @@ type Pipeline struct {
 	zombieTimeoutMinutes int
 	// sweepInterval 周期性僵尸回收间隔（验收回归 8-1 补强）；<=0 表示不启动 sweeper。
 	sweepInterval time.Duration
-	now           func() time.Time
+	// fetchPolicy 网页/Git 拉取的出站策略（防 SSRF）；nil 时 rag 层使用默认策略。
+	fetchPolicy *netguard.Policy
+	now         func() time.Time
 }
+
+// SetFetchPolicy 注入网页/Git 拉取的出站策略（FETCH_ALLOW_CIDRS）；nil = 默认策略（仅公网地址）。
+func (p *Pipeline) SetFetchPolicy(policy *netguard.Policy) { p.fetchPolicy = policy }
 
 // SettingGetter R1b 排除清单读取（repo.SettingRepo 满足）。
 type SettingGetter interface {
@@ -304,9 +310,11 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 var retryDelays = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 
 // fail 单次失败：重试未达上限 → 复位任务状态并按递增间隔重排；达到上限 → 文档与任务置失败（R3）。
+// 被出站策略拒绝的地址是确定性失败（配置不变重试多少次都一样），不重试直接置失败。
 func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Document, cause error) error {
 	msg := classifyFail(cause)
-	if t.Retries < len(retryDelays) && p.queue != nil {
+	blocked := errors.Is(cause, rag.ErrRepoBlocked) || errors.Is(cause, rag.ErrURLBlocked)
+	if !blocked && t.Retries < len(retryDelays) && p.queue != nil {
 		t.Retries++
 		t.Status = model.TaskStatusQueued // 重排后等待下一次投递重新进入 running
 		// 审查 #1：与 finishTask 同一守卫——任务已被 sweeper 回收（failed）时不得把它写回
@@ -391,6 +399,8 @@ func classifyFail(err error) string {
 		return "URL 无法访问（DOC_003）"
 	case errors.Is(err, rag.ErrURLNotHTML):
 		return "URL 内容不是 HTML 页面（DOC_002）"
+	case errors.Is(err, rag.ErrRepoBlocked), errors.Is(err, rag.ErrURLBlocked):
+		return "地址不允许访问：回环、内网与云元数据地址默认拒绝，需要时请管理员配置 FETCH_ALLOW_CIDRS 放行（DOC_003）"
 	default:
 		return strings.TrimSpace(err.Error())
 	}

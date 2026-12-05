@@ -26,7 +26,7 @@ const (
 
 // ChatEvent SSE 事件（handler 序列化为 event/data 帧）。
 type ChatEvent struct {
-	Type             string         `json:"type"` // delta | citations | done | error
+	Type             string         `json:"type"` // delta | reset | citations | done | error
 	Content          string         `json:"content,omitempty"`
 	Items            []CitationItem `json:"items,omitempty"`
 	MessageID        int64          `json:"message_id,omitempty"`
@@ -143,6 +143,12 @@ type ChatConfigResolver interface {
 // ChatSearcher 问答检索（*SearchService 满足）。
 type ChatSearcher interface {
 	SearchTopN(ctx context.Context, kbID int64, q string, n int) ([]SearchItem, error)
+}
+
+// ChatContextSearcher 可选能力：检索时带上最近几轮问答，追问先改写成独立问题
+// （*SearchService 满足）。
+type ChatContextSearcher interface {
+	SearchTopNWithHistory(ctx context.Context, kbID int64, q string, history []ChatTurn, n int) ([]SearchItem, error)
 }
 
 // ChatService 会话与问答（FR-07/08/09/14）。

@@ -382,8 +382,61 @@ func validateEntryInput(purpose int16, modelName, params string) error {
 		if dims, ok := paramIntValue(m, "dimensions", "dims"); ok && (dims <= 0 || dims > 16000) {
 			return NewServiceError(CodeValidation, "向量维度必须为 1～16000 的整数；超过 2000 维时无法使用 HNSW 索引，将退化为精确扫描")
 		}
+		if v, ok, err := paramFloatValue(m, "min_similarity"); err != nil || (ok && (v < 0 || v > 1)) {
+			return NewServiceError(CodeValidation, "min_similarity 必须是 0～1 之间的数字（向量命中的余弦相似度下限）")
+		}
+	}
+	if purpose == model.ModelPurposeRerank {
+		// 不限定取值区间：不同重排服务的分数标度不同（归一化到 0～1，或未归一化的原始分）
+		if _, _, err := paramFloatValue(m, "min_relevance"); err != nil {
+			return NewServiceError(CodeValidation, "min_relevance 必须是数字（重排分数下限，低于它的分块不作为引用）")
+		}
 	}
 	return nil
+}
+
+// paramFloatValue 读取 params 里的数字项（兼容 JSON 数字与数字字符串）；
+// 项不存在返回 ok=false；存在但不是有限数字返回错误。
+func paramFloatValue(m map[string]any, keys ...string) (value float64, ok bool, err error) {
+	for _, key := range keys {
+		v, exists := m[key]
+		if !exists || v == nil {
+			continue
+		}
+		switch n := v.(type) {
+		case float64:
+			if math.IsNaN(n) || math.IsInf(n, 0) {
+				return 0, true, fmt.Errorf("%s 不是有限数字", key)
+			}
+			return n, true, nil
+		case string:
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+			if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
+				return 0, true, fmt.Errorf("%s 不是数字", key)
+			}
+			return parsed, true, nil
+		default:
+			return 0, true, fmt.Errorf("%s 不是数字", key)
+		}
+	}
+	return 0, false, nil
+}
+
+// paramFloatFromJSON 从模型条目 params（JSON 字符串，可为空）读取阈值项；未配置返回 0。
+// 条目写入时已校验类型；解析失败按未配置处理，不让检索失败。
+func paramFloatFromJSON(params, key string) float64 {
+	if strings.TrimSpace(params) == "" {
+		return 0
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(params), &m); err != nil {
+		return 0
+	}
+	v, ok, err := paramFloatValue(m, key)
+	if err != nil || !ok {
+		return 0
+	}
+	return v
 }
 
 // CreateEntry 创建条目；isDefault=true 时要求服务启用中并切换默认。

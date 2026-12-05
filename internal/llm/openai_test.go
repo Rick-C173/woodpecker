@@ -58,7 +58,8 @@ func TestChatStream(t *testing.T) {
 	assert.Equal(t, "你好", sb.String())
 }
 
-// TestChatStreamUpstreamError 上游中断（连接被截断）时注入错误增量并关闭通道。
+// TestChatStreamUpstreamError 上游中断（连接被截断）时以 Err 增量告知消费方并关闭通道：
+// 错误不能再拼进 Content（会被当成回答的一部分落库）。
 func TestChatStreamUpstreamError(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -74,13 +75,18 @@ func TestChatStreamUpstreamError(t *testing.T) {
 	t.Cleanup(ts.Close)
 	ch, err := provider().ChatStream(context.Background(), cfgOf(ts.URL), llm.ChatRequest{})
 	require.NoError(t, err)
-	var got []string
+	var contents []string
+	var errs []error
 	for d := range ch {
-		got = append(got, d.Content)
+		if d.Err != nil {
+			errs = append(errs, d.Err)
+			continue
+		}
+		contents = append(contents, d.Content)
 	}
-	require.Len(t, got, 2)
-	assert.Equal(t, "部分", got[0])
-	assert.Contains(t, got[1], "生成中断")
+	assert.Equal(t, []string{"部分"}, contents, "只保留真实内容，错误不进 Content")
+	require.Len(t, errs, 1, "上游中断以 Err 增量告知")
+	assert.Error(t, errs[0])
 }
 
 // TestChatStreamDialFail 连接不可达 → ErrUnavailable。

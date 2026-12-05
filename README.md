@@ -39,6 +39,47 @@ curl http://127.0.0.1:8080/api/v1/readyz   # {"db":"up","redis":"up"}
 
 > 生产环境必须显式注入 `JWT_SECRET` 与 `ENCRYPTION_KEY`（AES-256-GCM，32 字节）并将 `APP_ENV=production`，否则拒绝启动。
 
+### 数据库迁移与升级
+
+迁移在 api/worker 启动时自动执行，规则如下：
+
+- `schema.up.sql` 是已冻结的基线，发布后不再修改；此后的结构变更写成独立文件 `schema_0001_描述.up.sql`（四位序号决定执行顺序）。
+- 每个迁移文件按内容记录 SHA-256。已应用的文件内容与当前版本不一致时**拒绝启动**，避免新旧环境的表结构悄悄分叉。
+- 升级时直接替换二进制或镜像后启动即可，不需要手工执行 SQL。
+
+由旧版 runner 建的库（迁移记录没有校验和）默认同样拒绝启动：基线在此之后变更过且没有增量文件，请重建数据库。仅在确认库结构与当前迁移文件一致时，设置 `MIGRATIONS_TRUST_UNCHECKSUMMED=true` 启动一次，回填校验和后即可移除该变量。
+
+### 摄取出站策略
+
+网页与 **HTTP(S) Git** 接入会从服务器发起出站请求，默认只允许访问**公网地址**：回环、内网（10/8、172.16/12、192.168/16）、CGNAT（100.64/10）与云元数据（169.254.169.254）一律拒绝，接入时即返回 422，而不是等到 worker 异步失败。连接固定到校验通过的 IP，HTTP 重定向的每一跳都会重新校验。
+
+> 范围说明：当前 IP 固定与重定向逐跳校验覆盖网页和 HTTP(S) Git；SSH Git 在接入时解析主机并校验一次，实际 SSH 连接尚未复用该拨号策略。生产使用 SSH 仓库时必须配置 `SSH_KNOWN_HOSTS`，并通过受控网络限制其可达目标。
+
+需要接入内网页面或自托管 Git（如内网 GitLab）时，由管理员显式放行网段：
+
+```env
+FETCH_ALLOW_CIDRS=10.0.0.0/8,192.168.1.0/24
+```
+
+- 链路本地（169.254.0.0/16）、未指定与组播地址没有放行口子。
+- 拉取不经过 `HTTP_PROXY` / `HTTPS_PROXY`：经代理时目标由代理解析和连接，策略会被绕过。
+- API 与 worker 都要配置：API 负责接入时校验，worker 负责连接时校验。
+- **升级注意**：此前能接入的内网页面 / 内网仓库，升级后需要在两端配置放行网段，否则接入报「地址不允许访问」。
+
+### 反向代理与客户端 IP
+
+后端默认**不信任任何代理**：客户端 IP 取 TCP 对端地址，请求里的 `X-Forwarded-For` / `X-Real-IP` 一律忽略。这样可以防止伪造请求头绕过按 IP 的限流、污染审计记录。
+
+经 nginx / 网关访问时必须配置可信代理，否则所有客户端都会被识别成代理自己的地址（一个用户登录失败几次就可能让全员被限流）：
+
+```env
+TRUSTED_PROXIES=127.0.0.1
+```
+
+- 清单只放真正受控的反代地址；清单内的对端带来的请求头会被直接采信。
+- 反代侧必须**覆盖**而不是追加 `X-Forwarded-For`（`proxy_set_header X-Forwarded-For $remote_addr;`），[nginx 模板](scripts/deploy/nginx/woodpecker.conf.template) 已按此配置。
+- 指标端点 `/api/v1/metrics` 不需要鉴权，模板对它直接返回 404；Prometheus 请直接抓取 API 端口。
+
 ### 首次登录与管理员初始化
 
 系统**没有硬编码的默认管理员**，也不再允许“第一个注册用户自动成为管理员”。首次初始化有三种方式，由 `BOOTSTRAP_MODE` 选择：
@@ -56,7 +97,7 @@ curl http://127.0.0.1:8080/api/v1/readyz   # {"db":"up","redis":"up"}
 | `sysadmin` | `password8` | 后台管理员（运维 / 系统配置） |
 | `tenant_admin` | `password8` | 平台管理员（用户 / 知识库 / 模型 / 反馈） |
 
-> `make seed-dev` 是另一套可选的演示数据：会创建 `root`、`kb_owner`、`kb_editor`、`kb_member`，其默认密码以 `migrations/seed/seed_dev.sql` 与 `Makefile` 说明为准；不要与 `.env.example` 的引导账号混用。`make seed-prod` 会创建固定的 `root/root` 兼容管理员，**不建议在生产使用**，生产优先使用上述引导配置并设置强密码。
+> `make seed-dev` 是另一套可选的演示数据：会创建 `root`、`kb_owner`、`kb_editor`、`kb_member`，其默认密码以 `migrations/seed/seed_dev.sql` 与 `Makefile` 说明为准；不要与 `.env.example` 的引导账号混用。生产环境没有种子账号脚本，请使用上述引导配置并设置强密码（漏改模板里的 `CHANGE_ME` 会被拒绝启动）。
 
 平台管理员创建的用户（`POST /api/v1/admin/platform/users`）首次登录强制改密（AUTH_007）。自助注册是否开放由功能开关控制；邀请注册走 `/register?invite=<token>`。
 
@@ -128,7 +169,7 @@ internal/worker        摄取流水线（asynq worker）
 internal/llm           Provider（OpenAI 兼容 embeddings/chat/rerank）
 internal/rag           分块
 internal/mcpserver     MCP 工具层（四工具 + stdio/Streamable HTTP 双传输）
-migrations/            嵌入 SQL 迁移（自研 runner，schema.up.sql 基线 + 开发期 patch）
+migrations/            嵌入 SQL 迁移（自研 runner；schema.up.sql 为已冻结的基线，后续变更写成 schema_0001_描述.up.sql，只增不改）
 docs/                  swag 生成的 OpenAPI spec
 ```
 

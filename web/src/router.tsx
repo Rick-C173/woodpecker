@@ -9,6 +9,7 @@
  */
 
 import { Navigate, createBrowserRouter, useLocation, useNavigate, useParams } from 'react-router-dom';
+import type { RouteObject } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect } from 'react';
 import { AppShell } from '@/components/layout/app-shell';
@@ -145,7 +146,10 @@ export const router = createBrowserRouter([
   { path: '/setup', element: <SetupPage /> }, // 首次启动引导（BOOTSTRAP_MODE=web，公开）
   { path: '/register', element: <RegisterPage /> }, // 自助注册或 FR-16 持邀注册（公开，按 invite 参数区分）
   { path: '/change-password', element: <ChangePasswordPage /> },
-  { path: '/design', element: <DesignPage /> }, // 设计系统演示页（阶段 A 验收，公开）
+  // 设计系统演示页（阶段 A 验收基准）：只在开发构建注册，生产环境不对外暴露内部演示页
+  ...(import.meta.env.DEV
+    ? ([{ path: '/design', element: <DesignPage /> }] satisfies RouteObject[])
+    : []),
   {
     path: '/',
     element: (

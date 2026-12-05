@@ -70,6 +70,8 @@ interface ChatState {
   startStream: (controller: AbortController, options?: StartStreamOptions) => void;
   /** delta 帧：追加增量 */
   appendDelta: (text: string) => void;
+  /** reset 帧：清空已展示的增量（后端重新生成时先发，避免两份答案拼接） */
+  resetBuffer: () => void;
   /** citations 帧：一次性设置 */
   setCitations: (items: Citation[]) => void;
   /** done 帧：记录 message_id 并转 done */
@@ -109,6 +111,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }),
 
   appendDelta: (text) => set((s) => ({ buffer: s.buffer + text })),
+
+  resetBuffer: () => set({ buffer: '', citations: [] }),
 
   setCitations: (items) => set({ citations: items }),
 

@@ -79,6 +79,7 @@ func setup(t *testing.T) *hEnv {
 	docQueue := &testutil.FakeQueue{}
 	docSvc := service.NewDocumentService(docDocs, env.Settings, &testutil.FakeCipher{}, docQueue, env.AuditSvc)
 	docSvc.SetUploadDir(t.TempDir())
+	docSvc.SetFetchChecker(testutil.AllowAllTargets{}) // 用例里的地址是占位值，不触发 DNS 解析
 	// M5：检索 handler（fake 存储与配置/向量化）
 	searchStore := &fakeSearchHandlerStore{}
 	searchSvc := service.NewSearchService(searchStore, &fakeSearchResolverHandler{}, &fakeSearchEmbedderHandler{}, nil)

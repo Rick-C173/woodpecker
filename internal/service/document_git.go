@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"woodpecker/internal/model"
+	"woodpecker/internal/rag"
 )
 
 // 凭证类型（API设计.md §5 / 数据库设计.md §3.2：credential = {"kind","secret"}）。
@@ -66,6 +67,9 @@ func (s *DocumentService) CreateGit(ctx context.Context, actorID, kbID int64, re
 	if !strings.HasPrefix(repoURL, "http://") && !strings.HasPrefix(repoURL, "https://") &&
 		!strings.HasPrefix(repoURL, "git@") && !strings.HasPrefix(repoURL, "ssh://") {
 		return nil, NewServiceError(CodeValidation, "repo_url 必须是 http(s)、ssh:// 或 git@ 形式")
+	}
+	if err := s.checkFetchTarget(ctx, rag.GitHost(repoURL)); err != nil {
+		return nil, err
 	}
 	if gitRef != "" && len(gitRef) > 200 {
 		return nil, NewServiceError(CodeValidation, "git_ref 不超过 200 字符")

@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
+
+	"woodpecker/internal/netguard"
 )
 
 // 环境名（APP_ENV）取值。
@@ -25,8 +27,22 @@ const (
 // AES-256-GCM 密钥派生不允许弱密钥，过短等同可穷举（审计 P1-5）。
 const MinEncryptionKeyLen = 16
 
-// RecommendedJWTSecretLen 生产 JWT_SECRET 推荐长度（字节）；不足时告警但不拒绝启动。
+// RecommendedJWTSecretLen 生产 JWT_SECRET 推荐长度（字节）；不足 32 字节时告警，
+// 低于 MinJWTSecretLen 则拒绝启动。
 const RecommendedJWTSecretLen = 32
+
+// MinJWTSecretLen 生产 JWT_SECRET 最小长度（字节）：低于它视为弱密钥，拒绝启动。
+const MinJWTSecretLen = 16
+
+// placeholderMarker 生产模板（deploy/.env.production.example）里占位值的标记。带它的值是
+// 「请替换」的提示而不是真实密钥：生产环境带着它启动，等于把密钥公开在仓库里。
+// service.BootstrapService 拦截占位密码时使用同一标记（service 不依赖本包）。
+const placeholderMarker = "CHANGE_ME"
+
+// hasPlaceholder 值是否仍是模板占位值（不区分大小写）。
+func hasPlaceholder(v string) bool {
+	return strings.Contains(strings.ToUpper(v), placeholderMarker)
+}
 
 // DefaultWorkerZombieTimeoutMinutes 僵尸任务心跳超时阈值缺省值（分钟，验收回归 8-1）。
 // worker 心跳间隔为 30s（worker 包常量），5 分钟 = 心跳间隔的 10 倍，留足两次以上容错。
@@ -76,6 +92,10 @@ type Config struct {
 	// MetricsAllowCIDRs Prometheus 指标端点的来源 IP 白名单（P1-C）：逗号分隔的 IP/CIDR。
 	// 空=不限制（向后兼容；公网部署建议配置）。非空但无有效条目时拒绝所有来源（fail-closed）。
 	MetricsAllowCIDRs string
+	// TrustedProxies 可信反向代理清单：逗号分隔的 IP/CIDR。只有清单内的对端带来的
+	// X-Forwarded-For / X-Real-IP 才被采信为客户端 IP，其余请求取 TCP 对端地址。
+	// 空=不信任任何代理；反代部署必须配置，否则按 IP 的限流与审计 IP 都取到代理地址。
+	TrustedProxies string
 
 	// 密码策略（PRD FR-01）
 	PasswordMinLen        int // 密码最小长度
@@ -93,6 +113,15 @@ type Config struct {
 	BootstrapTenantAdminEmail    string
 	BootstrapTenantAdminPassword string
 	BootstrapForcePasswordChange bool
+
+	// MigrationsTrustUncheckedsummed 允许"没有校验和的旧迁移记录"继续使用并回填
+	// （MIGRATIONS_TRUST_UNCHECKSUMMED=true）。旧 runner 只按文件名去重，基线被改过也不会重跑，
+	// 这类库的结构可能与当前迁移文件不一致：默认拒绝启动并提示重建，仅在确认一致时显式开启。
+	MigrationsTrustUncheckedsummed bool
+
+	// FetchAllowCIDRs 网页 URL / Git 仓库拉取的出站放行清单（逗号分隔 IP/CIDR）。拉取默认只允许公网地址，
+	// 回环、内网与云元数据地址一律拒绝（防 SSRF）；需要摄取内网页面或内网仓库时在此显式放行。
+	FetchAllowCIDRs string
 
 	// 连接池（数据库设计 §6）
 	DBMaxOpenConns           int
@@ -211,21 +240,24 @@ func Load() *Config {
 		PublicRateLimitPerMin: envInt("PUBLIC_RATE_LIMIT_PER_MIN", 60),
 		RateLimitBackend:      envStr("RATE_LIMIT_BACKEND", "memory"),
 		MetricsAllowCIDRs:     envStr("METRICS_ALLOW_CIDRS", defaultMetricsAllowCIDRs(env)),
+		TrustedProxies:        envStr("TRUSTED_PROXIES", ""),
 
 		PasswordMinLen:        envInt("PASSWORD_MIN_LEN", 8),
 		PasswordLockThreshold: envInt("PASSWORD_LOCK_THRESHOLD", 5),
 		PasswordLockMinutes:   envInt("PASSWORD_LOCK_MINUTES", 10),
 		InitialPasswordLen:    envInt("INITIAL_PASSWORD_LEN", 12),
 
-		BootstrapMode:                envStr("BOOTSTRAP_MODE", "env"),
-		BootstrapToken:               envStr("BOOTSTRAP_TOKEN", ""),
-		BootstrapSysAdminUsername:    envStr("BOOTSTRAP_SYSADMIN_USERNAME", ""),
-		BootstrapSysAdminEmail:       envStr("BOOTSTRAP_SYSADMIN_EMAIL", ""),
-		BootstrapSysAdminPassword:    envStr("BOOTSTRAP_SYSADMIN_PASSWORD", ""),
-		BootstrapTenantAdminUsername: envStr("BOOTSTRAP_TENANT_ADMIN_USERNAME", ""),
-		BootstrapTenantAdminEmail:    envStr("BOOTSTRAP_TENANT_ADMIN_EMAIL", ""),
-		BootstrapTenantAdminPassword: envStr("BOOTSTRAP_TENANT_ADMIN_PASSWORD", ""),
-		BootstrapForcePasswordChange: envBool("BOOTSTRAP_FORCE_PASSWORD_CHANGE", true),
+		BootstrapMode:                  envStr("BOOTSTRAP_MODE", "env"),
+		BootstrapToken:                 envStr("BOOTSTRAP_TOKEN", ""),
+		BootstrapSysAdminUsername:      envStr("BOOTSTRAP_SYSADMIN_USERNAME", ""),
+		BootstrapSysAdminEmail:         envStr("BOOTSTRAP_SYSADMIN_EMAIL", ""),
+		BootstrapSysAdminPassword:      envStr("BOOTSTRAP_SYSADMIN_PASSWORD", ""),
+		BootstrapTenantAdminUsername:   envStr("BOOTSTRAP_TENANT_ADMIN_USERNAME", ""),
+		BootstrapTenantAdminEmail:      envStr("BOOTSTRAP_TENANT_ADMIN_EMAIL", ""),
+		BootstrapTenantAdminPassword:   envStr("BOOTSTRAP_TENANT_ADMIN_PASSWORD", ""),
+		BootstrapForcePasswordChange:   envBool("BOOTSTRAP_FORCE_PASSWORD_CHANGE", true),
+		MigrationsTrustUncheckedsummed: envBool("MIGRATIONS_TRUST_UNCHECKSUMMED", false),
+		FetchAllowCIDRs:                envStr("FETCH_ALLOW_CIDRS", ""),
 
 		DBMaxOpenConns:           envInt("DB_MAX_OPEN_CONNS", 20),
 		DBMaxIdleConns:           envInt("DB_MAX_IDLE_CONNS", 5),
@@ -308,6 +340,19 @@ func defaultMetricsAllowCIDRs(env string) string {
 	}
 }
 
+// FetchPolicy 网页 / Git 拉取的出站策略（防 SSRF）。Validate 已保证放行清单合法；
+// 未经 Validate 的调用路径（种子脚本等）解析失败时按不放行处理。
+func (c *Config) FetchPolicy() *netguard.Policy {
+	if strings.TrimSpace(c.FetchAllowCIDRs) == "" {
+		return netguard.DefaultPolicy()
+	}
+	policy, err := netguard.NewPolicy(c.FetchAllowCIDRs)
+	if err != nil {
+		return netguard.DefaultPolicy()
+	}
+	return policy
+}
+
 // IsProduction 生产环境判定（APP_ENV=production，别名 prod；大小写不敏感）。
 func (c *Config) IsProduction() bool {
 	switch strings.ToLower(strings.TrimSpace(c.Env)) {
@@ -355,6 +400,14 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("BOOTSTRAP_MODE 取值非法: %q（可选 env|web|disabled）", c.BootstrapMode)
 	}
+	// 拉取放行清单是安全边界：写错必须在启动期暴露，不能静默忽略或放开。
+	if _, err := netguard.NewPolicy(c.FetchAllowCIDRs); err != nil {
+		return fmt.Errorf("FETCH_ALLOW_CIDRS 无效: %w", err)
+	}
+	// 可信代理清单同理：写错时若被静默忽略，反代后的所有客户端都会被识别成同一个代理地址。
+	if _, err := netguard.ParseCIDRList(c.TrustedProxies); err != nil {
+		return fmt.Errorf("TRUSTED_PROXIES 无效: %w", err)
+	}
 
 	if !c.IsProduction() {
 		return nil
@@ -365,9 +418,25 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.EncryptionKey) == "" {
 		return errors.New("APP_ENV=production 时必须显式注入 ENCRYPTION_KEY")
 	}
+	// 模板占位值必须替换：只看非空和长度的话，CHANGE_ME_openssl_rand_base64_48 这类占位值能通过校验。
+	for _, s := range []struct{ key, value string }{
+		{"JWT_SECRET", c.JWTSecret},
+		{"ENCRYPTION_KEY", c.EncryptionKey},
+		{"BOOTSTRAP_TOKEN", c.BootstrapToken},
+		{"BOOTSTRAP_SYSADMIN_PASSWORD", c.BootstrapSysAdminPassword},
+		{"BOOTSTRAP_TENANT_ADMIN_PASSWORD", c.BootstrapTenantAdminPassword},
+	} {
+		if hasPlaceholder(s.value) {
+			return fmt.Errorf("%s 仍是模板占位值（含 %s）：请替换为真实值后再启动", s.key, placeholderMarker)
+		}
+	}
 	if len(c.EncryptionKey) < MinEncryptionKeyLen {
 		return fmt.Errorf("ENCRYPTION_KEY 长度为 %d 字节，生产环境不得短于 %d 字节（弱密钥）",
 			len(c.EncryptionKey), MinEncryptionKeyLen)
+	}
+	if len(c.JWTSecret) < MinJWTSecretLen {
+		return fmt.Errorf("JWT_SECRET 长度为 %d 字节，生产环境不得短于 %d 字节（弱密钥）",
+			len(c.JWTSecret), MinJWTSecretLen)
 	}
 	return nil
 }

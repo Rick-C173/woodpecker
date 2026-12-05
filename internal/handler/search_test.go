@@ -16,7 +16,7 @@ type fakeSearchHandlerStore struct {
 	hits []repo.SearchHit
 }
 
-func (f *fakeSearchHandlerStore) HybridSearch(context.Context, int64, []float32, string, int, int64) ([]repo.SearchHit, error) {
+func (f *fakeSearchHandlerStore) HybridSearch(context.Context, int64, []float32, string, int, int64, repo.SearchThresholds) ([]repo.SearchHit, error) {
 	return f.hits, nil
 }
 

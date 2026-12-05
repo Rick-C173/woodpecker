@@ -17,6 +17,7 @@ import (
 	"woodpecker/internal/metrics"
 	"woodpecker/internal/repo"
 	"woodpecker/internal/service"
+	"woodpecker/internal/wiring"
 )
 
 // Run 独立 worker 模式入口（--mode=worker|all）：自建连接与依赖后阻塞运行。
@@ -28,7 +29,9 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	sqlDB, _ := db.DB()
 	defer func() { _ = sqlDB.Close() }()
 
-	if err := database.Migrate(cfg.DatabaseURL); err != nil {
+	if err := database.MigrateWithOptions(cfg.DatabaseURL, database.Options{
+		TrustUncheckedsummed: cfg.MigrationsTrustUncheckedsummed,
+	}); err != nil {
 		return fmt.Errorf("worker 执行迁移: %w", err)
 	}
 
@@ -38,15 +41,21 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 	auditSvc := service.NewAuditService(repo.NewAuditRepo(db))
 	settings := repo.NewSettingRepo(db)
-	modelCfgSvc := service.NewModelConfigService(repo.NewModelCfgRepo(db), cipher,
-		cache.NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB), llm.NewOpenAIProvider(), auditSvc)
+	// 与 API 共用装配（wiring）：知识库级重排 / 向量覆盖两边必须一致——worker 少接这一项时，
+	// 启用了库级向量模型的知识库会被全局默认模型向量化，而检索按覆盖模型过滤，向量召回归零。
+	kvCache := cache.NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+	defer func() { _ = kvCache.Close() }()
+	modelCfgSvc := wiring.ModelConfigService(db, cipher, kvCache, llm.NewOpenAIProvider(), auditSvc)
 
 	docs := repo.NewDocumentRepo(db)
 	queue := NewClient(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = queue.Close() }()
 
-	pipeline := NewPipeline(docs, settings, cipher, modelCfgSvc, llm.NewOpenAIProvider(), queue)
+	provider := llm.NewOpenAIProvider()
+	pipeline := NewPipeline(docs, settings, cipher, modelCfgSvc, provider, queue)
 	pipeline.SetUploadDir(cfg.UploadDir)
+	// 网页 / Git 拉取的出站策略（防 SSRF）：连接固定到校验通过的 IP
+	pipeline.SetFetchPolicy(cfg.FetchPolicy())
 	// 站内通知（P3）：摄取完成/最终失败通知文档创建人。
 	pipeline.SetNotifier(service.NewNotificationService(repo.NewNotificationRepo(db)))
 	// 上传暂存 BlobStore（阶段三-8）：统一走 Store（local 即 UPLOAD_DIR 本地目录，重复构造无害）。
@@ -76,7 +85,10 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	if cfg.GitAutoSyncMinutes <= 0 {
 		slog.Warn("GIT_AUTO_SYNC_MINUTES<=0：Git 定时同步已关闭（webhook 触发不受影响）")
 	} else {
-		docSvc := service.NewDocumentService(docs, settings, cipher, queue, auditSvc)
+		docSvc, err := wiring.DocumentService(db, cfg, cipher, queue, auditSvc)
+		if err != nil {
+			return err
+		}
 		go RunAutoSyncLoop(ctx, docSvc, cfg.GitAutoSyncMinutes)
 	}
 

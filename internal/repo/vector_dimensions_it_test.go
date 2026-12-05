@@ -42,14 +42,14 @@ func TestHybridSearchIsolatesDifferentDimensions(t *testing.T) {
 	require.NoError(t, itDB.Raw("SELECT id FROM chunks WHERE chunk_index = 1").Scan(&otherID).Error)
 
 	sr := NewSearchRepo(itDB)
-	hits, err := sr.HybridSearch(ctx, kb.ID, []float32{1, 0, 0}, "target", 50, entryA.ID)
+	hits, err := sr.HybridSearch(ctx, kb.ID, []float32{1, 0, 0}, "target", 50, entryA.ID, SearchThresholds{})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	require.Equal(t, targetID, hits[0].ChunkID)
 	require.NotEqual(t, otherID, hits[0].ChunkID)
 
 	// entryID=0 的兼容路径只按维度过滤，也不能对异维向量计算距离。
-	hits, err = sr.HybridSearch(ctx, kb.ID, []float32{1, 0, 0}, "target", 50, 0)
+	hits, err = sr.HybridSearch(ctx, kb.ID, []float32{1, 0, 0}, "target", 50, 0, SearchThresholds{})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	require.Equal(t, targetID, hits[0].ChunkID)

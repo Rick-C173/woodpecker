@@ -22,10 +22,11 @@ type searchChunkRow struct {
 }
 
 // hybridSearchSQLite SQLite 下的混合检索近似实现：
-// 全量加载本库分块 -> Go 侧余弦相似度 + trigram 相似度两路召回 -> RRF 融合。
-// 测试语料规模小（单库几十到几百块），无需向量索引；生产仍走 pgvector HNSW。
+// 全量加载本库分块 -> Go 侧余弦相似度 + 关键词（拆项子串 ∪ trigram 词相似度）两路召回 -> RRF 融合。
+// 测试语料规模小（单库几十到几百块），无需向量索引；生产仍走 pgvector HNSW + GIN。
 func (r *SearchRepo) hybridSearchSQLite(
 	ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int, embeddingEntryID int64,
+	th SearchThresholds,
 ) ([]SearchHit, error) {
 	q := r.db.WithContext(ctx).Table("chunks").
 		Select("id, document_id, file_path, line_start, line_end, heading_path, content, embedding, embedding_dim").
@@ -43,10 +44,17 @@ func (r *SearchRepo) hybridSearchSQLite(
 		return nil, err
 	}
 
+	// 两路候选各自的排序键：向量一路按距离；关键词一路与 PostgreSQL 的 kw CTE 同序——
+	// 加权命中分（命中的各项字数之和）降序、词相似度降序、短分块在前、ID 升序。
 	type rankedHit struct {
 		hit   SearchHit
-		score float64
+		dist  float64
+		hitKw bool // 关键词一路是否命中（短项与未达阈值的三字组只计权重，不构成命中）
+		coord int
+		ws    float64
 	}
+	kq := newKeywordQuery(keyword)
+	maxDist := th.maxDistance()
 	vecHits := make([]rankedHit, 0, len(rows))
 	kwHits := make([]rankedHit, 0, len(rows))
 	for i := range rows {
@@ -64,24 +72,37 @@ func (r *SearchRepo) hybridSearchSQLite(
 			HeadingPath: row.HeadingPath,
 			Content:     row.Content,
 		}
-		if sim := cosineSimilarity(queryVec, emb); sim >= 0.15 {
-			vecHits = append(vecHits, rankedHit{hit: hit, score: sim})
+		r := rankedHit{hit: hit, dist: 1 - cosineSimilarity(queryVec, emb)}
+		if r.dist < maxDist {
+			vecHits = append(vecHits, r)
 		}
-		if sim := trigramSimilarity(row.Content, keyword); sim > 0.05 {
-			kwHits = append(kwHits, rankedHit{hit: hit, score: sim})
+		// 关键词一路与 PostgreSQL 同口径（keywordQuery）：向量未通过阈值不影响文本命中
+		r.hitKw, r.coord, r.ws = kq.assess(keyword, row.Content)
+		if r.hitKw {
+			kwHits = append(kwHits, r)
 		}
 	}
 
-	sortCandidates := func(list []rankedHit) {
-		sort.Slice(list, func(i, j int) bool {
-			if list[i].score != list[j].score {
-				return list[i].score > list[j].score
-			}
-			return list[i].hit.ChunkID < list[j].hit.ChunkID
-		})
-	}
-	sortCandidates(vecHits)
-	sortCandidates(kwHits)
+	byID := func(a, b rankedHit) bool { return a.hit.ChunkID < b.hit.ChunkID }
+	sort.Slice(vecHits, func(i, j int) bool {
+		if vecHits[i].dist != vecHits[j].dist {
+			return vecHits[i].dist < vecHits[j].dist
+		}
+		return byID(vecHits[i], vecHits[j])
+	})
+	sort.Slice(kwHits, func(i, j int) bool {
+		a, b := kwHits[i], kwHits[j]
+		if a.coord != b.coord {
+			return a.coord > b.coord
+		}
+		if a.ws != b.ws {
+			return a.ws > b.ws
+		}
+		if len(a.hit.Content) != len(b.hit.Content) {
+			return len(a.hit.Content) < len(b.hit.Content)
+		}
+		return byID(a, b)
+	})
 	if len(vecHits) > candidates {
 		vecHits = vecHits[:candidates]
 	}

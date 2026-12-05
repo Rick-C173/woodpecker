@@ -39,7 +39,7 @@ DOCS_DIR       := docs
 BACKUP_DIR     := bin/apifox-backup
 
 .DEFAULT_GOAL := help
-.PHONY: help run api worker build build-all test cover cover-html integration seed-dev seed-prod fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup docker-build docker-up docker-down monitoring-up monitoring-down clean
+.PHONY: help run api worker build build-all test cover cover-html integration seed-dev fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup docker-build docker-up docker-down monitoring-up monitoring-down clean
 
 ## ---- 帮助 ----
 help:
@@ -55,7 +55,6 @@ help:
 	@echo   make cover-html                生成 coverage.html 覆盖率详情
 	@echo   make integration               集成测试(默认临时 SQLite,无需 PostgreSQL;TEST_DSN 可切 PG 对拍)
 	@echo   make seed-dev                  开发库演示数据(账号/密码见 seed_dev.sql,幂等)
-	@echo   make seed-prod                 兼容恢复用 root/root 管理员(不建议生产,幂等)
 	@echo   make lint                      golangci-lint run(配置见 .golangci.yml)
 	@echo   make lint-fix                  golangci-lint run --fix(含 gofmt/goimports 自动修复)
 	@echo   make fmt                       golangci-lint fmt(格式化)
@@ -126,17 +125,13 @@ integration:
 	go test -count=1 -p 1 -tags=integration ./...
 
 ## ---- 种子数据(migrations/seed/) ----
-# 初始账号：seed-prod 仅创建固定 root/root 兼容管理员（不建议生产使用）；
-# seed-dev 额外预置各角色演示账号（密码以 seed_dev.sql 注释为准）。
-# 脚本幂等：先跑 schema.up.sql 建表,再单事务执行种子 SQL,唯一键冲突自动跳过。
+# seed-dev 预置各角色演示账号（密码以 seed_dev.sql 注释为准），仅用于开发库。
+# 生产不提供种子账号：首次初始化走 BOOTSTRAP_MODE=env / web，兜底用 cmd/adminctl bootstrap
+#（固定的 root/root 生产种子已删除）。
+# 脚本幂等：先跑迁移，再单事务执行种子 SQL，唯一键冲突自动跳过。
 seed-dev:
 	@-chcp 65001 >nul
 	go run scripts/seed.go dev
-	@-chcp 936 >nul
-
-seed-prod:
-	@-chcp 65001 >nul
-	go run scripts/seed.go prod
 	@-chcp 936 >nul
 
 ## ---- 代码质量 ----
@@ -158,9 +153,9 @@ tidy:
 ## docker部署
 docker-build:
 	@-chcp 65001 >nul
-	docker build -t woodpecker-server:latest .
+	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t woodpecker-server:latest .
 	docker build -t woodpecker-web:latest ./web
-	@echo 已构建 woodpecker-server / woodpecker-web 镜像
+	@echo 已构建 woodpecker-server / woodpecker-web 镜像（server 版本 $(VERSION)）
 	@-chcp 936 >nul
 
 docker-up:

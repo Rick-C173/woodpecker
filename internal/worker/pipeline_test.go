@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/testutil"
 	"woodpecker/internal/worker"
 )
@@ -96,7 +98,17 @@ func newPipeEnv(t *testing.T) *pipeEnv {
 	p := worker.NewPipeline(docs, &testutil.FakeSettingRepo{}, &testutil.FakeCipher{}, resolver, embed, queue)
 	dir := t.TempDir()
 	p.SetUploadDir(dir)
+	// URL 拉取用例访问的是本机 httptest 页面：显式放行回环地址（默认策略拒绝回环，见 TestPipelineURLBlocked）
+	p.SetFetchPolicy(loopbackPolicy(t))
 	return &pipeEnv{docs: docs, queue: queue, embed: embed, resolver: resolver, pipeline: p, upload: dir}
+}
+
+// loopbackPolicy 放行回环地址的出站策略（httptest 服务监听在 127.0.0.1）。
+func loopbackPolicy(t *testing.T) *netguard.Policy {
+	t.Helper()
+	policy, err := netguard.NewPolicy("127.0.0.0/8,::1/128")
+	require.NoError(t, err)
+	return policy
 }
 
 func (e *pipeEnv) resolverErr() { e.resolver.err = errors.New("MODEL_001") }
@@ -166,6 +178,38 @@ func TestPipelineRetryThenFinalFail(t *testing.T) {
 	assert.Contains(t, *doc.Error, "DOC_003")
 	tk = e.docs.TaskByID(task.ID)
 	assert.Equal(t, model.TaskStatusFailed, tk.Status)
+}
+
+// TestPipelineURLBlocked 默认出站策略下回环地址被拒绝：不重试直接置失败，错误摘要说明放行方式。
+func TestPipelineURLBlocked(t *testing.T) {
+	e := newPipeEnv(t)
+	ctx := context.Background()
+	e.pipeline.SetFetchPolicy(nil) // nil = 默认策略（仅公网地址）
+
+	var hits atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("<html><body>内网页面</body></html>"))
+	}))
+	defer ts.Close()
+
+	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)
+	src := ts.URL
+	d.SourceURL = &src
+	require.NoError(t, e.docs.SaveDocument(ctx, d))
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+
+	require.NoError(t, e.pipeline.Process(ctx, task.ID))
+	doc := e.docs.DocByID(d.ID)
+	assert.Equal(t, model.DocStatusFailed, doc.Status, "被策略拒绝是确定性失败，不进入重试")
+	require.NotNil(t, doc.Error)
+	assert.Contains(t, *doc.Error, "地址不允许访问")
+	assert.Contains(t, *doc.Error, "FETCH_ALLOW_CIDRS")
+	tk := e.docs.TaskByID(task.ID)
+	assert.Equal(t, model.TaskStatusFailed, tk.Status)
+	assert.Zero(t, tk.Retries)
+	assert.Empty(t, e.queue.tasks, "不重排")
+	assert.Zero(t, hits.Load(), "请求不应到达被拒绝的地址")
 }
 
 func TestPipelineEmbedNoDefaultModel(t *testing.T) {

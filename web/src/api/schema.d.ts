@@ -6169,7 +6169,7 @@ export interface paths {
          * 混合检索（向量 HNSW + trigram，RRF 融合，rerank 精排）
          * @description 纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。
          *
-         *     score 为融合得分，越小越相关。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
+         *     score 为 RRF 融合得分（倒数排名之和，越大越相关），rerank 精排后与展示顺序无关，仅供排查。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
          *
          *     权限：库成员。
          */
@@ -8258,7 +8258,10 @@ export interface components {
             line_end?: number;
             /** @description 起始行 */
             line_start?: number;
-            /** @description 融合得分（RRF，越小越相关） */
+            /**
+             * @description 融合得分（RRF 倒数排名之和，越大越相关）。仅供排查：rerank 精排后它与展示顺序无关；
+             *     前端按名次展示相关度档位，不展示该分数。
+             */
             score?: number;
         };
         "service.SearchResult": {

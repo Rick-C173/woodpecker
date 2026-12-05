@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -109,6 +110,12 @@ func NewRouter(d Deps) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	// 可信代理（TRUSTED_PROXIES）：只有清单内的反代带来的 X-Forwarded-For / X-Real-IP 才被采信，
+	// 其余请求的客户端 IP 取 TCP 对端地址。gin 默认信任所有来源，等于任何人都能伪造请求头
+	// 绕过按 IP 的限流、污染审计记录；这里显式收敛为"默认不信任任何代理"。
+	if err := r.SetTrustedProxies(trustedProxyList(cfg.TrustedProxies)); err != nil {
+		panic(fmt.Errorf("TRUSTED_PROXIES 无效: %w", err)) // config.Validate 已在启动期拦截
+	}
 	r.Use(
 		middleware.RequestID(),
 		middleware.Logger(),
@@ -160,6 +167,17 @@ func NewRouter(d Deps) *gin.Engine {
 
 	registerNoRoute(r, d)
 	return r
+}
+
+// trustedProxyList 把 TRUSTED_PROXIES（逗号分隔的 IP/CIDR）转成 gin.SetTrustedProxies 需要的切片。
+func trustedProxyList(raw string) []string {
+	var list []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			list = append(list, part)
+		}
+	}
+	return list
 }
 
 func registerNoRoute(r *gin.Engine, d Deps) {

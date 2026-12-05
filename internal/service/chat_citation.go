@@ -4,6 +4,7 @@ package service
 import (
 	"regexp"
 	"strconv"
+	"strings"
 
 	"woodpecker/internal/model"
 	"woodpecker/internal/repo"
@@ -86,8 +87,10 @@ func citationItem(r repo.CitationRow) CitationItem {
 var citationRefRe = regexp.MustCompile(`\[(\d+)\]`)
 
 // citationRefNumbers 回答中所有 [n] 标记的编号序列（去重前，按出现顺序；非法数字丢弃）。
+// 先剔除代码块与行内代码：`arr[1]`、`data["k"]`、示例代码里的 `[1]` 都是代码，不是引用；
+// 不剔除时会凭空产生引用，甚至因"越界"触发一次多余的重试生成。
 func citationRefNumbers(answer string) []int {
-	matches := citationRefRe.FindAllStringSubmatch(answer, -1)
+	matches := citationRefRe.FindAllStringSubmatch(stripCodeSpans(answer), -1)
 	nums := make([]int, 0, len(matches))
 	for _, m := range matches {
 		num, err := strconv.Atoi(m[1])
@@ -97,6 +100,58 @@ func citationRefNumbers(answer string) []int {
 		nums = append(nums, num)
 	}
 	return nums
+}
+
+// stripCodeSpans 把围栏代码块与行内代码替换成空格（保留长度大致不变不影响其它逻辑）；
+// 围栏块整段替换，行内代码只替换反引号内的内容。
+func stripCodeSpans(s string) string {
+	if !strings.Contains(s, "`") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for {
+		start := strings.Index(s, "```")
+		if start < 0 {
+			break
+		}
+		b.WriteString(stripInlineCode(s[:start]))
+		rest := s[start+3:]
+		// 围栏结束标记：同起点的下一个 ```（允许语言标注在首行）
+		if end := strings.Index(rest, "```"); end >= 0 {
+			s = rest[end+3:]
+			b.WriteByte('\n')
+			continue
+		}
+		s = "" // 未闭合的围栏：其后全部视为代码
+		break
+	}
+	b.WriteString(stripInlineCode(s))
+	return b.String()
+}
+
+// stripInlineCode 去掉一对反引号内的内容；落单的反引号原样保留。
+func stripInlineCode(s string) string {
+	if !strings.Contains(s, "`") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for {
+		open := strings.Index(s, "`")
+		if open < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		end := strings.Index(s[open+1:], "`")
+		if end < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:open])
+		b.WriteByte(' ')
+		s = s[open+1+end+1:]
+	}
 }
 
 // parseCitationRefs 从回答正文提取 [n] 引用标记，按首次出现顺序去重，

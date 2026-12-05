@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -19,9 +20,12 @@ import (
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/transport"
+	gitclient "github.com/go-git/go-git/v5/plumbing/transport/client"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	xssh "golang.org/x/crypto/ssh"
+
+	"woodpecker/internal/netguard"
 )
 
 // 分类错误：service 层映射到 DOC_001/DOC_003 错误码。
@@ -30,6 +34,10 @@ var (
 	ErrRepoTooLarge    = errors.New("仓库超过大小或文件数限制")
 	ErrURLUnreachable  = errors.New("URL 无法访问")
 	ErrURLNotHTML      = errors.New("URL 内容不是 HTML 页面")
+	// ErrRepoBlocked / ErrURLBlocked 目标被出站策略拒绝：回环、内网、云元数据等地址默认不可访问，
+	// 需要摄取内网页面或内网仓库时由管理员配置 FETCH_ALLOW_CIDRS 放行。
+	ErrRepoBlocked = errors.New("仓库地址不允许访问")
+	ErrURLBlocked  = errors.New("地址不允许访问")
 )
 
 // 拉取过程限制（R2）。
@@ -37,6 +45,7 @@ const (
 	maxSingleFileBytes = 5 << 20 // 单文件 5MB（超出跳过并标记）
 	gitTimeout         = 10 * time.Minute
 	urlTimeout         = 30 * time.Second
+	maxURLRedirects    = 5
 )
 
 // skipDirs 跳过的目录（依赖目录、版本控制、构建产物）。
@@ -179,10 +188,67 @@ func authFor(repoURL string, cred Credential) (transport.AuthMethod, error) {
 	}
 }
 
+// defaultFetchPolicy 未指定出站策略时的缺省值：不访问任何非公网地址。
+var defaultFetchPolicy = netguard.DefaultPolicy()
+
+// fetchPolicy 归一化出站策略参数：nil 表示默认策略。
+func fetchPolicy(p *netguard.Policy) *netguard.Policy {
+	if p == nil {
+		return defaultFetchPolicy
+	}
+	return p
+}
+
+// GitHost 提取仓库地址的主机名（https://host/x、ssh://user@host:22/x、git@host:x）。
+func GitHost(repoURL string) string {
+	if u, err := url.Parse(repoURL); err == nil && u.Hostname() != "" {
+		return u.Hostname()
+	}
+	// scp 形式 git@host:path：取 @ 之后、第一个 : 或 / 之前
+	rest := repoURL
+	if at := strings.Index(rest, "@"); at >= 0 {
+		rest = rest[at+1:]
+	}
+	if i := strings.IndexAny(rest, ":/"); i >= 0 {
+		rest = rest[:i]
+	}
+	return rest
+}
+
+var (
+	gitTransportMu sync.Mutex
+	gitTransport   *netguard.Policy
+)
+
+// InstallGitTransport 把 go-git 的 HTTP(S) 协议客户端换成按出站策略拨号的版本：
+// 连接固定到校验通过的 IP，重定向的每一跳同样经过拨号校验。进程级生效，按策略对象幂等。
+func InstallGitTransport(policy *netguard.Policy) {
+	gitTransportMu.Lock()
+	defer gitTransportMu.Unlock()
+	if gitTransport == policy {
+		return
+	}
+	hc := &http.Client{Transport: policy.Transport()}
+	gitclient.InstallProtocol("http", githttp.NewClient(hc))
+	gitclient.InstallProtocol("https", githttp.NewClient(hc))
+	gitTransport = policy
+}
+
 // FetchGit 克隆仓库（浅克隆）并读取受支持文件。
 // cred 为零值时匿名拉取；kind=token 走 HTTPS BasicAuth（token 放密码位），
 // kind=ssh 走 PublicKeys（私钥 PEM + known_hosts 主机指纹校验）。
-func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxRepoBytes int64, maxFiles int, ignoreRules []string, excl ExclusionRules) (*FetchResult, error) {
+// policy 为出站策略（nil = 默认策略）：回环、内网、云元数据地址默认拒绝，
+// HTTP(S) 克隆的连接固定到校验通过的 IP。
+func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxRepoBytes int64, maxFiles int, ignoreRules []string, excl ExclusionRules, policy *netguard.Policy) (*FetchResult, error) {
+	policy = fetchPolicy(policy)
+	checkCtx, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
+	err := policy.CheckHost(checkCtx, GitHost(repoURL))
+	cancelCheck()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRepoBlocked, err)
+	}
+	InstallGitTransport(policy)
+
 	tmp, err := os.MkdirTemp("", "wp-clone-*")
 	if err != nil {
 		return nil, fmt.Errorf("创建临时目录: %w", err)
@@ -222,6 +288,15 @@ func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxR
 			if skipDirs[d.Name()] || IsExcluded(rel+"/", ignoreRules, excl) {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		// 仓库里的符号链接及其他非常规文件一律跳过：os.ReadFile 会跟随链接，
+		// 一个指向 /proc/self/environ 的 .md 链接就能把 worker 的密钥读进知识库。
+		// 仓库里的符号链接一律跳过：go-git 在 Linux 上会把带 .. 的相对路径链接原样检出到工作区
+		// （绝对路径目标会被它改写进克隆目录，相对路径不会），os.ReadFile 跟随链接就会读到
+		// worker 所在机器的文件——一个指向 ../../../../proc/self/environ 的 .md 链接
+		// 就能把进程密钥读进知识库。管道、设备等其他非常规文件同理不读。
+		if !d.Type().IsRegular() {
 			return nil
 		}
 		info, ierr := d.Info()
@@ -279,6 +354,10 @@ func FetchLocalDir(ctx context.Context, root string, maxRepoBytes int64, maxFile
 			}
 			return nil
 		}
+		// 与 FetchGit 相同：符号链接指向的内容不属于上传文件，不读取
+		if !d.Type().IsRegular() {
+			return nil
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -322,20 +401,45 @@ func FetchLocalDir(ctx context.Context, root string, maxRepoBytes int64, maxFile
 }
 
 // FetchURL 抓取单个页面并提取正文文本（MVP：单页，去导航/脚本/样式）。
-func FetchURL(ctx context.Context, rawURL string) (body []byte, title string, err error) {
+//
+// 出站策略（nil = 默认策略）：回环、内网、云元数据地址默认拒绝；连接固定到校验通过的 IP，
+// 重定向的每一跳都重新校验。需要摄取内网页面时由管理员配置 FETCH_ALLOW_CIDRS 放行。
+func FetchURL(ctx context.Context, rawURL string, policy *netguard.Policy) (body []byte, title string, err error) {
+	policy = fetchPolicy(policy)
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, "", fmt.Errorf("%w: 非法地址", ErrURLUnreachable)
 	}
+	if u.User != nil {
+		return nil, "", fmt.Errorf("%w: 地址不能包含用户名或密码", ErrURLUnreachable)
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, urlTimeout)
 	defer cancel()
+	if err := policy.CheckHost(reqCtx, u.Hostname()); err != nil {
+		return nil, "", fmt.Errorf("%w: %w", ErrURLBlocked, err)
+	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %s", ErrURLUnreachable, err.Error())
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Woodpecker/0.1)")
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{
+		Transport: policy.Transport(),
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxURLRedirects {
+				return fmt.Errorf("%w: 重定向次数过多", ErrURLUnreachable)
+			}
+			if err := policy.CheckHost(req.Context(), req.URL.Hostname()); err != nil {
+				return fmt.Errorf("%w: 重定向目标 %w", ErrURLBlocked, err)
+			}
+			return nil
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, ErrURLBlocked) {
+			return nil, "", fmt.Errorf("%w: %s", ErrURLBlocked, err.Error())
+		}
 		return nil, "", fmt.Errorf("%w: %s", ErrURLUnreachable, err.Error())
 	}
 	defer func() { _ = resp.Body.Close() }()

@@ -30,7 +30,6 @@ import (
 	"syscall"
 	"time"
 
-	"woodpecker/internal/blobstore"
 	"woodpecker/internal/cache"
 	"woodpecker/internal/config"
 	"woodpecker/internal/crypto"
@@ -44,6 +43,7 @@ import (
 	"woodpecker/internal/repo"
 	"woodpecker/internal/service"
 	"woodpecker/internal/web"
+	"woodpecker/internal/wiring"
 	"woodpecker/internal/worker"
 )
 
@@ -198,7 +198,9 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	sqlDB, _ := db.DB()
 	defer func() { _ = sqlDB.Close() }()
 
-	if err := database.Migrate(cfg.DatabaseURL); err != nil {
+	if err := database.MigrateWithOptions(cfg.DatabaseURL, database.Options{
+		TrustUncheckedsummed: cfg.MigrationsTrustUncheckedsummed,
+	}); err != nil {
 		return fmt.Errorf("执行迁移: %w", err)
 	}
 
@@ -243,27 +245,20 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("初始化加密组件: %w", err)
 	}
-	modelCfgRepo := repo.NewModelCfgRepo(db)
 	provider := llm.NewOpenAIProvider()
 	kvCache := cache.NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = kvCache.Close() }()
-	modelCfgSvc := service.NewModelConfigService(modelCfgRepo, cipher, kvCache, provider, auditSvc)
-	// 二期：知识库级重排模型覆盖（查询期生效，无需重建索引）
-	modelCfgSvc.SetKBModelConfigRepo(kbs)
-	// 三期：分块向量归属统计（库级 embedding 切换后的待重建提示）
-	modelCfgSvc.SetChunkEmbeddingStats(repo.NewSearchRepo(db))
+	// 与 worker 共用装配（wiring）：知识库级重排 / 向量覆盖两边必须一致——worker 少接这一项时，
+	// 启用了库级向量模型的知识库会被全局默认模型向量化，而检索按覆盖模型过滤，向量召回归零。
+	modelCfgSvc := wiring.ModelConfigService(db, cipher, kvCache, provider, auditSvc)
 
 	// M4：文档与摄取（FR-03/04/05/11）—— asynq 入队 + Document API
 	docQueue := worker.NewClient(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = docQueue.Close() }()
-	docSvc := service.NewDocumentService(repo.NewDocumentRepo(db), settings, cipher, docQueue, auditSvc)
-	docSvc.SetUploadDir(cfg.UploadDir)
-	// 上传暂存 BlobStore（阶段三-8）：BLOB_BACKEND 选 local（默认）/s3，配置非法/缺参拒绝启动。
-	blobs, err := blobstore.FromConfig(cfg)
+	docSvc, err := wiring.DocumentService(db, cfg, cipher, docQueue, auditSvc)
 	if err != nil {
-		return fmt.Errorf("初始化上传暂存存储: %w", err)
+		return fmt.Errorf("初始化文档服务: %w", err)
 	}
-	docSvc.SetBlobStore(blobs)
 
 	// M5：混合检索（FR-10）—— 查询向量化 + RRF 融合 + rerank 精排
 	searchSvc := service.NewSearchService(repo.NewSearchRepo(db), modelCfgSvc, provider, provider)

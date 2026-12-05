@@ -230,12 +230,21 @@ func (s *BootstrapService) BootstrapWeb(ctx context.Context, token string, sys, 
 	return nil
 }
 
+// bootstrapPlaceholder 生产模板（deploy/.env.production.example）里占位值的标记，
+// 与 config.placeholderMarker 保持一致（service 不依赖 config 包）。
+const bootstrapPlaceholder = "CHANGE_ME"
+
 // buildUser 校验输入并构造待落库用户（不含 ID）。
 func (s *BootstrapService) buildUser(ctx context.Context, acc BootstrapAccount, role int16) (*model.User, error) {
 	username := strings.TrimSpace(acc.Username)
 	password := acc.Password
 	if username == "" || password == "" {
 		return nil, NewServiceError(CodeValidation, "管理员账号与密码不能为空")
+	}
+	// 模板占位密码不能用来创建管理员：它的长度足以通过密码策略。
+	// env / web / adminctl 三条创建路径都经过这里。
+	if strings.Contains(strings.ToUpper(password), bootstrapPlaceholder) {
+		return nil, NewServiceError(CodeValidation, "密码仍是模板占位值（含 "+bootstrapPlaceholder+"）：请设置真实密码")
 	}
 	if err := validateCredentials(username, password, s.policy.MinLen); err != nil {
 		return nil, err

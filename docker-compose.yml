@@ -6,7 +6,7 @@
 #   若选择 BOOTSTRAP_MODE=web，则打开 http://<host>/setup 使用 BOOTSTRAP_TOKEN 初始化。
 #
 # 依赖说明：
-#   - 迁移由 api/worker 启动时自动执行（自研 runner：幂等 + advisory lock 并发安全）
+#   - 迁移由 api/worker 启动时自动执行（自研 runner：已应用文件不重复执行、按内容校验和防篡改、advisory lock 并发安全）
 #   - api 与 worker 挂同一 uploads 卷（上传暂存 + 摄取读取必须共享）
 #   - WORKER_ID 多 worker 必须唯一（缺省主机名，k8s 重建 Pod 场景见运行手册）
 
@@ -46,7 +46,13 @@ services:
   # （历史方案 migrate/migrate CLI 镜像按数字版本号解析文件，无法识别现 schema.up.sql 命名。）
 
   api:
-    build: .
+    build:
+      context: .
+      # 构建信息注入二进制（/api/v1/version 与运维概览展示）；由 make docker-build 传入
+      args:
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
+        BUILD_TIME: ${BUILD_TIME:-unknown}
     image: woodpecker-server:latest
     restart: unless-stopped
     env_file: .env
@@ -66,7 +72,12 @@ services:
     # api 不直接暴露宿主机端口：统一经 nginx（/api 反代 + 健康检查直通）
 
   worker:
-    build: .
+    build:
+      context: .
+      args:
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-unknown}
+        BUILD_TIME: ${BUILD_TIME:-unknown}
     image: woodpecker-server:latest
     restart: unless-stopped
     command: ["--mode=worker"]

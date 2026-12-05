@@ -42,7 +42,9 @@ func run() int {
 			_ = sqlDB.Close()
 		}
 	}()
-	if err := database.Migrate(cfg.DatabaseURL); err != nil {
+	if err := database.MigrateWithOptions(cfg.DatabaseURL, database.Options{
+		TrustUncheckedsummed: cfg.MigrationsTrustUncheckedsummed,
+	}); err != nil {
 		fatal("执行迁移失败", err)
 	}
 	users := repo.NewUserRepo(db)

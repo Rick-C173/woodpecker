@@ -39,6 +39,46 @@ func mcSetup(t *testing.T) *mcEnv {
 	return &mcEnv{env: env, repo: repoF, cipher: cipher, cache: cacheF, tester: tester, svc: svc}
 }
 
+// TestMCEntryRetrievalParams 检索阈值项写入时校验：embedding 的 min_similarity 必须是 0～1 的数字，
+// rerank 的 min_relevance 必须是数字（不限定区间：不同重排服务的分数标度不同）。
+func TestMCEntryRetrievalParams(t *testing.T) {
+	e := mcSetup(t)
+	ctx := context.Background()
+	svc, err := e.svc.CreateService(ctx, 1, "Embed", "https://x.com", "k", "ip")
+	require.NoError(t, err)
+
+	for _, p := range []string{`{"min_similarity":0.5}`, `{"min_similarity":"0.35","dimensions":1024}`, `{"dimensions":768}`} {
+		_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "embedding", "bge-m3", p, true, "")
+		require.NoError(t, err, p)
+	}
+	for _, p := range []string{`{"min_similarity":1.5}`, `{"min_similarity":-0.1}`, `{"min_similarity":"abc"}`, `{"min_similarity":true}`} {
+		_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "embedding", "bge-m3", p, true, "")
+		assert.Equal(t, service.CodeValidation, svcErr(t, err).Code, p)
+		assert.Contains(t, svcErr(t, err).Message, "min_similarity", p)
+	}
+
+	for _, p := range []string{`{"min_relevance":0.3}`, `{"min_relevance":"0.3"}`, `{"top_n":5}`} {
+		_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "rerank", "bge-reranker", p, true, "")
+		require.NoError(t, err, p)
+	}
+	for _, p := range []string{`{"min_relevance":"abc"}`, `{"min_relevance":[1]}`} {
+		_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "rerank", "bge-reranker", p, true, "")
+		assert.Equal(t, service.CodeValidation, svcErr(t, err).Code, p)
+		assert.Contains(t, svcErr(t, err).Message, "min_relevance", p)
+	}
+
+	// 更新同样校验
+	entry, err := e.svc.CreateEntry(ctx, 1, svc.ID, "embedding", "bge-m3", `{}`, false, "")
+	require.NoError(t, err)
+	bad := `{"min_similarity":2}`
+	_, err = e.svc.UpdateEntry(ctx, 1, entry.ID, nil, nil, &bad, nil, "")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+
+	// 阈值项放在不适用的用途上不校验取值（只要求是合法 JSON 对象）
+	_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "chat", "qwen", `{"min_similarity":5}`, true, "")
+	require.NoError(t, err)
+}
+
 func TestMCServiceCRUD(t *testing.T) {
 	e := mcSetup(t)
 	ctx := context.Background()
