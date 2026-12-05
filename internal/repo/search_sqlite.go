@@ -10,14 +10,15 @@ import (
 
 // searchChunkRow SQLite 检索候选行（embedding 为 BLOB）。
 type searchChunkRow struct {
-	ID          int64
-	DocumentID  int64
-	FilePath    *string
-	LineStart   *int
-	LineEnd     *int
-	HeadingPath *string
-	Content     string
-	Embedding   []byte
+	ID           int64
+	DocumentID   int64
+	FilePath     *string
+	LineStart    *int
+	LineEnd      *int
+	HeadingPath  *string
+	Content      string
+	Embedding    []byte
+	EmbeddingDim int
 }
 
 // hybridSearchSQLite SQLite 下的混合检索近似实现：
@@ -27,8 +28,13 @@ func (r *SearchRepo) hybridSearchSQLite(
 	ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int, embeddingEntryID int64,
 ) ([]SearchHit, error) {
 	q := r.db.WithContext(ctx).Table("chunks").
-		Select("id, document_id, file_path, line_start, line_end, heading_path, content, embedding").
+		Select("id, document_id, file_path, line_start, line_end, heading_path, content, embedding, embedding_dim").
 		Where("kb_id = ?", kbID)
+	if len(queryVec) == 0 {
+		return nil, nil
+	}
+	// 与 PostgreSQL 一致：只在同维度、同模型（若指定）的向量集合中计算距离。
+	q = q.Where("embedding_dim = ?", len(queryVec))
 	if embeddingEntryID != 0 {
 		q = q.Where("embedding_entry_id = ?", embeddingEntryID)
 	}

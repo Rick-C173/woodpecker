@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -375,6 +377,11 @@ func validateEntryInput(purpose int16, modelName, params string) error {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(params), &m); err != nil {
 		return NewServiceError(CodeValidation, "params 必须是合法的 JSON 对象")
+	}
+	if purpose == model.ModelPurposeEmbedding {
+		if dims, ok := paramIntValue(m, "dimensions", "dims"); ok && (dims <= 0 || dims > 16000) {
+			return NewServiceError(CodeValidation, "向量维度必须为 1～16000 的整数；超过 2000 维时无法使用 HNSW 索引，将退化为精确扫描")
+		}
 	}
 	return nil
 }
@@ -1107,23 +1114,44 @@ func (s *ModelConfigService) ResolveEmbedding(ctx context.Context, kbID int64) (
 	}, nil
 }
 
-// validateEmbeddingDimensions 当前 chunks.embedding 固定 vector(1024)；
-// 条目参数显式声明 dimensions 时必须为 1024（未声明时运行期由数据库校验）。
+// validateEmbeddingDimensions 校验模型参数中的 dimensions（兼容 dims）。
+// 存储使用裸 vector，支持不同模型/知识库使用不同维度；未声明时由 Provider
+// 按实际返回向量推断。pgvector 单向量存储上限为 16000 维，HNSW 索引上限另见索引迁移。
 func validateEmbeddingDimensions(entry *model.ModelEntry) error {
 	if len(entry.Params) == 0 {
 		return nil
 	}
-	var p struct {
-		Dimensions *float64 `json:"dimensions"`
-	}
+	var p map[string]any
 	if err := json.Unmarshal(entry.Params, &p); err != nil {
 		return NewServiceError(CodeValidation, "params 必须是合法的 JSON 对象")
 	}
-	if p.Dimensions == nil {
-		return NewServiceError(CodeValidation, "请先在模型条目参数中设置 dimensions=1024（chunks.embedding 固定 1024 维）")
+	dims, ok := paramIntValue(p, "dimensions", "dims")
+	if !ok {
+		return nil
 	}
-	if int(*p.Dimensions) != 1024 {
-		return NewServiceError(CodeValidation, "向量维度必须为 1024（与 chunks.embedding 一致）")
+	if dims <= 0 || dims > 16000 {
+		return NewServiceError(CodeValidation, "向量维度必须为 1～16000 的整数；超过 2000 维时无法使用 HNSW 索引，将退化为精确扫描")
 	}
 	return nil
+}
+
+// paramIntValue 从已解析的参数对象读取整数（兼容 JSON number 与数字字符串）。
+func paramIntValue(p map[string]any, keys ...string) (int, bool) {
+	for _, key := range keys {
+		v, exists := p[key]
+		if !exists || v == nil {
+			continue
+		}
+		switch n := v.(type) {
+		case float64:
+			if n == math.Trunc(n) {
+				return int(n), true
+			}
+		case string:
+			if parsed, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
+				return parsed, true
+			}
+		}
+	}
+	return 0, false
 }

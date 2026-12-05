@@ -149,12 +149,10 @@ func TestEmbedDimensionMismatch(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"data":[{"index":0,"embedding":%s}]}`, vecJSON(1536, 1))
 	})
-	// params 无 dimensions → 期望 1024
-	_, err := provider().Embed(context.Background(), cfgOf(ts.URL), []string{"a"})
-	require.Error(t, err)
-	require.ErrorIs(t, err, llm.ErrBadResponse)
-	assert.Contains(t, err.Error(), "向量化维度不符: 期望 1024 实际 1536")
-	assert.Contains(t, err.Error(), "params.dimensions")
+	// params 无 dimensions → 以实际返回维度为准，1536 维也允许。
+	vecs, err := provider().Embed(context.Background(), cfgOf(ts.URL), []string{"a"})
+	require.NoError(t, err)
+	require.Len(t, vecs[0], 1536)
 
 	// params 显式配 768 而实际 1536 → 期望值取配置值
 	cfg := cfgOf(ts.URL)
@@ -164,7 +162,7 @@ func TestEmbedDimensionMismatch(t *testing.T) {
 	assert.Contains(t, err.Error(), "期望 768 实际 1536")
 }
 
-// TestEmbedNoDimensionsInParams params 为空且返回 1024 维 → 通过且请求体不含 dimensions。
+// TestEmbedNoDimensionsInParams params 为空时接受实际返回维度，且请求体不含 dimensions。
 func TestEmbedNoDimensionsInParams(t *testing.T) {
 	var body map[string]any
 	ts := mockOpenAI(t, func(w http.ResponseWriter, r *http.Request) {

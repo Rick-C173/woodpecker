@@ -238,7 +238,10 @@ CREATE TABLE chunks (
     line_start   INT,
     line_end     INT,
     heading_path TEXT,
-    embedding   vector(1024) NOT NULL,
+    -- 裸 vector 允许不同模型/知识库使用不同维度；同一条目内维度必须一致。
+    -- 检索始终带 embedding_entry_id 过滤，迁移按条目维度创建部分 HNSW 表达式索引。
+    embedding   vector NOT NULL,
+    embedding_dim INT, -- 触发器自动取 vector_dims(embedding)；允许旧 SQL 夹具省略该列
     -- 生成该分块的向量模型条目；切换知识库向量模型后按此重建索引
     embedding_entry_id BIGINT REFERENCES model_entries(id) ON DELETE SET NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -246,11 +249,34 @@ CREATE TABLE chunks (
     CONSTRAINT chunks_document_id_file_path_chunk_index_key
         UNIQUE (document_id, file_path, chunk_index)
 );
-CREATE INDEX idx_chunks_hnsw ON chunks
-    USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64);
+-- 旧的全量 vector(1024) HNSW 索引不再适用；新库由索引初始化逻辑按知识库/模型/维度创建
+-- idx_chunks_hnsw_kb_<kb>_e_<entry>_dim_<dim> 部分表达式索引（见 internal/repo/vector_index.go）。
 CREATE INDEX idx_chunks_trgm ON chunks USING gin (content gin_trgm_ops);
 CREATE INDEX idx_chunks_kb ON chunks(kb_id);
 CREATE INDEX idx_chunks_kb_embedding_entry ON chunks(kb_id, embedding_entry_id);
+
+-- 维度自动填充与校验（与 20261205 增量迁移一致）。
+-- 允许同一 entry 在模型维度调整后的重建期间暂时共存不同维度：
+-- 向量检索始终带 embedding_entry_id + embedding_dim 条件，旧维度不会参与新查询，
+-- 并随文档重建逐步删除。
+CREATE OR REPLACE FUNCTION validate_chunk_embedding_dim() RETURNS trigger AS $$
+BEGIN
+    IF NEW.embedding IS NULL THEN
+        RETURN NEW;
+    END IF;
+    IF NEW.embedding_dim IS NULL OR NEW.embedding_dim <= 0 THEN
+        NEW.embedding_dim := vector_dims(NEW.embedding);
+    END IF;
+    IF vector_dims(NEW.embedding) <> NEW.embedding_dim THEN
+        RAISE EXCEPTION 'embedding dimension mismatch: vector=% declared=%',
+            vector_dims(NEW.embedding), NEW.embedding_dim;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+CREATE TRIGGER trg_chunks_embedding_dim
+    BEFORE INSERT OR UPDATE OF embedding, embedding_dim, embedding_entry_id ON chunks
+    FOR EACH ROW EXECUTE FUNCTION validate_chunk_embedding_dim();
 
 CREATE TABLE conversations (
     id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -373,8 +399,9 @@ CREATE TABLE api_tokens (
 CREATE INDEX idx_api_tokens_user ON api_tokens(user_id, created_at DESC);
 
 -- 功能开关（P1）：后台管理员可运行时启停高风险/可选能力。
--- self_register 从 settings 迁入（settings 键保留一个版本作回退，读取以本表为准）；
--- 初始值与 internal/service/feature_flags.go 的 defaultFeatureFlags 一致。
+-- self_register 以本表为唯一事实源；旧库 settings 值由
+-- schema_patch_20261204_self_register_feature_flag.up.sql 一次性迁移；
+-- 其余初始值与 internal/service/feature_flags.go 的 defaultFeatureFlags 一致。
 CREATE TABLE feature_flags (
   key         VARCHAR(64) PRIMARY KEY,
   enabled     BOOLEAN NOT NULL DEFAULT false,

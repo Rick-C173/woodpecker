@@ -628,17 +628,18 @@ func TestKBEmbeddingOverrideAndResolve(t *testing.T) {
 	altEntry.Params = []byte(`{"dimensions":1024}`)
 	require.NoError(t, e.repo.SaveEntry(ctx, altEntry))
 
-	// 缺少 dimensions 声明的条目不可用于库级覆盖
+	// 未声明 dimensions 的条目也可用于库级覆盖：运行时按实际返回向量推断。
 	noDim := e.repo.SeedModelEntry(svcID, model.ModelPurposeEmbedding, "no-dim", false)
-	err = e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &noDim, "ip")
-	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &noDim, "ip"))
+	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip"))
 	// 向量条目不可原地改模型名（避免同 ID 混入不同模型的向量）
 	_, err = e.svc.UpdateEntry(ctx, 1, alt, nil, strPtr("bge-new"), nil, nil, "ip")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
 
+	// 当前库覆盖为 alt（上面先验证了无 dimensions 条目可切换，再切回 alt）。
 	cfg, err := e.svc.ResolveEmbedding(ctx, kb.ID)
 	require.NoError(t, err)
-	assert.Equal(t, def, cfg.EntryID)
+	assert.Equal(t, alt, cfg.EntryID)
 
 	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip"))
 	cfg, err = e.svc.ResolveEmbedding(ctx, kb.ID)
@@ -652,10 +653,13 @@ func TestKBEmbeddingOverrideAndResolve(t *testing.T) {
 	assert.Len(t, conf.Items, 3)
 	assert.Equal(t, int64(7), conf.PendingChunks)
 
-	// 维度非法（显式 dimensions != 1024）→ 422
+	// 768 维合法；0、负数和超过 pgvector 存储上限才拒绝。
 	entry, err := e.repo.GetEntryByID(ctx, alt)
 	require.NoError(t, err)
 	entry.Params = []byte(`{"dimensions":768}`)
+	require.NoError(t, e.repo.SaveEntry(ctx, entry))
+	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip"))
+	entry.Params = []byte(`{"dimensions":0}`)
 	require.NoError(t, e.repo.SaveEntry(ctx, entry))
 	err = e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)

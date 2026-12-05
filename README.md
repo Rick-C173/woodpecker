@@ -15,7 +15,7 @@ AI 驱动的代码/技术文档知识库：把仓库、文档与网页摄取为�
 
 ## 技术栈
 
-Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（vector(1024)）· Redis · 自研迁移 runner（嵌入 SQL）· golangci-lint
+Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（多维度向量）· Redis · 自研迁移 runner（嵌入 SQL）· golangci-lint
 
 ## 快速开始
 
@@ -77,7 +77,7 @@ curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization:
   -d '{"service_id":1,"purpose":"chat","model_name":"qwen2.5:7b","is_default":true}'
 ```
 
-> 向量维度需与 `chunks.embedding` 的 `vector(1024)` 一致，或在模型条目 `params.dimensions` 显式声明。
+> 支持不同维度的 embedding 模型（如 768/1024/1536）。建议在模型条目 `params.dimensions` 显式声明实际输出维度；未声明时以首批返回向量长度为准。切换模型后需按知识库重建索引，检索按模型条目与维度隔离。
 
 ## 开发命令
 

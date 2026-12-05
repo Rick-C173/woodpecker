@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -269,21 +270,30 @@ func insertChunks(tx *gorm.DB, documentID int64, chunks []model.Chunk) error {
 			c.CreatedAt = now
 		}
 		c.UpdatedAt = now
+		if len(c.Embedding) == 0 {
+			return fmt.Errorf("分块 %d 的向量为空", c.ChunkIndex)
+		}
+		if c.EmbeddingDim == 0 {
+			c.EmbeddingDim = len(c.Embedding)
+		}
+		if c.EmbeddingDim != len(c.Embedding) {
+			return fmt.Errorf("分块 %d 的向量维度不一致: declared=%d actual=%d", c.ChunkIndex, c.EmbeddingDim, len(c.Embedding))
+		}
 		var err error
 		if sqlite {
 			// SQLite 测试库：embedding 存 BLOB（little-endian float32），无 ::vector 语法
 			err = tx.Exec(`INSERT INTO chunks
-				(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_entry_id, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_dim, embedding_entry_id, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				c.DocumentID, c.KBID, c.FileID, c.Content, c.ChunkIndex, c.TokenCount, c.FilePath,
-				c.LineStart, c.LineEnd, c.HeadingPath, model.EncodeVector(c.Embedding), c.EmbeddingEntryID,
+				c.LineStart, c.LineEnd, c.HeadingPath, model.EncodeVector(c.Embedding), c.EmbeddingDim, c.EmbeddingEntryID,
 				c.CreatedAt, c.UpdatedAt).Error
 		} else {
 			err = tx.Exec(`INSERT INTO chunks
-				(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_entry_id, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?, ?)`,
+				(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_dim, embedding_entry_id, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?, ?, ?)`,
 				c.DocumentID, c.KBID, c.FileID, c.Content, c.ChunkIndex, c.TokenCount, c.FilePath,
-				c.LineStart, c.LineEnd, c.HeadingPath, pgvector.NewVector(c.Embedding), c.EmbeddingEntryID,
+				c.LineStart, c.LineEnd, c.HeadingPath, pgvector.NewVector(c.Embedding), c.EmbeddingDim, c.EmbeddingEntryID,
 				c.CreatedAt, c.UpdatedAt).Error
 		}
 		if err != nil {

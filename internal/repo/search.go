@@ -2,6 +2,9 @@ package repo
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/pgvector/pgvector-go"
 	"gorm.io/gorm"
@@ -33,17 +36,24 @@ func NewSearchRepo(db *gorm.DB) *SearchRepo { return &SearchRepo{db: db} }
 //   - 关键词侧 similarity > 0.05 而非 % 运算符默认 0.3：中文短词（2 字）的 trigram
 //     similarity 上限低，默认阈值会导致关键词兜底几乎不命中。
 //
-// 三期：向量侧只比较同模型的分块（embedding_entry_id）；@embedding_entry_id=0 表示不过滤
+// 三期：向量侧只比较同模型的分块（embedding_entry_id）；entryID=0 时省略该条件
 // （旧测试/未配置场景）。关键词侧不过滤，保证重建索引期间仍可文本检索。
+// @entry_filter 是代码生成的 SQL 片段（entryID 为 int64），不是用户输入。
 const hybridSearchSQL = `
-WITH vec AS (
-    SELECT id, row_number() OVER (ORDER BY embedding <=> @vec) AS rank
+WITH vec_top AS (
+    SELECT id, (embedding::vector(@dim_sql)) <=> (@vec_text)::vector(@dim_sql) AS distance
     FROM chunks
     WHERE kb_id = @kb
-      AND (@embedding_entry_id = 0 OR embedding_entry_id = @embedding_entry_id)
-      AND embedding <=> @vec < 0.85
-    ORDER BY embedding <=> @vec
+      AND embedding_dim = @dim
+      @entry_filter
+      AND CASE WHEN embedding_dim = @dim
+               THEN (embedding::vector(@dim_sql)) <=> (@vec_text)::vector(@dim_sql) < 0.85
+               ELSE FALSE END
+    ORDER BY distance
     LIMIT @candidate
+), vec AS (
+    SELECT id, row_number() OVER (ORDER BY distance) AS rank
+    FROM vec_top
 ), kw AS (
     SELECT id, row_number() OVER (ORDER BY similarity(content, @keyword) DESC) AS rank
     FROM chunks
@@ -74,13 +84,24 @@ func (r *SearchRepo) HybridSearch(
 	if isSQLiteDB(r.db) {
 		return r.hybridSearchSQLite(ctx, kbID, queryVec, keyword, candidates, embeddingEntryID)
 	}
+	if len(queryVec) == 0 {
+		return nil, errors.New("检索查询向量为空")
+	}
+	r.ensureVectorIndex(ctx, kbID, embeddingEntryID, len(queryVec))
+	// @dim_sql / @entry_filter 均由内部整数生成，不接受用户字符串；其余值全部走绑定参数。
+	sqlText := strings.ReplaceAll(hybridSearchSQL, "@dim_sql", fmt.Sprintf("%d", len(queryVec)))
+	entryFilter := ""
+	if embeddingEntryID != 0 {
+		entryFilter = fmt.Sprintf("AND embedding_entry_id = %d", embeddingEntryID)
+	}
+	sqlText = strings.ReplaceAll(sqlText, "@entry_filter", entryFilter)
 	var rows []SearchHit
-	err := r.db.WithContext(ctx).Raw(hybridSearchSQL, map[string]any{
-		"kb":                 kbID,
-		"vec":                pgvector.NewVector(queryVec),
-		"keyword":            keyword,
-		"candidate":          candidates,
-		"embedding_entry_id": embeddingEntryID,
+	err := r.db.WithContext(ctx).Raw(sqlText, map[string]any{
+		"kb":        kbID,
+		"vec_text":  pgvector.NewVector(queryVec).String(),
+		"dim":       len(queryVec),
+		"keyword":   keyword,
+		"candidate": candidates,
 	}).Scan(&rows).Error
 	if err != nil {
 		return nil, err

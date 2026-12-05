@@ -223,7 +223,7 @@ type createModelEntryReq struct {
 //	@Summary	新建模型条目（管理员）
 //	@Description	新建模型条目。purpose: chat|embedding|rerank；params 为模型参数 JSON（temperature/top_p/dimensions/top_n 等）；is_default=true 直接设为该用途默认。
 //	@Description
-//	@Description	向量化条目的维度须与库内 vector(1024) 一致或显式声明 dimensions。
+//	@Description	支持不同维度的 embedding 模型；建议在 params.dimensions 显式声明实际输出维度（1～16000），未声明时以首批返回向量长度为准并校验整批一致。
 //	@Description
 //	@Description	权限：管理员。
 //	@Tags		model-config
@@ -394,7 +394,7 @@ func (h *ModelCfgHandler) UpdateKBRerankConfig(c *gin.Context) {
 //	@Summary	知识库向量模型配置（管理员）
 //	@Description	返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。
 //	@Description
-//	@Description	chunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。
+//	@Description	向量按模型条目与维度隔离，支持 768/1024/1536 等不同维度；切换后需重建索引，旧向量不参与新模型检索。
 //	@Description
 //	@Description	权限：管理员。
 //	@Tags		model-config
@@ -423,7 +423,7 @@ type updateKBEmbeddingConfigReq struct {
 //	@Summary	设置知识库向量模型（管理员）
 //	@Description	设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。
 //	@Description
-//	@Description	仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。
+//	@Description	仅允许启用中的系统 embedding 条目；dimensions 可省略，显式配置时须为 1～16000。切换后需重建索引。
 //	@Description
 //	@Description	权限：管理员。
 //	@Tags		model-config
@@ -433,7 +433,7 @@ type updateKBEmbeddingConfigReq struct {
 //	@Param		body	body	updateKBEmbeddingConfigReq		true	"向量条目 ID（null=清空）"
 //	@Success	200		{object}	object{message=string}
 //	@Failure	404		{object}	httpx.ErrorBody	"知识库或模型条目不存在"
-//	@Failure	422		{object}	httpx.ErrorBody	"用途非 embedding / 服务未启用 / 维度非 1024"
+//	@Failure	422		{object}	httpx.ErrorBody	"用途非 embedding / 服务未启用 / dimensions 非法"
 //	@Router		/api/v1/kbs/{kb}/embedding-config [patch]
 //	@Security	BearerAuth
 func (h *ModelCfgHandler) UpdateKBEmbeddingConfig(c *gin.Context) {

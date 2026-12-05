@@ -199,7 +199,8 @@ CREATE TABLE chunks (
     line_start         INTEGER,
     line_end           INTEGER,
     heading_path       TEXT,
-    embedding          BLOB    NOT NULL,
+    embedding          BLOB    NOT NULL, -- 不限制维度；同一 embedding_entry_id 内应一致
+    embedding_dim      INTEGER,           -- 向量维度快照；生产由触发器自动填充
     embedding_entry_id INTEGER REFERENCES model_entries(id) ON DELETE SET NULL,
     created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
