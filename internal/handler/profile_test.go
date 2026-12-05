@@ -113,7 +113,7 @@ func TestProfileFlow(t *testing.T) {
 	require.Equal(t, 200, sc)
 
 	// 手机号被占用 → 409 USER_004：建第二个账号（管理员创建 → 首登未改密 → loginReady 后可用）
-	sc, _ = post(t, h.ts, "/api/v1/admin/users", token, map[string]any{"username": "u2", "password": "u2-pass-8"})
+	sc, _ = post(t, h.ts, "/api/v1/admin/platform/users", token, map[string]any{"username": "u2", "password": "u2-pass-8"})
 	require.Equal(t, 201, sc)
 	u2token := loginReadyToken(t, h.ts, "u2", "u2-pass-8", "u2-new-pass")
 	sc, body = do(t, h.ts, http.MethodPut, "/api/v1/auth/me/phone", u2token, map[string]any{"phone": "13800138000", "password": "u2-new-pass"})
@@ -201,7 +201,7 @@ func TestProfileMustChangePasswordGate(t *testing.T) {
 	body := registerTenantAdminForTest(t, h)
 	rootToken := body["token"].(string)
 
-	sc, _ := post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "newbie", "password": "nb-pass-8"})
+	sc, _ := post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "newbie", "password": "nb-pass-8"})
 	require.Equal(t, 201, sc)
 	sc, body = post(t, h.ts, "/api/v1/auth/login", "", map[string]any{"username": "newbie", "password": "nb-pass-8"})
 	require.Equal(t, 200, sc)

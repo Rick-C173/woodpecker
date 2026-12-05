@@ -103,7 +103,7 @@ func parseAuditQuery(c *gin.Context) (service.AdminAuditQuery, error) {
 	}, nil
 }
 
-// ListAuditLogs GET /api/v1/admin/audit-logs
+// ListAuditLogs GET /api/v1/admin/system/audit-logs
 //
 //	@Summary	审计日志查询（筛选分页）
 //	@Description	审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。

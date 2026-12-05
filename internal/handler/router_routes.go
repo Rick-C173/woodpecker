@@ -239,8 +239,8 @@ func registerConversations(mustChangeOK *gin.RouterGroup, d Deps) {
 
 // registerAdmin 管理员域：用户/邀请/邮件配置/用户组/OIDC 配置/模型服务/系统设置与审计反馈。
 // 中间件顺序：Auth → 限流 → 强制改密（限流必须在 Auth 之后才能取到 user key，P2-30）；
-// 组级不再统一要求管理类管理员：/admin/system 读接口允许运维员工（P3），
-// /admin/platform 与旧 /admin/* 分别按角色收紧。
+// /admin/system 读接口允许运维员工（P3），写接口仅后台管理员；
+// /admin/platform 仅平台管理员。旧的扁平 /admin/* 兼容层已删除。
 func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 	admin := v1.Group("/admin",
 		middleware.Auth(d.Issuer, userLookup(d.UserRepo), apiTokenLookup(d.Tokens)),
@@ -249,67 +249,7 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 	)
 	{
 		au := d.Admin
-		// 旧路径兼容期：先通过管理类管理员门槛（普通用户得到 FORBIDDEN，而非 AUTH_07），
-		// 再执行强制改密与具体角色校验；业务接口仅平台管理员，系统/安全接口仅后台管理员。
-		legacy := admin.Group("", middleware.Admin(), middleware.RequirePasswordChanged())
-		requireSys := middleware.RequireSysAdmin()
-		requireTenant := middleware.RequireTenantAdmin()
-		legacy.GET("/users", requireTenant, au.List)
-		legacy.POST("/users", requireTenant, au.Create)
-		legacy.PATCH("/users/:id", requireTenant, au.Patch)
-		legacy.POST("/users/:id/reset-password", requireTenant, au.ResetPassword)
-		// M10：邮箱邀请制（FR-16）
-		if d.Invite != nil {
-			legacy.POST("/invitations", requireTenant, d.Invite.CreateInvitations)
-			legacy.GET("/invitations", requireTenant, d.Invite.ListInvitations)
-			legacy.POST("/invitations/:id/resend", requireTenant, d.Invite.ResendInvitation)
-			legacy.DELETE("/invitations/:id", requireTenant, d.Invite.RevokeInvitation)
-			legacy.GET("/email-settings", requireTenant, d.Invite.GetEmailSettings)
-			legacy.PATCH("/email-settings", requireTenant, d.Invite.UpdateEmailSettings)
-			legacy.POST("/email-settings/test", requireTenant, d.Invite.TestEmail)
-		}
-
-		// M12：用户组（FR-18，管理员）
-		if d.Groups != nil {
-			gp := d.Groups
-			legacy.GET("/groups", requireTenant, gp.List)
-			legacy.POST("/groups", requireTenant, gp.Create)
-			legacy.PATCH("/groups/:id", requireTenant, gp.Update)
-			legacy.DELETE("/groups/:id", requireTenant, gp.Delete)
-			legacy.GET("/groups/:id/members", requireTenant, gp.ListMembers)
-			legacy.POST("/groups/:id/members", requireTenant, gp.AddMember)
-			legacy.DELETE("/groups/:id/members/:user", requireTenant, gp.RemoveMember)
-		}
-
-		// M13：OIDC 配置（FR-19，后台管理员）
-		if d.OIDC != nil {
-			legacy.GET("/oidc-settings", requireSys, d.OIDC.GetOidcSettings)
-			legacy.PATCH("/oidc-settings", requireSys, d.OIDC.PatchOidcSettings)
-			legacy.POST("/oidc-settings/test", requireSys, d.OIDC.TestOidcSettings)
-		}
-
-		// 模型服务配置（FR-12，平台管理员）
 		mc := d.ModelCfg
-		legacy.GET("/model-services", requireTenant, mc.ListServices)
-		legacy.POST("/model-services", requireTenant, mc.CreateService)
-		legacy.PATCH("/model-services/:id", requireTenant, mc.UpdateService)
-		legacy.DELETE("/model-services/:id", requireTenant, mc.DeleteService)
-		legacy.POST("/model-services/:id/test", requireTenant, mc.TestConnection)
-		legacy.GET("/model-entries", requireTenant, mc.ListEntries)
-		legacy.POST("/model-entries", requireTenant, mc.CreateEntry)
-		legacy.PATCH("/model-entries/:id", requireTenant, mc.UpdateEntry)
-		legacy.DELETE("/model-entries/:id", requireTenant, mc.DeleteEntry)
-
-		// 系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15，API设计.md §3.4）
-		if d.AdminSettings != nil {
-			as := d.AdminSettings
-			legacy.GET("/settings", requireSys, as.Get)
-			legacy.PATCH("/settings", requireSys, as.Update)
-			legacy.GET("/audit-logs", requireSys, as.ListAuditLogs)
-			legacy.GET("/feedbacks", requireTenant, as.ListFeedbacks)
-			// G5 反馈统计：总量/近 7/30 天 + 原因分布 + 按库 Top-10
-			legacy.GET("/feedbacks/stats", requireTenant, as.FeedbackStats)
-		}
 
 		// 后台分壳（P1/P3）：/admin/system 读接口允许后台管理员与运维员工（只读）；
 		// 写接口仍仅后台管理员（sysadmin）。平台管理员一律不可见。

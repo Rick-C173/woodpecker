@@ -205,21 +205,21 @@ func TestM13OIDC(t *testing.T) {
 	tenantToken := e.registerAdmin(t, "tenant", "password8", tenantAdminRole)
 
 	// 2. 保存 OIDC 配置（指向 mock IdP）
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/oidc-settings", rootToken, map[string]any{
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/system/oidc-settings", rootToken, map[string]any{
 		"enabled": true, "issuer": idp.ts.URL, "client_id": "wp-client", "client_secret": "wp-secret",
 		"redirect_uri": e.ts.URL + "/api/v1/auth/oidc/callback", "frontend_uri": "http://wp.test",
 		"groups_claim": "groups", "admin_claim": "", "admin_claim_value": "",
 	})
 	require.Equal(t, 200, sc, sb)
 	// secret 不回显
-	sc, sb = e.call(t, "GET", "/api/v1/admin/oidc-settings", rootToken, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/system/oidc-settings", rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	enc := sb["client_secret_enc"]
 	assert.True(t, enc == nil || enc == "", "secret 不得回显")
 	assert.Equal(t, true, sb["enabled"])
 
 	// 3. 连接测试
-	sc, sb = e.call(t, "POST", "/api/v1/admin/oidc-settings/test", rootToken, nil)
+	sc, sb = e.call(t, "POST", "/api/v1/admin/system/oidc-settings/test", rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	assert.Equal(t, idp.ts.URL, sb["issuer"])
 	assert.Contains(t, sb["token_endpoint"], "/token")
@@ -263,7 +263,7 @@ func TestM13OIDC(t *testing.T) {
 	assert.Equal(t, int64(1), e.count(t, "SELECT count(*) FROM users WHERE username = 'alice' AND auth_source = 2"), "绑定同一账号而非新建")
 
 	// 7. 手动组不参与同步：root 建手动组「手动组」并把 alice 加入 → alice 登录（claim 不含）→ 仍在
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups", tenantToken, map[string]any{"name": "手动组"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups", tenantToken, map[string]any{"name": "手动组"})
 	require.Equal(t, 201, sc, sb)
 	manualGroup := int64(sb["id"].(float64))
 	sc, sb = e.call(t, "POST", "/api/v1/kbs", tenantToken, map[string]any{"name": "SSO 测试库"})
@@ -271,7 +271,7 @@ func TestM13OIDC(t *testing.T) {
 	kb := int64(sb["id"].(float64))
 	sc, sb = e.call(t, "POST", "/api/v1/kbs/"+i64(kb)+"/members", tenantToken, map[string]any{"user_id": uid, "role": "member"})
 	require.Equal(t, 201, sc, sb)
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups/"+i64(manualGroup)+"/members", tenantToken, map[string]any{"user_id": uid})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups/"+i64(manualGroup)+"/members", tenantToken, map[string]any{"user_id": uid})
 	require.Equal(t, 201, sc, sb)
 	sc, body, _ = e.oidcLogin(t, map[string]any{
 		"email": "alice@corp.com", "preferred_username": "Alice", "groups": []any{},
@@ -292,7 +292,7 @@ func TestM13OIDC(t *testing.T) {
 	assert.Equal(t, "member", item["my_role"])
 
 	// 8. 绑定已有同邮箱本地账号（角色不变：建管理员）
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", tenantToken, map[string]any{"username": "bob", "is_admin": true})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", tenantToken, map[string]any{"username": "bob", "is_admin": true})
 	require.Equal(t, 201, sc, sb)
 	bobID := int64(sb["id"].(float64))
 	require.NoError(t, e.db.Exec("UPDATE users SET email = 'bob@corp.com' WHERE id = ?", bobID).Error)
@@ -305,7 +305,7 @@ func TestM13OIDC(t *testing.T) {
 	assert.Equal(t, "bob", body["username"])
 
 	// 9. 管理员映射：重新保存配置（admin_claim=roles）→ 新 JIT 用户 is_admin
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/oidc-settings", rootToken, map[string]any{
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/system/oidc-settings", rootToken, map[string]any{
 		"enabled": true, "issuer": idp.ts.URL, "client_id": "wp-client", "client_secret": "wp-secret",
 		"redirect_uri": e.ts.URL + "/api/v1/auth/oidc/callback", "frontend_uri": "http://wp.test",
 		"groups_claim": "groups", "admin_claim": "roles", "admin_claim_value": "woodpecker-admin",
@@ -319,7 +319,7 @@ func TestM13OIDC(t *testing.T) {
 	assert.Equal(t, true, body["is_admin"], "管理员映射生效")
 
 	// 10. 禁用账号 OIDC 登录 → 拒绝
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(bobID), tenantToken, map[string]any{"status": 2})
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(bobID), tenantToken, map[string]any{"status": 2})
 	require.Equal(t, 200, sc, sb)
 	sc, body, _ = e.oidcLogin(t, map[string]any{
 		"email": "bob@corp.com", "preferred_username": "bob", "groups": []any{},

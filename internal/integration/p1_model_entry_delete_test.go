@@ -29,12 +29,12 @@ func TestP1MessageModelEntryOnDeleteSetNull(t *testing.T) {
 	kbID := int64(body["id"].(float64))
 
 	// 模型服务 + 非默认条目（默认条目会被 MODEL_002 拦住，测不到外键行为）
-	sc, body = e.call(t, "POST", "/api/v1/admin/model-services", rootToken, map[string]any{
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/model-services", rootToken, map[string]any{
 		"name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "api_key": "sk-it",
 	})
 	require.Equal(t, http.StatusCreated, sc, body)
 	svcID := int64(body["id"].(float64))
-	sc, body = e.call(t, "POST", "/api/v1/admin/model-entries", rootToken, map[string]any{
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/model-entries", rootToken, map[string]any{
 		"service_id": svcID, "purpose": "chat", "model_name": "deepseek-chat",
 	})
 	require.Equal(t, http.StatusCreated, sc, body)
@@ -52,7 +52,7 @@ func TestP1MessageModelEntryOnDeleteSetNull(t *testing.T) {
 	require.NotZero(t, msgID)
 
 	// 删除条目：修复前此处为 500「服务内部错误」，修复后 200
-	sc, body = e.call(t, "DELETE", "/api/v1/admin/model-entries/"+i64(entryID), rootToken, nil)
+	sc, body = e.call(t, "DELETE", "/api/v1/admin/platform/model-entries/"+i64(entryID), rootToken, nil)
 	require.Equal(t, http.StatusOK, sc, body)
 
 	// 消息仍在，但溯源引用被置空（ON DELETE SET NULL）

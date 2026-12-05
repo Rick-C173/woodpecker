@@ -221,14 +221,14 @@ func TestM1Acceptance(t *testing.T) {
 	assert.Equal(t, "AUTH_005", code(t, sb))
 
 	// 3. 管理员创建用户 → 一次性初始密码 + 强制改密
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "alice"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "alice"})
 	require.Equal(t, http.StatusCreated, sc, sb)
 	initialPw, _ := sb["initial_password"].(string)
 	require.NotEmpty(t, initialPw)
 	aliceID := int64(sb["id"].(float64))
 
 	// 4. USER_001 重名
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "alice"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "alice"})
 	assert.Equal(t, http.StatusConflict, sc)
 	assert.Equal(t, "USER_001", code(t, sb))
 
@@ -247,7 +247,7 @@ func TestM1Acceptance(t *testing.T) {
 	sc, sb = e.call(t, "POST", "/api/v1/auth/password", aliceToken1, map[string]any{"old_password": initialPw, "new_password": "newpass99"})
 	require.Equal(t, http.StatusOK, sc, sb)
 	aliceToken2, _ := sb["token"].(string)
-	sc, sb = e.call(t, "GET", "/api/v1/admin/users", aliceToken1, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/users", aliceToken1, nil)
 	assert.Equal(t, http.StatusUnauthorized, sc)
 	assert.Equal(t, "AUTH_004", code(t, sb))
 	// 旧密码再登录 → AUTH_001
@@ -260,29 +260,29 @@ func TestM1Acceptance(t *testing.T) {
 	assert.Equal(t, "AUTH_006", code(t, sb))
 
 	// 9. 非管理员访问管理端点 → 403
-	sc, sb = e.call(t, "GET", "/api/v1/admin/users", aliceToken2, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/users", aliceToken2, nil)
 	assert.Equal(t, http.StatusForbidden, sc)
 	assert.Equal(t, "FORBIDDEN", code(t, sb))
 
 	// 10. 禁用 alice → 下一个请求 401 AUTH_003
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(aliceID), rootToken, map[string]any{"status": 2})
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(aliceID), rootToken, map[string]any{"status": 2})
 	require.Equal(t, http.StatusOK, sc, sb)
-	sc, sb = e.call(t, "GET", "/api/v1/admin/users", aliceToken2, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/users", aliceToken2, nil)
 	assert.Equal(t, http.StatusUnauthorized, sc)
 	assert.Equal(t, "AUTH_003", code(t, sb))
 
 	// 11. USER_002 不能禁用自己
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(rootID), rootToken, map[string]any{"status": 2})
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(rootID), rootToken, map[string]any{"status": 2})
 	assert.Equal(t, http.StatusUnprocessableEntity, sc)
 	assert.Equal(t, "USER_002", code(t, sb))
 
 	// 12. USER_003 最后一个管理员不可降级
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(rootID), rootToken, map[string]any{"is_admin": false})
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(rootID), rootToken, map[string]any{"is_admin": false})
 	assert.Equal(t, http.StatusUnprocessableEntity, sc)
 	assert.Equal(t, "USER_003", code(t, sb))
 
 	// 13. 锁定：先重新启用 alice（步骤 10 已禁用），再连错 5 次 → AUTH_002
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(aliceID), rootToken, map[string]any{"status": 1})
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(aliceID), rootToken, map[string]any{"status": 1})
 	require.Equal(t, http.StatusOK, sc, sb)
 	for i := 0; i < 5; i++ {
 		_, _ = e.call(t, "POST", "/api/v1/auth/login", "", map[string]any{"username": "alice", "password": "wrong-pass"})

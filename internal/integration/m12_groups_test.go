@@ -32,7 +32,7 @@ func TestM12Groups(t *testing.T) {
 
 	users := map[string]int64{}
 	for _, name := range []string{"u1", "u2", "u3", "u4"} {
-		sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": name})
+		sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": name})
 		require.Equal(t, 201, sc, sb)
 		users[name] = int64(sb["id"].(float64))
 		e.loginReady(t, name, sb["initial_password"].(string), name+"pass88")
@@ -44,39 +44,39 @@ func TestM12Groups(t *testing.T) {
 	kb := int64(sb["id"].(float64))
 
 	// 3. 组管理：建组 + 重名 409 GROUP_001
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups", rootToken, map[string]any{"name": "后端组", "description": "Go 后端"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups", rootToken, map[string]any{"name": "后端组", "description": "Go 后端"})
 	require.Equal(t, 201, sc, sb)
 	g1 := int64(sb["id"].(float64))
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups", rootToken, map[string]any{"name": "后端组"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups", rootToken, map[string]any{"name": "后端组"})
 	assert.Equal(t, 409, sc)
 	assert.Equal(t, "GROUP_001", code(t, sb))
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups", rootToken, map[string]any{"name": "运维组"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups", rootToken, map[string]any{"name": "运维组"})
 	require.Equal(t, 201, sc, sb)
 	g2 := int64(sb["id"].(float64))
-	sc, sb = e.call(t, "GET", "/api/v1/admin/groups", rootToken, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/groups", rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	list, _ := sb["items"].([]any)
 	assert.Len(t, list, 2)
 
 	// 4. 组员管理：不存在 404 / 加入 / 重复 409 GROUP_002 / 列表 / 移除后可重加
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": 99999})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": 99999})
 	assert.Equal(t, 404, sc)
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": users["u1"]})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": users["u1"]})
 	require.Equal(t, 201, sc, sb)
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": users["u1"]})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": users["u1"]})
 	assert.Equal(t, 409, sc)
 	assert.Equal(t, "GROUP_002", code(t, sb))
-	sc, sb = e.call(t, "GET", "/api/v1/admin/groups/"+i64(g1)+"/members", rootToken, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/groups/"+i64(g1)+"/members", rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	items, _ := sb["items"].([]any)
 	require.Len(t, items, 1)
 	assert.Equal(t, "u1", items[0].(map[string]any)["username"])
-	sc, sb = e.call(t, "DELETE", "/api/v1/admin/groups/"+i64(g1)+"/members/"+i64(users["u1"]), rootToken, nil)
+	sc, sb = e.call(t, "DELETE", "/api/v1/admin/platform/groups/"+i64(g1)+"/members/"+i64(users["u1"]), rootToken, nil)
 	require.Equal(t, 200, sc, sb)
-	sc, sb = e.call(t, "DELETE", "/api/v1/admin/groups/"+i64(g1)+"/members/"+i64(users["u1"]), rootToken, nil)
+	sc, sb = e.call(t, "DELETE", "/api/v1/admin/platform/groups/"+i64(g1)+"/members/"+i64(users["u1"]), rootToken, nil)
 	assert.Equal(t, 404, sc, "移除不存在的成员")
 	// u1 重新加入组1（后续生效用例用）
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": users["u1"]})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": users["u1"]})
 	require.Equal(t, 201, sc, sb)
 
 	// 5. 组授权：member / owner；重复 409 GROUP_003
@@ -107,7 +107,7 @@ func TestM12Groups(t *testing.T) {
 	assert.Equal(t, "editor", sb["my_role"], "直授 editor 高于组授 member")
 
 	// 8. u2 加入组2（owner）→ 组授 owner 生效：可管理成员 + 自我保护
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups/"+i64(g2)+"/members", rootToken, map[string]any{"user_id": users["u2"]})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups/"+i64(g2)+"/members", rootToken, map[string]any{"user_id": users["u2"]})
 	require.Equal(t, 201, sc, sb)
 	u2Token := e.token(t, "u2")
 	sc, sb = e.call(t, "GET", "/api/v1/kbs/"+i64(kb), u2Token, nil)
@@ -119,7 +119,7 @@ func TestM12Groups(t *testing.T) {
 	assert.Equal(t, 403, sc, "经组获得的 owner 同样不能移除自己")
 
 	// 9. 即时失效：u1 移出组1 → 组授 member 失效，直授 editor 仍在
-	sc, sb = e.call(t, "DELETE", "/api/v1/admin/groups/"+i64(g1)+"/members/"+i64(users["u1"]), rootToken, nil)
+	sc, sb = e.call(t, "DELETE", "/api/v1/admin/platform/groups/"+i64(g1)+"/members/"+i64(users["u1"]), rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	sc, sb = e.call(t, "GET", "/api/v1/kbs/"+i64(kb), e.token(t, "u1"), nil)
 	require.Equal(t, 200, sc, sb)
@@ -132,18 +132,18 @@ func TestM12Groups(t *testing.T) {
 	assert.Equal(t, 404, sc, "撤销组授权即时失访")
 
 	// 11. u3 加入组1（member）→ 可读；删组 → 级联失访 + 授权清除
-	sc, sb = e.call(t, "POST", "/api/v1/admin/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": users["u3"]})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/groups/"+i64(g1)+"/members", rootToken, map[string]any{"user_id": users["u3"]})
 	require.Equal(t, 201, sc, sb)
 	sc, sb = e.call(t, "GET", "/api/v1/kbs/"+i64(kb), e.token(t, "u3"), nil)
 	require.Equal(t, 200, sc, sb, "u3 经组1 可读")
-	sc, sb = e.call(t, "DELETE", "/api/v1/admin/groups/"+i64(g1), rootToken, nil)
+	sc, sb = e.call(t, "DELETE", "/api/v1/admin/platform/groups/"+i64(g1), rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	sc, sb = e.call(t, "GET", "/api/v1/kbs/"+i64(kb), e.token(t, "u3"), nil)
 	assert.Equal(t, 404, sc, "删组后 u3 失访")
 	assert.Equal(t, int64(0), e.count(t, "SELECT count(*) FROM kb_group_roles WHERE group_id = "+i64(g1)), "删组级联清除授权")
 
 	// 12. 权限边界：普通用户不能管理组；editor（u1）不能组授权
-	sc, sb = e.call(t, "GET", "/api/v1/admin/groups", e.token(t, "u4"), nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/groups", e.token(t, "u4"), nil)
 	assert.Equal(t, 403, sc)
 	sc, sb = e.call(t, "POST", "/api/v1/kbs/"+i64(kb)+"/group-roles", e.token(t, "u1"), map[string]any{"group_id": g2, "role": "member"})
 	assert.Equal(t, 403, sc)

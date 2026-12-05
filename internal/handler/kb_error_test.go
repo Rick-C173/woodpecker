@@ -15,7 +15,7 @@ func TestKBHandlerErrorPaths(t *testing.T) {
 	rootToken, _ := body["token"].(string)
 	_, body = post(t, h.ts, "/api/v1/kbs", rootToken, map[string]any{"name": "异常库"})
 	kbID := int64(body["id"].(float64))
-	_, body = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "dev", "password": "dev-pass-123"})
+	_, body = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "dev", "password": "dev-pass-123"})
 	devID := int64(body["id"].(float64))
 	base := "/api/v1/kbs/" + i64(kbID)
 	boom := errors.New("boom")

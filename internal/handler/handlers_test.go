@@ -262,14 +262,14 @@ func TestAuthHandlerFlows(t *testing.T) {
 	h.env.Users.Mutate("root", func(u *model.User) { u.AdminRole = model.UserRoleTenantAdmin })
 	_, body = post(t, h.ts, "/api/v1/auth/login", "", map[string]any{"username": "root", "password": "password8"})
 	rootToken, _ = body["token"].(string)
-	sc, body = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "dev01"})
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "dev01"})
 	assert.Equal(t, 201, sc)
 	initial, _ := body["initial_password"].(string)
 	require.NotEmpty(t, initial)
 	uid64 := int64(body["id"].(float64))
 
 	// 未登录访问管理端点 → 401
-	sc, _ = get(t, h.ts, "/api/v1/admin/users", "")
+	sc, _ = get(t, h.ts, "/api/v1/admin/platform/users", "")
 	assert.Equal(t, 401, sc)
 
 	// 非管理员 → 403
@@ -283,12 +283,12 @@ func TestAuthHandlerFlows(t *testing.T) {
 	assert.Equal(t, 403, sc)
 	assert.Equal(t, "AUTH_07", jcode(t, body))
 
-	sc, body = get(t, h.ts, "/api/v1/admin/users", devToken)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users", devToken)
 	assert.Equal(t, 403, sc)
 	assert.Equal(t, "FORBIDDEN", jcode(t, body))
 
 	// 用户列表（管理员）→ 分页信封
-	sc, body = get(t, h.ts, "/api/v1/admin/users?q=dev&status=1&page=1&page_size=10", rootToken)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users?q=dev&status=1&page=1&page_size=10", rootToken)
 	assert.Equal(t, 200, sc)
 	assert.InDelta(t, 1, body["total"], 0.001)
 
@@ -302,7 +302,7 @@ func TestAuthHandlerFlows(t *testing.T) {
 	assert.Equal(t, 200, sc, body)
 
 	// 旧 token 失效 → 401 AUTH_004
-	sc, body = get(t, h.ts, "/api/v1/admin/users", devToken)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users", devToken)
 	assert.Equal(t, 401, sc)
 	assert.Equal(t, "AUTH_004", jcode(t, body))
 
@@ -320,43 +320,43 @@ func TestAdminUserHandlerFlows(t *testing.T) {
 	rootID := int64(body["user_id"].(float64))
 
 	// PATCH 非法 id → 404
-	sc, body := patch(t, h.ts, "/api/v1/admin/users/abc", rootToken, map[string]any{"status": 1})
+	sc, body := patch(t, h.ts, "/api/v1/admin/platform/users/abc", rootToken, map[string]any{"status": 1})
 	assert.Equal(t, 404, sc)
 	assert.Equal(t, "NOT_FOUND", jcode(t, body))
 
 	// PATCH 非法 status → 422 VALIDATION_FAILED
-	sc, body = patch(t, h.ts, "/api/v1/admin/users/1", rootToken, map[string]any{"status": 3})
+	sc, body = patch(t, h.ts, "/api/v1/admin/platform/users/1", rootToken, map[string]any{"status": 3})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "VALIDATION_FAILED", jcode(t, body))
 
 	// PATCH 非法 body → 422
-	sc, _ = patch(t, h.ts, "/api/v1/admin/users/1", rootToken, "not-json")
+	sc, _ = patch(t, h.ts, "/api/v1/admin/platform/users/1", rootToken, "not-json")
 	_ = sc
 	// 重置密码：目标不存在 → 404
-	sc, body = post(t, h.ts, "/api/v1/admin/users/999/reset-password", rootToken, nil)
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users/999/reset-password", rootToken, nil)
 	assert.Equal(t, 404, sc)
 	assert.Equal(t, "NOT_FOUND", jcode(t, body))
 
 	// 正常重置（目标是新建用户，不能重置自己——否则当前 token 失效）
-	sc, body = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "staff"})
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "staff"})
 	require.Equal(t, 201, sc, body)
 	staffID := int64(body["id"].(float64))
-	sc, body = post(t, h.ts, "/api/v1/admin/users/"+i64(staffID)+"/reset-password", rootToken, nil)
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users/"+i64(staffID)+"/reset-password", rootToken, nil)
 	assert.Equal(t, 200, sc)
 	assert.NotEmpty(t, body["initial_password"])
 
 	// 禁用自己 → USER_002
-	sc, body = patch(t, h.ts, "/api/v1/admin/users/"+i64(rootID), rootToken, map[string]any{"status": 2})
+	sc, body = patch(t, h.ts, "/api/v1/admin/platform/users/"+i64(rootID), rootToken, map[string]any{"status": 2})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "USER_002", jcode(t, body))
 
 	// 降级唯一管理员 → USER_003
-	sc, body = patch(t, h.ts, "/api/v1/admin/users/"+i64(rootID), rootToken, map[string]any{"is_admin": false})
+	sc, body = patch(t, h.ts, "/api/v1/admin/platform/users/"+i64(rootID), rootToken, map[string]any{"is_admin": false})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "USER_003", jcode(t, body))
 
 	// 重名创建 → 409
-	sc, body = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "root"})
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "root"})
 	assert.Equal(t, 409, sc)
 	assert.Equal(t, "USER_001", jcode(t, body))
 }
@@ -422,27 +422,27 @@ func TestAdminListPaginationBounds(t *testing.T) {
 	token := loginToken(t, h.ts, "root", "password8")
 
 	// page=0 / page_size 超上限 101 → 归一化 page=1、page_size=20
-	sc, body := get(t, h.ts, "/api/v1/admin/users?page=0&page_size=101", token)
+	sc, body := get(t, h.ts, "/api/v1/admin/platform/users?page=0&page_size=101", token)
 	assert.Equal(t, 200, sc)
 	assert.InDelta(t, 1, body["page"], 0.001)
 	assert.InDelta(t, 20, body["page_size"], 0.001)
 
 	// 非数字 / 负数 → 归一化
-	sc, body = get(t, h.ts, "/api/v1/admin/users?page=abc&page_size=xyz", token)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users?page=abc&page_size=xyz", token)
 	assert.Equal(t, 200, sc)
 	assert.InDelta(t, 1, body["page"], 0.001)
 	assert.InDelta(t, 20, body["page_size"], 0.001)
-	sc, _ = get(t, h.ts, "/api/v1/admin/users?page=-5&page_size=0", token)
+	sc, _ = get(t, h.ts, "/api/v1/admin/platform/users?page=-5&page_size=0", token)
 	assert.Equal(t, 200, sc)
 
 	// 合法上限：page_size=100 透传
-	sc, body = get(t, h.ts, "/api/v1/admin/users?page=2&page_size=100", token)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users?page=2&page_size=100", token)
 	assert.Equal(t, 200, sc)
 	assert.InDelta(t, 2, body["page"], 0.001)
 	assert.InDelta(t, 100, body["page_size"], 0.001)
 
 	// status 非法值不报错（0=不过滤）
-	sc, _ = get(t, h.ts, "/api/v1/admin/users?status=abc", token)
+	sc, _ = get(t, h.ts, "/api/v1/admin/platform/users?status=abc", token)
 	assert.Equal(t, 200, sc)
 }
 
@@ -453,13 +453,13 @@ func TestAdminBindFailures(t *testing.T) {
 	token := loginToken(t, h.ts, "root", "password8")
 
 	// 创建用户：非 JSON / 缺用户名 → 422 请求校验
-	sc, body := post(t, h.ts, "/api/v1/admin/users", token, "not-json")
+	sc, body := post(t, h.ts, "/api/v1/admin/platform/users", token, "not-json")
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "VALIDATION_FAILED", jcode(t, body))
-	sc, _ = post(t, h.ts, "/api/v1/admin/users", token, map[string]any{})
+	sc, _ = post(t, h.ts, "/api/v1/admin/platform/users", token, map[string]any{})
 	assert.Equal(t, 422, sc)
 
 	// 重置密码：目标用户不存在 → 404
-	sc, _ = post(t, h.ts, "/api/v1/admin/users/9999/reset-password", token, nil)
+	sc, _ = post(t, h.ts, "/api/v1/admin/platform/users/9999/reset-password", token, nil)
 	assert.Equal(t, 404, sc)
 }

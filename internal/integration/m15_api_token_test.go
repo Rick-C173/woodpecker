@@ -19,7 +19,7 @@ func seedToken(t *testing.T) (e *env, rootToken, devToken string, devID int64) {
 	rootToken = e.registerAdmin(t, "root", "password8", tenantAdminRole)
 	sc, body := 0, map[string]any{}
 
-	sc, body = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "dev", "password": "dev-pass-123"})
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "dev", "password": "dev-pass-123"})
 	require.Equal(t, 201, sc, body)
 	devID = int64(body["id"].(float64))
 	devToken = e.loginReady(t, "dev", "dev-pass-123", "dev-pass-456")
@@ -55,7 +55,7 @@ func TestM15APIToken(t *testing.T) {
 	assert.Empty(t, body["items"])
 
 	// 4. 首登未改密的初始密码会话（AUTH_07 状态）不能创建 token——机器凭证不受改密约束，但人要先改密
-	sc, body = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "bob", "password": "bob-pass-123"})
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "bob", "password": "bob-pass-123"})
 	require.Equal(t, 201, sc, body)
 	sc, bobLogin := e.call(t, "POST", "/api/v1/auth/login", "", map[string]any{"username": "bob", "password": "bob-pass-123"})
 	require.Equal(t, 200, sc, bobLogin)
@@ -96,7 +96,7 @@ func TestM15APIToken(t *testing.T) {
 	sc, body = e.call(t, "POST", "/api/v1/tokens", devToken, map[string]any{"name": "post-disable"})
 	require.Equal(t, 201, sc, body)
 	plain2 := body["token"].(string)
-	sc, body = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(devID), rootToken, map[string]any{"status": 2})
+	sc, body = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(devID), rootToken, map[string]any{"status": 2})
 	require.Equal(t, 200, sc, body)
 	sc, body = e.call(t, "GET", "/api/v1/kbs", plain2, nil)
 	assert.Equal(t, 401, sc)

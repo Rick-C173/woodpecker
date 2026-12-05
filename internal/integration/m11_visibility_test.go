@@ -33,11 +33,11 @@ func TestM11VisibilityAndOwnerGrant(t *testing.T) {
 	assert.Equal(t, 422, sc, "visibility 取值仅 1|2")
 
 	// 2. 管理员建两个普通用户
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "dev"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "dev"})
 	require.Equal(t, 201, sc, sb)
 	devToken := e.loginReady(t, "dev", sb["initial_password"].(string), "devpass88")
 	devID := int64(sb["id"].(float64))
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "eve"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "eve"})
 	require.Equal(t, 201, sc, sb)
 	eveInitial := sb["initial_password"].(string)
 	eveID := int64(sb["id"].(float64))

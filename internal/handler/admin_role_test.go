@@ -76,20 +76,16 @@ func TestAdminScopeRouteGuards(t *testing.T) {
 	assert.Equal(t, 403, sc)
 	sc, _ = get(t, h.ts, "/api/v1/admin/platform/users", opsToken)
 	assert.Equal(t, 403, sc)
-	sc, _ = get(t, h.ts, "/api/v1/admin/users", opsToken)
-	assert.Equal(t, 403, sc, "旧管理接口不向运维员工开放")
 
-	// P0 权限矩阵：旧 /admin/* 兼容路径不得跨角色越权。
-	sc, _ = get(t, h.ts, "/api/v1/admin/users", sysToken)
-	assert.Equal(t, 403, sc, "后台管理员不得通过旧路径管理平台用户")
-	sc, _ = get(t, h.ts, "/api/v1/admin/model-services", sysToken)
-	assert.Equal(t, 403, sc, "后台管理员不得通过旧路径管理模型服务")
-	sc, _ = get(t, h.ts, "/api/v1/admin/feedbacks", sysToken)
-	assert.Equal(t, 403, sc, "后台管理员不得通过旧路径读取反馈正文")
-	sc, _ = get(t, h.ts, "/api/v1/admin/audit-logs", tenantToken)
-	assert.Equal(t, 403, sc, "平台管理员不得通过旧路径读取全量系统审计")
-	sc, _ = get(t, h.ts, "/api/v1/admin/settings", tenantToken)
-	assert.Equal(t, 403, sc, "平台管理员不得通过旧路径修改/读取系统设置")
-	sc, _ = get(t, h.ts, "/api/v1/admin/users", tenantToken)
-	assert.Equal(t, 200, sc, "平台管理员可继续使用旧用户管理路径")
+	// 旧 /admin/* 兼容层已删除：未迁移的扁平路径不存在，不再承接任何管理操作。
+	for _, oldPath := range []string{
+		"/api/v1/admin/users",
+		"/api/v1/admin/model-services",
+		"/api/v1/admin/feedbacks",
+		"/api/v1/admin/audit-logs",
+		"/api/v1/admin/settings",
+	} {
+		sc, _ = get(t, h.ts, oldPath, tenantToken)
+		assert.Equal(t, 404, sc, "旧路径 %s 应已下线", oldPath)
+	}
 }
