@@ -50,11 +50,15 @@ type DocRepo interface {
 	CreateDocument(ctx context.Context, d *model.Document) error
 	CreateDocumentWithTask(ctx context.Context, d *model.Document, t *model.IngestTask) error
 	SaveDocument(ctx context.Context, d *model.Document) error
+	// UpdateDocumentColumns 只更新指定列，避免元数据开关的整行 Save 覆盖 worker 写入的状态/提交号。
+	UpdateDocumentColumns(ctx context.Context, id int64, updates map[string]any) error
 	GetDocumentByID(ctx context.Context, id int64) (*model.Document, error)
 	CountByKB(ctx context.Context, kbID int64) (int64, error)
 	ListDocuments(ctx context.Context, q repo.DocumentListQuery) ([]repo.DocumentRow, int64, error)
 	// ListReadyIDsByKB 库内已就绪文档 ID（三期：切换向量模型后全库重建索引）。
 	ListReadyIDsByKB(ctx context.Context, kbID int64) ([]int64, error)
+	// ListDocumentIDsByKB 删库级联前枚举文档，用于清理上传 Blob。
+	ListDocumentIDsByKB(ctx context.Context, kbID int64) ([]int64, error)
 	DeleteDocument(ctx context.Context, id int64) error
 	UpsertFile(ctx context.Context, f *model.DocumentFile) error
 	ListFiles(ctx context.Context, documentID int64) ([]model.DocumentFile, error)
@@ -206,11 +210,13 @@ type FetchChecker interface {
 type DocumentService struct {
 	docs     DocRepo
 	settings SettingGetter
-	cipher   ModelCipher
-	queue    Enqueuer
-	audit    *AuditService
-	now      func() time.Time
-	blobs    blobstore.Store
+	// autoSyncEnabled 可选：worker 周期扫描前检查 auto_sync 功能开关；nil=放行（兼容最小装配）。
+	autoSyncEnabled func(ctx context.Context) bool
+	cipher          ModelCipher
+	queue           Enqueuer
+	audit           *AuditService
+	now             func() time.Time
+	blobs           blobstore.Store
 	// fetchPolicy 网页 / Git 拉取的出站策略（防 SSRF）：创建任务前校验目标地址，
 	// 默认只允许公网地址；连接时的校验与 IP 固定在 rag 层兜底。
 	fetchPolicy FetchChecker
@@ -230,6 +236,15 @@ func (s *DocumentService) SetUploadDir(dir string) { s.blobs = blobstore.NewLoca
 
 // SetBlobStore 替换上传暂存存储（BlobStore 注入用）。
 func (s *DocumentService) SetBlobStore(b blobstore.Store) { s.blobs = b }
+
+// SetAutoSyncGate 注入 auto_sync 功能开关；关闭时 worker 不再周期入队同步任务。
+func (s *DocumentService) SetAutoSyncGate(enabled func(ctx context.Context, key string) bool) {
+	if enabled == nil {
+		s.autoSyncEnabled = nil
+		return
+	}
+	s.autoSyncEnabled = func(ctx context.Context) bool { return enabled(ctx, FeatureAutoSync) }
+}
 
 // SetFetchPolicy 注入网页 / Git 拉取的出站策略（配置 FETCH_ALLOW_CIDRS）。
 func (s *DocumentService) SetFetchPolicy(p *netguard.Policy) {

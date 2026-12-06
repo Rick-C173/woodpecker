@@ -106,6 +106,15 @@ func (r *DocumentRepo) SaveDocument(ctx context.Context, d *model.Document) erro
 	return r.dbx(ctx).Save(d).Error
 }
 
+// UpdateDocumentColumns 局部更新文档元数据；调用方只传入允许修改的列。
+// 不使用整行 Save，避免置顶/自动同步/ webhook 等管理操作覆盖 worker 刚写入的 status、error、last_commit。
+func (r *DocumentRepo) UpdateDocumentColumns(ctx context.Context, id int64, updates map[string]any) error {
+	if id <= 0 || len(updates) == 0 {
+		return nil
+	}
+	return r.dbx(ctx).Model(&model.Document{}).Where("id = ?", id).Updates(updates).Error
+}
+
 func (r *DocumentRepo) GetDocumentByID(ctx context.Context, id int64) (*model.Document, error) {
 	var d model.Document
 	if err := r.dbx(ctx).First(&d, id).Error; err != nil {
@@ -248,7 +257,13 @@ func (r *DocumentRepo) InsertChunks(ctx context.Context, documentID int64, chunk
 	})
 }
 
-// insertChunks 事务内批量 INSERT（调用方负责事务与「先删旧块」）。
+// ListDocumentIDsByKB 库内全部文档 ID（删库前清理上传暂存使用）。
+func (r *DocumentRepo) ListDocumentIDsByKB(ctx context.Context, kbID int64) ([]int64, error) {
+	var ids []int64
+	err := r.dbx(ctx).Model(&model.Document{}).Where("kb_id = ?", kbID).Pluck("id", &ids).Error
+	return ids, err
+}
+
 // ListReadyIDsByKB 库内已就绪文档 ID（三期：切换向量模型后全库重建索引用）。
 func (r *DocumentRepo) ListReadyIDsByKB(ctx context.Context, kbID int64) ([]int64, error) {
 	var ids []int64
@@ -258,6 +273,7 @@ func (r *DocumentRepo) ListReadyIDsByKB(ctx context.Context, kbID int64) ([]int6
 	return ids, err
 }
 
+// insertChunks 事务内批量 INSERT（调用方负责事务与「先删旧块」）。
 func insertChunks(tx *gorm.DB, documentID int64, chunks []model.Chunk) error {
 	now := time.Now()
 	sqlite := isSQLiteDB(tx)

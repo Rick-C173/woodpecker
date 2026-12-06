@@ -38,5 +38,8 @@ func DocumentService(db *gorm.DB, cfg *config.Config, cipher service.ModelCipher
 	}
 	svc.SetBlobStore(blobs)
 	svc.SetFetchPolicy(cfg.FetchPolicy())
+	// 与 API 使用同一个 feature_flags 事实源，避免关闭 auto_sync 后 worker 仍周期入队。
+	flags := service.NewFeatureFlagService(repo.NewFeatureFlagRepo(db), audit)
+	svc.SetAutoSyncGate(flags.Enabled)
 	return svc, nil
 }

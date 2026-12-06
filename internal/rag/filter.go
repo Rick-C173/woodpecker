@@ -39,17 +39,24 @@ type ExclusionRules struct {
 	Patterns []string `json:"patterns"`
 }
 
-// ParseExclusionRules 解析 settings 值；空值或解析失败回退默认清单。
+// ParseExclusionRules 解析 settings 值。内置敏感文件规则始终生效，自定义规则只做追加；
+// 空值或 JSON 损坏时回退为仅内置规则，避免错误配置意外放行密钥文件。
 func ParseExclusionRules(raw string) ExclusionRules {
+	patterns := append([]string(nil), defaultExcludeRules...)
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return ExclusionRules{Patterns: defaultExcludeRules}
+		return ExclusionRules{Patterns: patterns}
 	}
 	var r ExclusionRules
-	if err := json.Unmarshal([]byte(raw), &r); err != nil || len(r.Patterns) == 0 {
-		return ExclusionRules{Patterns: defaultExcludeRules}
+	if err := json.Unmarshal([]byte(raw), &r); err == nil {
+		patterns = append(patterns, r.Patterns...)
 	}
-	return r
+	return ExclusionRules{Patterns: patterns}
+}
+
+// DefaultExcludeRules 返回不可被管理员自定义规则关闭的内置敏感文件清单副本。
+func DefaultExcludeRules() []string {
+	return append([]string(nil), defaultExcludeRules...)
 }
 
 // IsExcluded 判断相对路径是否命中排除规则：

@@ -1430,7 +1430,7 @@ export interface paths {
         head?: never;
         /**
          * 更新业务设置（平台管理员，记审计）
-         * @description 仅支持 exclusion_rules（glob 数组；空数组=恢复内置默认清单）。
+         * @description 仅支持 exclusion_rules（追加 glob 数组；空数组=清空自定义，内置敏感文件规则仍始终生效）。
          */
         patch: {
             parameters: {
@@ -2134,7 +2134,7 @@ export interface paths {
         };
         /**
          * 系统设置当前值
-         * @description 系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。
+         * @description 系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为管理员追加的自定义规则；.env、私钥、证书、secret 等内置敏感文件规则始终生效且不可覆盖。
          *
          *     权限：管理员。缺省值直接展示，前端一次拉全。
          */
@@ -2176,7 +2176,7 @@ export interface paths {
          * 更新系统设置（记审计）
          * @description 更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。
          *
-         *     exclusion_rules 传 glob 数组覆盖自定义清单；传空数组=清空自定义（回到默认清单）。self_register 控制自助注册开关（默认关闭，FR-01）。
+         *     exclusion_rules 传 glob 数组保存追加规则；传空数组=清空自定义（仅保留内置敏感文件规则）。self_register 控制自助注册开关（默认关闭，FR-01）。
          *
          *     权限：管理员。
          */

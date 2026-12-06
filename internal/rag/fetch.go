@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -143,21 +143,20 @@ func sshUserFromURL(repoURL string) string {
 	return gitssh.DefaultUsername // "git"
 }
 
-// knownHostsCallback 优先用 known_hosts 校验主机指纹；文件缺失时退化为不校验并告警一次
-// （审计 P1-11：生产应配置 ~/.ssh/known_hosts 或 SSH_KNOWN_HOSTS）。
-func knownHostsCallback() xssh.HostKeyCallback {
+// knownHostsCallback 强制使用 known_hosts 校验主机指纹。找不到有效文件时拒绝 SSH，
+// 不再静默降级为 InsecureIgnoreHostKey；运维应配置 ~/.ssh/known_hosts 或 SSH_KNOWN_HOSTS。
+func knownHostsCallback() (xssh.HostKeyCallback, error) {
 	cb, err := gitssh.NewKnownHostsCallback()
 	if err != nil {
-		slog.Warn("known_hosts 不可用，SSH 主机指纹将不做校验；生产环境应配置 ~/.ssh/known_hosts 或 SSH_KNOWN_HOSTS",
-			"err", err)
-		return xssh.InsecureIgnoreHostKey() //nolint:gosec // 显式降级并已告警，避免无 known_hosts 时完全不可用
+		return nil, fmt.Errorf("SSH 主机指纹校验不可用，请配置 SSH_KNOWN_HOSTS 或 ~/.ssh/known_hosts: %w", err)
 	}
-	return cb
+	return cb, nil
 }
 
 // authFor 按凭证 kind 与地址前缀选择传输层认证（审计 P1-11/P1-12）。
-// 返回 nil 表示匿名访问。
-func authFor(repoURL string, cred Credential) (transport.AuthMethod, error) {
+// 返回 nil 表示匿名访问。hostForKnownHosts 是原始仓库主机名：即使连接 URL 为固定 IP，
+// known_hosts 仍按用户配置的仓库主机名匹配，避免改写目标后指纹校验失效。
+func authFor(repoURL string, cred Credential, hostForKnownHosts ...string) (transport.AuthMethod, error) {
 	kind := strings.ToLower(strings.TrimSpace(cred.Kind))
 	secret := strings.TrimSpace(cred.Secret)
 	if kind == "" && secret != "" {
@@ -181,11 +180,36 @@ func authFor(repoURL string, cred Credential) (transport.AuthMethod, error) {
 			return nil, fmt.Errorf("%w: 解析 SSH 私钥失败（需要未加密的 PEM 私钥）: %s",
 				ErrRepoUnreachable, err.Error())
 		}
-		pub.HostKeyCallback = knownHostsCallback()
+		cb, err := knownHostsCallback()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s", ErrRepoUnreachable, err.Error())
+		}
+		originalHost := GitHost(repoURL)
+		if len(hostForKnownHosts) > 0 && strings.TrimSpace(hostForKnownHosts[0]) != "" {
+			originalHost = strings.TrimSpace(hostForKnownHosts[0])
+		}
+		// known_hosts 按原始主机名匹配；callback 的 hostname 参数由 SSH 客户端传入固定 IP，
+		// 这里替换为原始主机名。端口优先取原始 URL 的显式端口（scp 形式无端口，默认 22），
+		// 不能使用回调地址的端口：若 known_hosts 含非标准端口条目，IP:port 与 host:port
+		// 经 knownhosts.Normalize 后可能不一致。
+		originalPort := "22"
+		if u, uerr := url.Parse(repoURL); uerr == nil && u.Port() != "" {
+			originalPort = u.Port()
+		}
+		pub.HostKeyCallback = func(_ string, remote net.Addr, key xssh.PublicKey) error {
+			return cb(net.JoinHostPort(originalHost, originalPort), remote, key)
+		}
 		return pub, nil
 	default:
 		return nil, fmt.Errorf("%w: 不支持的凭证类型 %q（token|ssh）", ErrRepoUnreachable, kind)
 	}
+}
+
+func init() {
+	// go-git 默认读取 ~/.ssh/config 的 Hostname/Port。地址已被替换为校验通过的 IP 后，
+	// 「Host *」等配置仍可能把连接改写成另一个主机名，导致二次 DNS 解析绕过出站策略。
+	// 摄取场景只使用仓库 URL 与显式凭证，忽略 ssh_config 的 Hostname/Port 改写。
+	gitssh.DefaultSSHConfig = nil
 }
 
 // defaultFetchPolicy 未指定出站策略时的缺省值：不访问任何非公网地址。
@@ -197,6 +221,34 @@ func fetchPolicy(p *netguard.Policy) *netguard.Policy {
 		return defaultFetchPolicy
 	}
 	return p
+}
+
+// sshURLWithHost 保留用户名、端口和路径，仅把 SSH 仓库地址的主机替换为已校验 IP。
+// 支持 ssh://user@host:port/path 与 scp 形式 user@host:path。
+func sshURLWithHost(raw, host string) (string, error) {
+	if strings.HasPrefix(raw, "ssh://") {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return "", fmt.Errorf("非法 SSH 地址")
+		}
+		port := u.Port()
+		if port == "" {
+			u.Host = host
+		} else {
+			u.Host = net.JoinHostPort(host, port)
+		}
+		return u.String(), nil
+	}
+	at := strings.LastIndex(raw, "@")
+	if at < 0 {
+		return "", fmt.Errorf("scp 形式 SSH 地址缺少用户名")
+	}
+	rest := raw[at+1:]
+	colon := strings.Index(rest, ":")
+	if colon <= 0 {
+		return "", fmt.Errorf("非法 scp 形式 SSH 地址")
+	}
+	return raw[:at+1] + host + rest[colon:], nil
 }
 
 // GitHost 提取仓库地址的主机名（https://host/x、ssh://user@host:22/x、git@host:x）。
@@ -236,18 +288,28 @@ func InstallGitTransport(policy *netguard.Policy) {
 
 // FetchGit 克隆仓库（浅克隆）并读取受支持文件。
 // cred 为零值时匿名拉取；kind=token 走 HTTPS BasicAuth（token 放密码位），
-// kind=ssh 走 PublicKeys（私钥 PEM + known_hosts 主机指纹校验）。
-// policy 为出站策略（nil = 默认策略）：回环、内网、云元数据地址默认拒绝，
-// HTTP(S) 克隆的连接固定到校验通过的 IP。
+// kind=ssh 走 PublicKeys（私钥 PEM + 强制 known_hosts 主机指纹校验）。
+// policy 为出站策略（nil = 默认策略）：回环、内网、云元数据地址默认拒绝。
+// HTTP(S) 通过自定义 Transport 固定 IP；SSH 不支持注入 DialContext，因此解析校验后
+// 将连接 URL 的主机替换为本次校验通过的 IP，避免二次 DNS 解析绕过。
 func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxRepoBytes int64, maxFiles int, ignoreRules []string, excl ExclusionRules, policy *netguard.Policy) (*FetchResult, error) {
 	policy = fetchPolicy(policy)
+	originalHost := GitHost(repoURL)
 	checkCtx, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
-	err := policy.CheckHost(checkCtx, GitHost(repoURL))
+	ips, err := policy.ResolveHost(checkCtx, originalHost)
 	cancelCheck()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrRepoBlocked, err)
 	}
-	InstallGitTransport(policy)
+	cloneURL := repoURL
+	if IsSSHURL(repoURL) {
+		cloneURL, err = sshURLWithHost(repoURL, ips[0].String())
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s", ErrRepoUnreachable, err.Error())
+		}
+	} else {
+		InstallGitTransport(policy)
+	}
 
 	tmp, err := os.MkdirTemp("", "wp-clone-*")
 	if err != nil {
@@ -255,11 +317,11 @@ func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxR
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	cloneOpts := &git.CloneOptions{URL: repoURL, Depth: 1, SingleBranch: true}
+	cloneOpts := &git.CloneOptions{URL: cloneURL, Depth: 1, SingleBranch: true}
 	if gitRef != "" {
 		cloneOpts.ReferenceName = plumbing.NewBranchReferenceName(gitRef)
 	}
-	auth, aerr := authFor(repoURL, cred)
+	auth, aerr := authFor(repoURL, cred, originalHost)
 	if aerr != nil {
 		return nil, aerr
 	}

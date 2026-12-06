@@ -92,6 +92,35 @@ func (f *FakeDocRepo) SaveDocument(_ context.Context, d *model.Document) error {
 	return nil
 }
 
+// UpdateDocumentColumns 测试替身：仅更新允许的元数据列，保留 worker 写入的其他字段。
+func (f *FakeDocRepo) UpdateDocumentColumns(_ context.Context, id int64, updates map[string]any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.docs[id]
+	if !ok {
+		return repo.ErrNotFound
+	}
+	for column, value := range updates {
+		switch column {
+		case "auto_sync":
+			d.AutoSync, _ = value.(bool)
+		case "pinned":
+			d.Pinned, _ = value.(bool)
+		case "webhook_secret":
+			if b, ok := value.([]byte); ok {
+				d.WebhookSecret = b
+			}
+		case "updated_at":
+			if t, ok := value.(time.Time); ok {
+				d.UpdatedAt = t
+			}
+		default:
+			return fmt.Errorf("FakeDocRepo: 不支持的局部更新列 %s", column)
+		}
+	}
+	return nil
+}
+
 func (f *FakeDocRepo) GetDocumentByID(_ context.Context, id int64) (*model.Document, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -159,6 +188,20 @@ func (f *FakeDocRepo) ListDocuments(_ context.Context, q repo.DocumentListQuery)
 		})
 	}
 	return rows, int64(len(rows)), nil
+}
+
+// ListDocumentIDsByKB 库内全部文档 ID（删库前清理上传 Blob）。
+func (f *FakeDocRepo) ListDocumentIDsByKB(_ context.Context, kbID int64) ([]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := make([]int64, 0)
+	for _, d := range f.docs {
+		if d.KBID == kbID {
+			ids = append(ids, d.ID)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, nil
 }
 
 // DeleteDocument 删除文档，并级联删除文件清单、分块与任务。

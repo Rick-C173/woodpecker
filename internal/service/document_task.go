@@ -121,9 +121,9 @@ func (s *DocumentService) SetAutoSync(ctx context.Context, actorID, kbID, docID 
 	if d.AutoSync == enabled {
 		return nil // 幂等
 	}
-	d.AutoSync = enabled
-	d.UpdatedAt = s.now()
-	if err := s.docs.SaveDocument(ctx, d); err != nil {
+	if err := s.docs.UpdateDocumentColumns(ctx, d.ID, map[string]any{
+		"auto_sync": enabled, "updated_at": s.now(),
+	}); err != nil {
 		return err
 	}
 	s.audit.Record(ctx, &actorID, "document.auto_sync_update", "document", &d.ID,
@@ -141,9 +141,9 @@ func (s *DocumentService) SetPinned(ctx context.Context, actorID, kbID, docID in
 	if d.Pinned == pinned {
 		return nil // 幂等
 	}
-	d.Pinned = pinned
-	d.UpdatedAt = s.now()
-	if err := s.docs.SaveDocument(ctx, d); err != nil {
+	if err := s.docs.UpdateDocumentColumns(ctx, d.ID, map[string]any{
+		"pinned": pinned, "updated_at": s.now(),
+	}); err != nil {
 		return err
 	}
 	s.audit.Record(ctx, &actorID, "document.pin", "document", &d.ID,

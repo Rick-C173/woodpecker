@@ -9,7 +9,8 @@
 
 ### 安全
 
-- **摄取出站策略（防 SSRF）**：网页与 HTTP(S) Git 拉取默认只访问公网地址，回环、内网、云元数据地址一律拒绝；连接固定到校验通过的 IP，HTTP 重定向的每一跳重新校验。API 在接入时校验（422），worker 在连接时兜底；被拒绝的地址不重试。SSH Git 仅在接入时校验主机，连接期尚未复用该策略，生产须配置 `SSH_KNOWN_HOSTS` 并限制网络可达范围。
+- **摄取出站策略（防 SSRF）**：网页、HTTP(S) 与 SSH Git 拉取默认只访问公网地址，回环、内网、云元数据地址一律拒绝；HTTP 连接固定到校验通过的 IP，重定向的每一跳重新校验；SSH 克隆地址固定为本次解析通过的 IP，并忽略 ssh_config 的 Hostname/Port 改写。API 在接入时校验（422），worker 在连接时兜底；被拒绝的地址不重试。SSH 缺少 `known_hosts` 时直接失败，不再降级为不校验主机指纹。
+- **内置敏感文件排除规则不可被覆盖**：`.env*`、`*.pem`、`*.key`、`*secret*`、`secrets/` 等始终生效，系统设置中的 `exclusion_rules` 仅作为追加规则；历史自定义配置不会再关闭默认保护。
 - **Git 摄取不再跟随符号链接**：仓库里指向克隆目录之外的相对路径链接（如 `../../../../proc/self/environ`）不再被读取。修复前一个 `.md` 链接就能把 worker 进程的密钥读进知识库。
 - **生产模板占位值拒绝启动**：`JWT_SECRET` / `ENCRYPTION_KEY` / 引导口令 / 管理员密码仍含 `CHANGE_ME` 时拒绝启动；`JWT_SECRET` 不足 16 字节同样拒绝。引导账号密码为占位值时不会创建管理员。
 - **可信代理**：新增 `TRUSTED_PROXIES`，默认不信任任何代理，伪造的 `X-Forwarded-For` / `X-Real-IP` 不再能绕过按 IP 的限流或污染审计 IP。
@@ -18,6 +19,8 @@
 
 ### 修复
 
+- **摄取任务与上传清理**：置顶、定时同步开关、webhook secret 轮换改为局部列更新，不再用旧快照整行 Save 覆盖 worker 写入的状态、错误与 commit；`auto_sync` 功能开关关闭后 worker 不再周期入队；删库后按删库前枚举的文档 ID 尽力清理本地/S3 上传暂存；认证失败、仓库超限等确定性失败不再做 3 次无效重试。
+- **管理员恢复**：官方运行镜像内置 `adminctl`，丢失唯一 sysadmin 时可直接 `docker compose exec api adminctl ...`，无需另行在宿主机编译。
 - **知识库级向量模型覆盖生效**：worker 此前漏接知识库模型配置，启用库级覆盖后分块被全局默认模型向量化，而检索按覆盖模型过滤，向量召回归零。API 与 worker 改为共用 `internal/wiring` 的装配。
 - **关键词一路重写**：`similarity(content, q) > 0.05` 对长分块里的逐字命中也不命中（实测 800 字分块 0.02）。改为「查询拆项子串命中 + 汉字三字组计数 + `word_similarity` 模糊补充」。真实语料评测：关键词类 recall@5 从 0.06 提升到 0.41（未改写），查询改写后 0.91。
 - **检索阈值可按模型校准**：向量条目 `params.min_similarity`、重排条目 `params.min_relevance`（写入时校验）。配置后「没有相关资料」的空态才真正会出现。
@@ -35,6 +38,7 @@
 - **数据库迁移**：迁移文件按 SHA-256 校验和防篡改，已发布文件只增不改（`schema_0001_描述.up.sql`）；advisory lock 保证并发启动安全。
 - CI 新增 PostgreSQL 17（pgvector）集成任务；golangci-lint 版本固定为 v2.15.0；移除失效的 cgo 冒烟任务。
 - `make docker-build` / `docker compose build` 注入 `VERSION` / `COMMIT` / `BUILD_TIME`。
+- **修复 Docker 镜像构建**：将 `web-builder` 移到引用它的 `builder` 之前，消除 BuildKit 阶段循环依赖；构建上下文恢复 `docs/docs.go` 并在编译前复制 `docs`，修复 `package woodpecker/docs is not in std`。2026-12-06 已实际构建镜像并验证 server、adminctl 可执行及非 root 运行。
 
 ### 升级注意 **BREAKING**
 

@@ -212,6 +212,34 @@ func TestPipelineURLBlocked(t *testing.T) {
 	assert.Zero(t, hits.Load(), "请求不应到达被拒绝的地址")
 }
 
+// TestPipelineGitAuthFailureNoRetry 凭证错误是确定性失败：不得再排 3 次延迟重试、重复请求 Git 服务。
+func TestPipelineGitAuthFailureNoRetry(t *testing.T) {
+	e := newPipeEnv(t)
+	ctx := context.Background()
+	var hits atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+
+	d := e.docs.SeedDoc(10, model.DocTypeGit, model.DocStatusPending)
+	repoURL := ts.URL + "/private/repo.git"
+	d.RepoURL = &repoURL
+	require.NoError(t, e.docs.SaveDocument(ctx, d))
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+
+	require.NoError(t, e.pipeline.Process(ctx, task.ID))
+	doc := e.docs.DocByID(d.ID)
+	assert.Equal(t, model.DocStatusFailed, doc.Status)
+	tk := e.docs.TaskByID(task.ID)
+	assert.Equal(t, model.TaskStatusFailed, tk.Status)
+	assert.Zero(t, tk.Retries)
+	assert.Empty(t, e.queue.tasks, "认证失败不应进入延迟重试")
+	assert.EqualValues(t, 1, hits.Load())
+}
+
 func TestPipelineEmbedNoDefaultModel(t *testing.T) {
 	e := newPipeEnv(t)
 	ctx := context.Background()

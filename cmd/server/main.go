@@ -30,6 +30,7 @@ import (
 	"syscall"
 	"time"
 
+	"woodpecker/internal/blobstore"
 	"woodpecker/internal/cache"
 	"woodpecker/internal/config"
 	"woodpecker/internal/crypto"
@@ -218,6 +219,12 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 	adminSvc := service.NewUserAdminService(users, auditSvc)
 	kbs := repo.NewKBRepo(db)
 	kbSvc := service.NewKBService(kbs, auditSvc)
+	// 删库级联只清数据库行，上传暂存（本地目录 / S3 对象）需按文档 ID 另行清理。
+	blobs, err := blobstore.FromConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("初始化上传暂存存储: %w", err)
+	}
+	kbSvc.SetDocumentCleanup(repo.NewDocumentRepo(db), blobs)
 	kbIconSvc := service.NewKBIconService(kbs, repo.NewKBIconRepo(db), auditSvc)
 	// 密码策略来自配置文件（PRD FR-01）
 	policy := service.PasswordPolicy{

@@ -1552,7 +1552,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "仅支持 exclusion_rules（glob 数组；空数组=恢复内置默认清单）。",
+                "description": "仅支持 exclusion_rules（追加 glob 数组；空数组=清空自定义，内置敏感文件规则仍始终生效）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -2212,7 +2212,7 @@ const docTemplate = `{
         },
         "/api/v1/admin/system/settings": {
             "get": {
-                "description": "系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。\n\n权限：管理员。缺省值直接展示，前端一次拉全。",
+                "description": "系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为管理员追加的自定义规则；.env、私钥、证书、secret 等内置敏感文件规则始终生效且不可覆盖。\n\n权限：管理员。缺省值直接展示，前端一次拉全。",
                 "produces": [
                     "application/json"
                 ],
@@ -2236,7 +2236,7 @@ const docTemplate = `{
                 }
             },
             "patch": {
-                "description": "更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。\n\nexclusion_rules 传 glob 数组覆盖自定义清单；传空数组=清空自定义（回到默认清单）。self_register 控制自助注册开关（默认关闭，FR-01）。\n\n权限：管理员。",
+                "description": "更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。\n\nexclusion_rules 传 glob 数组保存追加规则；传空数组=清空自定义（仅保留内置敏感文件规则）。self_register 控制自助注册开关（默认关闭，FR-01）。\n\n权限：管理员。",
                 "consumes": [
                     "application/json"
                 ],

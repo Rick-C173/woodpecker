@@ -11,14 +11,20 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/pem"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	xssh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/stretchr/testify/require"
 )
 
 // testSSHPrivateKeyPEM 生成一把一次性 ed25519 私钥（PEM，未加密）。
@@ -108,6 +114,10 @@ func TestAuthForTokenUsesBasicAuthPasswordSide(t *testing.T) {
 
 func TestAuthForSSHUsesPublicKeys(t *testing.T) {
 	key := testSSHPrivateKeyPEM(t)
+	// 测试环境没有真实 known_hosts；用临时空文件验证“回调已配置”，不发起真实 SSH。
+	kh := filepath.Join(t.TempDir(), "known_hosts")
+	require.NoError(t, os.WriteFile(kh, nil, 0o600))
+	t.Setenv("SSH_KNOWN_HOSTS", kh)
 	auth, err := authFor("git@github.com:org/repo.git", Credential{Kind: CredentialKindSSH, Secret: key})
 	if err != nil {
 		t.Fatalf("authFor ssh: %v", err)
@@ -139,6 +149,48 @@ func TestAuthForSSHUsesPublicKeys(t *testing.T) {
 	if pk := auth.(*gitssh.PublicKeys); pk.User != "deploy" {
 		t.Fatalf("ssh:// 用户名解析错误：%q", pk.User)
 	}
+}
+
+func TestSSHPinnedURL(t *testing.T) {
+	cases := map[string]string{
+		"git@github.com:org/repo.git":                 "git@203.0.113.10:org/repo.git",
+		"ssh://deploy@git.example.com:2222/org/r.git": "ssh://deploy@203.0.113.10:2222/org/r.git",
+	}
+	for raw, want := range cases {
+		got, err := sshURLWithHost(raw, "203.0.113.10")
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+}
+
+// TestSSHHostKeyCallbackUsesOriginalHostAndPort 连接 URL 已固定为 IP 时，known_hosts
+// 仍必须按原始主机名/端口匹配；非标准端口条目不能因改写为 IP 而失配。
+func TestSSHHostKeyCallbackUsesOriginalHostAndPort(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	signer, err := xssh.NewSignerFromKey(priv)
+	require.NoError(t, err)
+	kh := filepath.Join(t.TempDir(), "known_hosts")
+	line := knownhosts.Line([]string{"[git.example.com]:2222"}, signer.PublicKey())
+	require.NoError(t, os.WriteFile(kh, []byte(line+"\n"), 0o600))
+	t.Setenv("SSH_KNOWN_HOSTS", kh)
+
+	key := testSSHPrivateKeyPEM(t)
+	auth, err := authFor("ssh://git@git.example.com:2222/org/r.git",
+		Credential{Kind: CredentialKindSSH, Secret: key}, "git.example.com")
+	require.NoError(t, err)
+	pk := auth.(*gitssh.PublicKeys)
+	cfg, err := pk.ClientConfig()
+	require.NoError(t, err)
+	// 模拟 SSH 客户端在连接地址被替换为 IP 后传入的 hostname。
+	require.NoError(t, cfg.HostKeyCallback("203.0.113.10:2222", &net.TCPAddr{}, signer.PublicKey()))
+}
+
+func TestSSHRequiresKnownHosts(t *testing.T) {
+	t.Setenv("SSH_KNOWN_HOSTS", filepath.Join(t.TempDir(), "missing-known-hosts"))
+	key := testSSHPrivateKeyPEM(t)
+	_, err := authFor("git@github.com:o/r.git", Credential{Kind: CredentialKindSSH, Secret: key})
+	require.ErrorContains(t, err, "SSH_KNOWN_HOSTS")
 }
 
 func TestAuthForErrors(t *testing.T) {

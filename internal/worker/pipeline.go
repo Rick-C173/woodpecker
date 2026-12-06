@@ -310,11 +310,12 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 var retryDelays = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 
 // fail 单次失败：重试未达上限 → 复位任务状态并按递增间隔重排；达到上限 → 文档与任务置失败（R3）。
-// 被出站策略拒绝的地址是确定性失败（配置不变重试多少次都一样），不重试直接置失败。
+// 确定性失败不重试：出站策略拒绝（改配置才有变化）、仓库超限、地址不可达/凭证无效、
+// 非 HTML 页面。后者在 Git 场景多为仓库不存在或凭证错误，重试只会重复克隆并放大限流。
 func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Document, cause error) error {
 	msg := classifyFail(cause)
-	blocked := errors.Is(cause, rag.ErrRepoBlocked) || errors.Is(cause, rag.ErrURLBlocked)
-	if !blocked && t.Retries < len(retryDelays) && p.queue != nil {
+	noRetry := isNonRetryable(cause)
+	if !noRetry && t.Retries < len(retryDelays) && p.queue != nil {
 		t.Retries++
 		t.Status = model.TaskStatusQueued // 重排后等待下一次投递重新进入 running
 		// 审查 #1：与 finishTask 同一守卫——任务已被 sweeper 回收（failed）时不得把它写回
@@ -386,6 +387,30 @@ func (p *Pipeline) abandonFenced(t *model.IngestTask, d *model.Document) error {
 	slog.Warn("任务已被先行终结（僵尸回收），放弃本次写入",
 		"task", t.ID, "doc", d.ID, "worker_id", p.workerID)
 	return nil
+}
+
+// isNonRetryable 判断是否为重试也不会改变结果的确定性失败。
+// ErrRepoUnreachable 也可能由临时网络故障包装而来，因此只对明确的认证/仓库不存在
+// 错误文本免重试；DNS、连接超时等仍走最多 3 次递增重试。
+func isNonRetryable(err error) bool {
+	switch {
+	case errors.Is(err, rag.ErrRepoBlocked), errors.Is(err, rag.ErrURLBlocked),
+		errors.Is(err, rag.ErrRepoTooLarge), errors.Is(err, rag.ErrURLNotHTML):
+		return true
+	}
+	if errors.Is(err, rag.ErrRepoUnreachable) {
+		msg := strings.ToLower(err.Error())
+		for _, marker := range []string{
+			"authentication required", "invalid or unknown remote ssh hostkey",
+			"repository not found", "could not be found", "not found", "unauthorized",
+			"access denied", "could not read username",
+		} {
+			if strings.Contains(msg, marker) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // classifyFail 归类错误为对外可见的失败摘要。

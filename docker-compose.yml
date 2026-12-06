@@ -86,7 +86,8 @@ services:
       APP_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER:-woodpecker}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-woodpecker}?sslmode=disable
       REDIS_ADDR: redis:6379
-      WORKER_ID: ${WORKER_ID:-worker-1}
+      # 留空使用容器主机名（副本间唯一）；外部编排/多主机部署可显式设置唯一 WORKER_ID。
+      WORKER_ID: ${WORKER_ID:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -97,7 +98,7 @@ services:
       redis:
         condition: service_healthy
     deploy:
-      replicas: ${WORKER_REPLICAS:-1}   # 多副本必须各自设置唯一 WORKER_ID（见运行手册）
+      replicas: ${WORKER_REPLICAS:-1}   # 留空 WORKER_ID 时按容器主机名区分；同 hostname 的外部编排须显式唯一
 
   nginx:
     build: ./web

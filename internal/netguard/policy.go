@@ -81,26 +81,38 @@ func (p *Policy) Blocked(ip net.IP) bool {
 // CheckHost 校验主机名：IP 字面量直接判定，域名则解析后逐个判定，任一结果被拒绝即拒绝。
 // 适合在"创建任务时"给出即时反馈；真正的防线是 DialContext（连接时校验并固定 IP）。
 func (p *Policy) CheckHost(ctx context.Context, host string) error {
+	_, err := p.ResolveHost(ctx, host)
+	return err
+}
+
+// ResolveHost 校验并返回本次解析出的 IP。调用方需要自行固定连接目标时（如不支持自定义
+// DialContext 的 SSH 客户端），必须使用这里返回的 IP，不能再次解析主机名。
+func (p *Policy) ResolveHost(ctx context.Context, host string) ([]net.IP, error) {
 	h := strings.TrimSpace(host)
 	if h == "" {
-		return fmt.Errorf("地址缺少主机名")
+		return nil, fmt.Errorf("地址缺少主机名")
 	}
 	if strings.EqualFold(h, "localhost") || strings.HasSuffix(strings.ToLower(h), ".localhost") {
-		return fmt.Errorf("%s（%s）", describe(net.IPv4(127, 0, 0, 1)), h)
+		return nil, fmt.Errorf("%s（%s）", describe(net.IPv4(127, 0, 0, 1)), h)
 	}
 	if ip := net.ParseIP(h); ip != nil {
-		return p.checkIP(ip)
+		if err := p.checkIP(ip); err != nil {
+			return nil, err
+		}
+		return []net.IP{ip}, nil
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, h)
 	if err != nil || len(addrs) == 0 {
-		return fmt.Errorf("无法解析域名 %s", h)
+		return nil, fmt.Errorf("无法解析域名 %s", h)
 	}
+	ips := make([]net.IP, 0, len(addrs))
 	for _, a := range addrs {
 		if err := p.checkIP(a.IP); err != nil {
-			return err
+			return nil, err
 		}
+		ips = append(ips, a.IP)
 	}
-	return nil
+	return ips, nil
 }
 
 func (p *Policy) checkIP(ip net.IP) error {
