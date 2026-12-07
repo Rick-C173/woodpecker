@@ -30,6 +30,24 @@ const symlinkTarget = "../../../../../../../etc/passwd"
 // 符号链接直接写进索引，不依赖文件系统能否创建链接（Windows 非管理员创建不了）。
 func initSymlinkRepo(t *testing.T, dir string) {
 	t.Helper()
+	// Git loose object 文件带只读位，Windows 上 t.TempDir 的 RemoveAll 无法直接删除。
+	// 该 cleanup 先于 TempDir 清理执行，递归清除仓库内文件/目录的只读属性。
+	t.Cleanup(func() {
+		_ = filepath.Walk(dir, func(path string, info os.FileInfo, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				return nil
+			}
+			mode := info.Mode().Perm() | 0o600
+			if info.IsDir() {
+				mode |= 0o700
+			}
+			_ = os.Chmod(path, mode)
+			return nil
+		})
+	})
 	r, err := git.PlainInit(dir, false)
 	require.NoError(t, err)
 	wt, err := r.Worktree()
