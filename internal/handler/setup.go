@@ -4,7 +4,7 @@ package handler
 //   GET  /api/v1/setup/status    是否需要引导（不泄露账号/token）
 //   POST /api/v1/setup/bootstrap 同时创建后台管理员与平台管理员
 //
-// 仅在 BOOTSTRAP_MODE=web 且系统无任何用户时可用；创建成功后入口自动失效。
+// 仅在 BOOTSTRAP_MODE=web 且系统零用户（空库）时可用；创建成功后入口自动失效。
 
 import (
 	"github.com/gin-gonic/gin"
@@ -53,7 +53,7 @@ type bootstrapReq struct {
 // Bootstrap POST /api/v1/setup/bootstrap
 //
 //	@Summary	创建后台管理员与平台管理员（一次性）
-//	@Description	仅 BOOTSTRAP_MODE=web 且系统无管理员时可用；必须携带一次性 token。
+//	@Description	仅 BOOTSTRAP_MODE=web 且系统零用户（空库）时可用；必须携带一次性 token。
 //	@Description	两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。
 //	@Tags		setup
 //	@Accept		json

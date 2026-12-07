@@ -841,7 +841,7 @@ export interface paths {
          * 新建模型条目（管理员）
          * @description 新建模型条目。purpose: chat|embedding|rerank；params 为模型参数 JSON（temperature/top_p/dimensions/top_n 等）；is_default=true 直接设为该用途默认。
          *
-         *     向量化条目的维度须与库内 vector(1024) 一致或显式声明 dimensions。
+         *     支持不同维度的 embedding 模型；建议在 params.dimensions 显式声明实际输出维度（1～16000），未声明时以首批返回向量长度为准并校验整批一致。
          *
          *     权限：管理员。
          */
@@ -1430,7 +1430,7 @@ export interface paths {
         head?: never;
         /**
          * 更新业务设置（平台管理员，记审计）
-         * @description 仅支持 exclusion_rules（glob 数组；空数组=恢复内置默认清单）。
+         * @description 仅支持 exclusion_rules（追加 glob 数组；空数组=清空自定义，内置敏感文件规则仍始终生效）。
          */
         patch: {
             parameters: {
@@ -2134,7 +2134,7 @@ export interface paths {
         };
         /**
          * 系统设置当前值
-         * @description 系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。
+         * @description 系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为管理员追加的自定义规则；.env、私钥、证书、secret 等内置敏感文件规则始终生效且不可覆盖。
          *
          *     权限：管理员。缺省值直接展示，前端一次拉全。
          */
@@ -2176,7 +2176,7 @@ export interface paths {
          * 更新系统设置（记审计）
          * @description 更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。
          *
-         *     exclusion_rules 传 glob 数组覆盖自定义清单；传空数组=清空自定义（回到默认清单）。self_register 控制自助注册开关（默认关闭，FR-01）。
+         *     exclusion_rules 传 glob 数组保存追加规则；传空数组=清空自定义（仅保留内置敏感文件规则）。self_register 控制自助注册开关（默认关闭，FR-01）。
          *
          *     权限：管理员。
          */
@@ -2236,8 +2236,8 @@ export interface paths {
         };
         /**
          * 系统初始化状态
-         * @description 返回系统是否尚未初始化（零用户）。前端登录页据此展示「初始化管理员」表单：
-         *     首个注册用户自动成为管理员（POST /auth/register，FR-01 首管理员引导）。
+         * @description 返回系统是否零用户（旧版引导状态）。当前登录页使用 /setup/status 判断是否展示 Web 初始化入口；
+         *     正式部署的管理员由 BOOTSTRAP_MODE=env/web 创建，首个注册用户不再自动成为管理员。
          *
          *     权限：公开。
          */
@@ -2430,6 +2430,47 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 公开功能开关（登录/注册页）
+         * @description 目前仅返回 self_register，用于登录页与注册页；不暴露其他内部能力配置。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            self_register?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3065,8 +3106,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 自助注册（首个用户自动成为管理员；默认关闭，见 FR-01）
-         * @description 自助注册（FR-01，默认关闭，系统设置 self_register 控制）。首个注册用户自动成为管理员。
+         * 自助注册（默认关闭；首个用户不再自动成为管理员）
+         * @description 自助注册（FR-01，默认关闭，功能开关 self_register 控制）。正式部署的首个管理员由 BOOTSTRAP_MODE=env/web 创建；零用户且未开放旧引导时返回 AUTH_005。
          *
          *     错误：403 AUTH_005 自助注册未开放；409 USER_001 用户名已存在；422 AUTH_006 密码不符合规则（至少 8 位）。
          *
@@ -3556,6 +3597,58 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前登录用户可用的功能开关
+         * @description 返回全部已知开关的有效布尔值（DB 覆盖 + 内置默认），用于前端隐藏入口；写操作仍由后端独立强制校验。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            flags?: {
+                                [key: string]: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description 未登录 / token 失效 */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5114,7 +5207,7 @@ export interface paths {
          * 知识库向量模型配置（管理员）
          * @description 返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。
          *
-         *     chunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。
+         *     向量按模型条目与维度隔离，支持 768/1024/1536 等不同维度；切换后需重建索引，旧向量不参与新模型检索。
          *
          *     权限：管理员。
          */
@@ -5159,7 +5252,7 @@ export interface paths {
          * 设置知识库向量模型（管理员）
          * @description 设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。
          *
-         *     仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。
+         *     仅允许启用中的系统 embedding 条目；dimensions 可省略，显式配置时须为 1～16000。切换后需重建索引。
          *
          *     权限：管理员。
          */
@@ -5200,7 +5293,7 @@ export interface paths {
                         "application/json": components["schemas"]["httpx.ErrorBody"];
                     };
                 };
-                /** @description 用途非 embedding / 服务未启用 / 维度非 1024 */
+                /** @description 用途非 embedding / 服务未启用 / dimensions 非法 */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -6076,7 +6169,7 @@ export interface paths {
          * 混合检索（向量 HNSW + trigram，RRF 融合，rerank 精排）
          * @description 纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。
          *
-         *     score 为融合得分，越小越相关。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
+         *     score 为 RRF 融合得分（倒数排名之和，越大越相关），rerank 精排后与展示顺序无关，仅供排查。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
          *
          *     权限：库成员。
          */
@@ -6695,7 +6788,7 @@ export interface paths {
          *     混合检索耗时（search_hybrid）、检索降级计数、对话首 token 时延（TTFT）、
          *     asynq 队列深度（worker/all 模式周期采集）。
          *
-         *     无需鉴权：仅含聚合统计，不含业务数据；公网暴露时可在反代层拦截该路径。
+         *     无需业务鉴权：仅含聚合统计，不含业务数据。来源由 METRICS_ALLOW_CIDRS 控制；生产默认仅允许本机（127.0.0.1/::1），跨容器抓取需显式配置网段。
          */
         get: {
             parameters: {
@@ -6994,7 +7087,7 @@ export interface paths {
         put?: never;
         /**
          * 创建后台管理员与平台管理员（一次性）
-         * @description 仅 BOOTSTRAP_MODE=web 且系统无管理员时可用；必须携带一次性 token。
+         * @description 仅 BOOTSTRAP_MODE=web 且系统零用户（空库）时可用；必须携带一次性 token。
          *     两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。
          */
         post: {
@@ -7303,7 +7396,9 @@ export interface components {
             total_24h?: number;
         };
         "handler.OpsOverview": {
+            build_time?: string;
             checks?: components["schemas"]["handler.OpsChecks"];
+            commit?: string;
             db?: components["schemas"]["handler.OpsCheck"];
             env?: string;
             ingest?: components["schemas"]["handler.OpsIngest"];
@@ -8163,7 +8258,10 @@ export interface components {
             line_end?: number;
             /** @description 起始行 */
             line_start?: number;
-            /** @description 融合得分（RRF，越小越相关） */
+            /**
+             * @description 融合得分（RRF 倒数排名之和，越大越相关）。仅供排查：rerank 精排后它与展示顺序无关；
+             *     前端按名次展示相关度档位，不展示该分数。
+             */
             score?: number;
         };
         "service.SearchResult": {

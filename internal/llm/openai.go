@@ -101,11 +101,9 @@ type chatParams struct {
 	TopP        *float32 `json:"top_p"`
 }
 
-// embeddingDefaultDims 向量维度兜底值：与 chunks.embedding 的 vector(1024) 对齐
-// （数据库设计.md §3.2）。模型条目未配置 params.dimensions 时按此值校验，
-// 使维度不符在 Provider 层就报出可读错误，而不是让 DB 抛
-// `expected 1024 dimensions, not 1536`（审计 P1-14）。
-const embeddingDefaultDims = 1024
+// 未在 params 中声明 dimensions 时，以模型实际返回的向量长度为准；
+// 存储层使用不限定维度的 vector 列，因此不再假设所有模型都是 1024 维。
+// 显式 dimensions 仍会随请求发送，并用于建立对应维度的 HNSW 部分索引。
 
 // paramInt 从 params JSON 里读取整数字段（keys 按优先级排列；兼容数字与数字字符串）。
 // 未配置 / 类型非法 → (0,false)，调用方据此决定「不发送该字段」。
@@ -139,13 +137,14 @@ func paramInt(params string, keys ...string) (int, bool) {
 	return 0, false
 }
 
-// embeddingDims 期望的向量维度：优先 params.dimensions，兼容 params.dims，兜底 1024。
-// hasExplicit 表示模型条目是否显式配置了维度（决定是否向服务端发送 dimensions）。
+// embeddingDims 期望的向量维度：优先 params.dimensions，兼容 params.dims。
+// hasExplicit 表示模型条目是否显式配置了维度（决定是否向服务端发送 dimensions）；
+// 未配置时 dims=0，表示以返回向量的实际长度为准。
 func embeddingDims(params string) (dims int, hasExplicit bool) {
 	if n, ok := paramInt(params, "dimensions", "dims"); ok && n > 0 {
 		return n, true
 	}
-	return embeddingDefaultDims, false
+	return 0, false
 }
 
 func classifyErr(err error, action string) error {
@@ -195,9 +194,13 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 			resp, err := stream.Recv()
 			if err != nil {
 				if !errors.Is(err, io.EOF) && ctx.Err() == nil {
-					// 上游异常：把错误注入通道后结束（消费方感知内容中断）
+					// 上游异常：以 Err 增量告知消费方（消费方发 error 事件并保留已生成部分）。
+					// 以前是把「[生成中断] …」拼进内容通道，错误文案会落库成回答的一部分。
 					metrics.StageFailure("llm_chat", "error")
-					ch <- ChatDelta{Content: "\n[生成中断] " + classifyErr(err, "对话").Error()}
+					select {
+					case ch <- ChatDelta{Err: classifyErr(err, "对话")}:
+					case <-ctx.Done():
+					}
 				}
 				return
 			}
@@ -224,9 +227,9 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 
 // Embed 批量向量化（Provider 接口实现）。
 //
-// 维度处理（审计 P1-14）：模型条目 params 里配了 dimensions（或 dims）就随请求发送，
-// 并对返回向量做维度校验；未配置则按 vector(1024) 校验。
-// 校验失败返回可读错误，避免脏数据一路走到 DB 才报 `expected 1024 dimensions`。
+// 维度处理：模型条目 params 里配了 dimensions（或 dims）就随请求发送并校验；
+// 未配置时以本批第一条向量的实际维度为基准，校验整批一致且为正数。
+// 维度会随 chunk 持久化，检索按 embedding_entry_id 隔离，避免不同语义空间互相计算距离。
 func (p *OpenAIProvider) Embed(ctx context.Context, cfg ResolvedConfig, texts []string) (out [][]float32, err error) {
 	if len(texts) == 0 {
 		return nil, nil
@@ -254,14 +257,22 @@ func (p *OpenAIProvider) Embed(ctx context.Context, cfg ResolvedConfig, texts []
 		return nil, fmt.Errorf("%w（向量化）: 返回 %d 条，期望 %d 条", ErrBadResponse, len(resp.Data), len(texts))
 	}
 	res := make([][]float32, len(texts))
+	actualDims := expectDims
 	for _, d := range resp.Data {
 		if d.Index < 0 || d.Index >= len(texts) {
 			return nil, fmt.Errorf("%w（向量化）: 非法索引 %d", ErrBadResponse, d.Index)
 		}
-		if got := len(d.Embedding); got != expectDims {
+		got := len(d.Embedding)
+		if actualDims == 0 {
+			if got == 0 {
+				return nil, fmt.Errorf("%w（向量化）: 模型返回了空向量，请检查 embedding 模型", ErrBadResponse)
+			}
+			actualDims = got
+		}
+		if got != actualDims {
 			return nil, fmt.Errorf(
-				"%w（向量化）: 向量化维度不符: 期望 %d 实际 %d（请检查模型条目 params.dimensions 或更换模型）",
-				ErrBadResponse, expectDims, got)
+				"%w（向量化）: 向量化维度不一致: 本批期望 %d 实际 %d（请检查模型条目 params.dimensions 或服务商响应）",
+				ErrBadResponse, actualDims, got)
 		}
 		res[d.Index] = d.Embedding
 	}

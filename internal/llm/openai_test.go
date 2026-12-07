@@ -58,7 +58,8 @@ func TestChatStream(t *testing.T) {
 	assert.Equal(t, "你好", sb.String())
 }
 
-// TestChatStreamUpstreamError 上游中断（连接被截断）时注入错误增量并关闭通道。
+// TestChatStreamUpstreamError 上游中断（连接被截断）时以 Err 增量告知消费方并关闭通道：
+// 错误不能再拼进 Content（会被当成回答的一部分落库）。
 func TestChatStreamUpstreamError(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -74,13 +75,18 @@ func TestChatStreamUpstreamError(t *testing.T) {
 	t.Cleanup(ts.Close)
 	ch, err := provider().ChatStream(context.Background(), cfgOf(ts.URL), llm.ChatRequest{})
 	require.NoError(t, err)
-	var got []string
+	var contents []string
+	var errs []error
 	for d := range ch {
-		got = append(got, d.Content)
+		if d.Err != nil {
+			errs = append(errs, d.Err)
+			continue
+		}
+		contents = append(contents, d.Content)
 	}
-	require.Len(t, got, 2)
-	assert.Equal(t, "部分", got[0])
-	assert.Contains(t, got[1], "生成中断")
+	assert.Equal(t, []string{"部分"}, contents, "只保留真实内容，错误不进 Content")
+	require.Len(t, errs, 1, "上游中断以 Err 增量告知")
+	assert.Error(t, errs[0])
 }
 
 // TestChatStreamDialFail 连接不可达 → ErrUnavailable。
@@ -149,12 +155,10 @@ func TestEmbedDimensionMismatch(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"data":[{"index":0,"embedding":%s}]}`, vecJSON(1536, 1))
 	})
-	// params 无 dimensions → 期望 1024
-	_, err := provider().Embed(context.Background(), cfgOf(ts.URL), []string{"a"})
-	require.Error(t, err)
-	require.ErrorIs(t, err, llm.ErrBadResponse)
-	assert.Contains(t, err.Error(), "向量化维度不符: 期望 1024 实际 1536")
-	assert.Contains(t, err.Error(), "params.dimensions")
+	// params 无 dimensions → 以实际返回维度为准，1536 维也允许。
+	vecs, err := provider().Embed(context.Background(), cfgOf(ts.URL), []string{"a"})
+	require.NoError(t, err)
+	require.Len(t, vecs[0], 1536)
 
 	// params 显式配 768 而实际 1536 → 期望值取配置值
 	cfg := cfgOf(ts.URL)
@@ -164,7 +168,7 @@ func TestEmbedDimensionMismatch(t *testing.T) {
 	assert.Contains(t, err.Error(), "期望 768 实际 1536")
 }
 
-// TestEmbedNoDimensionsInParams params 为空且返回 1024 维 → 通过且请求体不含 dimensions。
+// TestEmbedNoDimensionsInParams params 为空时接受实际返回维度，且请求体不含 dimensions。
 func TestEmbedNoDimensionsInParams(t *testing.T) {
 	var body map[string]any
 	ts := mockOpenAI(t, func(w http.ResponseWriter, r *http.Request) {

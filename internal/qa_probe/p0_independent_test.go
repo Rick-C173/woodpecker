@@ -266,8 +266,10 @@ func (fakeChatResolver) GetDefault(_ context.Context, _ int16) (llm.ResolvedConf
 
 type fakeSearch struct{}
 
+// 返回一条命中：检索零命中时问答直接回答「未找到相关资料」、不调用模型（2026-12-05 起），
+// 本文件断言的是流式生成/落库行为，需要模型真的被调用。
 func (fakeSearch) SearchTopN(context.Context, int64, string, int) ([]service.SearchItem, error) {
-	return nil, nil
+	return []service.SearchItem{{ChunkID: 1, DocumentID: 1, Content: "资料片段"}}, nil
 }
 
 func seedConversation(t *testing.T, db *gorm.DB) (convID int64) {

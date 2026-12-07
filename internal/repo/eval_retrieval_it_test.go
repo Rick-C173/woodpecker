@@ -150,7 +150,7 @@ func TestRetrievalEvalIT(t *testing.T) {
 		default:
 			qvec = evalKeywordVec()
 		}
-		hits, err := search.HybridSearch(ctx, kb.ID, qvec, tc.query, 50, 0)
+		hits, err := search.HybridSearch(ctx, kb.ID, qvec, tc.query, 50, 0, SearchThresholds{})
 		require.NoError(t, err, tc.name)
 		require.NotEmpty(t, hits, "%s：不应空态", tc.name)
 

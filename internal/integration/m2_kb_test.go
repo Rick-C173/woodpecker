@@ -23,11 +23,10 @@ func TestM2KnowledgeBaseAndMembers(t *testing.T) {
 	e := setup(t)
 
 	// 管理员引导 + 普通用户
-	sc, body := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc, body)
-	rootToken, _ := body["token"].(string)
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, body := 0, map[string]any{}
 
-	sc, body = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "dev", "password": "dev-pass-123"})
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "dev", "password": "dev-pass-123"})
 	require.Equal(t, 201, sc, body)
 	devID := int64(body["id"].(float64))
 
@@ -103,7 +102,7 @@ func TestM2KnowledgeBaseAndMembers(t *testing.T) {
 	assert.Equal(t, int64(1), auditCount(t, e, "member.role_change"))
 
 	// 管理员非成员访问 → 审计（创建者 root 已是 owner 成员，用另一管理员触发 bypass）
-	sc, body = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "boss", "password": "boss-pass-12", "is_admin": true})
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "boss", "password": "boss-pass-12", "is_admin": true})
 	require.Equal(t, 201, sc, body)
 	bossToken := e.loginReady(t, "boss", "boss-pass-12", "boss-pass-34")
 	sc, _ = e.call(t, "GET", "/api/v1/kbs/"+i64(kbID), bossToken, nil)

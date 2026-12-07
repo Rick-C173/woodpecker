@@ -26,7 +26,7 @@ const (
 
 // ChatEvent SSE 事件（handler 序列化为 event/data 帧）。
 type ChatEvent struct {
-	Type             string         `json:"type"` // delta | citations | done | error
+	Type             string         `json:"type"` // delta | reset | citations | done | error
 	Content          string         `json:"content,omitempty"`
 	Items            []CitationItem `json:"items,omitempty"`
 	MessageID        int64          `json:"message_id,omitempty"`
@@ -145,6 +145,12 @@ type ChatSearcher interface {
 	SearchTopN(ctx context.Context, kbID int64, q string, n int) ([]SearchItem, error)
 }
 
+// ChatContextSearcher 可选能力：检索时带上最近几轮问答，追问先改写成独立问题
+// （*SearchService 满足）。
+type ChatContextSearcher interface {
+	SearchTopNWithHistory(ctx context.Context, kbID int64, q string, history []ChatTurn, n int) ([]SearchItem, error)
+}
+
 // ChatService 会话与问答（FR-07/08/09/14）。
 type ChatService struct {
 	store    ConvStore
@@ -153,10 +159,23 @@ type ChatService struct {
 	streamer ChatStreamer
 	search   ChatSearcher
 	now      func() time.Time
+	// modelSelectionEnabled 运行时判断 model_selection 开关；nil=保持测试/旧装配的启用语义。
+	modelSelectionEnabled func(ctx context.Context) bool
 }
 
 func NewChatService(store ConvStore, members ChatMemberChecker, resolver ChatConfigResolver, streamer ChatStreamer, search ChatSearcher) *ChatService {
 	return &ChatService{store: store, members: members, resolver: resolver, streamer: streamer, search: search, now: time.Now}
+}
+
+// SetModelSelectionGate 注入 model_selection 开关判断（仅影响显式/历史模型选择，不影响系统默认问答）。
+func (s *ChatService) SetModelSelectionGate(enabled func(ctx context.Context, key string) bool) {
+	if enabled == nil {
+		s.modelSelectionEnabled = nil
+		return
+	}
+	s.modelSelectionEnabled = func(ctx context.Context) bool {
+		return enabled(ctx, FeatureModelSelect)
+	}
 }
 
 // chatEntryResolver 可选能力：按条目解析用户可用的对话模型（对话模型选择一期）。
@@ -169,6 +188,10 @@ type chatEntryResolver interface {
 func (s *ChatService) resolveChatConfig(
 	ctx context.Context, userID int64, explicit, recorded *int64,
 ) (llm.ResolvedConfig, error) {
+	selectionEnabled := s.modelSelectionEnabled == nil || s.modelSelectionEnabled(ctx)
+	if !selectionEnabled {
+		return s.resolver.GetDefault(ctx, model.ModelPurposeChat)
+	}
 	if explicit != nil && *explicit > 0 {
 		r, ok := s.resolver.(chatEntryResolver)
 		if !ok {

@@ -1,7 +1,8 @@
 package middleware
 
 // /metrics 来源 IP 白名单（P1-C）：公网部署时避免指标端点裸奔。
-// METRICS_ALLOW_CIDRS 为空 = 不限制（向后兼容）；非空 = 仅允许列出的 IP/CIDR，
+// METRICS_ALLOW_CIDRS 为空 = 不限制（开发向后兼容；生产默认仅本机）；
+// 非空 = 仅允许列出的 IP/CIDR；"*" 显式表示不限制。
 // 配置了但没有任何合法条目时 fail-closed（拒绝全部），避免拼写错误意外放开。
 
 import (
@@ -27,6 +28,10 @@ func IPAllowlist(raw string) gin.HandlerFunc {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
+		}
+		if p == "*" {
+			// 仅用于显式关闭白名单（例如受控内网或反代层已完成来源限制）。
+			return func(c *gin.Context) { c.Next() }
 		}
 		hasConfig = true
 		if strings.Contains(p, "/") {

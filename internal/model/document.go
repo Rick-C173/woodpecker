@@ -117,18 +117,21 @@ func (IngestTask) TableName() string { return "ingest_tasks" }
 
 // Chunk 文本分块（向量化入库，M5 检索使用）。
 type Chunk struct {
-	ID          int64     `gorm:"primaryKey;column:id"`
-	DocumentID  int64     `gorm:"column:document_id"`
-	KBID        int64     `gorm:"column:kb_id"`
-	FileID      *int64    `gorm:"column:file_id"`
-	Content     string    `gorm:"column:content"`
-	ChunkIndex  int       `gorm:"column:chunk_index"`
-	TokenCount  *int      `gorm:"column:token_count"`
-	FilePath    *string   `gorm:"column:file_path;size:1000"`
-	LineStart   *int      `gorm:"column:line_start"`
-	LineEnd     *int      `gorm:"column:line_end"`
-	HeadingPath *string   `gorm:"column:heading_path"`
-	Embedding   []float32 `gorm:"column:embedding;type:vector(1024)"`
+	ID          int64   `gorm:"primaryKey;column:id"`
+	DocumentID  int64   `gorm:"column:document_id"`
+	KBID        int64   `gorm:"column:kb_id"`
+	FileID      *int64  `gorm:"column:file_id"`
+	Content     string  `gorm:"column:content"`
+	ChunkIndex  int     `gorm:"column:chunk_index"`
+	TokenCount  *int    `gorm:"column:token_count"`
+	FilePath    *string `gorm:"column:file_path;size:1000"`
+	LineStart   *int    `gorm:"column:line_start"`
+	LineEnd     *int    `gorm:"column:line_end"`
+	HeadingPath *string `gorm:"column:heading_path"`
+	// 裸 vector 允许同一表保存不同维度；查询按 embedding_entry_id 隔离。
+	// 索引由迁移按模型/维度创建部分 HNSW 表达式索引，GORM 不写死维度。
+	Embedding    []float32 `gorm:"column:embedding;type:vector"`
+	EmbeddingDim int       `gorm:"column:embedding_dim"`
 	// EmbeddingEntryID 生成本块向量所用的模型条目（三期：库级 embedding 切换后仅同模型向量参与检索）。
 	EmbeddingEntryID *int64    `gorm:"column:embedding_entry_id"`
 	CreatedAt        time.Time `gorm:"column:created_at"`

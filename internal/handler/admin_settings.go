@@ -24,7 +24,7 @@ func NewAdminSettingsHandler(settings *service.SettingsService, query *service.A
 // Get GET /api/v1/admin/system/settings
 //
 //	@Summary	系统设置当前值
-//	@Description	系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。
+//	@Description	系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为管理员追加的自定义规则；.env、私钥、证书、secret 等内置敏感文件规则始终生效且不可覆盖。
 //	@Description
 //	@Description	权限：管理员。缺省值直接展示，前端一次拉全。
 //	@Tags		settings
@@ -46,7 +46,7 @@ func (h *AdminSettingsHandler) Get(c *gin.Context) {
 //	@Summary	更新系统设置（记审计）
 //	@Description	更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。
 //	@Description
-//	@Description	exclusion_rules 传 glob 数组覆盖自定义清单；传空数组=清空自定义（回到默认清单）。self_register 控制自助注册开关（默认关闭，FR-01）。
+//	@Description	exclusion_rules 传 glob 数组保存追加规则；传空数组=清空自定义（仅保留内置敏感文件规则）。self_register 控制自助注册开关（默认关闭，FR-01）。
 //	@Description
 //	@Description	权限：管理员。
 //	@Tags		settings
@@ -103,7 +103,7 @@ func parseAuditQuery(c *gin.Context) (service.AdminAuditQuery, error) {
 	}, nil
 }
 
-// ListAuditLogs GET /api/v1/admin/audit-logs
+// ListAuditLogs GET /api/v1/admin/system/audit-logs
 //
 //	@Summary	审计日志查询（筛选分页）
 //	@Description	审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。
@@ -199,7 +199,7 @@ func (h *AdminSettingsHandler) GetPlatformSettings(c *gin.Context) {
 // UpdatePlatformSettings PATCH /api/v1/admin/platform/settings
 //
 //	@Summary	更新业务设置（平台管理员，记审计）
-//	@Description	仅支持 exclusion_rules（glob 数组；空数组=恢复内置默认清单）。
+//	@Description	仅支持 exclusion_rules（追加 glob 数组；空数组=清空自定义，内置敏感文件规则仍始终生效）。
 //	@Tags		settings
 //	@Accept		json
 //	@Produce	json

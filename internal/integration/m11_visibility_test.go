@@ -16,10 +16,9 @@ import (
 func TestM11VisibilityAndOwnerGrant(t *testing.T) {
 	e := setup(t)
 
-	// 1. bootstrap + 建库（私有缺省 / org 显式）
-	sc, sb := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc, sb)
-	rootToken, _ := sb["token"].(string)
+	// 1. 管理员 + 建库（私有缺省 / org 显式）
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, sb := 0, map[string]any{}
 
 	sc, sb = e.call(t, "POST", "/api/v1/kbs", rootToken, map[string]any{"name": "私有项目库"})
 	require.Equal(t, 201, sc, sb)
@@ -34,11 +33,11 @@ func TestM11VisibilityAndOwnerGrant(t *testing.T) {
 	assert.Equal(t, 422, sc, "visibility 取值仅 1|2")
 
 	// 2. 管理员建两个普通用户
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "dev"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "dev"})
 	require.Equal(t, 201, sc, sb)
 	devToken := e.loginReady(t, "dev", sb["initial_password"].(string), "devpass88")
 	devID := int64(sb["id"].(float64))
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "eve"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "eve"})
 	require.Equal(t, 201, sc, sb)
 	eveInitial := sb["initial_password"].(string)
 	eveID := int64(sb["id"].(float64))

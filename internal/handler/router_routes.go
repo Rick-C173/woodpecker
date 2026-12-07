@@ -47,6 +47,9 @@ func registerAuth(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 		pub.GET("/auth/oidc/callback", d.OIDC.Callback)
 		pub.POST("/auth/oidc/token", d.OIDC.TokenExchange)
 	}
+	if d.FeatureFlags != nil {
+		pub.GET("/auth/features", d.FeatureFlags.PublicEffective)
+	}
 }
 
 // registerUserScope 登录态端点：全局限流 → Auth → 改密/资料读取（改密白名单）→
@@ -92,12 +95,17 @@ func registerUserScope(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) 
 		mustChangeOK.DELETE("/tokens/:id", d.Tokens.Revoke)
 	}
 
+	// 当前登录用户的有效功能开关：首登未改密也允许读取，避免改密页/布局因 403 异常。
+	if d.FeatureFlags != nil {
+		authed.GET("/features", d.FeatureFlags.Effective)
+	}
+
 	// 对话模型选择（一期）：系统 + 我的模型。目录只读；我的模型增删改与测试仅本人。
-	// model_selection 开关仅影响前端入口显隐（P2 接入）；目录读取保持可用，
-	// 避免开关关闭时问答页目录请求 403 造成页面异常。
+	// 关闭 model_selection 后，目录与私有模型管理接口均返回 403；问答服务同时回退系统默认。
 	if d.ModelCfg != nil {
-		mustChangeOK.GET("/chat-models", d.ModelCfg.ListChatModels)
-		my := mustChangeOK.Group("/me/chat-models")
+		modelSelection := featureGate(d, service.FeatureModelSelect)
+		mustChangeOK.GET("/chat-models", modelSelection, d.ModelCfg.ListChatModels)
+		my := mustChangeOK.Group("/me/chat-models", modelSelection)
 		my.GET("", d.ModelCfg.ListMyChatModels)
 		my.POST("", d.ModelCfg.CreateMyChatModel)
 		my.PATCH("/:id", d.ModelCfg.UpdateMyChatModel)
@@ -231,8 +239,8 @@ func registerConversations(mustChangeOK *gin.RouterGroup, d Deps) {
 
 // registerAdmin 管理员域：用户/邀请/邮件配置/用户组/OIDC 配置/模型服务/系统设置与审计反馈。
 // 中间件顺序：Auth → 限流 → 强制改密（限流必须在 Auth 之后才能取到 user key，P2-30）；
-// 组级不再统一要求管理类管理员：/admin/system 读接口允许运维员工（P3），
-// /admin/platform 与旧 /admin/* 分别按角色收紧。
+// /admin/system 读接口允许运维员工（P3），写接口仅后台管理员；
+// /admin/platform 仅平台管理员。旧的扁平 /admin/* 兼容层已删除。
 func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 	admin := v1.Group("/admin",
 		middleware.Auth(d.Issuer, userLookup(d.UserRepo), apiTokenLookup(d.Tokens)),
@@ -241,66 +249,7 @@ func registerAdmin(v1 *gin.RouterGroup, d Deps, limiter middleware.Limiter) {
 	)
 	{
 		au := d.Admin
-		// 旧路径兼容期：仅管理类管理员可访问（运维员工只读不进入旧接口）。
-		legacy := admin.Group("", middleware.Admin(), middleware.RequirePasswordChanged())
-		// 旧系统/安全类接口收紧为后台管理员；业务接口保持管理类管理员。
-		requireSys := middleware.RequireSysAdmin()
-		legacy.GET("/users", au.List)
-		legacy.POST("/users", au.Create)
-		legacy.PATCH("/users/:id", au.Patch)
-		legacy.POST("/users/:id/reset-password", au.ResetPassword)
-		// M10：邮箱邀请制（FR-16）
-		if d.Invite != nil {
-			legacy.POST("/invitations", d.Invite.CreateInvitations)
-			legacy.GET("/invitations", d.Invite.ListInvitations)
-			legacy.POST("/invitations/:id/resend", d.Invite.ResendInvitation)
-			legacy.DELETE("/invitations/:id", d.Invite.RevokeInvitation)
-			legacy.GET("/email-settings", d.Invite.GetEmailSettings)
-			legacy.PATCH("/email-settings", d.Invite.UpdateEmailSettings)
-			legacy.POST("/email-settings/test", d.Invite.TestEmail)
-		}
-
-		// M12：用户组（FR-18，管理员）
-		if d.Groups != nil {
-			gp := d.Groups
-			legacy.GET("/groups", gp.List)
-			legacy.POST("/groups", gp.Create)
-			legacy.PATCH("/groups/:id", gp.Update)
-			legacy.DELETE("/groups/:id", gp.Delete)
-			legacy.GET("/groups/:id/members", gp.ListMembers)
-			legacy.POST("/groups/:id/members", gp.AddMember)
-			legacy.DELETE("/groups/:id/members/:user", gp.RemoveMember)
-		}
-
-		// M13：OIDC 配置（FR-19，后台管理员）
-		if d.OIDC != nil {
-			legacy.GET("/oidc-settings", requireSys, d.OIDC.GetOidcSettings)
-			legacy.PATCH("/oidc-settings", requireSys, d.OIDC.PatchOidcSettings)
-			legacy.POST("/oidc-settings/test", requireSys, d.OIDC.TestOidcSettings)
-		}
-
-		// 模型服务配置（FR-12）
 		mc := d.ModelCfg
-		legacy.GET("/model-services", mc.ListServices)
-		legacy.POST("/model-services", mc.CreateService)
-		legacy.PATCH("/model-services/:id", mc.UpdateService)
-		legacy.DELETE("/model-services/:id", mc.DeleteService)
-		legacy.POST("/model-services/:id/test", mc.TestConnection)
-		legacy.GET("/model-entries", mc.ListEntries)
-		legacy.POST("/model-entries", mc.CreateEntry)
-		legacy.PATCH("/model-entries/:id", mc.UpdateEntry)
-		legacy.DELETE("/model-entries/:id", mc.DeleteEntry)
-
-		// 系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15，API设计.md §3.4）
-		if d.AdminSettings != nil {
-			as := d.AdminSettings
-			legacy.GET("/settings", requireSys, as.Get)
-			legacy.PATCH("/settings", requireSys, as.Update)
-			legacy.GET("/audit-logs", requireSys, as.ListAuditLogs)
-			legacy.GET("/feedbacks", as.ListFeedbacks)
-			// G5 反馈统计：总量/近 7/30 天 + 原因分布 + 按库 Top-10
-			legacy.GET("/feedbacks/stats", as.FeedbackStats)
-		}
 
 		// 后台分壳（P1/P3）：/admin/system 读接口允许后台管理员与运维员工（只读）；
 		// 写接口仍仅后台管理员（sysadmin）。平台管理员一律不可见。

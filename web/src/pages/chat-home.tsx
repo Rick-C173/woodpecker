@@ -40,6 +40,7 @@ export function ChatHomePage() {
     selectedId,
     selected: selectedModel,
     select,
+    selectionEnabled,
   } = useChatModelSelection();
   const recent = useRecentConversations(5);
   const recentItems = recent.data ?? [];
@@ -125,13 +126,15 @@ export function ChatHomePage() {
                 onSend={submit}
                 onStop={() => {}}
                 toolbar={
-                  <ModelSelector
-                    catalog={catalog}
-                    selectedId={selectedId}
-                    selected={selectedModel}
-                    onChange={select}
-                    disabled={starting}
-                  />
+                  selectionEnabled ? (
+                    <ModelSelector
+                      catalog={catalog}
+                      selectedId={selectedId}
+                      selected={selectedModel}
+                      onChange={select}
+                      disabled={starting}
+                    />
+                  ) : null
                 }
               />
               <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm">

@@ -15,7 +15,7 @@ AI 驱动的代码/技术文档知识库：把仓库、文档与网页摄取为�
 
 ## 技术栈
 
-Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（vector(1024)）· Redis · 自研迁移 runner（嵌入 SQL）· golangci-lint
+Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（多维度向量）· Redis · 自研迁移 runner（嵌入 SQL）· golangci-lint
 
 ## 快速开始
 
@@ -24,6 +24,9 @@ Go（Gin + GORM + asynq）· PostgreSQL 17 + pgvector（vector(1024)）· Redis 
 ```bash
 # 1. 准备配置
 cp .env.example .env    # 按需修改；开发默认连本机 5432/6379
+#    .env.example 默认 BOOTSTRAP_MODE=env，并提供本机开发用的
+#    sysadmin / tenant_admin 两个初始账号（密码 password8，首次登录强制改密）。
+#    生产部署必须替换全部初始密码与密钥；已有用户的升级库可设 BOOTSTRAP_MODE=disabled。
 
 # 2. 启动（API + Worker 同进程；数据库迁移自动执行）
 make run                # 等价于 go run ./cmd/server --mode=all
@@ -36,34 +39,86 @@ curl http://127.0.0.1:8080/api/v1/readyz   # {"db":"up","redis":"up"}
 
 > 生产环境必须显式注入 `JWT_SECRET` 与 `ENCRYPTION_KEY`（AES-256-GCM，32 字节）并将 `APP_ENV=production`，否则拒绝启动。
 
-### 首次登录（无默认账号）
+### 数据库迁移与升级
 
-系统**没有内置账号**：`POST /api/v1/auth/register` 注册的**第一个用户自动成为管理员**（首个用户只能由 API 直接注册产生）。本机开发环境当前管理员为：
+迁移在 api/worker 启动时自动执行，规则如下：
 
-| 用户名 | 密码 | 说明 |
+- `schema.up.sql` 是已冻结的基线，发布后不再修改；此后的结构变更写成独立文件 `schema_0001_描述.up.sql`（四位序号决定执行顺序）。
+- 每个迁移文件按内容记录 SHA-256。已应用的文件内容与当前版本不一致时**拒绝启动**，避免新旧环境的表结构悄悄分叉。
+- 升级时直接替换二进制或镜像后启动即可，不需要手工执行 SQL。
+
+由旧版 runner 建的库（迁移记录没有校验和）默认同样拒绝启动：基线在此之后变更过且没有增量文件，请重建数据库。仅在确认库结构与当前迁移文件一致时，设置 `MIGRATIONS_TRUST_UNCHECKSUMMED=true` 启动一次，回填校验和后即可移除该变量。
+
+### 摄取出站策略
+
+网页与 **HTTP(S) Git** 接入会从服务器发起出站请求，默认只允许访问**公网地址**：回环、内网（10/8、172.16/12、192.168/16）、CGNAT（100.64/10）与云元数据（169.254.169.254）一律拒绝，接入时即返回 422，而不是等到 worker 异步失败。连接固定到校验通过的 IP，HTTP 重定向的每一跳都会重新校验。
+
+> SSH Git 同样在克隆前解析并校验全部地址，随后把连接 URL 的主机固定为本次校验通过的 IP，避免二次 DNS 解析绕过；同时忽略 `~/.ssh/config` 的 Hostname/Port 改写。SSH 必须配置 `known_hosts`（`SSH_KNOWN_HOSTS` 或默认位置），找不到有效文件时直接拒绝，不再降级为不校验主机指纹。
+
+需要接入内网页面或自托管 Git（如内网 GitLab）时，由管理员显式放行网段：
+
+```env
+FETCH_ALLOW_CIDRS=10.0.0.0/8,192.168.1.0/24
+```
+
+- 链路本地（169.254.0.0/16）、未指定与组播地址没有放行口子。
+- 拉取不经过 `HTTP_PROXY` / `HTTPS_PROXY`：经代理时目标由代理解析和连接，策略会被绕过。
+- API 与 worker 都要配置：API 负责接入时校验，worker 负责连接时校验。
+- **升级注意**：此前能接入的内网页面 / 内网仓库，升级后需要在两端配置放行网段，否则接入报「地址不允许访问」。
+
+### 反向代理与客户端 IP
+
+后端默认**不信任任何代理**：客户端 IP 取 TCP 对端地址，请求里的 `X-Forwarded-For` / `X-Real-IP` 一律忽略。这样可以防止伪造请求头绕过按 IP 的限流、污染审计记录。
+
+经 nginx / 网关访问时必须配置可信代理，否则所有客户端都会被识别成代理自己的地址（一个用户登录失败几次就可能让全员被限流）：
+
+```env
+TRUSTED_PROXIES=127.0.0.1
+```
+
+- 清单只放真正受控的反代地址；清单内的对端带来的请求头会被直接采信。
+- 反代侧必须**覆盖**而不是追加 `X-Forwarded-For`（`proxy_set_header X-Forwarded-For $remote_addr;`），[nginx 模板](scripts/deploy/nginx/woodpecker.conf.template) 已按此配置。
+- 指标端点 `/api/v1/metrics` 不需要鉴权，模板对它直接返回 404；Prometheus 请直接抓取 API 端口。
+
+### 首次登录与管理员初始化
+
+系统**没有硬编码的默认管理员**，也不再允许“第一个注册用户自动成为管理员”。首次初始化有三种方式，由 `BOOTSTRAP_MODE` 选择：
+
+| 模式 | 行为 |
+|---|---|
+| `env`（默认） | 空库必须同时配置 `BOOTSTRAP_SYSADMIN_*` 与 `BOOTSTRAP_TENANT_ADMIN_*`，启动时创建后台管理员与平台管理员；已有角色不会被覆盖。已有用户但缺少某角色、且未配置对应账号时会告警跳过，不阻断升级启动 |
+| `web` | 不自动创建账号；配置至少 16 字符的 `BOOTSTRAP_TOKEN` 后访问 `/setup`，一次性创建两个管理员。仅空库可用 |
+| `disabled` | 关闭自动引导，适用于由 `cmd/adminctl`、种子脚本或已有完整管理员的部署 |
+
+`.env.example` 提供的**本机开发示例账号**如下（仅用于开发，首次登录强制改密）：
+
+| 用户名 | 密码 | 角色 |
 |--------|------|------|
-| `root` | `password8` | 开发库 bootstrap 注册的管理员（仅本机测试环境） |
+| `sysadmin` | `password8` | 后台管理员（运维 / 系统配置） |
+| `tenant_admin` | `password8` | 平台管理员（用户 / 知识库 / 模型 / 反馈） |
 
-管理员创建的用户（`POST /api/v1/admin/users`）首次登录强制改密（AUTH_007）。
+> `make seed-dev` 是另一套可选的演示数据：会创建 `root`、`kb_owner`、`kb_editor`、`kb_member`，其默认密码以 `migrations/seed/seed_dev.sql` 与 `Makefile` 说明为准；不要与 `.env.example` 的引导账号混用。生产环境没有种子账号脚本，请使用上述引导配置并设置强密码（漏改模板里的 `CHANGE_ME` 会被拒绝启动）。
+
+平台管理员创建的用户（`POST /api/v1/admin/platform/users`）首次登录强制改密（AUTH_007）。自助注册是否开放由功能开关控制；邀请注册走 `/register?invite=<token>`。
 
 ### 模型服务配置
 
-登录管理员后在管理端配置（OpenAI 兼容 API，`api_key` 任意值也可）：
+使用**平台管理员**（`tenant_admin`，`.env.example` 中为 `tenant_admin`）登录后，在「平台管理 → 模型服务」配置；下列 curl 的 `<tenant-admin-token>` 也必须是平台管理员 token（OpenAI 兼容 API，`api_key` 任意值也可）：
 
 ```bash
 # 例：接本机 Ollama（需先 ollama pull bge-m3 qwen2.5:7b）
-curl -X POST http://127.0.0.1:8080/api/v1/admin/model-services -H "Authorization: Bearer <token>" \
+curl -X POST http://127.0.0.1:8080/api/v1/admin/platform/model-services -H "Authorization: Bearer <tenant-admin-token>" \
   -H "Content-Type: application/json" \
   -d '{"name":"ollama-local","base_url":"http://127.0.0.1:11434/v1","api_key":"ollama"}'
-curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization: Bearer <token>" \
+curl -X POST http://127.0.0.1:8080/api/v1/admin/platform/model-entries -H "Authorization: Bearer <tenant-admin-token>" \
   -H "Content-Type: application/json" \
   -d '{"service_id":1,"purpose":"embedding","model_name":"bge-m3","is_default":true}'
-curl -X POST http://127.0.0.1:8080/api/v1/admin/model-entries -H "Authorization: Bearer <token>" \
+curl -X POST http://127.0.0.1:8080/api/v1/admin/platform/model-entries -H "Authorization: Bearer <tenant-admin-token>" \
   -H "Content-Type: application/json" \
   -d '{"service_id":1,"purpose":"chat","model_name":"qwen2.5:7b","is_default":true}'
 ```
 
-> 向量维度需与 `chunks.embedding` 的 `vector(1024)` 一致，或在模型条目 `params.dimensions` 显式声明。
+> 支持不同维度的 embedding 模型（如 768/1024/1536）。建议在模型条目 `params.dimensions` 显式声明实际输出维度；未声明时以首批返回向量长度为准。切换模型后需按知识库重建索引，检索按模型条目与维度隔离。
 
 ## 开发命令
 
@@ -80,6 +135,7 @@ make api-docs      # swag init 生成 docs/swagger.json（OpenAPI 事实源）
 
 ## API 文档
 
+- 在线接口列表：`APP_ENV=development` 启动后访问 `/api/v1/docs/index.html`；`production`/`prod` 等非开发环境不注册该路由（返回 404）
 - OpenAPI 事实源：`docs/swagger.json`（由 handler 注解 `make api-docs` 生成）
 - 接口契约同步 Apifox：`make api-sync`（只新增）/ `make api-sync-overwrite`（全量覆盖），同步前自动备份
 - 统一响应：成功直接返回数据对象/分页信封；失败 `{"code","message","request_id"}`，错误码见 `internal/httpx/errcode.go`
@@ -113,7 +169,7 @@ internal/worker        摄取流水线（asynq worker）
 internal/llm           Provider（OpenAI 兼容 embeddings/chat/rerank）
 internal/rag           分块
 internal/mcpserver     MCP 工具层（四工具 + stdio/Streamable HTTP 双传输）
-migrations/            嵌入 SQL 迁移（自研 runner，schema.up.sql 基线 + 开发期 patch）
+migrations/            嵌入 SQL 迁移（自研 runner；schema.up.sql 为已冻结的基线，后续变更写成 schema_0001_描述.up.sql，只增不改）
 docs/                  swag 生成的 OpenAPI spec
 ```
 

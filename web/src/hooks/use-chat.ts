@@ -244,6 +244,10 @@ export function useChatStream(kbId: number, cId: number) {
                   if (content !== null) s.appendDelta(content);
                   break;
                 }
+                case 'reset':
+                  // 后端重新生成（引用校验未通过时的第二次尝试）：清空上一版增量
+                  s.resetBuffer();
+                  break;
                 case 'citations':
                   s.setCitations(normalizeCitationItems(event.data));
                   break;

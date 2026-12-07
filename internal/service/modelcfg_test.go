@@ -39,6 +39,46 @@ func mcSetup(t *testing.T) *mcEnv {
 	return &mcEnv{env: env, repo: repoF, cipher: cipher, cache: cacheF, tester: tester, svc: svc}
 }
 
+// TestMCEntryRetrievalParams 检索阈值项写入时校验：embedding 的 min_similarity 必须是 0～1 的数字，
+// rerank 的 min_relevance 必须是数字（不限定区间：不同重排服务的分数标度不同）。
+func TestMCEntryRetrievalParams(t *testing.T) {
+	e := mcSetup(t)
+	ctx := context.Background()
+	svc, err := e.svc.CreateService(ctx, 1, "Embed", "https://x.com", "k", "ip")
+	require.NoError(t, err)
+
+	for _, p := range []string{`{"min_similarity":0.5}`, `{"min_similarity":"0.35","dimensions":1024}`, `{"dimensions":768}`} {
+		_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "embedding", "bge-m3", p, true, "")
+		require.NoError(t, err, p)
+	}
+	for _, p := range []string{`{"min_similarity":1.5}`, `{"min_similarity":-0.1}`, `{"min_similarity":"abc"}`, `{"min_similarity":true}`} {
+		_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "embedding", "bge-m3", p, true, "")
+		assert.Equal(t, service.CodeValidation, svcErr(t, err).Code, p)
+		assert.Contains(t, svcErr(t, err).Message, "min_similarity", p)
+	}
+
+	for _, p := range []string{`{"min_relevance":0.3}`, `{"min_relevance":"0.3"}`, `{"top_n":5}`} {
+		_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "rerank", "bge-reranker", p, true, "")
+		require.NoError(t, err, p)
+	}
+	for _, p := range []string{`{"min_relevance":"abc"}`, `{"min_relevance":[1]}`} {
+		_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "rerank", "bge-reranker", p, true, "")
+		assert.Equal(t, service.CodeValidation, svcErr(t, err).Code, p)
+		assert.Contains(t, svcErr(t, err).Message, "min_relevance", p)
+	}
+
+	// 更新同样校验
+	entry, err := e.svc.CreateEntry(ctx, 1, svc.ID, "embedding", "bge-m3", `{}`, false, "")
+	require.NoError(t, err)
+	bad := `{"min_similarity":2}`
+	_, err = e.svc.UpdateEntry(ctx, 1, entry.ID, nil, nil, &bad, nil, "")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+
+	// 阈值项放在不适用的用途上不校验取值（只要求是合法 JSON 对象）
+	_, err = e.svc.CreateEntry(ctx, 1, svc.ID, "chat", "qwen", `{"min_similarity":5}`, true, "")
+	require.NoError(t, err)
+}
+
 func TestMCServiceCRUD(t *testing.T) {
 	e := mcSetup(t)
 	ctx := context.Background()
@@ -628,17 +668,18 @@ func TestKBEmbeddingOverrideAndResolve(t *testing.T) {
 	altEntry.Params = []byte(`{"dimensions":1024}`)
 	require.NoError(t, e.repo.SaveEntry(ctx, altEntry))
 
-	// 缺少 dimensions 声明的条目不可用于库级覆盖
+	// 未声明 dimensions 的条目也可用于库级覆盖：运行时按实际返回向量推断。
 	noDim := e.repo.SeedModelEntry(svcID, model.ModelPurposeEmbedding, "no-dim", false)
-	err = e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &noDim, "ip")
-	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &noDim, "ip"))
+	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip"))
 	// 向量条目不可原地改模型名（避免同 ID 混入不同模型的向量）
 	_, err = e.svc.UpdateEntry(ctx, 1, alt, nil, strPtr("bge-new"), nil, nil, "ip")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
 
+	// 当前库覆盖为 alt（上面先验证了无 dimensions 条目可切换，再切回 alt）。
 	cfg, err := e.svc.ResolveEmbedding(ctx, kb.ID)
 	require.NoError(t, err)
-	assert.Equal(t, def, cfg.EntryID)
+	assert.Equal(t, alt, cfg.EntryID)
 
 	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip"))
 	cfg, err = e.svc.ResolveEmbedding(ctx, kb.ID)
@@ -652,10 +693,13 @@ func TestKBEmbeddingOverrideAndResolve(t *testing.T) {
 	assert.Len(t, conf.Items, 3)
 	assert.Equal(t, int64(7), conf.PendingChunks)
 
-	// 维度非法（显式 dimensions != 1024）→ 422
+	// 768 维合法；0、负数和超过 pgvector 存储上限才拒绝。
 	entry, err := e.repo.GetEntryByID(ctx, alt)
 	require.NoError(t, err)
 	entry.Params = []byte(`{"dimensions":768}`)
+	require.NoError(t, e.repo.SaveEntry(ctx, entry))
+	require.NoError(t, e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip"))
+	entry.Params = []byte(`{"dimensions":0}`)
 	require.NoError(t, e.repo.SaveEntry(ctx, entry))
 	err = e.svc.UpdateKBEmbeddingConfig(ctx, 1, kb.ID, &alt, "ip")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)

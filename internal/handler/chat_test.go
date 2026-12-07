@@ -295,7 +295,7 @@ func strPtrChat(v string) *string { return &v }
 func newChatEnv(t *testing.T) (*hEnv, string, int64) {
 	t.Helper()
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	token, _ := body["token"].(string)
 	require.NotEmpty(t, token)
 	sc, kb := post(t, h.ts, "/api/v1/kbs", token, map[string]any{"name": "问答库"})
@@ -471,7 +471,7 @@ func TestChatAccessRulesAPI(t *testing.T) {
 	convID := int64(body["id"].(float64))
 
 	// 他人（非成员）访问 → 404（不泄露）
-	_, _ = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "guest", "password": "guest-pass-1"})
+	_, _ = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "guest", "password": "guest-pass-1"})
 	guestToken := loginReadyToken(t, h.ts, "guest", "guest-pass-1", "guest-pass-2")
 	sc, body = get(t, h.ts, "/api/v1/conversations/"+i64(convID), guestToken)
 	assert.Equal(t, 404, sc)
@@ -480,7 +480,7 @@ func TestChatAccessRulesAPI(t *testing.T) {
 	assert.Equal(t, 404, sc)
 
 	// 管理员读他人会话 → 200；改删 → 404
-	_, _ = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "boss", "password": "boss-pass-12", "is_admin": true})
+	_, _ = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "boss", "password": "boss-pass-12", "is_admin": true})
 	bossToken := loginReadyToken(t, h.ts, "boss", "boss-pass-12", "boss-pass-13")
 	sc, _ = get(t, h.ts, "/api/v1/conversations/"+i64(convID), bossToken)
 	assert.Equal(t, 200, sc)

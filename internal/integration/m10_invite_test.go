@@ -31,24 +31,22 @@ func inviteByToken(t *testing.T, link string) string {
 func TestM10InviteAcceptance(t *testing.T) {
 	e := setup(t)
 
-	// 1. bootstrap：首个注册管理员
-	sc, sb := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc, sb)
-	rootToken, _ := sb["token"].(string)
-	require.NotEmpty(t, rootToken)
+	// 1. 平台管理员（邀请与用户管理归平台域）
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, sb := 0, map[string]any{}
 
 	// 2. 非管理员不能邀请 → 403
 	sc, sb = e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "plain", "password": "password8"})
 	require.Equal(t, 403, sc) // 注册已关闭
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "plain"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "plain"})
 	require.Equal(t, 201, sc, sb)
 	plainToken := e.loginReady(t, "plain", sb["initial_password"].(string), "plainpass8")
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations", plainToken, map[string]any{"emails": []string{"x@corp.com"}})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations", plainToken, map[string]any{"emails": []string{"x@corp.com"}})
 	assert.Equal(t, 403, sc)
 	assert.Equal(t, "FORBIDDEN", code(t, sb))
 
 	// 3. 批量邀请：去重 + 大小写归一（Alice@/ALICE@/alice@ → 1 条）；SMTP 未配置降级
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations", rootToken,
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations", rootToken,
 		map[string]any{"emails": []string{"Alice@Corp.com", "ALICE@corp.com", "bob@corp.com"}})
 	require.Equal(t, 200, sc, sb)
 	results, _ := sb["results"].([]any)
@@ -99,7 +97,7 @@ func TestM10InviteAcceptance(t *testing.T) {
 	assert.Equal(t, "AUTH_009", code(t, sb))
 
 	// 9. 已注册邮箱拒绝邀请（不落库、不消耗）
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations", rootToken, map[string]any{"emails": []string{"alice@corp.com"}})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations", rootToken, map[string]any{"emails": []string{"alice@corp.com"}})
 	require.Equal(t, 200, sc, sb)
 	results, _ = sb["results"].([]any)
 	r0, _ = results[0].(map[string]any)
@@ -107,12 +105,12 @@ func TestM10InviteAcceptance(t *testing.T) {
 	assert.Contains(t, r0["error"], "已注册")
 
 	// 10. 重新邀请（未注册邮箱）→ Upsert 覆盖旧 token
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations", rootToken, map[string]any{"emails": []string{"bob@corp.com"}})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations", rootToken, map[string]any{"emails": []string{"bob@corp.com"}})
 	require.Equal(t, 200, sc, sb)
 	results, _ = sb["results"].([]any)
 	r0, _ = results[0].(map[string]any)
 	tokenB1 := inviteByToken(t, r0["link"].(string))
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations", rootToken, map[string]any{"emails": []string{"bob@corp.com"}})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations", rootToken, map[string]any{"emails": []string{"bob@corp.com"}})
 	require.Equal(t, 200, sc, sb)
 	results, _ = sb["results"].([]any)
 	r0, _ = results[0].(map[string]any)
@@ -136,15 +134,15 @@ func TestM10InviteAcceptance(t *testing.T) {
 	require.Equal(t, 200, sc, sb)
 
 	// 12. 校验失败路径：无效格式 422 / 批量上限 422
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations", rootToken, map[string]any{"emails": []string{"not-an-email"}})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations", rootToken, map[string]any{"emails": []string{"not-an-email"}})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "VALIDATION_FAILED", code(t, sb))
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations", rootToken,
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations", rootToken,
 		map[string]any{"emails": fiftyOne()})
 	assert.Equal(t, 422, sc, "单次 >50 应拒绝")
 
 	// 13. 过期邀请：DB 直接置过期 → 410 AUTH_008
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations", rootToken, map[string]any{"emails": []string{"carol@corp.com"}})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations", rootToken, map[string]any{"emails": []string{"carol@corp.com"}})
 	require.Equal(t, 200, sc, sb)
 	results, _ = sb["results"].([]any)
 	r0, _ = results[0].(map[string]any)
@@ -161,7 +159,7 @@ func TestM10InviteAcceptance(t *testing.T) {
 	assert.Equal(t, "AUTH_008", code(t, sb))
 
 	// 14. 重发已过期邀请 → 覆盖 token、恢复 7 天有效期；旧 token 失效
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations/"+i64(carolInviteID)+"/resend", rootToken, nil)
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations/"+i64(carolInviteID)+"/resend", rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	linkC2, _ := sb["link"].(string)
 	require.NotEmpty(t, linkC2)
@@ -173,16 +171,16 @@ func TestM10InviteAcceptance(t *testing.T) {
 	assert.Equal(t, 200, sc, sb)
 
 	// 15. 撤销：校验/注册 → 410；重发可复活
-	sc, sb = e.call(t, "DELETE", "/api/v1/admin/invitations/"+i64(carolInviteID), rootToken, nil)
+	sc, sb = e.call(t, "DELETE", "/api/v1/admin/platform/invitations/"+i64(carolInviteID), rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	sc, sb = e.call(t, "GET", "/api/v1/auth/invitations/"+tokenC2, "", nil)
 	assert.Equal(t, 410, sc)
 	assert.Equal(t, "AUTH_008", code(t, sb))
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations/"+i64(carolInviteID)+"/resend", rootToken, nil)
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations/"+i64(carolInviteID)+"/resend", rootToken, nil)
 	require.Equal(t, 200, sc, sb, "已撤销邀请可重发复活")
 
 	// 16. 已接受邀请：不可重发/撤销（409 AUTH_009）
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations", rootToken, map[string]any{"emails": []string{"dave@corp.com"}})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations", rootToken, map[string]any{"emails": []string{"dave@corp.com"}})
 	require.Equal(t, 200, sc, sb)
 	results, _ = sb["results"].([]any)
 	r0, _ = results[0].(map[string]any)
@@ -191,18 +189,18 @@ func TestM10InviteAcceptance(t *testing.T) {
 	sc, sb = e.call(t, "POST", "/api/v1/auth/register/invited", "",
 		map[string]any{"token": tokenD, "username": "dave", "password": "davepass8"})
 	require.Equal(t, 200, sc, sb)
-	sc, sb = e.call(t, "POST", "/api/v1/admin/invitations/"+i64(daveInviteID)+"/resend", rootToken, nil)
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/invitations/"+i64(daveInviteID)+"/resend", rootToken, nil)
 	assert.Equal(t, 409, sc)
 	assert.Equal(t, "AUTH_009", code(t, sb))
-	sc, sb = e.call(t, "DELETE", "/api/v1/admin/invitations/"+i64(daveInviteID), rootToken, nil)
+	sc, sb = e.call(t, "DELETE", "/api/v1/admin/platform/invitations/"+i64(daveInviteID), rootToken, nil)
 	assert.Equal(t, 409, sc)
 	assert.Equal(t, "AUTH_009", code(t, sb))
 
 	// 17. 列表：状态筛选
-	sc, sb = e.call(t, "GET", "/api/v1/admin/invitations?status=accepted", rootToken, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/invitations?status=accepted", rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	assert.EqualValues(t, 3, sb["total"], "alice + bob + dave 已接受")
-	sc, sb = e.call(t, "GET", "/api/v1/admin/invitations?status=bogus", rootToken, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/invitations?status=bogus", rootToken, nil)
 	assert.Equal(t, 422, sc)
 
 	// 18. 审计写入
@@ -230,23 +228,22 @@ func fiftyOne() []string {
 func TestM10EmailSettings(t *testing.T) {
 	e := setup(t)
 
-	sc, sb := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, 201, sc, sb)
-	rootToken, _ := sb["token"].(string)
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, sb := 0, map[string]any{}
 
 	// 1. 未配置：GET configured=false；测试发送 → EMAIL_001（未配置不可发）
-	sc, sb = e.call(t, "GET", "/api/v1/admin/email-settings", rootToken, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/email-settings", rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	assert.Equal(t, false, sb["configured"])
-	sc, sb = e.call(t, "POST", "/api/v1/admin/email-settings/test", rootToken, map[string]any{"to": "x@corp.com"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/email-settings/test", rootToken, map[string]any{"to": "x@corp.com"})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "EMAIL_001", code(t, sb))
 
 	// 2. 保存配置：密码密文落库，GET 不回显密码
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/email-settings", rootToken,
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/email-settings", rootToken,
 		map[string]any{"host": "127.0.0.1", "port": 1, "username": "noreply@corp.com", "password": "smtp-secret", "from": "Woodpecker <noreply@corp.com>"})
 	require.Equal(t, 200, sc, sb)
-	sc, sb = e.call(t, "GET", "/api/v1/admin/email-settings", rootToken, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/email-settings", rootToken, nil)
 	require.Equal(t, 200, sc, sb)
 	assert.Equal(t, "127.0.0.1", sb["host"])
 	assert.Equal(t, "noreply@corp.com", sb["username"])
@@ -255,12 +252,12 @@ func TestM10EmailSettings(t *testing.T) {
 	assert.Equal(t, int64(0), e.count(t, "SELECT count(*) FROM settings WHERE key = 'email_smtp' AND CAST(value AS TEXT) LIKE '%smtp-secret%'"), "密码必须密文落库")
 
 	// 3. 测试邮件 → 不可达 SMTP → 422 EMAIL_001（真实拨号失败路径）
-	sc, sb = e.call(t, "POST", "/api/v1/admin/email-settings/test", rootToken, map[string]any{"to": "x@corp.com"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/email-settings/test", rootToken, map[string]any{"to": "x@corp.com"})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "EMAIL_001", code(t, sb))
 
 	// 4. 空 password 更新 → 原密码保留（host 变更生效）
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/email-settings", rootToken,
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/email-settings", rootToken,
 		map[string]any{"host": "smtp2.corp.com", "port": 587, "username": "noreply@corp.com", "from": "Woodpecker <noreply@corp.com>"})
 	require.Equal(t, 200, sc, sb)
 	cipher, cerr := crypto.NewAESGCM("it-encryption-key")
@@ -274,12 +271,12 @@ func TestM10EmailSettings(t *testing.T) {
 	assert.Equal(t, "smtp-secret", pw, "空 password 不得清空已存密码")
 
 	// 5. 非管理员读写配置 → 403
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "plain"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "plain"})
 	require.Equal(t, 201, sc, sb)
 	plainToken := e.loginReady(t, "plain", sb["initial_password"].(string), "plainpass8")
-	sc, sb = e.call(t, "GET", "/api/v1/admin/email-settings", plainToken, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/email-settings", plainToken, nil)
 	assert.Equal(t, 403, sc)
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/email-settings", plainToken,
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/email-settings", plainToken,
 		map[string]any{"host": "evil.corp.com", "port": 25, "from": "x"})
 	assert.Equal(t, 403, sc)
 }

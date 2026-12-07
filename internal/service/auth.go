@@ -198,15 +198,8 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 		return nil, NewServiceError(CodeRegisterClosed, "系统尚未初始化，请使用启动引导或管理员创建的账号")
 	}
 	if !isBootstrap {
-		var enabled bool
-		if s.features != nil {
-			enabled = s.features(ctx, FeatureSelfRegister)
-		} else {
-			enabled, err = s.settings.GetBool(ctx, "self_register_enabled", false)
-			if err != nil {
-				return nil, err
-			}
-		}
+		// 唯一事实源为 feature_flags.self_register；未注入开关时按默认关闭处理。
+		enabled := s.features != nil && s.features(ctx, FeatureSelfRegister)
 		if !enabled {
 			s.audit.Record(ctx, nil, "auth.register_denied", "user", nil,
 				map[string]any{"username": username, "reason": "register_closed"}, ip)
@@ -229,7 +222,7 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 	u := &model.User{
 		Username:     username,
 		PasswordHash: hash,
-		IsAdmin:      isBootstrap, // 第一个注册用户自动成为管理员
+		IsAdmin:      isBootstrap, // 仅当显式 SetAllowFirstUserAdmin(true) 时，首个注册者才为管理员（测试/旧部署兼容）
 		Status:       model.UserStatusActive,
 	}
 	if err := s.users.Create(ctx, u); err != nil {
@@ -240,8 +233,8 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 	return s.result(u)
 }
 
-// NeedsBootstrap 系统是否尚未初始化（零用户）：首个注册用户自动成为管理员（FR-01），
-// 登录页据此展示「初始化管理员」表单（P0-3 首管理员引导，见 md/P0修复方案.md §3）。
+// NeedsBootstrap 系统是否零用户（旧版状态接口）。首个注册用户不再自动成为管理员；
+// 新部署的初始化状态以 BootstrapService.Status / GET /setup/status 为准。
 func (s *AuthService) NeedsBootstrap(ctx context.Context) (bool, error) {
 	total, err := s.users.Count(ctx)
 	if err != nil {

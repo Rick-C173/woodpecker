@@ -37,10 +37,13 @@ import (
 // realEvalVecStride 每篇文档基向量在 1024 维中的占位间隔（容量 1024/32=32 篇）。
 const realEvalVecStride = 32
 
-// keywordHitAt5Floor 关键词类 recall@5 冻结基线（P1-B，2026-12-01 实测）：
-// 34 题命中 2 题（recall@5=0.06）。用命中数而非浮点数做门禁，避免 2/34 的精度误差。
-// 改写/分词实验以本值为对照；跌破即回退。
-const keywordHitAt5Floor = 2
+// keywordHitAt5Floor 关键词类 recall@5 冻结基线：34 题命中 14 题（recall@5=0.41）。
+// 用命中数而非浮点数做门禁，避免 14/34 的精度误差。改写/分词实验以本值为对照；跌破即回退。
+//
+// 沿革：2026-12-01（P1-B）基线 2/34——关键词一路是 similarity(content, q) > 0.05，真实中文长句
+// 几乎不命中；2026-12-05 关键词一路重写为「拆项子串命中 + 汉字三字组计数 + word_similarity 模糊」
+// 后升到 14/34，SQLite 与 PostgreSQL 实测一致（md/调参笔记.md §4、§5）。
+const keywordHitAt5Floor = 14
 
 // realEvalUnitVec 第 idx 篇文档的基向量（占位 1.0 + 抖动 0.1，位置互不重叠 → 严格正交）。
 func realEvalUnitVec(idx int) []float32 {
@@ -210,7 +213,7 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 				query = strings.TrimSpace(rw)
 			}
 		}
-		hits, err := search.HybridSearch(ctx, kb.ID, qvec, query, 50, 0)
+		hits, err := search.HybridSearch(ctx, kb.ID, qvec, query, 50, 0, SearchThresholds{})
 		require.NoError(t, err, tc.name)
 
 		rank := -1
@@ -257,14 +260,19 @@ func TestRealCorpusRetrievalEvalIT(t *testing.T) {
 	if kwN > 0 {
 		kwRecall5 = float64(kwHitAt5) / float64(kwN)
 	}
-	t.Logf("关键词类现状（%d 题，基线 %d/%d）：recall@5=%.2f——真实中文长问句 trigram 召回短板的量化记录（zhparser/查询改写立项依据）",
-		kwN, keywordHitAt5Floor, kwN, kwRecall5)
+	if useRewrites {
+		t.Logf("关键词类·改写对照（%d 题，未改写基线 %d/%d）：recall@5=%.2f——查询改写产物是关键词串，关键词一路应明显优于未改写",
+			kwN, keywordHitAt5Floor, kwN, kwRecall5)
+	} else {
+		t.Logf("关键词类现状（%d 题，基线 %d/%d）：recall@5=%.2f——自然语言长句只靠关键词一路的召回；剩余缺口靠向量一路与查询改写补",
+			kwN, keywordHitAt5Floor, kwN, kwRecall5)
+	}
 	assert.GreaterOrEqual(t, recall5, 0.90, "锚定类 recall@5 跌破基线即切块/阈值/融合/排序回归（基线见调参笔记 §4）")
 	assert.GreaterOrEqual(t, mrr, 0.75, "锚定类 MRR 基线（调参笔记 §4）")
 	if useRewrites {
 		assert.Greater(t, kwHitAt5, keywordHitAt5Floor, "改写夹具应优于未改写基线；否则说明 fixture 或评测口径失效")
 	} else {
-		assert.GreaterOrEqual(t, kwHitAt5, keywordHitAt5Floor, "关键词类命中数跌破 P1-B 冻结基线（改写 A/B 以本值为对照）")
+		assert.GreaterOrEqual(t, kwHitAt5, keywordHitAt5Floor, "关键词类命中数跌破冻结基线（改写 A/B 以本值为对照）")
 	}
 }
 

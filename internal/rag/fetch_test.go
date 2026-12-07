@@ -6,10 +6,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"woodpecker/internal/netguard"
 )
 
 // ---- FetchLocalDir（上传文件落地目录的 reindex 拉取路径） ----
@@ -99,7 +103,7 @@ func TestFetchURL(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	body, title, err := FetchURL(context.Background(), ts.URL)
+	body, title, err := FetchURL(context.Background(), ts.URL, loopbackPolicy(t))
 	require.NoError(t, err)
 	assert.Equal(t, "部署指南", title)
 	text := string(body)
@@ -110,7 +114,10 @@ func TestFetchURL(t *testing.T) {
 
 func TestFetchURLFailures(t *testing.T) {
 	// 非法地址
-	_, _, err := FetchURL(context.Background(), "ftp://example.com/x")
+	_, _, err := FetchURL(context.Background(), "ftp://example.com/x", nil)
+	require.ErrorIs(t, err, ErrURLUnreachable)
+	// 地址里带用户名密码
+	_, _, err = FetchURL(context.Background(), "http://user:pass@example.com/", nil)
 	require.ErrorIs(t, err, ErrURLUnreachable)
 
 	// 非 HTML 内容类型
@@ -118,14 +125,124 @@ func TestFetchURLFailures(t *testing.T) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}))
 	defer ts.Close()
-	_, _, err = FetchURL(context.Background(), ts.URL)
+	_, _, err = FetchURL(context.Background(), ts.URL, loopbackPolicy(t))
 	require.ErrorIs(t, err, ErrURLNotHTML)
 
 	// HTTP 404
 	ts404 := httptest.NewServer(http.NotFoundHandler())
 	defer ts404.Close()
-	_, _, err = FetchURL(context.Background(), ts404.URL)
+	_, _, err = FetchURL(context.Background(), ts404.URL, loopbackPolicy(t))
 	require.ErrorIs(t, err, ErrURLUnreachable)
+}
+
+// loopbackPolicy 放行回环地址的出站策略（httptest 服务监听在 127.0.0.1）。
+func loopbackPolicy(t *testing.T) *netguard.Policy {
+	t.Helper()
+	policy, err := netguard.NewPolicy("127.0.0.0/8,::1/128")
+	require.NoError(t, err)
+	return policy
+}
+
+// TestFetchURLBlockedByDefault 默认策略拒绝回环地址，请求不会发出；管理员显式放行后可访问。
+func TestFetchURLBlockedByDefault(t *testing.T) {
+	var hits atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("<html><body>正文</body></html>"))
+	}))
+	defer ts.Close()
+
+	_, _, err := FetchURL(context.Background(), ts.URL, nil)
+	require.ErrorIs(t, err, ErrURLBlocked)
+	assert.Zero(t, hits.Load(), "被拒绝的请求不应到达服务端")
+
+	_, _, err = FetchURL(context.Background(), ts.URL, loopbackPolicy(t))
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), hits.Load())
+}
+
+// TestFetchURLRedirectToBlockedTarget 重定向的每一跳都重新校验：只放行 127.0.0.1 的部署，
+// 不能借重定向访问 localhost / [::1] / 云元数据地址。
+func TestFetchURLRedirectToBlockedTarget(t *testing.T) {
+	var targetHits atomic.Int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		targetHits.Add(1)
+		_, _ = w.Write([]byte("<html><body>目标</body></html>"))
+	}))
+	defer target.Close()
+	targetPort := strings.TrimPrefix(target.URL, "http://127.0.0.1:")
+
+	entry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("to") {
+		case "localhost":
+			http.Redirect(w, r, "http://localhost:"+targetPort+"/", http.StatusFound)
+		case "v6":
+			http.Redirect(w, r, "http://[::1]:"+targetPort+"/", http.StatusFound)
+		case "metadata":
+			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+		default:
+			http.Redirect(w, r, target.URL+"/", http.StatusFound)
+		}
+	}))
+	defer entry.Close()
+
+	onlyV4, err := netguard.NewPolicy("127.0.0.1/32")
+	require.NoError(t, err)
+	for _, to := range []string{"localhost", "v6", "metadata"} {
+		_, _, err := FetchURL(context.Background(), entry.URL+"?to="+to, onlyV4)
+		require.ErrorIs(t, err, ErrURLBlocked, "重定向到 %s", to)
+	}
+	assert.Zero(t, targetHits.Load(), "被拒绝的重定向目标不应被访问")
+
+	// 同在放行网段内的正常重定向不受影响
+	_, _, err = FetchURL(context.Background(), entry.URL, onlyV4)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), targetHits.Load())
+}
+
+// TestFetchURLRedirectLoop 重定向次数超过上限时报错，不会无限跟随。
+func TestFetchURLRedirectLoop(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/next", http.StatusFound)
+	}))
+	defer ts.Close()
+
+	_, _, err := FetchURL(context.Background(), ts.URL, loopbackPolicy(t))
+	require.ErrorIs(t, err, ErrURLUnreachable)
+}
+
+// TestGitHost 仓库地址的主机名提取（URL 形式与 scp 形式）。
+func TestGitHost(t *testing.T) {
+	cases := map[string]string{
+		"https://github.com/o/r.git":         "github.com",
+		"http://10.0.0.5:3000/o/r.git":       "10.0.0.5",
+		"https://user@host.example.com/o/r":  "host.example.com",
+		"ssh://git@git.example.com:2222/o/r": "git.example.com",
+		"git@git.example.com:o/r.git":        "git.example.com",
+		"https://[::1]/o/r.git":              "::1",
+		"ssh://git@127.0.0.1/o/r.git":        "127.0.0.1",
+	}
+	for repoURL, want := range cases {
+		assert.Equal(t, want, GitHost(repoURL), repoURL)
+	}
+}
+
+// TestFetchLocalDirSkipsSymlinks 目录里的符号链接不读取：os.ReadFile 会跟随链接，
+// 指向目录外文件的链接会把无关内容带进索引。
+func TestFetchLocalDirSkipsSymlinks(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	require.NoError(t, os.WriteFile(outside, []byte("OUTSIDE-SECRET"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "readme.md"), []byte("# 正常文件"), 0o600))
+	if err := os.Symlink(outside, filepath.Join(root, "link.md")); err != nil {
+		t.Skipf("当前环境无法创建符号链接: %v", err)
+	}
+
+	res, err := FetchLocalDir(context.Background(), root, 1<<20, 100, nil, ParseExclusionRules(""))
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1, "只读取普通文件")
+	assert.Equal(t, "readme.md", res.Files[0].Path)
+	assert.Empty(t, res.Excluded, "符号链接既不读取也不记为已排除")
 }
 
 // ---- IsCodeExt / looksLikeCode ----

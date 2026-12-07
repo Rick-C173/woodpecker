@@ -14,6 +14,7 @@ import (
 
 	"woodpecker/internal/httpx"
 	"woodpecker/internal/model"
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/service"
 	"woodpecker/internal/testutil"
 )
@@ -34,6 +35,9 @@ func newDocEnv(t *testing.T) *docEnv {
 	svc := service.NewDocumentService(docs, env.Settings, &testutil.FakeCipher{}, queue, env.AuditSvc)
 	dir := t.TempDir()
 	svc.SetUploadDir(dir)
+	// 用例里的仓库/网页地址多为占位值：放行出站校验，避免触发真实 DNS 解析。
+	// 出站策略本身见 TestDocCreateBlocksNonPublicTargets。
+	svc.SetFetchChecker(testutil.AllowAllTargets{})
 	return &docEnv{docs: docs, queue: queue, svc: svc, audit: env.Audit, upload: dir}
 }
 
@@ -122,6 +126,69 @@ func TestDocKBCapacity(t *testing.T) {
 	}
 	_, err := e.svc.CreateURL(ctx, 1, 10, "https://x.com", "")
 	assert.Equal(t, service.CodeDocRepoTooLarge, svcErr(t, err).Code, "R2：库文档数上限 1000")
+}
+
+// TestDocCreateBlocksNonPublicTargets 创建任务前拦截非公网目标（防 SSRF）：
+// 回环、云元数据地址默认拒绝且不产生文档与任务；管理员放行网段后内网地址可以接入。
+func TestDocCreateBlocksNonPublicTargets(t *testing.T) {
+	e := newDocEnv(t)
+	ctx := context.Background()
+	e.svc.SetFetchChecker(netguard.DefaultPolicy()) // 恢复默认策略：仅公网地址
+
+	cases := []struct {
+		name   string
+		create func() (*service.DocumentItem, error)
+	}{
+		{"网页回环", func() (*service.DocumentItem, error) {
+			return e.svc.CreateURL(ctx, 1, 10, "http://127.0.0.1:8080/api/v1/metrics", "")
+		}},
+		{"网页云元数据", func() (*service.DocumentItem, error) {
+			return e.svc.CreateURL(ctx, 1, 10, "http://169.254.169.254/latest/meta-data/", "")
+		}},
+		{"网页 localhost", func() (*service.DocumentItem, error) {
+			return e.svc.CreateURL(ctx, 1, 10, "http://localhost:8080/admin", "")
+		}},
+		{"仓库回环 https", func() (*service.DocumentItem, error) {
+			return e.svc.CreateGit(ctx, 1, 10, "https://127.0.0.1:1/o/r.git", "", service.GitCredential{}, nil, "")
+		}},
+		{"仓库回环 scp 形式", func() (*service.DocumentItem, error) {
+			return e.svc.CreateGit(ctx, 1, 10, "git@127.0.0.1:o/r.git", "", service.GitCredential{}, nil, "")
+		}},
+		{"仓库云元数据 ssh", func() (*service.DocumentItem, error) {
+			return e.svc.CreateGit(ctx, 1, 10, "ssh://git@169.254.169.254/o/r.git", "", service.GitCredential{}, nil, "")
+		}},
+	}
+	for _, c := range cases {
+		_, err := c.create()
+		se := svcErr(t, err)
+		assert.Equal(t, service.CodeValidation, se.Code, c.name)
+		assert.Contains(t, se.Message, "地址不允许访问", c.name)
+		assert.Contains(t, se.Message, "FETCH_ALLOW_CIDRS", c.name)
+	}
+	assert.Empty(t, e.queue.IDs, "被拒绝的地址不产生任务")
+	n, err := e.docs.CountByKB(ctx, 10)
+	require.NoError(t, err)
+	assert.Zero(t, n, "被拒绝的地址不产生文档")
+
+	// 网页地址不允许携带用户名密码（凭证不该出现在 URL 里）
+	_, err = e.svc.CreateURL(ctx, 1, 10, "http://user:pass@8.8.8.8/", "")
+	assert.Contains(t, svcErr(t, err).Message, "用户名或密码")
+
+	// 管理员放行内网网段后，网段内的地址可以接入；链路本地没有放行口子
+	intranet, err := netguard.NewPolicy("10.0.0.0/8,127.0.0.0/8")
+	require.NoError(t, err)
+	e.svc.SetFetchPolicy(intranet)
+	_, err = e.svc.CreateURL(ctx, 1, 10, "http://10.1.2.3/docs", "")
+	require.NoError(t, err, "放行网段内的地址可以接入")
+	_, err = e.svc.CreateURL(ctx, 1, 10, "http://127.0.0.1:8080/", "")
+	require.NoError(t, err, "回环地址可由管理员显式放行")
+	_, err = e.svc.CreateURL(ctx, 1, 10, "http://169.254.169.254/latest/meta-data/", "")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code, "链路本地地址即使写进放行清单也拒绝")
+	metadata, err := netguard.NewPolicy("169.254.169.254/32")
+	require.NoError(t, err)
+	e.svc.SetFetchPolicy(metadata)
+	_, err = e.svc.CreateURL(ctx, 1, 10, "http://169.254.169.254/latest/meta-data/", "")
+	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
 }
 
 func TestDocListGetDelete(t *testing.T) {

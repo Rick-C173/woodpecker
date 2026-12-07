@@ -13,10 +13,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # golangci-lint v2 官方 action；配置读取 .golangci.yml
+      # golangci-lint v2 官方 action；配置读取 .golangci.yml。
+      # 版本固定而不是 latest：lint 规则随版本变化，latest 会让同一份代码在无关 PR 上突然变红。
+      # 升级时改这里并在本地跑 `make lint` 对齐。
       - uses: golangci/golangci-lint-action@v7
         with:
-          version: latest
+          version: v2.15.0
 
   backend:
     runs-on: ubuntu-latest
@@ -37,18 +39,32 @@ jobs:
       # -p 1 保留：避免多个包同时创建临时库造成资源峰值。
       - run: go test -tags=integration -p 1 ./...
 
-  # M4 风险前置：tree-sitter 绑定依赖 cgo，先用独立模块冒烟验证（不影响主模块构建）
-  cgo-smoke:
+  # PostgreSQL 真库集成测试：迁移校验和、向量维度隔离、关键词一路的 pg_trgm 行为等
+  # 只在真库上成立；SQLite 路径与生产 SQL 是两套实现，必须分别验证。
+  postgres:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: woodpecker
+          POSTGRES_PASSWORD: woodpecker
+          POSTGRES_DB: woodpecker_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U woodpecker -d woodpecker_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: tools/cgo-smoke/go.mod
-      - run: go build ./...
-        working-directory: tools/cgo-smoke
-      - run: go run .
-        working-directory: tools/cgo-smoke
+          go-version-file: go.mod
+      - run: go test -tags=integration -p 1 -count=1 ./...
+        env:
+          TEST_DSN: postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_test?sslmode=disable
 
   # 前端：类型检查 + ESLint + 单测 + 生产构建（M8 起生效）
   web:

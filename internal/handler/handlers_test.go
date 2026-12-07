@@ -36,6 +36,7 @@ type hEnv struct {
 	chatSearch   *fakeChatSearchH
 	feedbackRepo *testutil.FakeFeedbackRepo
 	avatars      *testutil.FakeAvatarRepo
+	flagStore    *fakeFlagStore
 }
 
 // fakeFlagStore 功能开关内存存储（P1 路由/权限测试）。
@@ -78,6 +79,7 @@ func setup(t *testing.T) *hEnv {
 	docQueue := &testutil.FakeQueue{}
 	docSvc := service.NewDocumentService(docDocs, env.Settings, &testutil.FakeCipher{}, docQueue, env.AuditSvc)
 	docSvc.SetUploadDir(t.TempDir())
+	docSvc.SetFetchChecker(testutil.AllowAllTargets{}) // 用例里的地址是占位值，不触发 DNS 解析
 	// M5：检索 handler（fake 存储与配置/向量化）
 	searchStore := &fakeSearchHandlerStore{}
 	searchSvc := service.NewSearchService(searchStore, &fakeSearchResolverHandler{}, &fakeSearchEmbedderHandler{}, nil)
@@ -89,6 +91,10 @@ func setup(t *testing.T) *hEnv {
 	// M7：系统设置与审计/反馈查询 handler（fake 查询仓储）
 	feedbackRepo := &testutil.FakeFeedbackRepo{}
 	settingsSvc := service.NewSettingsService(env.Settings, env.AuditSvc)
+	flagStore := newFakeFlagStore()
+	settingsSvc.SetFeatureFlagStore(flagStore)
+	flagSvc := service.NewFeatureFlagService(flagStore, env.AuditSvc)
+	env.AuthSvc.SetFeatureFlags(flagSvc.Enabled)
 	adminQuerySvc := service.NewAdminQueryService(env.Audit, feedbackRepo)
 	// 个人资料：sender nil → 邮箱改绑返回「邮件服务未配置」（本套测试覆盖失败路径）
 	avatars := testutil.NewFakeAvatars()
@@ -105,7 +111,7 @@ func setup(t *testing.T) *hEnv {
 		Chat:          handler.NewChatHandler(chatSvc),
 		AdminSettings: handler.NewAdminSettingsHandler(settingsSvc, adminQuerySvc),
 		Profile:       handler.NewProfileHandler(profileSvc),
-		FeatureFlags:  handler.NewFeatureFlagHandler(service.NewFeatureFlagService(newFakeFlagStore(), env.AuditSvc)),
+		FeatureFlags:  handler.NewFeatureFlagHandler(flagSvc),
 		UserRepo:      env.Users,
 		Issuer:        env.Issuer,
 		KBLookup:      env.KBs,
@@ -118,7 +124,7 @@ func setup(t *testing.T) *hEnv {
 	})
 	ts := httptest.NewServer(router)
 	t.Cleanup(ts.Close)
-	return &hEnv{ts: ts, env: env, mcTester: mcTester, mcRepo: mcRepo, docDocs: docDocs, docQueue: docQueue, docSvc: docSvc, searchStore: searchStore, chatStore: chatStore, chatStream: chatStream, chatSearch: chatSearch, feedbackRepo: feedbackRepo, avatars: avatars}
+	return &hEnv{ts: ts, env: env, mcTester: mcTester, mcRepo: mcRepo, docDocs: docDocs, docQueue: docQueue, docSvc: docSvc, searchStore: searchStore, chatStore: chatStore, chatStream: chatStream, chatSearch: chatSearch, feedbackRepo: feedbackRepo, avatars: avatars, flagStore: flagStore}
 }
 
 // postMultipart 提交 multipart/form-data（files[] 字段）。
@@ -253,15 +259,18 @@ func TestAuthHandlerFlows(t *testing.T) {
 	assert.Equal(t, 403, sc)
 	assert.Equal(t, "AUTH_005", jcode(t, body))
 
-	// 管理员建用户
-	sc, body = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "dev01"})
+	// 管理员建用户（root 是旧注册兼容出的 sysadmin，业务接口需切换为平台管理员）
+	h.env.Users.Mutate("root", func(u *model.User) { u.AdminRole = model.UserRoleTenantAdmin })
+	_, body = post(t, h.ts, "/api/v1/auth/login", "", map[string]any{"username": "root", "password": "password8"})
+	rootToken, _ = body["token"].(string)
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "dev01"})
 	assert.Equal(t, 201, sc)
 	initial, _ := body["initial_password"].(string)
 	require.NotEmpty(t, initial)
 	uid64 := int64(body["id"].(float64))
 
 	// 未登录访问管理端点 → 401
-	sc, _ = get(t, h.ts, "/api/v1/admin/users", "")
+	sc, _ = get(t, h.ts, "/api/v1/admin/platform/users", "")
 	assert.Equal(t, 401, sc)
 
 	// 非管理员 → 403
@@ -275,12 +284,12 @@ func TestAuthHandlerFlows(t *testing.T) {
 	assert.Equal(t, 403, sc)
 	assert.Equal(t, "AUTH_07", jcode(t, body))
 
-	sc, body = get(t, h.ts, "/api/v1/admin/users", devToken)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users", devToken)
 	assert.Equal(t, 403, sc)
 	assert.Equal(t, "FORBIDDEN", jcode(t, body))
 
 	// 用户列表（管理员）→ 分页信封
-	sc, body = get(t, h.ts, "/api/v1/admin/users?q=dev&status=1&page=1&page_size=10", rootToken)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users?q=dev&status=1&page=1&page_size=10", rootToken)
 	assert.Equal(t, 200, sc)
 	assert.InDelta(t, 1, body["total"], 0.001)
 
@@ -294,7 +303,7 @@ func TestAuthHandlerFlows(t *testing.T) {
 	assert.Equal(t, 200, sc, body)
 
 	// 旧 token 失效 → 401 AUTH_004
-	sc, body = get(t, h.ts, "/api/v1/admin/users", devToken)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users", devToken)
 	assert.Equal(t, 401, sc)
 	assert.Equal(t, "AUTH_004", jcode(t, body))
 
@@ -307,50 +316,79 @@ func TestAuthHandlerFlows(t *testing.T) {
 
 func TestAdminUserHandlerFlows(t *testing.T) {
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	rootID := int64(body["user_id"].(float64))
 
 	// PATCH 非法 id → 404
-	sc, body := patch(t, h.ts, "/api/v1/admin/users/abc", rootToken, map[string]any{"status": 1})
+	sc, body := patch(t, h.ts, "/api/v1/admin/platform/users/abc", rootToken, map[string]any{"status": 1})
 	assert.Equal(t, 404, sc)
 	assert.Equal(t, "NOT_FOUND", jcode(t, body))
 
 	// PATCH 非法 status → 422 VALIDATION_FAILED
-	sc, body = patch(t, h.ts, "/api/v1/admin/users/1", rootToken, map[string]any{"status": 3})
+	sc, body = patch(t, h.ts, "/api/v1/admin/platform/users/1", rootToken, map[string]any{"status": 3})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "VALIDATION_FAILED", jcode(t, body))
 
 	// PATCH 非法 body → 422
-	sc, _ = patch(t, h.ts, "/api/v1/admin/users/1", rootToken, "not-json")
+	sc, _ = patch(t, h.ts, "/api/v1/admin/platform/users/1", rootToken, "not-json")
 	_ = sc
 	// 重置密码：目标不存在 → 404
-	sc, body = post(t, h.ts, "/api/v1/admin/users/999/reset-password", rootToken, nil)
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users/999/reset-password", rootToken, nil)
 	assert.Equal(t, 404, sc)
 	assert.Equal(t, "NOT_FOUND", jcode(t, body))
 
 	// 正常重置（目标是新建用户，不能重置自己——否则当前 token 失效）
-	sc, body = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "staff"})
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "staff"})
 	require.Equal(t, 201, sc, body)
 	staffID := int64(body["id"].(float64))
-	sc, body = post(t, h.ts, "/api/v1/admin/users/"+i64(staffID)+"/reset-password", rootToken, nil)
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users/"+i64(staffID)+"/reset-password", rootToken, nil)
 	assert.Equal(t, 200, sc)
 	assert.NotEmpty(t, body["initial_password"])
 
 	// 禁用自己 → USER_002
-	sc, body = patch(t, h.ts, "/api/v1/admin/users/"+i64(rootID), rootToken, map[string]any{"status": 2})
+	sc, body = patch(t, h.ts, "/api/v1/admin/platform/users/"+i64(rootID), rootToken, map[string]any{"status": 2})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "USER_002", jcode(t, body))
 
 	// 降级唯一管理员 → USER_003
-	sc, body = patch(t, h.ts, "/api/v1/admin/users/"+i64(rootID), rootToken, map[string]any{"is_admin": false})
+	sc, body = patch(t, h.ts, "/api/v1/admin/platform/users/"+i64(rootID), rootToken, map[string]any{"is_admin": false})
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "USER_003", jcode(t, body))
 
 	// 重名创建 → 409
-	sc, body = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "root"})
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "root"})
 	assert.Equal(t, 409, sc)
 	assert.Equal(t, "USER_001", jcode(t, body))
+}
+
+// registerTenantAdminForTest 创建测试用平台管理员并返回登录响应。
+// 旧注册接口在测试环境仍保留“首个用户为管理员”的兼容行为，但其角色为 sysadmin；
+// 需要调用用户/模型/反馈等业务管理接口的夹具必须显式使用 tenant_admin。
+func registerTenantAdminForTest(t *testing.T, h *hEnv) map[string]any {
+	t.Helper()
+	const (
+		username = "root"
+		password = "password8"
+	)
+	sc, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{
+		"username": username, "password": password,
+	})
+	require.Equal(t, 201, sc, body)
+	user := h.env.Users.Snapshot(username)
+	require.NotNil(t, user)
+	h.env.Users.Mutate(username, func(u *model.User) {
+		u.AdminRole = model.UserRoleTenantAdmin
+		u.IsAdmin = true
+	})
+	token := loginToken(t, h.ts, username, password)
+	require.NotEmpty(t, token)
+	return map[string]any{
+		"token":    token,
+		"user_id":  float64(user.ID),
+		"role":     float64(model.UserRoleTenantAdmin),
+		"username": username,
+	}
 }
 
 func i64(v int64) string { return strconv.FormatInt(v, 10) }
@@ -381,48 +419,48 @@ func TestAuthBindFailures(t *testing.T) {
 // TestAdminListPaginationBounds 管理员列表分页参数归一化（边界值）。
 func TestAdminListPaginationBounds(t *testing.T) {
 	h := setup(t)
-	_, _ = post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	registerTenantAdminForTest(t, h)
 	token := loginToken(t, h.ts, "root", "password8")
 
 	// page=0 / page_size 超上限 101 → 归一化 page=1、page_size=20
-	sc, body := get(t, h.ts, "/api/v1/admin/users?page=0&page_size=101", token)
+	sc, body := get(t, h.ts, "/api/v1/admin/platform/users?page=0&page_size=101", token)
 	assert.Equal(t, 200, sc)
 	assert.InDelta(t, 1, body["page"], 0.001)
 	assert.InDelta(t, 20, body["page_size"], 0.001)
 
 	// 非数字 / 负数 → 归一化
-	sc, body = get(t, h.ts, "/api/v1/admin/users?page=abc&page_size=xyz", token)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users?page=abc&page_size=xyz", token)
 	assert.Equal(t, 200, sc)
 	assert.InDelta(t, 1, body["page"], 0.001)
 	assert.InDelta(t, 20, body["page_size"], 0.001)
-	sc, _ = get(t, h.ts, "/api/v1/admin/users?page=-5&page_size=0", token)
+	sc, _ = get(t, h.ts, "/api/v1/admin/platform/users?page=-5&page_size=0", token)
 	assert.Equal(t, 200, sc)
 
 	// 合法上限：page_size=100 透传
-	sc, body = get(t, h.ts, "/api/v1/admin/users?page=2&page_size=100", token)
+	sc, body = get(t, h.ts, "/api/v1/admin/platform/users?page=2&page_size=100", token)
 	assert.Equal(t, 200, sc)
 	assert.InDelta(t, 2, body["page"], 0.001)
 	assert.InDelta(t, 100, body["page_size"], 0.001)
 
 	// status 非法值不报错（0=不过滤）
-	sc, _ = get(t, h.ts, "/api/v1/admin/users?status=abc", token)
+	sc, _ = get(t, h.ts, "/api/v1/admin/platform/users?status=abc", token)
 	assert.Equal(t, 200, sc)
 }
 
 // TestAdminBindFailures 创建用户与重置密码的绑定失败分支。
 func TestAdminBindFailures(t *testing.T) {
 	h := setup(t)
-	_, _ = post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	registerTenantAdminForTest(t, h)
 	token := loginToken(t, h.ts, "root", "password8")
 
 	// 创建用户：非 JSON / 缺用户名 → 422 请求校验
-	sc, body := post(t, h.ts, "/api/v1/admin/users", token, "not-json")
+	sc, body := post(t, h.ts, "/api/v1/admin/platform/users", token, "not-json")
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "VALIDATION_FAILED", jcode(t, body))
-	sc, _ = post(t, h.ts, "/api/v1/admin/users", token, map[string]any{})
+	sc, _ = post(t, h.ts, "/api/v1/admin/platform/users", token, map[string]any{})
 	assert.Equal(t, 422, sc)
 
 	// 重置密码：目标用户不存在 → 404
-	sc, _ = post(t, h.ts, "/api/v1/admin/users/9999/reset-password", token, nil)
+	sc, _ = post(t, h.ts, "/api/v1/admin/platform/users/9999/reset-password", token, nil)
 	assert.Equal(t, 404, sc)
 }

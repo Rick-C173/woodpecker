@@ -24,15 +24,54 @@ import (
 	"woodpecker/internal/jwt"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/mail"
+	"woodpecker/internal/model"
 	oidcpkg "woodpecker/internal/oidc"
 	"woodpecker/internal/repo"
 	"woodpecker/internal/service"
+)
+
+const (
+	sysAdminRole    = model.UserRoleSysAdmin
+	tenantAdminRole = model.UserRoleTenantAdmin
 )
 
 type env struct {
 	ts     *httptest.Server
 	issuer *jwt.Issuer
 	db     *gormDB
+}
+
+// registerAdmin 创建集成测试管理员。旧注册夹具产生的首个管理员默认 sysadmin；
+// 业务接口（用户/邀请/组/模型/反馈）需要 tenant_admin 时显式更新角色并重新登录。
+func (e *env) registerAdmin(t *testing.T, username, password string, role int16) string {
+	t.Helper()
+	if e.count(t, "SELECT count(*) FROM users") == 0 {
+		sc, body := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{
+			"username": username, "password": password,
+		})
+		require.Equal(t, 201, sc, body)
+	} else {
+		// 注册关闭后，测试夹具仍可直接准备第二个管理员；不通过被保护的管理 API 递归造账号。
+		hash, err := crypto.HashPassword(password)
+		require.NoError(t, err)
+		u := &model.User{
+			Username: username, PasswordHash: hash, AdminRole: role, IsAdmin: role != 0,
+			Status: model.UserStatusActive,
+		}
+		require.NoError(t, e.db.Create(u).Error)
+	}
+	if role != 0 {
+		require.NoError(t, e.db.Exec(
+			"UPDATE users SET admin_role = ?, is_admin = TRUE WHERE username = ?", role, username,
+		).Error)
+	}
+	sc, body := e.call(t, "POST", "/api/v1/auth/login", "", map[string]any{
+		"username": username, "password": password,
+	})
+	require.Equal(t, 200, sc, body)
+	token, _ := body["token"].(string)
+	require.NotEmpty(t, token)
+	return token
 }
 
 func setup(t *testing.T) *env {
@@ -46,6 +85,8 @@ func setup(t *testing.T) *env {
 	settings := repo.NewSettingRepo(db)
 	issuer := jwt.NewIssuer(cfg.JWTSecret, time.Hour)
 	authSvc := service.NewAuthService(users, settings, auditSvc, issuer)
+	// 仅集成测试保留旧的“零用户首注册为管理员”夹具；生产组合根始终关闭该行为。
+	authSvc.SetAllowFirstUserAdmin(true)
 	adminSvc := service.NewUserAdminService(users, auditSvc)
 	kbs := repo.NewKBRepo(db)
 	kbSvc := service.NewKBService(kbs, auditSvc)
@@ -143,6 +184,15 @@ func code(t *testing.T, body map[string]any) string {
 
 func i64(v int64) string { return strconv.FormatInt(v, 10) }
 
+// userID 按登录名查询用户 ID（角色更新后原注册响应不再包含最新角色时使用）。
+func (e *env) userID(t *testing.T, username string) int64 {
+	t.Helper()
+	var id int64
+	require.NoError(t, e.db.Raw("SELECT id FROM users WHERE username = ?", username).Scan(&id).Error)
+	require.NotZero(t, id)
+	return id
+}
+
 func (e *env) count(t *testing.T, sql string, args ...any) int64 {
 	t.Helper()
 	var n int64
@@ -159,6 +209,11 @@ func TestM1Acceptance(t *testing.T) {
 	assert.Equal(t, true, sb["is_admin"], sb)
 	rootToken, _ := sb["token"].(string)
 	rootID := int64(sb["user_id"].(float64))
+	// 用户管理归平台管理员；首注册夹具默认 sysadmin，这里按真实矩阵切换后重新登录。
+	require.NoError(t, e.db.Exec("UPDATE users SET admin_role = ? WHERE id = ?", model.UserRoleTenantAdmin, rootID).Error)
+	sc, sb = e.call(t, "POST", "/api/v1/auth/login", "", map[string]any{"username": "root", "password": "password8"})
+	require.Equal(t, http.StatusOK, sc, sb)
+	rootToken, _ = sb["token"].(string)
 
 	// 2. 之后注册关闭 → AUTH_005
 	sc, sb = e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "x", "password": "password8"})
@@ -166,14 +221,14 @@ func TestM1Acceptance(t *testing.T) {
 	assert.Equal(t, "AUTH_005", code(t, sb))
 
 	// 3. 管理员创建用户 → 一次性初始密码 + 强制改密
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "alice"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "alice"})
 	require.Equal(t, http.StatusCreated, sc, sb)
 	initialPw, _ := sb["initial_password"].(string)
 	require.NotEmpty(t, initialPw)
 	aliceID := int64(sb["id"].(float64))
 
 	// 4. USER_001 重名
-	sc, sb = e.call(t, "POST", "/api/v1/admin/users", rootToken, map[string]any{"username": "alice"})
+	sc, sb = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "alice"})
 	assert.Equal(t, http.StatusConflict, sc)
 	assert.Equal(t, "USER_001", code(t, sb))
 
@@ -192,7 +247,7 @@ func TestM1Acceptance(t *testing.T) {
 	sc, sb = e.call(t, "POST", "/api/v1/auth/password", aliceToken1, map[string]any{"old_password": initialPw, "new_password": "newpass99"})
 	require.Equal(t, http.StatusOK, sc, sb)
 	aliceToken2, _ := sb["token"].(string)
-	sc, sb = e.call(t, "GET", "/api/v1/admin/users", aliceToken1, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/users", aliceToken1, nil)
 	assert.Equal(t, http.StatusUnauthorized, sc)
 	assert.Equal(t, "AUTH_004", code(t, sb))
 	// 旧密码再登录 → AUTH_001
@@ -205,29 +260,29 @@ func TestM1Acceptance(t *testing.T) {
 	assert.Equal(t, "AUTH_006", code(t, sb))
 
 	// 9. 非管理员访问管理端点 → 403
-	sc, sb = e.call(t, "GET", "/api/v1/admin/users", aliceToken2, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/users", aliceToken2, nil)
 	assert.Equal(t, http.StatusForbidden, sc)
 	assert.Equal(t, "FORBIDDEN", code(t, sb))
 
 	// 10. 禁用 alice → 下一个请求 401 AUTH_003
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(aliceID), rootToken, map[string]any{"status": 2})
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(aliceID), rootToken, map[string]any{"status": 2})
 	require.Equal(t, http.StatusOK, sc, sb)
-	sc, sb = e.call(t, "GET", "/api/v1/admin/users", aliceToken2, nil)
+	sc, sb = e.call(t, "GET", "/api/v1/admin/platform/users", aliceToken2, nil)
 	assert.Equal(t, http.StatusUnauthorized, sc)
 	assert.Equal(t, "AUTH_003", code(t, sb))
 
 	// 11. USER_002 不能禁用自己
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(rootID), rootToken, map[string]any{"status": 2})
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(rootID), rootToken, map[string]any{"status": 2})
 	assert.Equal(t, http.StatusUnprocessableEntity, sc)
 	assert.Equal(t, "USER_002", code(t, sb))
 
 	// 12. USER_003 最后一个管理员不可降级
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(rootID), rootToken, map[string]any{"is_admin": false})
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(rootID), rootToken, map[string]any{"is_admin": false})
 	assert.Equal(t, http.StatusUnprocessableEntity, sc)
 	assert.Equal(t, "USER_003", code(t, sb))
 
 	// 13. 锁定：先重新启用 alice（步骤 10 已禁用），再连错 5 次 → AUTH_002
-	sc, sb = e.call(t, "PATCH", "/api/v1/admin/users/"+i64(aliceID), rootToken, map[string]any{"status": 1})
+	sc, sb = e.call(t, "PATCH", "/api/v1/admin/platform/users/"+i64(aliceID), rootToken, map[string]any{"status": 1})
 	require.Equal(t, http.StatusOK, sc, sb)
 	for i := 0; i < 5; i++ {
 		_, _ = e.call(t, "POST", "/api/v1/auth/login", "", map[string]any{"username": "alice", "password": "wrong-pass"})

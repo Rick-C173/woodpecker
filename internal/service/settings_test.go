@@ -24,6 +24,8 @@ func TestSettingsUpdateAudit(t *testing.T) {
 	fake := &testutil.FakeSettingRepo{Vals: map[string]bool{}}
 	env := testutil.NewTestEnv(t, nil)
 	svc := service.NewSettingsService(fake, env.AuditSvc)
+	flags := newFakeFeatureFlagStore()
+	svc.SetFeatureFlagStore(flags)
 	ctx := context.Background()
 
 	// 自助注册开启 + 排除规则自定义
@@ -37,8 +39,9 @@ func TestSettingsUpdateAudit(t *testing.T) {
 	assert.True(t, v.ExclusionCustom)
 	assert.Equal(t, []string{"*.secret", "drafts/"}, v.ExclusionRules, "清洗空白项与首尾空白")
 
-	// 每项一次 setting.update 审计
-	assert.Equal(t, 2, env.Audit.CountAction("setting.update"))
+	// 排除规则记 setting.update；自助注册统一记 feature_flag.update。
+	assert.Equal(t, 1, env.Audit.CountAction("setting.update"))
+	assert.Equal(t, 1, env.Audit.CountAction("feature_flag.update"))
 
 	// 空清单恢复默认
 	empty := []string{}

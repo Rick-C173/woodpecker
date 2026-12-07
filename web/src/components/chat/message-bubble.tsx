@@ -38,6 +38,8 @@ export interface MessageBubbleProps {
   onRevokeFeedback: (messageId: number) => void;
   /** 流式进行中（禁用重新生成/点踩） */
   busy: boolean;
+  /** feedback 功能开关；关闭时隐藏点踩与历史反馈 */
+  feedbackEnabled?: boolean;
 }
 
 /** 引用 chip：[n] file_path:lines（url 类型取 heading/source 域名）。 */
@@ -108,6 +110,7 @@ export function MessageBubble({
   onFeedback,
   onRevokeFeedback,
   busy,
+  feedbackEnabled = true,
 }: MessageBubbleProps) {
   const isUser = message.role === 'user';
   const streaming = overriding?.streaming ?? false;
@@ -135,7 +138,7 @@ export function MessageBubble({
     }
     return links;
   }, [drawerCitations, kbId]);
-  const feedback = message.feedback ?? null;
+  const feedback = feedbackEnabled ? (message.feedback ?? null) : null;
 
   if (isUser) {
     return (
@@ -212,7 +215,7 @@ export function MessageBubble({
               'group-hover:opacity-100 focus-within:opacity-100',
             )}
           >
-            {feedback ? (
+            {!feedbackEnabled ? null : feedback ? (
               <>
                 <span
                   className="inline-flex items-center gap-1 text-[var(--muted-foreground)]"

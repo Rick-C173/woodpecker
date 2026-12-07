@@ -16,7 +16,7 @@ type fakeSearchHandlerStore struct {
 	hits []repo.SearchHit
 }
 
-func (f *fakeSearchHandlerStore) HybridSearch(context.Context, int64, []float32, string, int, int64) ([]repo.SearchHit, error) {
+func (f *fakeSearchHandlerStore) HybridSearch(context.Context, int64, []float32, string, int, int64, repo.SearchThresholds) ([]repo.SearchHit, error) {
 	return f.hits, nil
 }
 
@@ -41,7 +41,7 @@ func TestSearchAPIFlows(t *testing.T) {
 		{ChunkID: 31, DocumentID: 12, FilePath: strPtrH("internal/middleware/ratelimit.go"), LineStart: intptr(20), LineEnd: intptr(48), Content: "限流实现", Score: 0.0317},
 	}
 
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	require.NotEmpty(t, rootToken)
 	sc, body := post(t, h.ts, "/api/v1/kbs", rootToken, map[string]any{"name": "检索库"})
@@ -78,13 +78,13 @@ func TestSearchAPIFlows(t *testing.T) {
 
 func TestSearchNotMemberInvisible(t *testing.T) {
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	_, kbBody := post(t, h.ts, "/api/v1/kbs", rootToken, map[string]any{"name": "私密库"})
 	kbID := int64(kbBody["id"].(float64))
 
 	// 非成员 → 404（KBAccess 不可见原则）
-	_, _ = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "guest", "password": "guest-pass-1"})
+	_, _ = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "guest", "password": "guest-pass-1"})
 	guestToken := loginReadyToken(t, h.ts, "guest", "guest-pass-1", "guest-pass-2")
 	sc, _ := get(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/search?q=x", guestToken)
 	assert.Equal(t, 404, sc)

@@ -1,6 +1,7 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"woodpecker/internal/model"
+	"woodpecker/internal/service"
 )
 
 func jsonOf(v any) string {
@@ -28,12 +30,12 @@ func TestMCKBRerankConfig(t *testing.T) {
 	kbID := int64(body["id"].(float64))
 
 	// 建 rerank 服务与条目
-	sc, body = post(t, h.ts, "/api/v1/admin/model-services", token, map[string]any{
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/model-services", token, map[string]any{
 		"name": "rerank-svc", "base_url": "https://8.8.8.8/v1", "api_key": "sk-r",
 	})
 	require.Equal(t, 201, sc, body)
 	svcID := int64(body["id"].(float64))
-	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/model-entries", token, map[string]any{
 		"service_id": svcID, "purpose": "rerank", "model_name": "bge-reranker", "is_default": true,
 	})
 	require.Equal(t, 201, sc, body)
@@ -63,7 +65,7 @@ func TestMCKBRerankConfig(t *testing.T) {
 	assert.Nil(t, body["rerank_entry_id"])
 
 	// 非 rerank 条目 → 422
-	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/model-entries", token, map[string]any{
 		"service_id": svcID, "purpose": "chat", "model_name": "chat-x",
 	})
 	require.Equal(t, 201, sc, body)
@@ -81,12 +83,12 @@ func TestMCKBEmbeddingConfig(t *testing.T) {
 	require.Equal(t, 201, sc, body)
 	kbID := int64(body["id"].(float64))
 
-	sc, body = post(t, h.ts, "/api/v1/admin/model-services", token, map[string]any{
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/model-services", token, map[string]any{
 		"name": "embed-svc", "base_url": "https://8.8.8.8/v1", "api_key": "sk-e",
 	})
 	require.Equal(t, 201, sc, body)
 	svcID := int64(body["id"].(float64))
-	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/model-entries", token, map[string]any{
 		"service_id": svcID, "purpose": "embedding", "model_name": "bge-m3", "is_default": true,
 		"params": map[string]any{"dimensions": 1024},
 	})
@@ -106,15 +108,20 @@ func TestMCKBEmbeddingConfig(t *testing.T) {
 	require.Equal(t, 200, sc, body)
 	assert.Equal(t, entryID, int64(body["embedding_entry_id"].(float64)))
 
-	// 维度非法 → 422
-	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
-		"service_id": svcID, "purpose": "embedding", "model_name": "bad-dim",
+	// 768 维可用于知识库级覆盖；0 维在模型条目创建时即拒绝。
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "embedding", "model_name": "bge-768",
 		"params": map[string]any{"dimensions": 768},
 	})
 	require.Equal(t, 201, sc, body)
 	badID := int64(body["id"].(float64))
-	sc, _ = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"embedding_entry_id": badID})
-	assert.Equal(t, 422, sc)
+	sc, body = do(t, h.ts, http.MethodPatch, base, token, map[string]any{"embedding_entry_id": badID})
+	require.Equal(t, 200, sc, body)
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/model-entries", token, map[string]any{
+		"service_id": svcID, "purpose": "embedding", "model_name": "bad-dim",
+		"params": map[string]any{"dimensions": 0},
+	})
+	assert.Equal(t, 422, sc, body)
 
 	// 全库重建：仅 ready 文档入队
 	h.docDocs.SeedDoc(kbID, model.DocTypeGit, model.DocStatusReady)
@@ -131,12 +138,12 @@ func TestMCChatModelsUserFlow(t *testing.T) {
 	token := h.rootToken
 
 	// 管理员配置系统对话模型
-	sc, body := post(t, h.ts, "/api/v1/admin/model-services", token, map[string]any{
+	sc, body := post(t, h.ts, "/api/v1/admin/platform/model-services", token, map[string]any{
 		"name": "系统服务", "base_url": "https://8.8.8.8/v1", "api_key": "sk-sys",
 	})
 	require.Equal(t, 201, sc, body)
 	svcID := int64(body["id"].(float64))
-	sc, body = post(t, h.ts, "/api/v1/admin/model-entries", token, map[string]any{
+	sc, body = post(t, h.ts, "/api/v1/admin/platform/model-entries", token, map[string]any{
 		"service_id": svcID, "purpose": "chat", "model_name": "sys-chat", "is_default": true,
 	})
 	require.Equal(t, 201, sc, body)
@@ -198,12 +205,19 @@ func TestMCChatModelsUserFlow(t *testing.T) {
 	require.Equal(t, 200, sc, body)
 	mine, _ = body["mine"].([]any)
 	assert.Empty(t, mine)
+
+	// 关闭 model_selection：目录与私有模型管理均由后端强制 403。
+	require.NoError(t, h.flagStore.Upsert(context.Background(), service.FeatureModelSelect, false, 1))
+	sc, _ = get(t, h.ts, "/api/v1/chat-models", token)
+	assert.Equal(t, http.StatusForbidden, sc)
+	sc, _ = get(t, h.ts, "/api/v1/me/chat-models", token)
+	assert.Equal(t, http.StatusForbidden, sc)
 }
 
 func mcSetupHandler(t *testing.T) *hEnv {
 	t.Helper()
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	require.NotEmpty(t, rootToken)
 	h.rootToken = rootToken
@@ -213,7 +227,7 @@ func mcSetupHandler(t *testing.T) *hEnv {
 // TestMCAdminFlows 模型服务配置全链路（FR-12）。
 func TestMCAdminFlows(t *testing.T) {
 	h := mcSetupHandler(t)
-	base := "/api/v1/admin"
+	base := "/api/v1/admin/platform"
 
 	// 未登录 → 401
 	sc, body := get(t, h.ts, base+"/model-services", "")
@@ -337,7 +351,7 @@ func TestMCAdminFlows(t *testing.T) {
 	assert.Equal(t, "MODEL_002", jcode(t, body))
 
 	// 普通用户访问 → 403（由 Admin 中间件拦截）
-	_, _ = post(t, h.ts, "/api/v1/admin/users", h.rootToken, map[string]any{"username": "dev", "password": "dev-pass-123"})
+	_, _ = post(t, h.ts, "/api/v1/admin/platform/users", h.rootToken, map[string]any{"username": "dev", "password": "dev-pass-123"})
 	devToken := loginReadyToken(t, h.ts, "dev", "dev-pass-123", "dev-pass-456")
 	sc, body = get(t, h.ts, base+"/model-services", devToken)
 	assert.Equal(t, 403, sc)
@@ -385,7 +399,7 @@ func TestMCAdminFlows(t *testing.T) {
 // TestMCRepoErrorToHTTP 存储层错误 → 500 INTERNAL（不泄露内部细节）。
 func TestMCRepoErrorToHTTP(t *testing.T) {
 	h := mcSetupHandler(t)
-	base := "/api/v1/admin"
+	base := "/api/v1/admin/platform"
 	boom := errors.New("db down")
 
 	h.mcRepo.ErrOnList = boom

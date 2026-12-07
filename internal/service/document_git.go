@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"woodpecker/internal/model"
+	"woodpecker/internal/rag"
 )
 
 // 凭证类型（API设计.md §5 / 数据库设计.md §3.2：credential = {"kind","secret"}）。
@@ -66,6 +67,9 @@ func (s *DocumentService) CreateGit(ctx context.Context, actorID, kbID int64, re
 	if !strings.HasPrefix(repoURL, "http://") && !strings.HasPrefix(repoURL, "https://") &&
 		!strings.HasPrefix(repoURL, "git@") && !strings.HasPrefix(repoURL, "ssh://") {
 		return nil, NewServiceError(CodeValidation, "repo_url 必须是 http(s)、ssh:// 或 git@ 形式")
+	}
+	if err := s.checkFetchTarget(ctx, rag.GitHost(repoURL)); err != nil {
+		return nil, err
 	}
 	if gitRef != "" && len(gitRef) > 200 {
 		return nil, NewServiceError(CodeValidation, "git_ref 不超过 200 字符")
@@ -142,9 +146,9 @@ func (s *DocumentService) RotateWebhookSecret(ctx context.Context, actorID, kbID
 	if err != nil {
 		return "", fmt.Errorf("加密 webhook secret: %w", err)
 	}
-	d.WebhookSecret = enc
-	d.UpdatedAt = s.now()
-	if err := s.docs.SaveDocument(ctx, d); err != nil {
+	if err := s.docs.UpdateDocumentColumns(ctx, d.ID, map[string]any{
+		"webhook_secret": enc, "updated_at": s.now(),
+	}); err != nil {
 		return "", err
 	}
 	s.audit.Record(ctx, &actorID, "document.webhook_rotate", "document", &d.ID,
@@ -179,6 +183,10 @@ func (s *DocumentService) HandleWebhook(ctx context.Context, kbID, docID int64, 
 // AutoSyncAll 定时同步扫描入口（worker 周期调用）：遍历 auto_sync 的 git 文档，
 // 逐个幂等入队增量 sync；有运行中任务的跳过（计数返回，单个失败不中断整批）。
 func (s *DocumentService) AutoSyncAll(ctx context.Context) (enqueued, skipped int) {
+	if s.autoSyncEnabled != nil && !s.autoSyncEnabled(ctx) {
+		slog.Info("auto_sync 功能开关已关闭，跳过本轮 Git 定时同步")
+		return 0, 0
+	}
 	docs, err := s.docs.ListAutoSyncDocs(ctx)
 	if err != nil {
 		slog.Error("定时同步扫描失败", "err", err)

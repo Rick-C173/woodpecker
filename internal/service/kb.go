@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"woodpecker/internal/blobstore"
 	"woodpecker/internal/model"
 	"woodpecker/internal/repo"
 )
@@ -70,10 +72,18 @@ type KBService struct {
 	kbs   KBRepo
 	audit *AuditService
 	now   func() time.Time
+	docs  DocRepo
+	blobs blobstore.Store
 }
 
 func NewKBService(kbs KBRepo, audit *AuditService) *KBService {
 	return &KBService{kbs: kbs, audit: audit, now: time.Now}
+}
+
+// SetDocumentCleanup 注入文档仓储与上传暂存存储，删库后清理各文档的 Blob 前缀。
+// nil 时保持最小测试装配行为；生产组合根必须注入。
+func (s *KBService) SetDocumentCleanup(docs DocRepo, blobs blobstore.Store) {
+	s.docs, s.blobs = docs, blobs
 }
 
 // SetClock 注入时钟（测试用）。
@@ -325,8 +335,27 @@ func (s *KBService) Delete(ctx context.Context, actorID, kbID int64, ip string) 
 		}
 		return err
 	}
+	// 先列出文档 ID：数据库级联删除后无法再枚举。Blob 清理是尽力而为的副作用，
+	// 不能让存储故障把已提交的删库伪装成失败；残留可由运维按 kbID 前缀清理。
+	var docIDs []int64
+	if s.docs != nil {
+		ids, lerr := s.docs.ListDocumentIDsByKB(ctx, kbID)
+		if lerr != nil {
+			slog.Warn("删库前枚举文档失败，跳过上传文件清理", "kb_id", kbID, "err", lerr)
+		} else {
+			docIDs = ids
+		}
+	}
 	if err := s.kbs.Delete(ctx, kbID); err != nil {
 		return err
+	}
+	if s.blobs != nil {
+		cleanupCtx := context.WithoutCancel(ctx)
+		for _, docID := range docIDs {
+			if derr := s.blobs.DeleteDoc(cleanupCtx, kbID, docID); derr != nil {
+				slog.Warn("删库后清理上传暂存失败", "kb_id", kbID, "doc_id", docID, "err", derr)
+			}
+		}
 	}
 	s.audit.Record(ctx, &actorID, "kb.delete", "kb", &kbID,
 		map[string]any{"name": kb.Name}, ip)

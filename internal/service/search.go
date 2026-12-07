@@ -21,9 +21,19 @@ const (
 	searchMaxPer      = 100
 )
 
+// 模型条目 params 里的检索阈值项。阈值不全局写死：不同向量模型的相似度分布不同
+// （bge-m3 实测无关内容余弦相似度 0.29～0.41、相关内容 0.68），要按模型用自己的语料校准。
+const (
+	// paramMinSimilarity 向量模型条目：向量命中的余弦相似度下限（0～1）；未配置用存储层缺省（0.15）。
+	paramMinSimilarity = "min_similarity"
+	// paramMinRelevance 重排模型条目：重排分数下限，低于它的分块从结果里剔除；未配置不截断。
+	paramMinRelevance = "min_relevance"
+)
+
 // SearchStore 混合检索存储（repo.SearchRepo 满足）。
 type SearchStore interface {
-	HybridSearch(ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int, embeddingEntryID int64) ([]repo.SearchHit, error)
+	HybridSearch(ctx context.Context, kbID int64, queryVec []float32, keyword string, candidates int,
+		embeddingEntryID int64, th repo.SearchThresholds) ([]repo.SearchHit, error)
 }
 
 // SearchConfigResolver 模型配置解析（*ModelConfigService 满足）。
@@ -67,7 +77,8 @@ type SearchItem struct {
 	HeadingPath *string `json:"heading_path"`
 	// 分块内容快照
 	Content string `json:"content"`
-	// 融合得分（RRF，越小越相关）
+	// 融合得分（RRF 倒数排名之和，越大越相关）。仅供排查：rerank 精排后它与展示顺序无关；
+	// 前端按名次展示相关度档位，不展示该分数。
 	Score float64 `json:"score"`
 }
 
@@ -103,9 +114,33 @@ func NewSearchService(store SearchStore, resolver SearchConfigResolver, embedder
 // SetQueryRewriter 注入查询改写器（P1-E；nil=不改写，保持原行为）。
 func (s *SearchService) SetQueryRewriter(r QueryRewriter) { s.rewriter = r }
 
-// Search 检索页：查询向量化 → 混合检索（RRF Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页。
+// SearchTopN 问答引用（M6）：rerank 精排后取 Top-N（PRD R5 引用上限 5）。
+func (s *SearchService) SearchTopN(ctx context.Context, kbID int64, q string, n int) ([]SearchItem, error) {
+	return s.SearchTopNWithHistory(ctx, kbID, q, nil, n)
+}
+
+// SearchTopNWithHistory 问答引用（多轮）：history 为最近几轮问答。追问（「那第二种呢」）
+// 先结合历史改写成独立问题再检索；rerank 也用改写后的独立问题——单句关键词扩展改写
+// 的产物是关键词串，rerank 仍用原问句。
+func (s *SearchService) SearchTopNWithHistory(
+	ctx context.Context, kbID int64, q string, history []ChatTurn, n int,
+) ([]SearchItem, error) {
+	if n <= 0 {
+		n = 5
+	}
+	items, _, err := s.searchAll(ctx, kbID, q, history)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) > n {
+		items = items[:n]
+	}
+	return items, nil
+}
+
+// Search 检索页。
 func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, perPage int) (*SearchResult, error) {
-	items, reranked, err := s.searchAll(ctx, kbID, q)
+	items, reranked, err := s.searchAll(ctx, kbID, q, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -127,23 +162,8 @@ func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, 
 	return &SearchResult{Items: items[start:end], Total: total, Page: page, PageSize: perPage, Reranked: reranked}, nil
 }
 
-// SearchTopN 问答引用（M6）：rerank 精排后取 Top-N（PRD R5 引用上限 5）。
-func (s *SearchService) SearchTopN(ctx context.Context, kbID int64, q string, n int) ([]SearchItem, error) {
-	if n <= 0 {
-		n = 5
-	}
-	items, _, err := s.searchAll(ctx, kbID, q)
-	if err != nil {
-		return nil, err
-	}
-	if len(items) > n {
-		items = items[:n]
-	}
-	return items, nil
-}
-
-// searchAll 公共管道：校验 → 向量化 → 混合检索 → rerank 精排；返回结果集与「是否经过精排」。
-func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]SearchItem, bool, error) {
+// searchAll 公共管道：校验 → 查询改写 → 向量化 → 混合检索 → rerank 精排；返回结果集与「是否经过精排」。
+func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, history []ChatTurn) ([]SearchItem, bool, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return nil, false, NewServiceError(CodeValidation, "查询词 q 不能为空")
@@ -152,13 +172,17 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 		return nil, false, NewServiceError(CodeValidation, "查询词不超过 500 字符")
 	}
 
-	// 查询改写（P1-E）：仅对中文长问句按需触发；失败/超时静默回退原查询，
-	// 不阻断检索。改写结果用于向量化与关键词两路；rerank 仍用用户原问句。
+	// 查询改写（P1-E）：单句改写仅对中文长问句按需触发，产物用于向量化与关键词两路；
+	// 有历史且是追问时改写成独立问题（多轮检索）。失败/超时静默回退原查询，不阻断检索。
 	retrievalQuery := q
+	rerankQuery := q
 	if s.rewriter != nil {
-		rewritten, rerr := s.rewriter.Rewrite(ctx, q)
+		rewritten, rerr := s.rewrite(ctx, q, history)
 		if rerr == nil && rewritten != "" {
 			retrievalQuery = rewritten
+			if rewritten != q && isFollowUpQuery(q) && len(history) > 0 {
+				rerankQuery = rewritten
+			}
 		}
 	}
 
@@ -181,10 +205,15 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 		return nil, false, NewServiceError("INTERNAL", "查询向量化无结果")
 	}
 
-	// 混合检索（DB 侧耗时单独计量；向量化/精排的耗时与失败由 llm.Provider 层埋点覆盖）
+	// 混合检索（DB 侧耗时单独计量；向量化/精排的耗时与失败由 llm.Provider 层埋点覆盖）。
+	// 向量阈值按模型校准（params.min_similarity）：存储层用余弦距离判定，相似度下限换算为距离上限
+	th := repo.SearchThresholds{}
+	if minSim := paramFloatFromJSON(cfg.Params, paramMinSimilarity); minSim > 0 {
+		th.MaxDistance = 1 - minSim
+	}
 	start := time.Now()
 	hits, err := s.store.HybridSearch(
-		ctx, kbID, vecs[0], retrievalQuery, searchCandidates, cfg.EntryID,
+		ctx, kbID, vecs[0], retrievalQuery, searchCandidates, cfg.EntryID, th,
 	)
 	metrics.ObserveStage("search_hybrid", time.Since(start))
 	if err != nil {
@@ -196,7 +225,7 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 	}
 
 	// rerank 精排：库级覆盖 > 全局默认；未配置或调用失败时降级为 RRF 排序（调参笔记 §2）
-	hits, reranked := s.tryRerank(ctx, kbID, q, hits)
+	hits, reranked := s.tryRerank(ctx, kbID, rerankQuery, hits)
 
 	items := make([]SearchItem, 0, len(hits))
 	for _, h := range hits {
@@ -212,6 +241,14 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string) ([]
 		})
 	}
 	return items, reranked, nil
+}
+
+// rewrite 选择改写入口：改写器支持结合历史（追问改写）且带有历史时走多轮入口，否则走单句入口。
+func (s *SearchService) rewrite(ctx context.Context, q string, history []ChatTurn) (string, error) {
+	if cr, ok := s.rewriter.(ContextualQueryRewriter); ok && len(history) > 0 {
+		return cr.RewriteWithContext(ctx, q, history)
+	}
+	return s.rewriter.Rewrite(ctx, q)
 }
 
 // tryRerank 精排重排；rerank 未配置/失败时静默降级（不影响检索可用性），并记录降级指标。
@@ -247,11 +284,23 @@ func (s *SearchService) tryRerank(
 		hit   repo.SearchHit
 		score float64
 	}
-	pairs := make([]scored, len(hits))
+	pairs := make([]scored, 0, len(hits))
 	for i, h := range hits {
-		pairs[i] = scored{hit: h, score: scores[i]}
+		pairs = append(pairs, scored{hit: h, score: scores[i]})
 	}
 	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].score > pairs[j].score })
+	// 分数截断（params.min_relevance）：重排分低的分块不是"排后面"，而是不该作为依据出现。
+	// 不设截断时"没有相关资料"这个状态触发不了，回答能否承认依据不足全看模型是否服从提示词。
+	if floor := paramFloatFromJSON(cfg.Params, paramMinRelevance); floor != 0 {
+		kept := pairs[:0]
+		for _, p := range pairs {
+			if p.score >= floor {
+				kept = append(kept, p)
+			}
+		}
+		pairs = kept
+	}
+	hits = make([]repo.SearchHit, len(pairs))
 	for i, p := range pairs {
 		hits[i] = p.hit
 	}

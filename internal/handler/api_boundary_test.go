@@ -17,7 +17,7 @@ import (
 func newBoundaryEnv(t *testing.T) (*hEnv, string) {
 	t.Helper()
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	token, _ := body["token"].(string)
 	require.NotEmpty(t, token)
 	return h, token
@@ -27,7 +27,7 @@ func newBoundaryEnv(t *testing.T) (*hEnv, string) {
 
 func TestBoundaryCredentials(t *testing.T) {
 	h, token := newBoundaryEnv(t)
-	path := "/api/v1/admin/users"
+	path := "/api/v1/admin/platform/users"
 
 	cases := []struct {
 		name     string
@@ -163,25 +163,28 @@ func TestBoundarySearchQuery(t *testing.T) {
 // ---- 审计时间窗边界（from==to 空窗、from>to 逆序、非法格式） ----
 
 func TestBoundaryAuditTimeWindow(t *testing.T) {
-	h, token := newBoundaryEnv(t)
+	h := setup(t)
+	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	token, _ := body["token"].(string)
+	require.NotEmpty(t, token)
 	_, _ = post(t, h.ts, "/api/v1/kbs", token, map[string]any{"name": "边界库"}) // 产生一条 kb.create
 
 	// from==to → 排他窗口为空
-	sc, body := get(t, h.ts, "/api/v1/admin/audit-logs?from=2026-01-01T00:00:00Z&to=2026-01-01T00:00:00Z", token)
+	sc, body := get(t, h.ts, "/api/v1/admin/system/audit-logs?from=2026-01-01T00:00:00Z&to=2026-01-01T00:00:00Z", token)
 	require.Equal(t, 200, sc, body)
 	assert.InDelta(t, 0, body["total"], 0.001)
 
 	// from > to 逆序 → 空结果（不报错）
-	sc, body = get(t, h.ts, "/api/v1/admin/audit-logs?from=2027-01-01T00:00:00Z&to=2020-01-01T00:00:00Z", token)
+	sc, body = get(t, h.ts, "/api/v1/admin/system/audit-logs?from=2027-01-01T00:00:00Z&to=2020-01-01T00:00:00Z", token)
 	assert.Equal(t, 200, sc, body)
 	assert.InDelta(t, 0, body["total"], 0.001)
 
 	// 非法格式 → 422
-	sc, _ = get(t, h.ts, "/api/v1/admin/audit-logs?from=2026/01/01", token)
+	sc, _ = get(t, h.ts, "/api/v1/admin/system/audit-logs?from=2026/01/01", token)
 	assert.Equal(t, 422, sc)
 
 	// 覆盖未来的大窗口 → 全量
-	sc, body = get(t, h.ts, "/api/v1/admin/audit-logs?from=2020-01-01T00:00:00Z&to=2099-01-01T00:00:00Z", token)
+	sc, body = get(t, h.ts, "/api/v1/admin/system/audit-logs?from=2020-01-01T00:00:00Z&to=2099-01-01T00:00:00Z", token)
 	require.Equal(t, 200, sc, body)
 	assert.GreaterOrEqual(t, body["total"].(float64), float64(1))
 }

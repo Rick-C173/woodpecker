@@ -3,12 +3,16 @@ package service_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"woodpecker/internal/blobstore"
 	"woodpecker/internal/model"
 	"woodpecker/internal/service"
 	"woodpecker/internal/testutil"
@@ -128,6 +132,37 @@ func TestKBUpdateAndGet(t *testing.T) {
 	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
 	_, err = env.KBSvc.Get(ctx, kb1.ID, root.ID, true)
 	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
+}
+
+// TestKBDeleteCleansUploadBlobs 删库成功后按删库前枚举的文档 ID 清理上传目录；
+// 其他知识库的文件不得误删。Blob 清理失败不影响删库结果（尽力而为）。
+func TestKBDeleteCleansUploadBlobs(t *testing.T) {
+	env, root, _ := kbEnv(t)
+	ctx := context.Background()
+	kb, err := env.KBSvc.Create(ctx, root.ID, "待删库", "", 0, "")
+	require.NoError(t, err)
+
+	docs := testutil.NewFakeDocs()
+	doc1 := docs.SeedDoc(kb.ID, model.DocTypeUpload, model.DocStatusReady)
+	doc2 := docs.SeedDoc(kb.ID, model.DocTypeUpload, model.DocStatusReady)
+	otherKB := kb.ID + 100
+	other := docs.SeedDoc(otherKB, model.DocTypeUpload, model.DocStatusReady)
+
+	rootDir := t.TempDir()
+	blobs := blobstore.NewLocalStore(rootDir)
+	files := []blobstore.File{{Name: "a.txt", Content: []byte("hello")}}
+	require.NoError(t, blobs.SaveDoc(ctx, kb.ID, doc1.ID, files))
+	require.NoError(t, blobs.SaveDoc(ctx, kb.ID, doc2.ID, files))
+	require.NoError(t, blobs.SaveDoc(ctx, otherKB, other.ID, files))
+	env.KBSvc.SetDocumentCleanup(docs, blobs)
+
+	require.NoError(t, env.KBSvc.Delete(ctx, root.ID, kb.ID, ""))
+	for _, docID := range []int64{doc1.ID, doc2.ID} {
+		_, statErr := os.Stat(filepath.Join(rootDir, strconv.FormatInt(kb.ID, 10), strconv.FormatInt(docID, 10)))
+		require.True(t, os.IsNotExist(statErr), "文档 %d 的上传目录应被删除", docID)
+	}
+	_, statErr := os.Stat(filepath.Join(rootDir, strconv.FormatInt(otherKB, 10), strconv.FormatInt(other.ID, 10)))
+	require.NoError(t, statErr, "其他知识库的上传文件必须保留")
 }
 
 func TestKBMemberLifecycle(t *testing.T) {

@@ -48,6 +48,7 @@ import {
   useMarkNotificationRead,
   useNotifications,
 } from '@/hooks/use-notifications';
+import { useFeatureFlag } from '@/hooks/use-feature-flags';
 import type { components } from '@/api/schema';
 import { UserAvatar } from '@/components/shared/user-avatar';
 import { KbAvatar } from '@/components/shared/kb-avatar';
@@ -294,6 +295,8 @@ function ShellInner() {
   const kbs = useKbsList(isLoggedIn());
   // 站内通知（P3）：30s 轮询未读数；仅登录后请求
   const notifications = useNotifications(isLoggedIn());
+  const globalSearchEnabled = useFeatureFlag('global_search');
+  const modelSelectionEnabled = useFeatureFlag('model_selection');
   const markNotificationRead = useMarkNotificationRead();
   const markAllNotificationsRead = useMarkAllNotificationsRead();
   const unreadCount = notifications.data?.unread_count ?? 0;
@@ -519,10 +522,12 @@ function ShellInner() {
                 <KeyRound aria-hidden />
                 API Token
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => navigate('/settings/models')}>
-                <Bot aria-hidden />
-                我的模型
-              </DropdownMenuItem>
+              {modelSelectionEnabled ? (
+                <DropdownMenuItem onSelect={() => navigate('/settings/models')}>
+                  <Bot aria-hidden />
+                  我的模型
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem onSelect={() => navigate('/change-password')}>
                 <KeyRound aria-hidden />
                 修改密码
@@ -554,17 +559,19 @@ function ShellInner() {
           >
             {mobileNavOpen ? <X className="size-4" aria-hidden /> : <Menu className="size-4" aria-hidden />}
           </button>
-          <button
-            type="button"
-            onClick={() => setCommandOpen(true)}
-            data-testid="command-palette-trigger"
-            aria-label="打开命令面板（Ctrl+K）"
-            className="flex h-8 w-56 items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] px-2.5 text-[13px] text-[var(--faint)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--muted)]"
-          >
-            <Search className="size-3.5" aria-hidden />
-            <span className="flex-1 text-left">搜索或跳转…</span>
-            <kbd className="rounded border border-[var(--border)] px-1 text-[10px]">Ctrl K</kbd>
-          </button>
+          {globalSearchEnabled ? (
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              data-testid="command-palette-trigger"
+              aria-label="打开命令面板（Ctrl+K）"
+              className="flex h-8 w-56 items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] px-2.5 text-[13px] text-[var(--faint)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--muted)]"
+            >
+              <Search className="size-3.5" aria-hidden />
+              <span className="flex-1 text-left">搜索或跳转…</span>
+              <kbd className="rounded border border-[var(--border)] px-1 text-[10px]">Ctrl K</kbd>
+            </button>
+          ) : null}
           {/* 站内通知（P3）：未读角标 + 下拉列表 */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

@@ -41,7 +41,7 @@ func (p *Pipeline) fetch(ctx context.Context, d *model.Document, _ *model.Ingest
 		if d.RepoURL == nil {
 			return nil, errors.New("缺少仓库地址")
 		}
-		return rag.FetchGit(ctx, *d.RepoURL, ref, cred, domain.MaxRepoBytes, domain.MaxRepoFiles, ignore, excl)
+		return rag.FetchGit(ctx, *d.RepoURL, ref, cred, domain.MaxRepoBytes, domain.MaxRepoFiles, ignore, excl, p.fetchPolicy)
 
 	case model.DocTypeUpload:
 		// blobs 注入（阶段三-8）：经 Store 保证内容本地可用（S3 先拉到临时目录），
@@ -60,7 +60,7 @@ func (p *Pipeline) fetch(ctx context.Context, d *model.Document, _ *model.Ingest
 		if d.SourceURL == nil {
 			return nil, errors.New("缺少源 URL")
 		}
-		body, title, err := rag.FetchURL(ctx, *d.SourceURL)
+		body, title, err := rag.FetchURL(ctx, *d.SourceURL, p.fetchPolicy)
 		if err != nil {
 			return nil, err
 		}

@@ -27,6 +27,7 @@ import { useKbsList } from '@/hooks/use-kbs';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useGlobalSearch } from '@/hooks/use-global-search';
 import { adminRoleOf } from '@/lib/auth';
+import { useFeatureFlag } from '@/hooks/use-feature-flags';
 
 type Group = '导航' | '当前库' | '知识库' | '文档' | '会话' | '管理';
 
@@ -72,7 +73,8 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const debounced = useDebouncedValue(query.trim(), 250);
-  const remote = useGlobalSearch(debounced);
+  const globalSearchEnabled = useFeatureFlag('global_search');
+  const remote = useGlobalSearch(globalSearchEnabled ? debounced : '');
 
   // 当前库上下文：/kbs/:kbId(/search|/chat|/documents/:docId)
   const kbMatch = location.pathname.match(/^\/kbs\/(\d+)/);
@@ -127,6 +129,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
   // 服务端搜索结果（P2）：知识库/文档/会话，按权限过滤。
   const remoteItems = useMemo<CommandItem[]>(() => {
     const list: CommandItem[] = [];
+    if (!globalSearchEnabled) return list;
     for (const kb of remote.data?.kbs ?? []) {
       list.push({
         id: `sr-kb:${kb.id}`, label: kb.name, group: '知识库', icon: FolderKanban,
@@ -146,7 +149,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
       });
     }
     return list;
-  }, [remote.data, navigate]);
+  }, [remote.data, navigate, globalSearchEnabled]);
 
   const kw = query.trim().toLowerCase();
   const filtered = useMemo(() => {

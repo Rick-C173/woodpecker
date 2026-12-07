@@ -303,12 +303,14 @@ type fakeChatStream struct {
 	err      error
 	mu       sync.Mutex
 	gotReq   llm.ChatRequest
+	lastCfg  llm.ResolvedConfig
 	calls    int
 }
 
-func (f *fakeChatStream) ChatStream(ctx context.Context, _ llm.ResolvedConfig, req llm.ChatRequest) (<-chan llm.ChatDelta, error) {
+func (f *fakeChatStream) ChatStream(ctx context.Context, cfg llm.ResolvedConfig, req llm.ChatRequest) (<-chan llm.ChatDelta, error) {
 	f.mu.Lock()
 	f.gotReq = req
+	f.lastCfg = cfg
 	err := f.err
 	idx := f.calls
 	f.calls++
@@ -365,14 +367,20 @@ func (f *fakeChatResolver) GetDefault(_ context.Context, purpose int16) (llm.Res
 type fakeChatSearch struct {
 	hits []service.SearchItem
 	err  error
+	// empty 显式模拟零命中。零值替身默认给一条命中：检索零命中时问答不再调用模型，
+	// 直接回答「未找到相关资料」，与"有资料但模型自述依据不足"是两条不同的路径。
+	empty bool
 }
 
 func (f *fakeChatSearch) SearchTopN(_ context.Context, _ int64, _ string, _ int) ([]service.SearchItem, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	if f.hits == nil {
+	if f.empty {
 		return nil, nil
+	}
+	if len(f.hits) == 0 {
+		return []service.SearchItem{{ChunkID: 1, DocumentID: 1, Content: "资料片段"}}, nil
 	}
 	return f.hits, nil
 }
@@ -524,7 +532,33 @@ func TestAskSearchErrorNormalized(t *testing.T) {
 	assert.Equal(t, "RETRIEVAL_001", got[0].Code)
 }
 
-func TestAskNoHitsNoCitations(t *testing.T) {
+// TestAskNoHitsSkipsModel 检索零命中：直接给固定回答，不调用模型，不发 citations；
+// 回答照常落库（会话里能看到）。
+func TestAskNoHitsSkipsModel(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	stream := &fakeChatStream{deltas: []string{"模型不应该被调用"}}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, &fakeChatResolver{}, &fakeChatSearch{empty: true})
+
+	events, err := svc.Ask(context.Background(), c.ID, 100, false, "冷门问题")
+	require.NoError(t, err)
+	got := drainEvents(t, events)
+
+	require.Len(t, got, 2, "delta + done")
+	assert.Equal(t, "delta", got[0].Type)
+	assert.Contains(t, got[0].Content, "没有找到")
+	assert.Equal(t, "done", got[1].Type)
+	assert.Zero(t, stream.calls, "零命中不调用模型")
+	assert.Equal(t, 0, got[1].PromptTokens, "没有发送提示词")
+	msgs, _ := store.ListMessages(context.Background(), c.ID)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, got[0].Content, msgs[1].Content, "固定回答落库")
+	assert.Empty(t, store.cites[msgs[1].ID])
+}
+
+// TestAskModelSaysInsufficientNoCitations 有资料但模型自述依据不足：正常输出说明文字，
+// 不发 citations（FR-07）。
+func TestAskModelSaysInsufficientNoCitations(t *testing.T) {
 	store := newFakeConvStore()
 	c := store.conv(100)
 	stream := &fakeChatStream{deltas: []string{"知识库中未找到足够依据"}}
@@ -534,10 +568,11 @@ func TestAskNoHitsNoCitations(t *testing.T) {
 	require.NoError(t, err)
 	got := drainEvents(t, events)
 
-	// 依据不足：正常输出说明文字，不发 citations（FR-07）
 	require.Len(t, got, 2)
 	assert.Equal(t, "delta", got[0].Type)
+	assert.Equal(t, "知识库中未找到足够依据", got[0].Content)
 	assert.Equal(t, "done", got[1].Type)
+	assert.Equal(t, 1, stream.calls)
 	msgs, _ := store.ListMessages(context.Background(), c.ID)
 	assert.Empty(t, store.cites[msgs[1].ID])
 }
@@ -1012,12 +1047,13 @@ func TestAskRetriesOnOutOfBoundsCitation(t *testing.T) {
 	require.NoError(t, err)
 	got := drainEvents(t, events)
 
-	// 两次生成的 delta 都流出；最终 citations + done
+	// 第一次尝试的增量 → reset（前端清空）→ 第二次尝试的增量 → citations + done
 	types := make([]string, 0, len(got))
 	for _, e := range got {
 		types = append(types, e.Type)
 	}
-	assert.Equal(t, []string{"delta", "delta", "delta", "delta", "citations", "done"}, types)
+	assert.Equal(t, []string{"delta", "delta", "reset", "delta", "delta", "citations", "done"}, types,
+		"重新生成前发 reset：前端是纯追加，不清空会看到两份答案拼接")
 
 	// 落库为第二轮（正常）回答
 	msgs, _ := store.ListMessages(context.Background(), c.ID)
@@ -1091,6 +1127,27 @@ func TestAskWithModelEntry(t *testing.T) {
 	require.Len(t, msgs, 2)
 	require.NotNil(t, msgs[1].ModelEntryID)
 	assert.Equal(t, int64(17), *msgs[1].ModelEntryID, "回答须记录所选模型条目")
+}
+
+func TestModelSelectionDisabledFallsBackToSystemDefault(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	resolver := &fakeChatEntryResolver{entries: map[int64]llm.ResolvedConfig{
+		17: {EntryID: 17, ModelName: "private-model"},
+	}}
+	stream := &fakeChatStream{deltas: []string{"回答"}}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, resolver, &fakeChatSearch{})
+	svc.SetModelSelectionGate(func(context.Context, string) bool { return false })
+
+	events, err := svc.AskWithModel(context.Background(), c.ID, 100, false, "问题", int64Ptr(17))
+	require.NoError(t, err)
+	drainEvents(t, events)
+
+	msgs, _ := store.ListMessages(context.Background(), c.ID)
+	require.Len(t, msgs, 2)
+	require.NotNil(t, msgs[1].ModelEntryID)
+	assert.Equal(t, int64(7), *msgs[1].ModelEntryID, "关闭选择后应使用系统默认条目")
+	assert.Equal(t, int64(7), stream.lastCfg.EntryID, "流式请求应使用默认配置条目")
 }
 
 func TestAskWithInvalidModelDoesNotPersist(t *testing.T) {

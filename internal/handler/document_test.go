@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"woodpecker/internal/model"
+	"woodpecker/internal/netguard"
+	"woodpecker/internal/service"
 	"woodpecker/internal/testutil"
 )
 
@@ -19,8 +21,8 @@ func docSetupHandler(t *testing.T) (*hEnv, *testutil.FakeDocRepo, *testutil.Fake
 func TestDocAPIFlows(t *testing.T) {
 	h, docs, queue := docSetupHandler(t)
 
-	// bootstrap 管理员（owner）
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	// 平台管理员（owner），同时需要调用用户管理接口准备成员夹具
+	body := registerTenantAdminForTest(t, h)
 	rootToken, _ := body["token"].(string)
 	require.NotEmpty(t, rootToken)
 
@@ -30,9 +32,9 @@ func TestDocAPIFlows(t *testing.T) {
 	kbID := int64(body["id"].(float64))
 
 	// 编辑者与成员
-	_, _ = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "editor", "password": "editor-pass-1"})
+	_, _ = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "editor", "password": "editor-pass-1"})
 	editorToken := loginReadyToken(t, h.ts, "editor", "editor-pass-1", "editor-pass-2")
-	_, _ = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "member", "password": "member-pass-1"})
+	_, _ = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "member", "password": "member-pass-1"})
 	memberToken := loginReadyToken(t, h.ts, "member", "member-pass-1", "member-pass-2")
 	sc, _ = post(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/members", rootToken, map[string]any{"user_id": 2, "role": "editor"})
 	require.Equal(t, 201, sc)
@@ -112,7 +114,7 @@ func TestDocAPIFlows(t *testing.T) {
 	sc, _ = post(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/documents/url", memberToken, map[string]any{"url": "https://x.com"})
 	assert.Equal(t, 403, sc)
 	// 非成员（不可见）→ 404
-	_, _ = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "outsider", "password": "outside-pass-1"})
+	_, _ = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "outsider", "password": "outside-pass-1"})
 	outToken := loginReadyToken(t, h.ts, "outsider", "outside-pass-1", "outside-pass-2")
 	sc, _ = get(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/documents", outToken)
 	assert.Equal(t, 404, sc)
@@ -124,6 +126,36 @@ func TestDocAPIFlows(t *testing.T) {
 	assert.Equal(t, 200, sc)
 	sc, _ = get(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/documents/"+i64(docID), rootToken)
 	assert.Equal(t, 404, sc)
+}
+
+// TestDocCreateBlockedTarget 出站策略拒绝的地址在接入时即返回 422（VALIDATION_FAILED），
+// 不产生文档与任务，错误文案说明放行方式（防 SSRF）。
+func TestDocCreateBlockedTarget(t *testing.T) {
+	h, token, kbID := newChatEnv(t)
+	h.docSvc.SetFetchChecker(netguard.DefaultPolicy()) // 未配置 FETCH_ALLOW_CIDRS 时的生产策略
+
+	cases := []struct {
+		path    string
+		payload map[string]any
+	}{
+		{"url", map[string]any{"url": "http://169.254.169.254/latest/meta-data/"}},
+		{"url", map[string]any{"url": "http://127.0.0.1:8080/api/v1/metrics"}},
+		{"url", map[string]any{"url": "http://user:pass@8.8.8.8/"}},
+		{"git", map[string]any{"repo_url": "http://10.0.0.5/git/o/r.git"}},
+		{"git", map[string]any{"repo_url": "git@192.168.1.10:o/r.git"}},
+	}
+	for _, c := range cases {
+		sc, body := post(t, h.ts, "/api/v1/kbs/"+i64(kbID)+"/documents/"+c.path, token, c.payload)
+		require.Equal(t, 422, sc, c.payload)
+		assert.Equal(t, service.CodeValidation, jcode(t, body), c.payload)
+		if c.payload["url"] != "http://user:pass@8.8.8.8/" {
+			assert.Contains(t, body["message"], "FETCH_ALLOW_CIDRS", c.payload)
+		}
+	}
+	assert.Empty(t, h.docQueue.IDs, "被拒绝的地址不入队")
+	n, err := h.docDocs.CountByKB(t.Context(), kbID)
+	require.NoError(t, err)
+	assert.Zero(t, n, "被拒绝的地址不产生文档")
 }
 
 func TestDocUploadMultipartValidation(t *testing.T) {

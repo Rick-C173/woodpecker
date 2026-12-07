@@ -13,6 +13,7 @@ import { MessageBubble } from '@/components/chat/message-bubble';
 import { formatErrorMessage, formatRequestId } from '@/lib/errors';
 import { type Citation, useChatStreamView } from '@/stores/chat-store';
 import type { MessageItem } from '@/hooks/use-chat';
+import { useFeatureFlag } from '@/hooks/use-feature-flags';
 
 export interface ChatWindowProps {
   kbId: number;
@@ -94,6 +95,7 @@ export function ChatWindow({
   onUseSystemModel,
 }: ChatWindowProps) {
   const view = useChatStreamView();
+  const feedbackEnabled = useFeatureFlag('feedback');
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const followRef = useRef(true);
@@ -144,6 +146,7 @@ export function ChatWindow({
           onFeedback={onFeedback}
           onRevokeFeedback={onRevokeFeedback}
           busy={busy}
+          feedbackEnabled={feedbackEnabled}
         />
       );
     }

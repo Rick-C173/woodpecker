@@ -4,11 +4,12 @@
  *
  * 守卫流程：有 token? → 无 → /login?from=当前路径；must_change_password → /change-password
  * （除该页外全部拦截）；/backoffice/* 仅 sysadmin，/platform/* 仅 tenant_admin，
- * 普通用户/错角色 → forbidden 403 页；旧 /admin/* 按角色重定向到新前缀。
+ * 普通用户/错角色 → forbidden 403 页；旧 /admin/* 兼容重定向已下线。
  * 双保险：client 中间件对 AUTH_007 全局广播跳改密（AuthEventBridge 统一导航）。
  */
 
 import { Navigate, createBrowserRouter, useLocation, useNavigate, useParams } from 'react-router-dom';
+import type { RouteObject } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect } from 'react';
 import { AppShell } from '@/components/layout/app-shell';
@@ -91,39 +92,6 @@ function TenantAdminGuard({ children }: { children: ReactElement }) {
   return children;
 }
 
-/** 旧 /admin/* 按角色重定向到 /backoffice 或 /platform（保留一个版本的兼容）。 */
-function legacyAdminTarget(pathname: string, role: 0 | 1 | 2 | 3): string {
-  if (role === 1 || role === 3) {
-    const map: Record<string, string> = {
-      '/admin/oidc': '/backoffice/oidc',
-      '/admin/audit': '/backoffice/audit',
-      '/admin/settings': '/backoffice/settings',
-      '/admin/email': '/backoffice/email-health',
-    };
-    return map[pathname] ?? '/backoffice';
-  }
-  if (role === 2) {
-    const map: Record<string, string> = {
-      '/admin/users': '/platform/users',
-      '/admin/invitations': '/platform/invitations',
-      '/admin/groups': '/platform/groups',
-      '/admin/email': '/platform/email',
-      '/admin/models': '/platform/models',
-      '/admin/feedbacks': '/platform/feedbacks',
-      '/admin/audit': '/platform/audit',
-      '/admin/settings': '/platform/settings',
-    };
-    return map[pathname] ?? '/platform';
-  }
-  return '/';
-}
-
-function LegacyAdminRedirect() {
-  const { user } = useAuth();
-  const { pathname } = useLocation();
-  return <Navigate replace to={legacyAdminTarget(pathname, adminRoleOf(user))} />;
-}
-
 /**
  * 根路径：SSO 回跳中转 + 问答首页。
  * - 后端回调 302 到 `/?oidc=<code>`（或 `/?oidc_error=`）→ 透传 /login（登录页负责兑换/提示）；
@@ -176,9 +144,12 @@ function AuthEventBridge() {
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginGuard><LoginPage /></LoginGuard> },
   { path: '/setup', element: <SetupPage /> }, // 首次启动引导（BOOTSTRAP_MODE=web，公开）
-  { path: '/register', element: <RegisterPage /> }, // FR-16 持邀注册（公开）
+  { path: '/register', element: <RegisterPage /> }, // 自助注册或 FR-16 持邀注册（公开，按 invite 参数区分）
   { path: '/change-password', element: <ChangePasswordPage /> },
-  { path: '/design', element: <DesignPage /> }, // 设计系统演示页（阶段 A 验收，公开）
+  // 设计系统演示页（阶段 A 验收基准）：只在开发构建注册，生产环境不对外暴露内部演示页
+  ...(import.meta.env.DEV
+    ? ([{ path: '/design', element: <DesignPage /> }] satisfies RouteObject[])
+    : []),
   {
     path: '/',
     element: (
@@ -272,9 +243,6 @@ export const router = createBrowserRouter([
           { path: 'feedbacks', element: <AdminFeedbacksPage /> },
         ],
       },
-      // 旧 /admin/*：按角色重定向到新分壳（保留一个版本兼容）
-      { path: 'admin', element: <AuthGuard><LegacyAdminRedirect /></AuthGuard> },
-      { path: 'admin/*', element: <AuthGuard><LegacyAdminRedirect /></AuthGuard> },
       { path: '*', element: <AuthGuard><NotFoundPage /></AuthGuard> },
     ],
   },

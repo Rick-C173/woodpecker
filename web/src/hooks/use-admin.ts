@@ -42,6 +42,8 @@ export interface OpsOverviewView {
   };
   storage: { upload_dir_bytes: number; error?: string };
   version: string;
+  commit?: string;
+  build_time?: string;
   env: string;
   started_at: string;
   uptime_seconds: number;

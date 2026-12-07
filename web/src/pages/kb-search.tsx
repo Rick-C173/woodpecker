@@ -118,7 +118,8 @@ export function KbSearchPage() {
               <p className="mb-3 text-xs text-[var(--faint)]">共 {data.total} 条命中</p>
               <div className="space-y-3">
                 {data.items.map((item, idx) => {
-                  // P1-4：RRF 分数不直接暴露给用户——按本页名次映射为三档相关度；原始分留 tooltip
+                  // 相关度按本页名次分三档。不展示 RRF 融合分：它只在融合阶段排序有效，
+                  // rerank 之后与展示顺序不一致（原始分数也不代表语义相关度）。
                   const level = idx < data.items.length / 3 ? '高' : idx < (2 * data.items.length) / 3 ? '中' : '低';
                   return (
                   <article
@@ -152,7 +153,7 @@ export function KbSearchPage() {
                       {item.score !== undefined && item.score !== null ? (
                         <span
                           className="rounded-md bg-[var(--muted-bg)] border border-[var(--border)] px-1.5 py-0.5 text-xs tabular-nums text-[var(--muted-foreground)]"
-                          title={`融合得分 ${item.score.toFixed(4)}（RRF，越小越相关）`}
+                          title="按检索名次估算的相关度档位（不展示融合分数：重排后它与展示顺序无关）"
                         >
                           相关度 {level}
                         </span>

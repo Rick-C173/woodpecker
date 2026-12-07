@@ -2,12 +2,16 @@ package handler
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	"woodpecker/internal/config"
+	"woodpecker/internal/httpx"
 	"woodpecker/internal/jwt"
 	"woodpecker/internal/metrics"
 	"woodpecker/internal/middleware"
@@ -106,6 +110,12 @@ func NewRouter(d Deps) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	// 可信代理（TRUSTED_PROXIES）：只有清单内的反代带来的 X-Forwarded-For / X-Real-IP 才被采信，
+	// 其余请求的客户端 IP 取 TCP 对端地址。gin 默认信任所有来源，等于任何人都能伪造请求头
+	// 绕过按 IP 的限流、污染审计记录；这里显式收敛为"默认不信任任何代理"。
+	if err := r.SetTrustedProxies(trustedProxyList(cfg.TrustedProxies)); err != nil {
+		panic(fmt.Errorf("TRUSTED_PROXIES 无效: %w", err)) // config.Validate 已在启动期拦截
+	}
 	r.Use(
 		middleware.RequestID(),
 		middleware.Logger(),
@@ -144,6 +154,9 @@ func NewRouter(d Deps) *gin.Engine {
 		publicLimiter = middleware.NewRateLimiter(cfg.PublicRateLimitPerMin, time.Minute)
 	}
 
+	// 接口文档仅开发环境可见；生产环境不注册 /api/v1/docs 路由。
+	registerAPIDocs(v1, cfg.Env)
+
 	// 各业务域（注册顺序与拆分前逐行等价）
 	registerAuth(v1, d, publicLimiter)
 	mustChangeOK := registerUserScope(v1, d, limiter)
@@ -152,11 +165,35 @@ func NewRouter(d Deps) *gin.Engine {
 	registerAdmin(v1, d, limiter)
 	registerMCP(v1, d)
 
-	if d.NoRoute != nil {
-		r.NoRoute(d.NoRoute)
-	}
-
+	registerNoRoute(r, d)
 	return r
+}
+
+// trustedProxyList 把 TRUSTED_PROXIES（逗号分隔的 IP/CIDR）转成 gin.SetTrustedProxies 需要的切片。
+func trustedProxyList(raw string) []string {
+	var list []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			list = append(list, part)
+		}
+	}
+	return list
+}
+
+func registerNoRoute(r *gin.Engine, d Deps) {
+	r.NoRoute(func(c *gin.Context) {
+		// 未知 API（含生产环境关闭的 /docs、已下线的旧 admin 路径）必须返回 JSON 404，
+		// 不能交给 SPA 回退成 index.html 造成“页面存在”的假象。
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			httpx.FailWith(c, http.StatusNotFound, httpx.CodeNotFound, "接口不存在")
+			return
+		}
+		if d.NoRoute != nil {
+			d.NoRoute(c)
+			return
+		}
+		c.Status(http.StatusNotFound)
+	})
 }
 
 // userLookup Auth 中间件的用户状态查询：一次回查同时提供 token_version 比对、
