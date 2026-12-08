@@ -24,11 +24,11 @@ export const DOC_STAGE_LABELS: Record<string, string> = {
   embedding: '向量化中',
 };
 
-/** 状态四态色（token 化：pending=muted / processing=primary / ready=accent / failed=destructive）。 */
+/** 状态四态色（token 化：pending=muted / processing=info / ready=success / failed=danger；12px 用文字色保证 AA）。 */
 const STATUS_CLASSES: Record<string, string> = {
   pending: 'bg-[var(--muted-bg)] text-[var(--muted-foreground)] border border-[var(--border)]',
-  processing: 'bg-[var(--primary-soft)] text-[var(--primary)]',
-  ready: 'bg-[var(--accent-soft)] text-[var(--accent)]',
+  processing: 'bg-[var(--info-bg)] text-[var(--info-text)]',
+  ready: 'bg-[var(--success-weak)] text-[var(--success-text)]',
   failed: 'bg-[var(--destructive-soft)] text-[var(--destructive)]',
 };
 
@@ -85,7 +85,7 @@ export function TypeBadge({ type, className }: { type?: string | null; className
 /** 文件清单状态（indexed/excluded/failed）。 */
 export function FileStatusBadge({ status, className }: { status?: string | null; className?: string }) {
   const map: Record<string, { label: string; cls: string }> = {
-    indexed: { label: '已入库', cls: 'bg-[var(--accent-soft)] text-[var(--accent)]' },
+    indexed: { label: '已入库', cls: 'bg-[var(--success-weak)] text-[var(--success-text)]' },
     excluded: { label: '已排除', cls: 'bg-[var(--muted-bg)] text-[var(--muted-foreground)]' },
     failed: { label: '失败', cls: 'bg-[var(--destructive-soft)] text-[var(--destructive)]' },
   };
@@ -108,8 +108,8 @@ export function FileStatusBadge({ status, className }: { status?: string | null;
 export function TaskStatusBadge({ status, className }: { status?: string | null; className?: string }) {
   const map: Record<string, { label: string; cls: string }> = {
     queued: { label: '排队中', cls: 'bg-[var(--muted-bg)] text-[var(--muted-foreground)]' },
-    running: { label: '运行中', cls: 'bg-[var(--primary-soft)] text-[var(--primary)]' },
-    success: { label: '成功', cls: 'bg-[var(--accent-soft)] text-[var(--accent)]' },
+    running: { label: '运行中', cls: 'bg-[var(--info-bg)] text-[var(--info-text)]' },
+    success: { label: '成功', cls: 'bg-[var(--success-weak)] text-[var(--success-text)]' },
     failed: { label: '失败', cls: 'bg-[var(--destructive-soft)] text-[var(--destructive)]' },
   };
   const item = map[status ?? ''];

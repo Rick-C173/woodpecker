@@ -165,109 +165,151 @@ export function LoginPage() {
   const submitting = form.formState.isSubmitting;
 
   return (
-    <div className="flex min-h-svh items-center justify-center bg-[var(--background)] px-4">
-      <div className="w-full max-w-sm rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)] p-8 shadow-[var(--shadow)]">
+    <div className="grid min-h-svh grid-cols-1 bg-[var(--background)] lg:grid-cols-[1.15fr_1fr]">
+      {/* 深色品牌面板：字标 + 大标语 + 引用胶囊（不放说明文字，§4.4.1） */}
+      <div className="relative hidden overflow-hidden border-r border-[var(--border)] bg-[#0F1217] text-[#E9EAED] lg:flex lg:flex-col lg:justify-between lg:p-14">
         <div
-          className="mx-auto mb-4 flex size-11 items-center justify-center rounded-[var(--radius)] bg-[var(--accent)] text-[var(--on-accent)]"
+          className="pointer-events-none absolute -right-36 -top-36 size-[480px] rounded-full bg-[radial-gradient(circle,rgba(46,110,144,0.38)_0%,transparent_62%)]"
           aria-hidden="true"
-        >
-          <Bird className="size-5" />
+        />
+        <div
+          className="pointer-events-none absolute -bottom-48 -left-28 size-[440px] rounded-full bg-[radial-gradient(circle,rgba(214,154,91,0.14)_0%,transparent_60%)]"
+          aria-hidden="true"
+        />
+        <div className="relative z-10 flex items-center gap-3">
+          <span className="flex size-9 items-center justify-center rounded-[9px] bg-[#2E6E90] text-white">
+            <Bird className="size-5" aria-hidden="true" />
+          </span>
+          <span className="text-[17px] font-bold">啄木鸟</span>
+          <span className="font-mono text-[11px] tracking-[0.08em] text-[#8A8F98]">WOODPECKER</span>
         </div>
-        <h1 className="text-center text-xl font-semibold">啄木鸟 Woodpecker</h1>
-        <p className="mb-6 mt-1 text-center text-[13px] text-[var(--muted)]">企业内部知识库问答系统</p>
+        <div className="relative z-10 max-w-[520px]">
+          <h1 className="text-[clamp(30px,3.4vw,44px)] font-extrabold leading-[1.28] text-[#F2F3F5]">
+            让每一次回答，
+            <br />
+            <em className="not-italic text-[#7FB6D9]">都有出处</em>。
+          </h1>
+        </div>
+        <div className="relative z-10 flex flex-col items-start gap-3.5" aria-hidden="true">
+          <span className="inline-flex h-[42px] items-center gap-2.5 rounded-[13px] border border-white/10 bg-white/5 px-4 font-mono text-[13px] text-[#C6CACF] shadow-[0_10px_28px_rgba(0,0,0,0.35)]">
+            <span className="flex size-5 items-center justify-center rounded-md bg-[rgba(214,154,91,0.2)] font-bold text-[#D69A5B]">
+              1
+            </span>
+            internal/order/timeout_consumer.go
+            <span className="font-semibold text-[#D69A5B]">:42-88</span>
+          </span>
+          <span className="flex items-center gap-2 pl-2 text-xs text-[#8A8F98]">
+            <i className="size-1.5 rounded-full bg-[#D69A5B]" />
+            订单服务知识库
+          </span>
+        </div>
+      </div>
 
-        {exchanging ? (
-          <p className="mb-4 text-center text-sm text-[var(--muted)]">正在完成企业账号登录…</p>
-        ) : null}
+      {/* 右侧登录卡 */}
+      <div className="flex items-center justify-center px-6 py-12">
+        <div className="w-full max-w-[392px]">
+          <div className="mb-6 flex items-center gap-2.5 lg:hidden">
+            <span className="flex size-9 items-center justify-center rounded-[9px] bg-[var(--accent-action)] text-white">
+              <Bird className="size-5" aria-hidden="true" />
+            </span>
+            <span className="text-[17px] font-bold">啄木鸟</span>
+          </div>
+          <h2 className="text-2xl font-bold">欢迎回来</h2>
+          <p className="mb-7 mt-1.5 text-[13px] text-[var(--faint)]">登录你的团队知识工作台</p>
 
-        <form className="space-y-4" onSubmit={onSubmit} noValidate>
-              <div className="space-y-1.5">
-                <Label htmlFor="login-username">登录名 / 邮箱 / 手机号</Label>
-                <Input
-                  id="login-username"
-                  autoComplete="username"
-                  placeholder="登录名、邮箱或手机号"
-                  {...form.register('username')}
-                />
-                {form.formState.errors.username ? (
-                  <p className="text-xs text-[var(--destructive)]">
-                    {form.formState.errors.username.message}
-                  </p>
-                ) : null}
-              </div>
+          {exchanging ? (
+            <p className="mb-4 text-sm text-[var(--muted)]">正在完成企业账号登录…</p>
+          ) : null}
 
-              <div className="space-y-1.5">
-                <Label htmlFor="login-password">密码</Label>
-                <Input
-                  id="login-password"
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder="密码"
-                  {...form.register('password')}
-                />
-                {form.formState.errors.password ? (
-                  <p className="text-xs text-[var(--destructive)]">
-                    {form.formState.errors.password.message}
-                  </p>
-                ) : null}
-              </div>
-
-              {error ? (
-                <p className="rounded-[var(--radius)] bg-[var(--destructive-soft)] px-3 py-2 text-xs text-[var(--destructive)]">
-                  {error}
+          <form className="space-y-4" onSubmit={onSubmit} noValidate>
+            <div className="space-y-1.5">
+              <Label htmlFor="login-username">登录名 / 邮箱 / 手机号</Label>
+              <Input
+                id="login-username"
+                autoComplete="username"
+                placeholder="登录名、邮箱或手机号"
+                {...form.register('username')}
+              />
+              {form.formState.errors.username ? (
+                <p className="text-xs text-[var(--destructive)]">
+                  {form.formState.errors.username.message}
                 </p>
               ) : null}
+            </div>
 
-              <Button type="submit" className="w-full" disabled={submitting || exchanging}>
-                {submitting ? '登录中…' : '登录'}
-              </Button>
-            </form>
+            <div className="space-y-1.5">
+              <Label htmlFor="login-password">密码</Label>
+              <Input
+                id="login-password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="密码"
+                {...form.register('password')}
+              />
+              {form.formState.errors.password ? (
+                <p className="text-xs text-[var(--destructive)]">
+                  {form.formState.errors.password.message}
+                </p>
+              ) : null}
+            </div>
+
+            {error ? (
+              <p className="rounded-[10px] bg-[var(--destructive-soft)] px-3 py-2 text-xs text-[var(--destructive)]">
+                {error}
+              </p>
+            ) : null}
+
+            <Button type="submit" className="h-[42px] w-full text-[15px]" disabled={submitting || exchanging}>
+              {submitting ? '登录中…' : '登 录'}
+            </Button>
 
             {oidcReady ? (
               <>
-                <div className="mt-5 flex items-center gap-3 text-[11px] text-[var(--faint)]">
+                <div className="flex items-center gap-3 pt-1 text-[11px] text-[var(--faint)]">
                   <span className="h-px flex-1 bg-[var(--border)]" />
                   或
                   <span className="h-px flex-1 bg-[var(--border)]" />
                 </div>
                 <a
                   href="/api/v1/auth/oidc/login"
-                  className={buttonVariants({ variant: 'outline' }) + ' w-full'}
+                  className={buttonVariants({ variant: 'outline' }) + ' h-[42px] w-full'}
                   data-testid="oidc-login"
                 >
-                  企业账号登录（SSO）
+                  使用企业账号登录（SSO）
                 </a>
               </>
             ) : null}
+          </form>
 
-        <p className="mt-4 text-center text-xs text-[var(--faint)]">
-          {selfRegister.data ? (
-            <>
-              <Link
-                to="/register"
-                className="underline underline-offset-2 hover:text-[var(--foreground)]"
-                data-testid="self-register-link"
-              >
-                注册账号
-              </Link>
-              {' · '}
-            </>
-          ) : null}
-          账号由管理员统一创建 · 忘记密码请联系管理员
-          {webSetupAvailable ? (
-            <>
-              <br />
-              首次部署？
-              <Link
-                to="/setup"
-                className="underline underline-offset-2 hover:text-[var(--foreground)]"
-                data-testid="setup-link"
-              >
-                初始化管理员
-              </Link>
-            </>
-          ) : null}
-        </p>
+          <p className="mt-6 border-t border-[var(--border)] pt-4 text-center text-xs leading-6 text-[var(--faint)]">
+            {selfRegister.data ? (
+              <>
+                <Link
+                  to="/register"
+                  className="underline underline-offset-2 hover:text-[var(--foreground)]"
+                  data-testid="self-register-link"
+                >
+                  注册账号
+                </Link>
+                {' · '}
+              </>
+            ) : null}
+            账号由管理员统一创建 · 忘记密码请联系管理员
+            {webSetupAvailable ? (
+              <>
+                <br />
+                首次部署？
+                <Link
+                  to="/setup"
+                  className="underline underline-offset-2 hover:text-[var(--foreground)]"
+                  data-testid="setup-link"
+                >
+                  初始化管理员
+                </Link>
+              </>
+            ) : null}
+          </p>
+        </div>
       </div>
     </div>
   );
