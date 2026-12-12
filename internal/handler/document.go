@@ -58,7 +58,7 @@ func (h *DocumentHandler) List(c *gin.Context) {
 	}
 	typ, _ := strconv.ParseInt(c.Query("type"), 10, 16)
 	status, _ := strconv.ParseInt(c.Query("status"), 10, 16)
-	items, total, err := h.svc.List(c.Request.Context(), middleware.KBID(c), int16(typ), int16(status), page, perPage)
+	items, total, err := h.svc.List(c.Request.Context(), middleware.KBID(c), middleware.KBRole(c), int16(typ), int16(status), page, perPage)
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return
@@ -285,7 +285,7 @@ func (h *DocumentHandler) CreateURL(c *gin.Context) {
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
 //	@Router		/api/v1/kbs/{kb}/documents/{doc} [get]
 func (h *DocumentHandler) Get(c *gin.Context) {
-	item, err := h.svc.Get(c.Request.Context(), middleware.KBID(c), parseDocID(c))
+	item, err := h.svc.Get(c.Request.Context(), middleware.KBID(c), parseDocID(c), middleware.KBRole(c))
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return

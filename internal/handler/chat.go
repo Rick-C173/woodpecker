@@ -32,7 +32,7 @@ func convID(c *gin.Context) int64 {
 //	@Summary	我的会话列表
 //	@Description	我在该知识库下的会话列表（仅自己的，不含他人），按最近活跃排序。返回 {items:[...]}，不分页（会话数规模小）。
 //	@Description
-//	@Description	权限：库成员。
+//	@Description	权限：库成员（直接/组授权）或全员可见库的 org 访客；仅返回自己的会话。
 //	@Tags		conversations
 //	@Produce	json
 //	@Success	200	{object}	object{items=[]service.ConversationItem}
@@ -75,7 +75,7 @@ func (h *ChatHandler) ListRecent(c *gin.Context) {
 //	@Summary	新建会话
 //	@Description	在该知识库下新建空会话，返回会话条目。标题默认为「新会话」，首条提问后自动改为提问摘要（≤50 字）。
 //	@Description
-//	@Description	权限：库成员。
+//	@Description	权限：库成员（直接/组授权）或全员可见库的 org 访客；新会话归当前用户所有。
 //	@Tags		conversations
 //	@Produce	json
 //	@Success	201	{object}	service.ConversationItem
@@ -96,7 +96,7 @@ func (h *ChatHandler) CreateConversation(c *gin.Context) {
 //	@Summary	消息历史（含引用与我的反馈）
 //	@Description	会话详情：基础信息 + 全部消息（含每条回答的 citations 引用与我（当前请求者）的 feedback 点踩）。
 //	@Description
-//	@Description	访问规则：先校验会话所属知识库的成员资格（R6 非成员 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可访问任意会话。被移除的成员立即失去历史会话访问。
+//	@Description	访问规则：先校验会话所属知识库的访问资格（直接/组授权成员；全员可见库的非成员按 org 访客放行；无资格 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可读取任意会话。授权撤销或库转私有后立即失去历史会话访问。
 //	@Description
 //	@Description	权限：会话所属用户或管理员。
 //	@Tags		conversations
@@ -125,7 +125,7 @@ type renameConversationReq struct {
 //	@Summary	重命名会话
 //	@Description	重命名会话。字段缺省不修改；title 必填。
 //	@Description
-//	@Description	权限：会话所属用户（管理员也只能改自己的？——与实现一致：管理员可访问任意会话，但重命名/删除按所属用户语义处理）。
+//	@Description	权限：仅会话所属用户；管理员可读取任意会话，但不能重命名他人会话。
 //	@Tags		conversations
 //	@Accept		json
 //	@Produce	json
@@ -154,7 +154,7 @@ func (h *ChatHandler) RenameConversation(c *gin.Context) {
 //	@Summary	删除会话
 //	@Description	删除会话及其全部消息，反馈记录级联删除。
 //	@Description
-//	@Description	权限：会话所属用户（管理员可删任意会话）。
+//	@Description	权限：仅会话所属用户；管理员可读取任意会话，但不能删除或重命名他人会话。
 //	@Tags		conversations
 //	@Produce	json
 //	@Success	200	{object}	object{message=string}
@@ -180,6 +180,7 @@ func (h *ChatHandler) DeleteConversation(c *gin.Context) {
 //	@Description	citations 规则（审计 P1-16）：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done（PRD FR-07）。
 //	@Description
 //	@Description	停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。
+//	@Description	上游中途报错且已有非空文本时同样落库为 interrupted，随后 error 帧携带可选 message_id（前端据此刷新权威历史）；零文本不落库、不覆盖重新生成前的旧回答。
 //	@Description
 //	@Description	流式期间消息不落库，done 时才写库（含 tokens 与 citations）。
 //	@Description
@@ -427,7 +428,11 @@ func writeEvent(w http.ResponseWriter, e service.ChatEvent) {
 		})
 	case "error":
 		_, _ = fmt.Fprint(w, "event: error\ndata: ")
-		mustWriteJSON(w, map[string]string{"code": e.Code, "message": e.Message})
+		payload := map[string]any{"code": e.Code, "message": e.Message}
+		if e.MessageID > 0 {
+			payload["message_id"] = e.MessageID
+		}
+		mustWriteJSON(w, payload)
 	}
 	_, _ = fmt.Fprint(w, "\n\n")
 }

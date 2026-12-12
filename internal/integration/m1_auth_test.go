@@ -103,6 +103,11 @@ func setup(t *testing.T) *env {
 	// M12：用户组与组授权（FR-18）
 	groupRepo := repo.NewGroupRepo(db)
 	groupSvc := service.NewGroupService(groupRepo, users, kbs, auditSvc)
+	// 会话/全局搜索集成测试：检索返回空命中（走固定回答，不依赖外部模型），
+	// 对话流仅在库内已有可检索内容时才会被调用。
+	convs := repo.NewConversationRepo(db)
+	chatSvc := service.NewChatService(convs, kbs, modelCfgSvc, &integrationChatStream{}, emptyChatSearch{})
+	globalSearchSvc := service.NewGlobalSearchService(kbs, repo.NewDocumentRepo(db), convs)
 	// M13：SSO / OIDC（FR-19）
 	oidcStore := &oidcpkg.SettingStore{Store: settings, Encrypt: cipher.Encrypt, Decrypt: cipher.Decrypt}
 	oidcSvc := service.NewOIDCService(oidcStore, users, groupRepo, issuer, auditSvc)
@@ -113,20 +118,22 @@ func setup(t *testing.T) *env {
 	profileSvc := service.NewProfileService(users, avatarRepo, mail.NewSMTPSender(smtpStore), auditSvc)
 
 	router := handler.NewRouter(handler.Deps{
-		Cfg:      cfg,
-		DB:       db,
-		Auth:     handler.NewAuthHandler(authSvc),
-		Admin:    handler.NewAdminUsersHandler(adminSvc),
-		KB:       handler.NewKBHandler(kbSvc),
-		ModelCfg: handler.NewModelCfgHandler(modelCfgSvc),
-		Invite:   handler.NewInviteHandler(inviteSvc, authSvc, smtpStore, mail.NewSMTPSender(smtpStore)),
-		Groups:   handler.NewGroupHandler(groupSvc),
-		OIDC:     handler.NewOIDCHandler(oidcSvc),
-		Tokens:   handler.NewAPITokenHandler(tokenSvc),
-		Profile:  handler.NewProfileHandler(profileSvc),
-		UserRepo: users,
-		Issuer:   issuer,
-		KBLookup: kbs,
+		Cfg:          cfg,
+		DB:           db,
+		Auth:         handler.NewAuthHandler(authSvc),
+		Admin:        handler.NewAdminUsersHandler(adminSvc),
+		KB:           handler.NewKBHandler(kbSvc),
+		ModelCfg:     handler.NewModelCfgHandler(modelCfgSvc),
+		Invite:       handler.NewInviteHandler(inviteSvc, authSvc, smtpStore, mail.NewSMTPSender(smtpStore)),
+		Groups:       handler.NewGroupHandler(groupSvc),
+		Chat:         handler.NewChatHandler(chatSvc),
+		GlobalSearch: handler.NewGlobalSearchHandler(globalSearchSvc),
+		OIDC:         handler.NewOIDCHandler(oidcSvc),
+		Tokens:       handler.NewAPITokenHandler(tokenSvc),
+		Profile:      handler.NewProfileHandler(profileSvc),
+		UserRepo:     users,
+		Issuer:       issuer,
+		KBLookup:     kbs,
 		OnAdminKBAccess: func(ctx context.Context, userID, kbID int64, method, path, ip string) {
 			auditSvc.Record(ctx, &userID, "kb.admin_access", "kb", &kbID,
 				map[string]any{"method": method, "path": path}, ip)

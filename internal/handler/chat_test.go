@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -157,7 +158,7 @@ func (f *fakeChatStore) GetMessageByID(_ context.Context, id int64) (*model.Mess
 	return &cp, nil
 }
 
-func (f *fakeChatStore) ClaimMessageForContinuation(_ context.Context, messageID int64) (bool, error) {
+func (f *fakeChatStore) ClaimMessageForContinuation(_ context.Context, messageID int64, _ int) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	m, ok := f.msgs[messageID]
@@ -165,7 +166,19 @@ func (f *fakeChatStore) ClaimMessageForContinuation(_ context.Context, messageID
 		return false, nil
 	}
 	m.Continuing = true
+	now := time.Now()
+	m.ContinuingAt = &now
 	return true, nil
+}
+
+func (f *fakeChatStore) HeartbeatContinuation(_ context.Context, messageID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.msgs[messageID]; ok && m.Continuing {
+		now := time.Now()
+		m.ContinuingAt = &now
+	}
+	return nil
 }
 
 func (f *fakeChatStore) ReleaseContinuation(_ context.Context, messageID int64) error {
@@ -173,8 +186,13 @@ func (f *fakeChatStore) ReleaseContinuation(_ context.Context, messageID int64) 
 	defer f.mu.Unlock()
 	if m, ok := f.msgs[messageID]; ok {
 		m.Continuing = false
+		m.ContinuingAt = nil
 	}
 	return nil
+}
+
+func (f *fakeChatStore) ReleaseStaleContinuations(_ context.Context, _ int) (int64, error) {
+	return 0, nil
 }
 
 func (f *fakeChatStore) ListMessages(_ context.Context, conversationID int64) ([]repo.MessageRow, error) {

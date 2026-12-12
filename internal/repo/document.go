@@ -623,7 +623,7 @@ func (r *DocumentRepo) ReplaceFileChunksIfTaskRunning(ctx context.Context, taskI
 
 // ReplaceDocumentChunksIfTaskRunning 带 fencing 的整篇替换（全量摄取 / 重建索引）：
 // 事务内锁任务行校验 running → upsert 全部文件元数据 → 整篇删块 → 批量插块。
-func (r *DocumentRepo) ReplaceDocumentChunksIfTaskRunning(ctx context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk) (bool, error) {
+func (r *DocumentRepo) ReplaceDocumentChunksIfTaskRunning(ctx context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk, keepPaths []string) (bool, error) {
 	applied := false
 	err := r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
 		ok, err := lockTaskRunning(tx, taskID)
@@ -632,6 +632,20 @@ func (r *DocumentRepo) ReplaceDocumentChunksIfTaskRunning(ctx context.Context, t
 		}
 		if !ok {
 			return nil
+		}
+		// 以本次完整清单为准清理已消失的文件记录（D8）。keepPaths 包含
+		// 受支持文件与排除/超大标记；调用方必须传完整集合，不能只传待向量化分组。
+		if keepPaths != nil {
+			if len(keepPaths) == 0 {
+				if err := tx.Where("document_id = ?", documentID).Delete(&model.DocumentFile{}).Error; err != nil {
+					return err
+				}
+			} else {
+				if err := tx.Where("document_id = ? AND path NOT IN ?", documentID, keepPaths).
+					Delete(&model.DocumentFile{}).Error; err != nil {
+					return err
+				}
+			}
 		}
 		idByPath := make(map[string]int64, len(files))
 		for _, f := range files {
@@ -719,6 +733,31 @@ func (r *DocumentRepo) MaintainFilesIfTaskRunning(ctx context.Context, taskID, d
 	return applied, err
 }
 
+// FinishTaskIfQueued 入队失败补偿：仅当任务仍 queued 时原子终结任务与文档。
+// 与 FinishTaskIfRunning 分开，避免补偿逻辑误终结已经开始执行的任务。
+func (r *DocumentRepo) FinishTaskIfQueued(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error) {
+	applied := false
+	err := r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.IngestTask{}).
+			Where("id = ? AND status = ?", taskID, model.TaskStatusQueued).
+			Updates(taskUpdates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		if len(docUpdates) > 0 {
+			if err := tx.Model(&model.Document{}).Where("id = ?", documentID).Updates(docUpdates).Error; err != nil {
+				return err
+			}
+		}
+		applied = true
+		return nil
+	})
+	return applied, err
+}
+
 // FinishTaskIfRunning 带 fencing 的收尾（审查 #5）：事务内锁任务行校验 running 后，
 // 原子更新「任务终态 + 文档终态」。applied=false 时两者都不落库，避免出现
 // 「任务 failed / 文档 ready」或旧 worker 覆盖新任务文档状态的矛盾终态。
@@ -744,6 +783,62 @@ func (r *DocumentRepo) FinishTaskIfRunning(ctx context.Context, taskID, document
 		return nil
 	})
 	return applied, err
+}
+
+// FailStaleQueuedTasks 回收长时间停留在 queued 的任务（P1-D5）。
+//
+// 正常排队/失败重试都会刷新 queued_at；只有消息丢失、入队失败补偿也失败、
+// 或 Process 在置 running 前遇到 DB 错误等场景才会长期不开始。
+// 与 running 僵尸不同，这里把对应文档从 pending **或 processing** 置失败：
+// 重试等待期间文档仍显示 processing（pipeline.fail 只把任务复位 queued）。
+func (r *DocumentRepo) FailStaleQueuedTasks(ctx context.Context, timeoutMinutes int) (tasks int64, docIDs []int64, err error) {
+	if timeoutMinutes <= 0 {
+		return 0, nil, nil
+	}
+	cutoff := time.Now().Add(-time.Duration(timeoutMinutes) * time.Minute)
+	reason := fmt.Sprintf("排队超时（超过 %d 分钟未开始），请手动重试", timeoutMinutes)
+	err = r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		stale := func() *gorm.DB {
+			return tx.Model(&model.IngestTask{}).
+				Where("status = ? AND COALESCE(queued_at, created_at) < ?", model.TaskStatusQueued, cutoff)
+		}
+		if perr := stale().Distinct("document_id").Pluck("document_id", &docIDs).Error; perr != nil {
+			return perr
+		}
+		res := stale().Updates(map[string]any{
+			"status":      model.TaskStatusFailed,
+			"error":       reason,
+			"finished_at": time.Now(),
+		})
+		if res.Error != nil {
+			return res.Error
+		}
+		tasks = res.RowsAffected
+		if tasks == 0 || len(docIDs) == 0 {
+			return nil
+		}
+		// 文档与任务同一事务置失败；任一更新失败整体回滚，避免任务 failed、文档仍 pending。
+		// docIDs 来自更新前的候选集：若某任务在 SELECT 后、UPDATE 前被 worker 取走并置 running，
+		// 它不会被上面的 UPDATE 命中，但仍可能出现在 docIDs 中。因此这里必须排除已有运行中任务的文档，
+		// 避免误杀正在处理的新任务。
+		return tx.Model(&model.Document{}).
+			Where("id IN ?", docIDs).
+			Where("status IN ?", []int16{model.DocStatusPending, model.DocStatusProcessing}).
+			Where(`NOT EXISTS (
+				SELECT 1 FROM ingest_tasks it
+				WHERE it.document_id = documents.id AND it.status = ?
+			)`, model.TaskStatusRunning).
+			Updates(map[string]any{
+				"status":     model.DocStatusFailed,
+				"stage":      nil,
+				"error":      reason,
+				"updated_at": time.Now(),
+			}).Error
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	return tasks, docIDs, nil
 }
 
 // FailProcessingDocs 重启恢复：只把「本 worker 刚置失败的任务」对应的处理中文档置失败

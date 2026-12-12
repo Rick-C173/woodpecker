@@ -110,6 +110,15 @@ describe('SSE 事件帧归一化', () => {
     expect(normalizeDoneMessageId('x')).toBeNull();
   });
 
+  it('normalizeDoneMessageId：error 帧可选 message_id 复用同一归一化', () => {
+    // 上游中途报错但非空部分已落库：error 帧携带 message_id，前端据此转 interrupted。
+    expect(normalizeDoneMessageId({ code: 'LLM_001', message: 'stream reset', message_id: 77 })).toBe(77);
+    // 零文本断流/检索失败：无 message_id，保持 error + 重试卡。
+    expect(normalizeDoneMessageId({ code: 'LLM_001', message: 'stream reset' })).toBeNull();
+    expect(normalizeDoneMessageId({ message_id: 0 })).toBe(0);
+    expect(normalizeDoneMessageId({ message_id: '77' })).toBeNull();
+  });
+
   it('normalizeErrorBody：error 帧字段补齐兜底', () => {
     expect(normalizeErrorBody({ code: 'LLM_001', message: '模型服务不可用' })).toEqual({
       code: 'LLM_001',

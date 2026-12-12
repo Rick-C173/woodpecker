@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -110,18 +111,25 @@ func (r *InviteRepo) Revoke(ctx context.Context, id int64) error {
 		Updates(map[string]any{"status": model.InviteStatusRevoked, "updated_at": time.Now()}).Error
 }
 
-// CountPendingByUsername 待接受邀请中是否已占用该用户名（P1 邀请预校验）。
-func (r *InviteRepo) CountPendingByUsername(ctx context.Context, username string) (int64, error) {
+// CountPendingByUsernameExceptEmail 其他邮箱的有效待接受邀请是否已占用该用户名。
+// exceptEmail 非空时排除同邮箱旧邀请（同邮箱重发/覆盖应允许保留原用户名）；
+// 过期是派生状态，不参与用户名预占用。
+func (r *InviteRepo) CountPendingByUsernameExceptEmail(ctx context.Context, username, exceptEmail string) (int64, error) {
 	var n int64
-	err := r.dbx(ctx).Model(&model.Invite{}).
-		Where("status = ? AND username = ?", model.InviteStatusPending, username).
-		Count(&n).Error
+	tx := r.dbx(ctx).Model(&model.Invite{}).
+		Where("status = ? AND username = ? AND expires_at > ?", model.InviteStatusPending, username, time.Now())
+	if exceptEmail != "" {
+		// 邮箱在写入前已统一转为小写；LOWER 兼容历史大写数据。
+		tx = tx.Where("LOWER(email) <> ?", strings.ToLower(strings.TrimSpace(exceptEmail)))
+	}
+	err := tx.Count(&n).Error
 	return n, err
 }
 
 // HealthStats 邮件发送健康（P1 后台只读）：待接受邀请数 + 近 24h 发送失败数。
 func (r *InviteRepo) HealthStats(ctx context.Context, since time.Time) (pending, failed int64, err error) {
-	if err := r.dbx(ctx).Model(&model.Invite{}).Where("status = ?", model.InviteStatusPending).
+	if err := r.dbx(ctx).Model(&model.Invite{}).
+		Where("status = ? AND expires_at > ?", model.InviteStatusPending, time.Now()).
 		Count(&pending).Error; err != nil {
 		return 0, 0, err
 	}
@@ -136,10 +144,12 @@ func (r *InviteRepo) HealthStats(ctx context.Context, since time.Time) (pending,
 // InviteListQuery 邀请列表查询条件。
 type InviteListQuery struct {
 	Status *int16
-	From   *time.Time
-	To     *time.Time
-	Page   int
-	Size   int
+	// Expired=true 仅筛「仍为 pending 但已过期」的派生状态；与 Status 互斥使用。
+	Expired bool
+	From    *time.Time
+	To      *time.Time
+	Page    int
+	Size    int
 }
 
 // List 分页列表（created_at 倒序）。
@@ -152,8 +162,13 @@ func (r *InviteRepo) List(ctx context.Context, q InviteListQuery) ([]model.Invit
 		size = 20
 	}
 	tx := r.dbx(ctx).Model(&model.Invite{})
-	if q.Status != nil {
+	if q.Expired {
+		tx = tx.Where("status = ? AND expires_at <= ?", model.InviteStatusPending, time.Now())
+	} else if q.Status != nil {
 		tx = tx.Where("status = ?", *q.Status)
+	}
+	if q.Status != nil && *q.Status == model.InviteStatusPending && !q.Expired {
+		tx = tx.Where("expires_at > ?", time.Now())
 	}
 	if q.From != nil {
 		tx = tx.Where("created_at >= ?", *q.From)

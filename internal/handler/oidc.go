@@ -172,16 +172,17 @@ func (h *OIDCHandler) TokenExchange(c *gin.Context) {
 // ---- 管理端配置（管理员）----
 
 type oidcSettingsRequest struct {
-	Enabled         bool     `json:"enabled"`
-	Issuer          string   `json:"issuer"`
-	ClientID        string   `json:"client_id"`
-	ClientSecret    string   `json:"client_secret"` // 明文仅传入；空=不修改
-	RedirectURI     string   `json:"redirect_uri"`
-	FrontendURI     string   `json:"frontend_uri"`
-	Scopes          []string `json:"scopes"`
-	GroupsClaim     string   `json:"groups_claim"`
-	AdminClaim      string   `json:"admin_claim"`
-	AdminClaimValue string   `json:"admin_claim_value"`
+	Enabled                   bool     `json:"enabled"`
+	Issuer                    string   `json:"issuer"`
+	ClientID                  string   `json:"client_id"`
+	ClientSecret              string   `json:"client_secret"` // 明文仅传入；空=不修改
+	RedirectURI               string   `json:"redirect_uri"`
+	FrontendURI               string   `json:"frontend_uri"`
+	Scopes                    []string `json:"scopes"`
+	GroupsClaim               string   `json:"groups_claim"`
+	AdminClaim                string   `json:"admin_claim"`
+	AdminClaimValue           string   `json:"admin_claim_value"`
+	AllowMissingEmailVerified bool     `json:"allow_missing_email_verified"`
 }
 
 // GetOidcSettings GET /api/v1/admin/system/oidc-settings（管理员）：密码不回显。
@@ -189,7 +190,7 @@ type oidcSettingsRequest struct {
 //	@Summary	读取 OIDC 配置（管理员）
 //	@Tags		oidc
 //	@Produce	json
-//	@Success	200	{object}	object{enabled=bool,issuer=string,client_id=string,redirect_uri=string,frontend_uri=string,scopes=[]string,groups_claim=string,admin_claim=string,admin_claim_value=string,configured=bool}
+//	@Success	200	{object}	object{enabled=bool,issuer=string,client_id=string,redirect_uri=string,frontend_uri=string,scopes=[]string,groups_claim=string,admin_claim=string,admin_claim_value=string,allow_missing_email_verified=bool,configured=bool}
 //	@Router		/api/v1/admin/system/oidc-settings [get]
 //	@Security	BearerAuth
 func (h *OIDCHandler) GetOidcSettings(c *gin.Context) {
@@ -224,16 +225,17 @@ func (h *OIDCHandler) PatchOidcSettings(c *gin.Context) {
 		return
 	}
 	if err := h.svc.SaveConfig(c.Request.Context(), middleware.UserID(c), &service.OIDCConfigInput{
-		Enabled:         req.Enabled,
-		Issuer:          req.Issuer,
-		ClientID:        req.ClientID,
-		RedirectURI:     req.RedirectURI,
-		FrontendURI:     req.FrontendURI,
-		Scopes:          req.Scopes,
-		GroupsClaim:     req.GroupsClaim,
-		AdminClaim:      req.AdminClaim,
-		AdminClaimValue: req.AdminClaimValue,
-		NewSecret:       req.ClientSecret,
+		Enabled:                   req.Enabled,
+		Issuer:                    req.Issuer,
+		ClientID:                  req.ClientID,
+		RedirectURI:               req.RedirectURI,
+		FrontendURI:               req.FrontendURI,
+		Scopes:                    req.Scopes,
+		GroupsClaim:               req.GroupsClaim,
+		AdminClaim:                req.AdminClaim,
+		AdminClaimValue:           req.AdminClaimValue,
+		AllowMissingEmailVerified: req.AllowMissingEmailVerified,
+		NewSecret:                 req.ClientSecret,
 	}); err != nil {
 		httpx.FailServiceError(c, err)
 		return

@@ -21,7 +21,7 @@ func NewKBHandler(svc *service.KBService) *KBHandler { return &KBHandler{svc: sv
 // List GET /api/v1/kbs：管理员=全部，普通用户=被授权库；均含 my_role。
 //
 //	@Summary	知识库列表（管理员=全部，成员=被授权库）
-//	@Description	我可见的知识库列表（管理员=全部，普通用户=所在库），每条含 my_role（owner/editor/member）。返回 {items:[...]}，不分页。
+//	@Description	我可见的知识库列表（管理员=全部；普通用户=直接成员 ∪ 组授权 ∪ 全员可见库），每条含 my_role（owner/editor/member/org；组授权与直授取最高）。返回 {items:[...]}，不分页。
 //	@Description
 //	@Description	权限：登录。
 //	@Tags		kbs

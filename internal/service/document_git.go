@@ -106,7 +106,7 @@ func (s *DocumentService) CreateGit(ctx context.Context, actorID, kbID int64, re
 	if nerr != nil {
 		return nil, nerr
 	}
-	return s.itemOf(d, id), nil
+	return s.itemOf(d, id, model.KBRoleEditor), nil
 }
 
 // Sync 手动同步（编辑者+，FR-03）：仅 git 类型；增量摄取，比对 last_commit。

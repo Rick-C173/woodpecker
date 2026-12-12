@@ -401,10 +401,10 @@ func TestAuthBindFailures(t *testing.T) {
 	sc, body := post(t, h.ts, "/api/v1/auth/register", "", "not-json")
 	assert.Equal(t, 422, sc)
 	assert.Equal(t, "VALIDATION_FAILED", jcode(t, body))
-	// 缺密码字段
+	// 缺密码字段按空密码处理，统一返回 AUTH_006（D14）
 	sc, body = post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "x"})
 	assert.Equal(t, 422, sc)
-	assert.Equal(t, "VALIDATION_FAILED", jcode(t, body))
+	assert.Equal(t, "AUTH_006", jcode(t, body))
 
 	// 改密：非 JSON / 缺新密码 → 422
 	_, _ = post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})

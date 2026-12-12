@@ -227,6 +227,7 @@ CREATE TABLE messages (
     content           TEXT    NOT NULL,
     interrupted       INTEGER NOT NULL DEFAULT 0,
     continuing        INTEGER NOT NULL DEFAULT 0,
+    continuing_at     DATETIME,
     prompt_tokens     INTEGER,
     completion_tokens INTEGER,
     model_entry_id    INTEGER REFERENCES model_entries(id) ON DELETE SET NULL,
@@ -272,6 +273,7 @@ CREATE TABLE ingest_tasks (
     worker_id    TEXT,
     heartbeat_at DATETIME,
     created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    queued_at    DATETIME,
     started_at   DATETIME,
     finished_at  DATETIME
 );

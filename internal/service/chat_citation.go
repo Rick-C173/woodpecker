@@ -49,7 +49,7 @@ func citationsOf(answer string, hits []SearchItem) []CitationItem {
 		items = append(items, CitationItem{
 			Seq: i + 1, SourceIndex: ref, DocumentID: h.DocumentID, ChunkID: h.ChunkID,
 			FilePath: h.FilePath, LineStart: h.LineStart, LineEnd: h.LineEnd,
-			HeadingPath: h.HeadingPath, Snippet: h.Content,
+			HeadingPath: h.HeadingPath, SourceURL: h.SourceURL, Snippet: h.Content,
 		})
 	}
 	return items

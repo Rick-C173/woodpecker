@@ -71,6 +71,29 @@ func TestSweepZombiesSparesLiveAndReclaimsStale(t *testing.T) {
 	assert.Equal(t, model.TaskStatusRunning, store.TaskByID(live.ID).Status)
 }
 
+// 排队超过阈值的任务与文档同事务置失败；刚重排的 queued 任务不受影响（D5）。
+func TestSweepZombiesFailsStaleQueuedTasks(t *testing.T) {
+	store := testutil.NewFakeDocs()
+	p := worker.NewPipeline(store, &testutil.FakeSettingRepo{}, &testutil.FakeCipher{}, &fakeResolver{}, &fakeEmbedder{}, &fakeQueue{})
+	p.SetQueuedTimeoutMinutes(120)
+	ctx := context.Background()
+
+	staleDoc := store.SeedDoc(10, model.DocTypeGit, model.DocStatusProcessing)
+	stale := store.SeedTask(staleDoc.ID, model.TaskTypeSync)
+	store.BackdateTask(stale.ID, 3*time.Hour)
+
+	freshDoc := store.SeedDoc(10, model.DocTypeGit, model.DocStatusPending)
+	fresh := store.SeedTask(freshDoc.ID, model.TaskTypeFull)
+
+	n, err := p.SweepZombies(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	assert.Equal(t, model.TaskStatusFailed, store.TaskByID(stale.ID).Status)
+	assert.Equal(t, model.DocStatusFailed, store.DocByID(staleDoc.ID).Status)
+	assert.Equal(t, model.TaskStatusQueued, store.TaskByID(fresh.ID).Status)
+	assert.Equal(t, model.DocStatusPending, store.DocByID(freshDoc.ID).Status)
+}
+
 // TestRunSweeperTicksAndExitsOnCancel ticker 到点确实执行回收；ctx 取消后 goroutine 退出且不再触发。
 func TestRunSweeperTicksAndExitsOnCancel(t *testing.T) {
 	store := &countingStore{FakeDocRepo: testutil.NewFakeDocs()}

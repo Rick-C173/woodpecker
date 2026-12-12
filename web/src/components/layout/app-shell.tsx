@@ -255,7 +255,7 @@ function KbSidebarGroup({
             data-act="new"
             title="新建对话"
             aria-label="新建对话"
-            disabled={creating || (kb.my_role !== 'owner' && kb.my_role !== 'editor')}
+            disabled={creating}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();

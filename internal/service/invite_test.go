@@ -64,13 +64,14 @@ func (f *fakeInviteRepo) GetByID(_ context.Context, id int64) (*model.Invite, er
 	return nil, repo.ErrNotFound
 }
 
-// CountPendingByUsername 待接受邀请的用户名占用（P1）。
-func (f *fakeInviteRepo) CountPendingByUsername(_ context.Context, username string) (int64, error) {
+// CountPendingByUsernameExceptEmail 其他邮箱有效待接受邀请的用户名占用（P1）。
+func (f *fakeInviteRepo) CountPendingByUsernameExceptEmail(_ context.Context, username, exceptEmail string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var n int64
 	for _, m := range f.byEmail {
-		if m.Status == model.InviteStatusPending && m.Username == username {
+		if m.Status == model.InviteStatusPending && m.Username == username && m.ExpiresAt.After(time.Now()) &&
+			(exceptEmail == "" || !strings.EqualFold(m.Email, exceptEmail)) {
 			n++
 		}
 	}
@@ -83,7 +84,7 @@ func (f *fakeInviteRepo) HealthStats(_ context.Context, since time.Time) (int64,
 	defer f.mu.Unlock()
 	var pending, failed int64
 	for _, m := range f.byEmail {
-		if m.Status == model.InviteStatusPending {
+		if m.Status == model.InviteStatusPending && m.ExpiresAt.After(time.Now()) {
 			pending++
 		}
 		if m.SendStatus == model.InviteSentFailed && m.UpdatedAt.After(since) {
@@ -156,7 +157,17 @@ func (f *fakeInviteRepo) List(_ context.Context, q repo.InviteListQuery) ([]mode
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []model.Invite
+	now := time.Now()
 	for _, m := range f.byEmail {
+		if q.Expired {
+			if m.Status == model.InviteStatusPending && !m.ExpiresAt.After(now) {
+				out = append(out, *m)
+			}
+			continue
+		}
+		if q.Status != nil && *q.Status == model.InviteStatusPending && !m.ExpiresAt.After(now) {
+			continue
+		}
 		if q.Status == nil || *q.Status == m.Status {
 			out = append(out, *m)
 		}
@@ -309,6 +320,80 @@ func TestInviteProfileRoleAndActivationLink(t *testing.T) {
 	assert.Equal(t, "小新", u.DisplayName)
 	require.NotNil(t, u.Phone)
 	assert.Equal(t, "13800000000", *u.Phone)
+}
+
+func TestInviteProfileValidationAndNormalization(t *testing.T) {
+	e := newInviteEnv(t)
+	send := false
+	_, err := e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"long@example.com"}, DisplayName: strings.Repeat("名", 33), SendEmail: &send,
+	}, "ip")
+	require.Error(t, err, "昵称超过 32 rune 拒绝")
+
+	_, err = e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"badphone@example.com"}, Phone: "123", SendEmail: &send,
+	}, "ip")
+	require.Error(t, err, "非法手机号拒绝")
+
+	results, err := e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"profile@example.com"}, DisplayName: "  小 新  ", Phone: "138-0000-0000", SendEmail: &send,
+	}, "ip")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	m, gerr := e.invites.GetByEmail(context.Background(), "profile@example.com")
+	require.NoError(t, gerr)
+	assert.Equal(t, "小 新", m.DisplayName)
+	assert.Equal(t, "13800000000", m.Phone)
+}
+
+func TestInviteExpiredDerivedStatusAndResend(t *testing.T) {
+	e := newInviteEnv(t)
+	send := false
+	results, err := e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"expire@example.com"}, Username: "expiredname", SendEmail: &send,
+	}, "ip")
+	require.NoError(t, err)
+	id := results[0].Invite.ID
+	m, _ := e.invites.GetByID(context.Background(), id)
+	m.ExpiresAt = time.Now().Add(-time.Hour)
+	require.NoError(t, e.invites.Upsert(context.Background(), m))
+
+	items, total, lerr := e.svc.List(context.Background(), "expired", 1, 20)
+	require.NoError(t, lerr)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, items, 1)
+	assert.Equal(t, "expired", items[0].Status)
+	_, total, _ = e.svc.List(context.Background(), "pending", 1, 20)
+	assert.Zero(t, total, "过期邀请不出现在待接受列表")
+
+	// 过期不占用用户名
+	n, cerr := e.invites.CountPendingByUsernameExceptEmail(context.Background(), "expiredname", "")
+	require.NoError(t, cerr)
+	assert.Zero(t, n)
+
+	updated, rerr := e.svc.Resend(context.Background(), 1, id, "ip")
+	require.NoError(t, rerr)
+	assert.Equal(t, "pending", updated.Status)
+	assert.True(t, updated.ExpiresAt != "")
+}
+
+func TestInviteResendSameEmailKeepsUsernameButOtherEmailConflict(t *testing.T) {
+	e := newInviteEnv(t)
+	send := false
+	req := service.CreateRequest{
+		Emails: []string{"owner@example.com"}, Username: "sharedname", SendEmail: &send,
+	}
+	_, err := e.svc.CreateWithRequest(context.Background(), 1, req, "ip")
+	require.NoError(t, err)
+
+	// 同邮箱重复创建/重发会覆盖自己的 pending 邀请，不应被自己的用户名预占用拦截。
+	_, err = e.svc.CreateWithRequest(context.Background(), 1, req, "ip")
+	require.NoError(t, err)
+
+	_, err = e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"other@example.com"}, Username: "sharedname", SendEmail: &send,
+	}, "ip")
+	requireSvcCode(t, err, service.CodeUserExists)
 }
 
 // TestInviteRejectsSysAdminRole 邀请不能创建后台管理员。
@@ -491,7 +576,7 @@ func TestAuthRegisterInvited(t *testing.T) {
 
 	// 弱密码 → AUTH_006
 	_, err = e.AuthSvc.RegisterInvited(context.Background(), tokenOf(res2.Link), "bob", "short", "ip")
-	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+	assert.Equal(t, service.CodePasswordWeak, svcErr(t, err).Code)
 }
 
 // ---- 登录支持邮箱（FR-16）----

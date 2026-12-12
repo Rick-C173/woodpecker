@@ -30,17 +30,18 @@ func (Conversation) TableName() string { return "conversations" }
 
 // Message 消息（role 1=user 2=assistant）。
 type Message struct {
-	ID               int64     `gorm:"primaryKey;column:id"`
-	ConversationID   int64     `gorm:"column:conversation_id"`
-	Role             int16     `gorm:"column:role"`
-	Content          string    `gorm:"column:content"`
-	Interrupted      bool      `gorm:"column:interrupted"`
-	Continuing       bool      `gorm:"column:continuing"` // P2-A：继续生成占位（防并发重复续写）
-	PromptTokens     *int      `gorm:"column:prompt_tokens"`
-	CompletionTokens *int      `gorm:"column:completion_tokens"`
-	ModelEntryID     *int64    `gorm:"column:model_entry_id"`
-	PromptVersion    *string   `gorm:"column:prompt_version"` // prompt 模板版本（prompt.go chatPromptVersion；空=更早历史）
-	CreatedAt        time.Time `gorm:"column:created_at"`
+	ID               int64      `gorm:"primaryKey;column:id"`
+	ConversationID   int64      `gorm:"column:conversation_id"`
+	Role             int16      `gorm:"column:role"`
+	Content          string     `gorm:"column:content"`
+	Interrupted      bool       `gorm:"column:interrupted"`
+	Continuing       bool       `gorm:"column:continuing"`    // P2-A：继续生成占位（防并发重复续写）
+	ContinuingAt     *time.Time `gorm:"column:continuing_at"` // 最近一次抢占/心跳时间；nil=历史数据或未在续写
+	PromptTokens     *int       `gorm:"column:prompt_tokens"`
+	CompletionTokens *int       `gorm:"column:completion_tokens"`
+	ModelEntryID     *int64     `gorm:"column:model_entry_id"`
+	PromptVersion    *string    `gorm:"column:prompt_version"` // prompt 模板版本（prompt.go chatPromptVersion；空=更早历史）
+	CreatedAt        time.Time  `gorm:"column:created_at"`
 }
 
 func (Message) TableName() string { return "messages" }

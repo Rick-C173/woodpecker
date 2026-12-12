@@ -35,18 +35,18 @@ type chunkGroup struct {
 // isSync=true 时做文件级增量：hash 未变的文件跳过切块与向量化；远端已删除的清理分块与清单。
 // 注意：本函数**不删除**变更文件的旧分块——旧块要等新块向量化成功后才删（见 embedAndStore）。
 // 受支持文件的清单元数据**不在此处落库**：必须与 chunks 在同一事务内写入（fencing，审查 #1 补强）。
-func (p *Pipeline) buildChunks(ctx context.Context, taskID int64, d *model.Document, res *rag.FetchResult, isSync bool) (groups []chunkGroup, fileCount int, totalSize int64, err error) {
+func (p *Pipeline) buildChunks(ctx context.Context, taskID int64, d *model.Document, res *rag.FetchResult, isSync bool) (groups []chunkGroup, fileCount int, totalSize int64, keepPaths []string, err error) {
 	// 快速失败：任务已被回收时不必再做切块（严格并发保护由写入事务内的行锁提供）。
 	if ok, err := p.docs.IsTaskRunning(ctx, taskID); err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, nil, err
 	} else if !ok {
-		return nil, 0, 0, ErrTaskFenced
+		return nil, 0, 0, nil, ErrTaskFenced
 	}
 	existing := map[string]model.DocumentFile{}
 	if isSync {
 		files, err := p.docs.ListFiles(ctx, d.ID)
 		if err != nil {
-			return nil, 0, 0, err
+			return nil, 0, 0, nil, err
 		}
 		for _, f := range files {
 			existing[f.Path] = f
@@ -86,10 +86,10 @@ func (p *Pipeline) buildChunks(ctx context.Context, taskID int64, d *model.Docum
 	if len(removed) > 0 || len(marks) > 0 {
 		applied, err := p.docs.MaintainFilesIfTaskRunning(ctx, taskID, d.ID, removed, marks)
 		if err != nil {
-			return nil, 0, 0, err
+			return nil, 0, 0, nil, err
 		}
 		if !applied {
-			return nil, 0, 0, ErrTaskFenced
+			return nil, 0, 0, nil, ErrTaskFenced
 		}
 	}
 
@@ -116,7 +116,16 @@ func (p *Pipeline) buildChunks(ctx context.Context, taskID int64, d *model.Docum
 		}
 		groups = append(groups, g)
 	}
-	return groups, fileCount, totalSize, nil
+	// 全量替换的完整保留集合：受支持文件 + 排除/超大标记。
+	// 未变更文件在全量模式下也会生成 meta（existing 仅 sync 读取），因此可直接使用。
+	keepPaths = make([]string, 0, len(res.Files)+len(marks))
+	for _, sf := range res.Files {
+		keepPaths = append(keepPaths, sf.Path)
+	}
+	for _, f := range marks {
+		keepPaths = append(keepPaths, f.Path)
+	}
+	return groups, fileCount, totalSize, keepPaths, nil
 }
 
 // makeChunk 组装单块（标题路径前缀进内容，增强检索上下文）。
@@ -152,7 +161,7 @@ func makeChunk(d *model.Document, fileID int64, filePath string, b rag.ChunkBloc
 //     顺序很关键：embedding 失败时必须保留旧块，否则「同步期间问答使用旧内容不受影响」不成立。
 //   - 增量同步且本轮无任何待向量化块：只要有变更文件（groups 非空）就仍按其路径删旧块
 //     （变更后切不出块的文件必须清空旧块），groups 为空才是「本轮无变更文件」。
-func (p *Pipeline) embedAndStore(ctx context.Context, taskID int64, d *model.Document, groups []chunkGroup, isSync bool) error {
+func (p *Pipeline) embedAndStore(ctx context.Context, taskID int64, d *model.Document, groups []chunkGroup, isSync bool, keepPaths []string) error {
 	// flat 指向各组底层的元素，向量回填无需二次拷贝
 	var flat []*model.Chunk
 	for gi := range groups {
@@ -181,7 +190,7 @@ func (p *Pipeline) embedAndStore(ctx context.Context, taskID int64, d *model.Doc
 				files = append(files, g.meta)
 			}
 		}
-		applied, err := p.docs.ReplaceDocumentChunksIfTaskRunning(ctx, taskID, d.ID, files, chunks)
+		applied, err := p.docs.ReplaceDocumentChunksIfTaskRunning(ctx, taskID, d.ID, files, chunks, keepPaths)
 		if err != nil {
 			return err
 		}

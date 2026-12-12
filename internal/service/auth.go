@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"woodpecker/internal/crypto"
 	"woodpecker/internal/jwt"
@@ -153,21 +154,28 @@ func (s *AuthService) Login(ctx context.Context, identifier, password, ip string
 		remaining := int(time.Until(*u.LockedUntil).Minutes()) + 1
 		return nil, NewServiceError(CodeAuthLocked, fmt.Sprintf("账号已锁定，请 %d 分钟后重试", remaining))
 	}
+	// 锁定窗口已过：先把上一轮计数/锁定时间清零，再处理本次认证。
+	// 否则旧的 FailedAttempts 会让窗口结束后的第一次输错立刻再次锁定（D12）。
+	failedAttempts := u.FailedAttempts
+	if u.LockedUntil != nil && !u.LockedUntil.After(s.now()) {
+		failedAttempts = 0
+	}
 
 	ok, verr := crypto.VerifyPassword(password, u.PasswordHash)
 	if verr != nil || !ok {
-		failed := u.FailedAttempts + 1
+		failed := failedAttempts + 1
+		// 未达到新阈值时 locked=nil 会清空已过期的 locked_until；
+		// 达到阈值则写入新的锁定时间。
 		var locked *time.Time
-		detail := map[string]any{"user_id": u.ID}
 		if failed >= s.policy.LockThreshold {
 			l := s.now().Add(s.policy.LockDuration)
 			locked = &l
-			s.audit.Record(ctx, &u.ID, "auth.locked", "user", &u.ID, detail, ip)
+			s.audit.Record(ctx, &u.ID, "auth.locked", "user", &u.ID, map[string]any{"user_id": u.ID}, ip)
 		}
 		if err := s.users.UpdateLoginState(ctx, u.ID, failed, locked); err != nil {
 			return nil, err
 		}
-		s.audit.Record(ctx, &u.ID, "auth.login_failed", "user", &u.ID, detail, ip)
+		s.audit.Record(ctx, &u.ID, "auth.login_failed", "user", &u.ID, map[string]any{"user_id": u.ID}, ip)
 		return nil, NewServiceError(CodeAuthInvalid, "用户名或密码错误")
 	}
 
@@ -206,7 +214,7 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 			return nil, NewServiceError(CodeRegisterClosed, "自助注册未开放，请联系管理员创建账号")
 		}
 	}
-	if err := validateCredentials(username, password, s.policy.MinLen); err != nil {
+	if err := validateSelfRegistrationCredentials(username, password, s.policy.MinLen); err != nil {
 		return nil, err
 	}
 	if _, err := s.users.GetByUsername(ctx, username); err == nil {
@@ -269,7 +277,7 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 		}
 		username = lockedUsername
 	}
-	if err := validateCredentials(username, password, s.policy.MinLen); err != nil {
+	if err := validateSelfRegistrationCredentials(username, password, s.policy.MinLen); err != nil {
 		return nil, err
 	}
 	if _, err := s.users.GetByUsername(ctx, username); err == nil {
@@ -288,16 +296,24 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 		role = model.UserRoleUser
 	}
 	email := m.Email
+	displayName, err := validateDisplayName(m.DisplayName)
+	if err != nil {
+		return nil, NewServiceError(CodeValidation, "邀请中的昵称不合法，请联系管理员")
+	}
 	u := &model.User{
 		Username:     username,
 		PasswordHash: hash,
 		IsAdmin:      role != 0, // 兼容字段
 		AdminRole:    role,
-		DisplayName:  m.DisplayName,
+		DisplayName:  displayName,
 		Status:       model.UserStatusActive,
 		Email:        &email,
 	}
-	if phone := strings.TrimSpace(m.Phone); phone != "" {
+	if rawPhone := strings.TrimSpace(m.Phone); rawPhone != "" {
+		phone := NormalizePhone(rawPhone)
+		if phone == "" {
+			return nil, NewServiceError(CodeValidation, "邀请中的手机号格式不正确，请联系管理员")
+		}
 		u.Phone = &phone
 	}
 	if err := s.users.Create(ctx, u); err != nil {
@@ -325,7 +341,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID int64, oldPassw
 	if verr != nil || !ok {
 		return nil, NewServiceError(CodeAuthInvalid, "原密码错误")
 	}
-	if len(newPassword) < s.policy.MinLen {
+	if utf8.RuneCountInString(newPassword) < s.policy.MinLen {
 		return nil, NewServiceError(CodePasswordWeak, fmt.Sprintf("新密码长度不足 %d 位", s.policy.MinLen))
 	}
 	hash, err := crypto.HashPassword(newPassword)
@@ -342,12 +358,22 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID int64, oldPassw
 }
 
 func validateCredentials(username, password string, minLen int) error {
+	return validateCredentialsWithPasswordCode(username, password, minLen, CodeValidation)
+}
+
+// validateSelfRegistrationCredentials 自助/邀请注册的弱密码使用 AUTH_006；
+// 用户名等其他格式错误仍为 VALIDATION_FAILED（Q9=A）。
+func validateSelfRegistrationCredentials(username, password string, minLen int) error {
+	return validateCredentialsWithPasswordCode(username, password, minLen, CodePasswordWeak)
+}
+
+func validateCredentialsWithPasswordCode(username, password string, minLen int, passwordCode string) error {
 	// 用户名/密码格式错误属于请求校验（422），与登录失败的 AUTH_001（401）区分
 	if username == "" || len(username) > 64 {
 		return NewServiceError(CodeValidation, "用户名非法（1~64 字符）")
 	}
-	if len(password) < minLen {
-		return NewServiceError(CodeValidation, fmt.Sprintf("密码长度不足 %d 位", minLen))
+	if utf8.RuneCountInString(password) < minLen {
+		return NewServiceError(passwordCode, fmt.Sprintf("密码长度不足 %d 位", minLen))
 	}
 	return nil
 }

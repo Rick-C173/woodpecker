@@ -1,17 +1,39 @@
 @echo off
 REM Woodpecker 升级（Windows 服务，cmd 版；功能与 upgrade.ps1 等价）。
-REM 用法（管理员 cmd）：upgrade.cmd [Repo目录] [/skip-pull]
-REM   缺省 Repo=当前目录；传 /skip-pull 跳过 git pull（用本地已就绪的代码构建）。
+REM 用法（管理员 cmd）：upgrade.cmd [Repo目录] [/skip-pull] [/skip-db-backup]
+REM   缺省 Repo=当前目录；/skip-pull 跳过 git pull；/skip-db-backup 跳过停服前数据库备份。
+REM   两个开关可任意顺序排列，也可把 Repo 放在开关之后。
 
 setlocal enabledelayedexpansion
 chcp 65001 >nul
 
-set "REPO=%~1"
-if "%REPO%"=="" set "REPO=%CD%"
-if "%REPO%"=="/skip-pull" set "REPO=%CD%"
+set "REPO="
 set "SKIP_PULL=0"
-if /i "%~2"=="/skip-pull" set SKIP_PULL=1
-if /i "%~1"=="/skip-pull" set SKIP_PULL=1
+set "SKIP_DB_BACKUP=0"
+:parse_args
+if "%~1"=="" goto args_done
+if /i "%~1"=="/skip-pull" (
+  set "SKIP_PULL=1"
+  shift
+  goto parse_args
+)
+if /i "%~1"=="/skip-db-backup" (
+  set "SKIP_DB_BACKUP=1"
+  shift
+  goto parse_args
+)
+if not defined REPO (
+  set "REPO=%~1"
+  shift
+  goto parse_args
+)
+echo [fail] 未知或多余参数：%~1
+exit /b 1
+:args_done
+if not defined REPO set "REPO=%CD%"
+
+set "POWERSHELL_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%POWERSHELL_EXE%" set "POWERSHELL_EXE=powershell.exe"
 
 set "INSTALL_DIR=C:\Program Files\Woodpecker"
 for /f "tokens=2*" %%a in ('reg query "HKLM\SOFTWARE\Woodpecker" /v InstallDir 2^>nul') do set "INSTALL_DIR=%%b"
@@ -37,6 +59,23 @@ go run scripts/embed_web.go || (popd & echo [fail] 拷贝 embed 产物失败 & e
 set CGO_ENABLED=0
 go build -trimpath -ldflags "-s -w" -o "%REPO%\bin\woodpecker.exe" .\cmd\server || (popd & echo [fail] 后端构建失败 & exit /b 1)
 popd
+
+if "%SKIP_DB_BACKUP%"=="1" (
+  echo [warn] 已指定 /skip-db-backup，跳过数据库备份；数据库迁移通常没有 down 通道，失败后可能无法回滚。
+) else (
+  if not exist "%~dp0backup-db.ps1" (
+    echo [fail] 缺少数据库备份脚本：%~dp0backup-db.ps1
+    echo [hint] 请补齐脚本后重试，或明确使用 /skip-db-backup 跳过。
+    exit /b 1
+  )
+  echo [upgrade] 停服前备份数据库...
+  "%POWERSHELL_EXE%" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0backup-db.ps1" -InstallDir "%INSTALL_DIR%"
+  if errorlevel 1 (
+    echo [fail] 数据库备份失败，升级已中止；服务尚未停止、二进制尚未替换。
+    echo [hint] 请按上述提示修复后重试，或明确使用 /skip-db-backup 跳过（不建议）。
+    exit /b 1
+  )
+)
 
 echo [upgrade] 停服 → 换二进制 → 起服（迁移随启动自动执行）...
 sc.exe stop Woodpecker >nul

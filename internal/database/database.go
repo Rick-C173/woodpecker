@@ -28,6 +28,19 @@ var (
 	ErrMigrationUncheckedsummed = errors.New("迁移记录缺少校验和")
 )
 
+// legacyBaselineChecksums 是开发期曾经写入过 applied_migrations 的 schema.up.sql 校验和。
+// 2026-12-10 之前项目允许功能开发期把 patch 合并回基线，导致同一文件名的内容多次变化。
+// 这里只保留最近两代、且差异可以由 schema_0001_upgrade_20261210 幂等补齐的基线：
+//   - 5b92a1e（2026-12-04，合并 user_profile/admin_roles/... 等早期 patch）
+//   - 48b776d（2026-12-05，多向量维度版本；两个独立 patch 尚未合并）
+//
+// 更早的基线（a385bd8/720a93c/45e421e）缺少完整的增量链，不在兼容范围；
+// 未知校验和仍按 ErrMigrationMismatch 拒绝启动，防止误把结构不明的库放行。
+var legacyBaselineChecksums = map[string]string{
+	"51df58632a1a294f1d1bb8686db6e3d7617d8beef9d64aaa59f072991748d881": "5b92a1e",
+	"65e76991e13bee98b7147258fd1a72208b88dce36aa064156c0a7bf725312076": "48b776d",
+}
+
 // Open 建立 GORM 连接；连接池参数来自配置（数据库设计 §6，默认 20/5/30min）。
 func Open(dsn string, maxOpen, maxIdle, maxLifetimeMinutes int) (*gorm.DB, error) {
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
@@ -184,6 +197,16 @@ func verifyApplied(ctx context.Context, tx *sql.Tx, name, sum string, opts Optio
 		return tx.Commit()
 	}
 	if recorded.String != sum {
+		// 仅对开发期允许合并基线的两代历史内容放行。这里只回填 checksum，
+		// 不重跑基线；结构差异由紧随其后的 schema_0001_upgrade_20261210 幂等补齐。
+		if legacy, ok := legacyBaselineChecksums[recorded.String]; ok && name == "schema.up.sql" {
+			slog.Warn("检测到开发期旧基线校验和，按兼容升级处理；结构差异由增量迁移补齐",
+				"file", name, "baseline", legacy, "recorded", shortChecksum(recorded.String))
+			if _, err := tx.ExecContext(ctx, `UPDATE applied_migrations SET checksum = $1 WHERE name = $2`, sum, name); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}
 		return fmt.Errorf("%w（已应用 %s，当前 %s）。已发布的迁移文件不可修改，请把变更写成新的迁移文件",
 			ErrMigrationMismatch, shortChecksum(recorded.String), shortChecksum(sum))
 	}

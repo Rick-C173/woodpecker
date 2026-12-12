@@ -140,6 +140,37 @@ func TestPipelineUploadSuccess(t *testing.T) {
 	require.Len(t, e.embed.batches, 1, "批量向量化调用")
 }
 
+// 全量重建/重试以本次完整清单为准：旧的消失文件应删除；本次仍存在的排除标记保留。
+func TestPipelineFullReplaceRemovesDisappearedFiles(t *testing.T) {
+	e := newPipeEnv(t)
+	ctx := context.Background()
+	d := e.docs.SeedDoc(10, model.DocTypeUpload, model.DocStatusReady)
+	dir := filepath.Join(e.upload, "10", fmt.Sprint(d.ID))
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "current.md"), []byte("# 当前文件"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET=1"), 0o600))
+
+	for _, old := range []string{"disappeared.md", "old.go"} {
+		require.NoError(t, e.docs.UpsertFile(ctx, &model.DocumentFile{
+			DocumentID: d.ID, Path: old, Status: model.FileStatusIndexed,
+		}))
+	}
+
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+	require.NoError(t, e.pipeline.Process(ctx, task.ID))
+
+	files, err := e.docs.ListFiles(ctx, d.ID)
+	require.NoError(t, err)
+	paths := make(map[string]int16, len(files))
+	for _, f := range files {
+		paths[f.Path] = f.Status
+	}
+	assert.Contains(t, paths, "current.md")
+	assert.Equal(t, model.FileStatusExcluded, paths[".env"], "排除标记属于完整保留集合")
+	assert.NotContains(t, paths, "disappeared.md")
+	assert.NotContains(t, paths, "old.go")
+}
+
 func TestPipelineDocDeleted(t *testing.T) {
 	e := newPipeEnv(t)
 	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,7 +18,8 @@ func clearEnv(t *testing.T) {
 		"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS", "DB_CONN_MAX_LIFETIME_MINUTES",
 		"BANNER_ENABLED", "LOG_TO_FILE", "LOG_FILE_PATH", "UPLOAD_DIR",
 		"FETCH_ALLOW_CIDRS", "TRUSTED_PROXIES", "MIGRATIONS_TRUST_UNCHECKSUMMED",
-		"BOOTSTRAP_MODE", "BOOTSTRAP_TOKEN", "BLOB_BACKEND"} {
+		"BOOTSTRAP_MODE", "BOOTSTRAP_TOKEN", "BLOB_BACKEND",
+		"WORKER_QUEUED_TIMEOUT_MINUTES", "WORKER_ZOMBIE_TIMEOUT_MINUTES", "WORKER_ZOMBIE_SWEEP_MINUTES"} {
 		t.Setenv(k, "")
 		osUnset(k)
 	}
@@ -50,11 +53,25 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 20, cfg.DBMaxOpenConns)
 	assert.Equal(t, 5, cfg.DBMaxIdleConns)
 	assert.Equal(t, 30, cfg.DBConnMaxLifetimeMinutes)
+	assert.Equal(t, DefaultWorkerQueuedTimeoutMinutes, cfg.WorkerQueuedTimeoutMinutes)
+	assert.Equal(t, 120, cfg.WorkerQueuedTimeoutMinutes)
 	// banner / 日志文件 / 上传目录默认值
 	assert.True(t, cfg.BannerEnabled, "banner 缺省开启")
 	assert.False(t, cfg.LogToFile, "日志写文件缺省关闭")
 	assert.Equal(t, "logs/app.log", cfg.LogFilePath)
 	assert.Equal(t, "data/uploads", cfg.UploadDir)
+}
+
+func TestLoadWorkerQueuedTimeoutFromEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("WORKER_QUEUED_TIMEOUT_MINUTES", "45")
+	assert.Equal(t, 45, Load().WorkerQueuedTimeoutMinutes)
+
+	t.Setenv("WORKER_QUEUED_TIMEOUT_MINUTES", "0")
+	assert.Equal(t, 0, Load().WorkerQueuedTimeoutMinutes, "<=0 关闭排队超时清扫")
+
+	t.Setenv("WORKER_QUEUED_TIMEOUT_MINUTES", "not-a-number")
+	assert.Equal(t, DefaultWorkerQueuedTimeoutMinutes, Load().WorkerQueuedTimeoutMinutes)
 }
 
 // TestLoadDefaults 之外的环境读取用例见各专项测试。
@@ -160,6 +177,45 @@ func TestLoadEnvFileOverride(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://explicit@127.0.0.1:5432/x?sslmode=disable")
 	cfg := Load()
 	assert.Contains(t, cfg.DatabaseURL, "explicit")
+}
+
+func TestLoadEnvFilePrecedence(t *testing.T) {
+	clearEnv(t)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte(
+		"APP_ENV=development\nAPP_PORT=1111\nDATABASE_URL=postgres://common\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.development"), []byte(
+		"APP_PORT=2222\nDATABASE_URL=postgres://dev\n"), 0o600))
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+
+	cfg := Load()
+	assert.Equal(t, 2222, cfg.Port, "环境专属文件覆盖公共 .env")
+	assert.Contains(t, cfg.DatabaseURL, "dev")
+
+	clearEnv(t)
+	t.Setenv("APP_PORT", "3333")
+	cfg = Load()
+	assert.Equal(t, 3333, cfg.Port, "进程环境变量优先于环境专属文件")
+	assert.Contains(t, cfg.DatabaseURL, "dev", "未显式注入的变量仍来自文件")
+}
+
+func TestLoadEnvFileBackfillsSelectedAppEnv(t *testing.T) {
+	clearEnv(t)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_ENV=development\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.development"), []byte("APP_ENV=production\n"), 0o600))
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+
+	cfg := Load()
+	assert.Equal(t, EnvDevelopment, cfg.Env)
+	assert.Equal(t, EnvDevelopment, os.Getenv("APP_ENV"),
+		"cfg.Env 必须与本次实际选择的环境文件一致；专属文件中的 APP_ENV 不得造成二次切换")
 }
 
 func TestLoadBannerAndLogSwitches(t *testing.T) {

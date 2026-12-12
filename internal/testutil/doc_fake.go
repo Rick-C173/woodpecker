@@ -422,7 +422,7 @@ func (f *FakeDocRepo) ReplaceFileChunksIfTaskRunning(_ context.Context, taskID, 
 }
 
 // ReplaceDocumentChunksIfTaskRunning 与 repo 同口径（整篇替换带 fencing）。
-func (f *FakeDocRepo) ReplaceDocumentChunksIfTaskRunning(_ context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk) (bool, error) {
+func (f *FakeDocRepo) ReplaceDocumentChunksIfTaskRunning(_ context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk, keepPaths []string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if t, ok := f.tasks[taskID]; !ok || t.Status != model.TaskStatusRunning {
@@ -430,6 +430,19 @@ func (f *FakeDocRepo) ReplaceDocumentChunksIfTaskRunning(_ context.Context, task
 	}
 	if f.ErrOnReplace != nil {
 		return false, f.ErrOnReplace
+	}
+	if keepPaths != nil {
+		keep := make(map[string]bool, len(keepPaths))
+		for _, p := range keepPaths {
+			keep[p] = true
+		}
+		kept := f.files[documentID][:0]
+		for _, file := range f.files[documentID] {
+			if keep[file.Path] {
+				kept = append(kept, file)
+			}
+		}
+		f.files[documentID] = kept
 	}
 	idByPath := make(map[string]int64, len(files))
 	for _, file := range files {
@@ -656,6 +669,21 @@ func (f *FakeDocRepo) CreateTask(_ context.Context, t *model.IngestTask) error {
 	return nil
 }
 
+// FinishTaskIfQueued 模拟入队失败补偿：仅 queued 任务可终结，并同步文档状态。
+func (f *FakeDocRepo) FinishTaskIfQueued(_ context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.tasks[taskID]
+	if !ok || t.Status != model.TaskStatusQueued {
+		return false, nil
+	}
+	applyTaskUpdates(t, taskUpdates)
+	if d, ok := f.docs[documentID]; ok {
+		applyDocUpdates(d, docUpdates)
+	}
+	return true, nil
+}
+
 func (f *FakeDocRepo) SaveTask(_ context.Context, t *model.IngestTask) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -821,6 +849,54 @@ func (f *FakeDocRepo) FailStaleTasks(_ context.Context, timeoutMinutes int) (int
 	return n, docIDs, nil
 }
 
+// FailStaleQueuedTasks 与 repo 同口径：queued_at/created_at 早于 cutoff 的任务置失败，
+// 并把对应 pending/processing 文档同步置失败。
+func (f *FakeDocRepo) FailStaleQueuedTasks(_ context.Context, timeoutMinutes int) (int64, []int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if timeoutMinutes <= 0 {
+		return 0, nil, nil
+	}
+	cutoff := time.Now().Add(-time.Duration(timeoutMinutes) * time.Minute)
+	now := time.Now()
+	reason := fmt.Sprintf("排队超时（超过 %d 分钟未开始），请手动重试", timeoutMinutes)
+	var docIDs []int64
+	n := int64(0)
+	for _, t := range f.tasks {
+		if t.Status != model.TaskStatusQueued {
+			continue
+		}
+		queuedAt := t.CreatedAt
+		if t.QueuedAt != nil {
+			queuedAt = *t.QueuedAt
+		}
+		if !queuedAt.Before(cutoff) {
+			continue
+		}
+		t.Status = model.TaskStatusFailed
+		t.Error = &reason
+		t.FinishedAt = &now
+		n++
+		docIDs = append(docIDs, t.DocumentID)
+		// 与 repo 一致：同一文档若已有运行中任务（可能是并发取走的新任务），不得误杀文档。
+		hasRunning := false
+		for _, other := range f.tasks {
+			if other.ID != t.ID && other.DocumentID == t.DocumentID && other.Status == model.TaskStatusRunning {
+				hasRunning = true
+				break
+			}
+		}
+		if d, ok := f.docs[t.DocumentID]; ok && !hasRunning &&
+			(d.Status == model.DocStatusPending || d.Status == model.DocStatusProcessing) {
+			d.Status = model.DocStatusFailed
+			d.Error = &reason
+			d.Stage = nil
+			d.UpdatedAt = now
+		}
+	}
+	return n, docIDs, nil
+}
+
 // HeartbeatTask 刷新运行中任务的心跳（真内存写时间），与 repo 实现同口径：
 // 只对 status=2 生效；任务行不存在（已随文档级联删除）时返回 nil，与真库「更新 0 行」一致。
 func (f *FakeDocRepo) HeartbeatTask(_ context.Context, taskID int64) error {
@@ -857,6 +933,9 @@ func (f *FakeDocRepo) BackdateTask(taskID int64, ago time.Duration) {
 	}
 	at := time.Now().Add(-ago)
 	t.CreatedAt = at
+	if t.QueuedAt != nil {
+		t.QueuedAt = &at
+	}
 	if t.StartedAt != nil {
 		t.StartedAt = &at
 	}

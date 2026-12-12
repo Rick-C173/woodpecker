@@ -90,16 +90,17 @@ func (s *OIDCService) LoadConfig(ctx context.Context) (*oidc.Config, error) {
 
 // OIDCConfigInput 管理页保存请求（handler 层转换；NewSecret 明文仅内存）。
 type OIDCConfigInput struct {
-	Enabled         bool
-	Issuer          string
-	ClientID        string
-	RedirectURI     string
-	FrontendURI     string
-	Scopes          []string
-	GroupsClaim     string
-	AdminClaim      string
-	AdminClaimValue string
-	NewSecret       string
+	Enabled                   bool
+	Issuer                    string
+	ClientID                  string
+	RedirectURI               string
+	FrontendURI               string
+	Scopes                    []string
+	GroupsClaim               string
+	AdminClaim                string
+	AdminClaimValue           string
+	AllowMissingEmailVerified bool
+	NewSecret                 string
 }
 
 // SaveConfig 保存 OIDC 配置（NewSecret 空=不修改；secret 加密落库；记审计）。
@@ -119,6 +120,7 @@ func (s *OIDCService) SaveConfig(ctx context.Context, actorID int64, in *OIDCCon
 	c.GroupsClaim = strings.TrimSpace(in.GroupsClaim)
 	c.AdminClaim = strings.TrimSpace(in.AdminClaim)
 	c.AdminClaimValue = strings.TrimSpace(in.AdminClaimValue)
+	c.AllowMissingEmailVerified = in.AllowMissingEmailVerified
 	if c.Issuer == "" || c.ClientID == "" || c.RedirectURI == "" || c.FrontendURI == "" {
 		return NewServiceError(CodeValidation, "issuer、client_id、redirect_uri 与 frontend_uri 均必填")
 	}
@@ -199,10 +201,17 @@ func (s *OIDCService) HandleCallback(ctx context.Context, code, verifier, nonce,
 	if nonce != "" && idToken.Nonce != nonce {
 		return "", errors.New("nonce 不匹配")
 	}
+	var idRaw map[string]any
+	if err := idToken.Claims(&idRaw); err != nil {
+		return "", fmt.Errorf("id_token claims 解析失败: %w", err)
+	}
 
 	// 身份 claim：userinfo 优先（groups 多在 userinfo）
 	claims, err := s.fetchClaims(ctx, provider, tok, cfg)
 	if err != nil {
+		return "", err
+	}
+	if err := validateEmailVerified(idRaw, claims.Raw, cfg.AllowMissingEmailVerified); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(claims.Email) == "" {
@@ -219,6 +228,45 @@ func (s *OIDCService) HandleCallback(ctx context.Context, code, verifier, nonce,
 			map[string]any{"added": added, "removed": removed}, ip)
 	}
 	return s.codes.Issue(userID)
+}
+
+// validateEmailVerified 校验邮箱是否已验证（D15）：
+// 任一来源显式 false 都拒绝；只有两个来源都未返回该 claim 时，才允许兼容开关放行。
+func validateEmailVerified(idToken, userInfo map[string]any, allowMissing bool) error {
+	idVerified, idPresent := emailVerifiedClaim(idToken)
+	uiVerified, uiPresent := emailVerifiedClaim(userInfo)
+	if (idPresent && !idVerified) || (uiPresent && !uiVerified) {
+		return NewServiceError(CodeAuthInvalid, "OIDC 邮箱未验证，禁止绑定或创建账号")
+	}
+	if idPresent || uiPresent {
+		return nil
+	}
+	if !allowMissing {
+		return NewServiceError(CodeAuthInvalid, "IdP 未返回 email_verified，无法确认邮箱归属")
+	}
+	return nil
+}
+
+func emailVerifiedClaim(raw map[string]any) (verified, present bool) {
+	if raw == nil {
+		return false, false
+	}
+	v, ok := raw["email_verified"]
+	if !ok || v == nil {
+		return false, false
+	}
+	switch x := v.(type) {
+	case bool:
+		return x, true
+	case string:
+		if strings.EqualFold(x, "true") {
+			return true, true
+		}
+		if strings.EqualFold(x, "false") {
+			return false, true
+		}
+	}
+	return false, true // 无法识别的取值按未验证处理，避免静默放行
 }
 
 // fetchClaims 拉取 userinfo 并按配置提取身份/组/管理员 claim。

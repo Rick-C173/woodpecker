@@ -16,6 +16,7 @@ type searchChunkRow struct {
 	LineStart    *int
 	LineEnd      *int
 	HeadingPath  *string
+	SourceURL    *string
 	Content      string
 	Embedding    []byte
 	EmbeddingDim int
@@ -29,15 +30,16 @@ func (r *SearchRepo) hybridSearchSQLite(
 	th SearchThresholds,
 ) ([]SearchHit, error) {
 	q := r.db.WithContext(ctx).Table("chunks").
-		Select("id, document_id, file_path, line_start, line_end, heading_path, content, embedding, embedding_dim").
-		Where("kb_id = ?", kbID)
+		Select("chunks.id, chunks.document_id, chunks.file_path, chunks.line_start, chunks.line_end, chunks.heading_path, documents.source_url, chunks.content, chunks.embedding, chunks.embedding_dim").
+		Joins("JOIN documents ON documents.id = chunks.document_id").
+		Where("chunks.kb_id = ?", kbID)
 	if len(queryVec) == 0 {
 		return nil, nil
 	}
 	// 与 PostgreSQL 一致：只在同维度、同模型（若指定）的向量集合中计算距离。
-	q = q.Where("embedding_dim = ?", len(queryVec))
+	q = q.Where("chunks.embedding_dim = ?", len(queryVec))
 	if embeddingEntryID != 0 {
-		q = q.Where("embedding_entry_id = ?", embeddingEntryID)
+		q = q.Where("chunks.embedding_entry_id = ?", embeddingEntryID)
 	}
 	var rows []searchChunkRow
 	if err := q.Scan(&rows).Error; err != nil {
@@ -70,6 +72,7 @@ func (r *SearchRepo) hybridSearchSQLite(
 			LineStart:   row.LineStart,
 			LineEnd:     row.LineEnd,
 			HeadingPath: row.HeadingPath,
+			SourceURL:   row.SourceURL,
 			Content:     row.Content,
 		}
 		r := rankedHit{hit: hit, dist: 1 - cosineSimilarity(queryVec, emb)}

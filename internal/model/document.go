@@ -106,6 +106,7 @@ type IngestTask struct {
 	Payload    []byte     `gorm:"column:payload;type:jsonb"`
 	WorkerID   *string    `gorm:"column:worker_id;size:100"`
 	CreatedAt  time.Time  `gorm:"column:created_at"`
+	QueuedAt   *time.Time `gorm:"column:queued_at"`
 	StartedAt  *time.Time `gorm:"column:started_at"`
 	FinishedAt *time.Time `gorm:"column:finished_at"`
 	// HeartbeatAt 运行中任务的心跳时刻（迁移 000007）。worker 处理期间周期性刷新，

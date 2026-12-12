@@ -604,7 +604,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description pending|accepted|revoked */
+                    /** @description pending|expired|accepted|revoked */
                     status?: string;
                     /** @description 页码（默认 1） */
                     page?: number;
@@ -1972,6 +1972,7 @@ export interface paths {
                         "application/json": {
                             admin_claim?: string;
                             admin_claim_value?: string;
+                            allow_missing_email_verified?: boolean;
                             client_id?: string;
                             configured?: boolean;
                             enabled?: boolean;
@@ -3344,7 +3345,7 @@ export interface paths {
          * 消息历史（含引用与我的反馈）
          * @description 会话详情：基础信息 + 全部消息（含每条回答的 citations 引用与我（当前请求者）的 feedback 点踩）。
          *
-         *     访问规则：先校验会话所属知识库的成员资格（R6 非成员 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可访问任意会话。被移除的成员立即失去历史会话访问。
+         *     访问规则：先校验会话所属知识库的访问资格（直接/组授权成员；全员可见库的非成员按 org 访客放行；无资格 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可读取任意会话。授权撤销或库转私有后立即失去历史会话访问。
          *
          *     权限：会话所属用户或管理员。
          */
@@ -3395,7 +3396,7 @@ export interface paths {
          * 删除会话
          * @description 删除会话及其全部消息，反馈记录级联删除。
          *
-         *     权限：会话所属用户（管理员可删任意会话）。
+         *     权限：仅会话所属用户；管理员可读取任意会话，但不能删除或重命名他人会话。
          */
         delete: {
             parameters: {
@@ -3446,7 +3447,7 @@ export interface paths {
          * 重命名会话
          * @description 重命名会话。字段缺省不修改；title 必填。
          *
-         *     权限：会话所属用户（管理员也只能改自己的？——与实现一致：管理员可访问任意会话，但重命名/删除按所属用户语义处理）。
+         *     权限：仅会话所属用户；管理员可读取任意会话，但不能重命名他人会话。
          */
         patch: {
             parameters: {
@@ -3525,6 +3526,7 @@ export interface paths {
          *     citations 规则（审计 P1-16）：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done（PRD FR-07）。
          *
          *     停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。
+         *     上游中途报错且已有非空文本时同样落库为 interrupted，随后 error 帧携带可选 message_id（前端据此刷新权威历史）；零文本不落库、不覆盖重新生成前的旧回答。
          *
          *     流式期间消息不落库，done 时才写库（含 tokens 与 citations）。
          *
@@ -3707,7 +3709,7 @@ export interface paths {
         };
         /**
          * 知识库列表（管理员=全部，成员=被授权库）
-         * @description 我可见的知识库列表（管理员=全部，普通用户=所在库），每条含 my_role（owner/editor/member）。返回 {items:[...]}，不分页。
+         * @description 我可见的知识库列表（管理员=全部；普通用户=直接成员 ∪ 组授权 ∪ 全员可见库），每条含 my_role（owner/editor/member/org；组授权与直授取最高）。返回 {items:[...]}，不分页。
          *
          *     权限：登录。
          */
@@ -4015,7 +4017,7 @@ export interface paths {
          * 我的会话列表
          * @description 我在该知识库下的会话列表（仅自己的，不含他人），按最近活跃排序。返回 {items:[...]}，不分页（会话数规模小）。
          *
-         *     权限：库成员。
+         *     权限：库成员（直接/组授权）或全员可见库的 org 访客；仅返回自己的会话。
          */
         get: {
             parameters: {
@@ -4056,7 +4058,7 @@ export interface paths {
          * 新建会话
          * @description 在该知识库下新建空会话，返回会话条目。标题默认为「新会话」，首条提问后自动改为提问摘要（≤50 字）。
          *
-         *     权限：库成员。
+         *     权限：库成员（直接/组授权）或全员可见库的 org 访客；新会话归当前用户所有。
          */
         post: {
             parameters: {
@@ -6170,6 +6172,7 @@ export interface paths {
          * @description 纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。
          *
          *     score 为 RRF 融合得分（倒数排名之和，越大越相关），rerank 精排后与展示顺序无关，仅供排查。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
+         *     total 是 rerank/阈值过滤后的当前候选集条数（不是全库命中总数）；candidate_limit=50，truncated=true 表示原始检索候选达到上限、可能还有未进入精排的内容。分页仅在候选集内进行。
          *
          *     权限：库成员。
          */
@@ -7031,7 +7034,7 @@ export interface paths {
         };
         /**
          * 全局搜索（名称/标题）
-         * @description 按权限过滤：知识库=成员库 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；
+         * @description 按权限过滤：知识库=直接成员 ∪ 组授权 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；
          *     会话=本人的标题匹配。一期仅名称/标题包含匹配，每类最多 limit 条。
          */
         get: {
@@ -7513,6 +7516,7 @@ export interface components {
         "handler.oidcSettingsRequest": {
             admin_claim?: string;
             admin_claim_value?: string;
+            allow_missing_email_verified?: boolean;
             client_id?: string;
             /** @description 明文仅传入；空=不修改 */
             client_secret?: string;
@@ -7553,7 +7557,8 @@ export interface components {
             message?: string;
         };
         "handler.registerReq": {
-            password: string;
+            /** @description 不在 binding 层强制 required：空/短密码统一由 service 返回 AUTH_006（D14）。 */
+            password?: string;
             username: string;
         };
         "handler.renameConversationReq": {
@@ -8263,8 +8268,12 @@ export interface components {
              *     前端按名次展示相关度档位，不展示该分数。
              */
             score?: number;
+            /** @description 网页文档原文地址（仅 url 类型文档；其余为 null） */
+            source_url?: string;
         };
         "service.SearchResult": {
+            /** @description 混合检索送入精排的候选上限（固定 50） */
+            candidate_limit?: number;
             /** @description 命中条目（按相关度排序） */
             items?: components["schemas"]["service.SearchItem"][];
             /** @description 当前页码 */
@@ -8276,8 +8285,10 @@ export interface components {
              *     阶段一可观测性：降级不再静默，前端可据此展示质量标记。
              */
             reranked?: boolean;
-            /** @description 命中总数 */
+            /** @description 当前候选集条数（rerank/阈值过滤后、分页前；不是全库命中总数） */
             total?: number;
+            /** @description 原始检索候选是否达到上限；true 表示可能还有未进入精排的内容 */
+            truncated?: boolean;
         };
         "service.SettingsView": {
             /** @description 自定义排除规则（glob 数组）；null=未自定义，用内置默认清单 */

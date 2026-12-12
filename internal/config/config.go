@@ -53,6 +53,15 @@ const DefaultWorkerZombieTimeoutMinutes = 5
 // 启动恢复看不到陈旧心跳的场景。
 const DefaultWorkerZombieSweepMinutes = 2
 
+// DefaultWorkerQueuedTimeoutMinutes queued 任务排队超时阈值（分钟，默认 2 小时）。
+// 正常失败重试延迟最长 10 分钟；超过 2 小时未开始通常意味着队列消息丢失或入队补偿失败。
+// <=0 关闭排队超时清扫。
+const DefaultWorkerQueuedTimeoutMinutes = 120
+
+// DefaultChatContinuingTimeoutMinutes 续写占位超时（分钟）。生成期间按 1/3 间隔心跳；
+// <=0 关闭超时抢占与周期清扫（进程崩溃后该回答需人工处理）。
+const DefaultChatContinuingTimeoutMinutes = 30
+
 // DefaultGitAutoSyncMinutes Git 定时同步扫描间隔缺省值（分钟，M14）。
 const DefaultGitAutoSyncMinutes = 30
 
@@ -171,6 +180,13 @@ type Config struct {
 	// 的场景（否则文档只能等下一次重启才被回收）。<=0 关闭 sweeper。
 	WorkerZombieSweepMinutes int
 
+	// WorkerQueuedTimeoutMinutes queued 任务排队超时阈值（分钟，默认 120）。
+	// 超时后任务与对应 pending/processing 文档同事务置失败，用户可手动重试；<=0 关闭。
+	WorkerQueuedTimeoutMinutes int
+
+	// ChatContinuingTimeoutMinutes 会话续写占位超时（分钟，默认 30；<=0 关闭）。
+	ChatContinuingTimeoutMinutes int
+
 	// GitAutoSyncMinutes Git 定时同步扫描间隔（分钟，M14）。
 	// worker 周期扫描 auto_sync=true 的 git 文档并入队增量 sync（内容变化由 last_commit diff 判定）。
 	// <=0 关闭定时同步（webhook 触发不受影响）。默认 30。
@@ -198,31 +214,62 @@ type Config struct {
 	MCPDisableLocalhostProtection bool
 }
 
-// Load 读取配置，按环境分文件（生产和开发各一套，见 .env.example）：
-//  1. `.env`（公共兜底，可含 APP_ENV 本身；不存在则跳过）；
-//  2. 读 APP_ENV（缺省 development），再 Overload `.env.{APP_ENV}`——环境专属文件**覆盖**
-//     公共值（如 DATABASE_URL/UPLOAD_DIR/密钥），不存在则跳过。
+// Load 读取配置，按环境分文件（生产和开发各一套，见 .env.example）。优先级从高到低：
+//  1. 进程环境变量（容器/ systemd / 显式 shell 注入）；
+//  2. `.env.{APP_ENV}`（环境专属值，覆盖公共文件）；
+//  3. `.env`（公共兜底，可含 APP_ENV 本身）。
 //
-// 即：APP_ENV=development → `.env.development`（本地开发，入库模板无敏感值）；
-// APP_ENV=production → `.env.production`（生产，不入库）。既有部署（compose env_file /
-// 裸机 $InstallDir\.env）不受影响：环境变量注入优先级高于任何文件。
+// 实现上先读文件到 map，再按优先级仅填充进程中不存在的变量，避免 godotenv.Load
+// 先把公共值写进进程后，无法区分「真实进程变量」与「刚从 .env 读入的值」。
 func Load() *Config {
-	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
-		slog.Debug("未加载 .env", "err", err)
+	fileValues := map[string]string{}
+	loadFile := func(path string, override bool) {
+		values, err := godotenv.Read(path)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				slog.Debug("未加载环境配置文件", "file", path, "err", err)
+			}
+			return
+		}
+		for k, v := range values {
+			if override {
+				fileValues[k] = v
+			} else if _, exists := fileValues[k]; !exists {
+				fileValues[k] = v
+			}
+		}
 	}
+	loadFile(".env", false)
+
+	// APP_ENV 自身遵循：进程 > .env；环境专属文件由它选中，因此其中的 APP_ENV
+	// 既不重新选择文件，也不覆盖本次运行环境（避免加载 development 却按 production 校验）。
 	env := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV")))
+	if env == "" {
+		env = strings.ToLower(strings.TrimSpace(fileValues["APP_ENV"]))
+	}
 	if env == "" {
 		env = EnvDevelopment
 	}
 	if env == EnvProdAlias {
 		env = EnvProduction
 	}
-	// 环境专属文件覆盖公共 .env（Overload 允许覆盖已存在的环境变量）
-	if err := godotenv.Overload(".env." + env); err != nil && !os.IsNotExist(err) {
-		slog.Debug("未加载环境专属配置文件", "file", ".env."+env, "err", err)
+	loadFile(".env."+env, true)
+	for k, v := range fileValues {
+		// APP_ENV 已在加载环境专属文件前解析完成；专属文件中的同名值不得反向切换环境。
+		if k == "APP_ENV" {
+			continue
+		}
+		// LookupEnv 能区分「未设置」与「显式空值」；显式空进程变量同样优先。
+		if _, exists := os.LookupEnv(k); !exists {
+			_ = os.Setenv(k, v)
+		}
+	}
+	if current := strings.TrimSpace(os.Getenv("APP_ENV")); current == "" {
+		// 进程未提供非空 APP_ENV 时，回填本次实际选中的环境；不覆盖任何显式进程值。
+		_ = os.Setenv("APP_ENV", env)
 	}
 	cfg := &Config{
-		Env:           envStr("APP_ENV", EnvDevelopment),
+		Env:           env,
 		Port:          envInt("APP_PORT", 8080),
 		DatabaseURL:   envStr("DATABASE_URL", "postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker?sslmode=disable"),
 		RedisAddr:     envStr("REDIS_ADDR", "127.0.0.1:6379"),
@@ -278,9 +325,11 @@ func Load() *Config {
 
 		WorkerID: envStr("WORKER_ID", DefaultWorkerID()),
 
-		WorkerZombieTimeoutMinutes: envInt("WORKER_ZOMBIE_TIMEOUT_MINUTES", DefaultWorkerZombieTimeoutMinutes),
-		WorkerZombieSweepMinutes:   envInt("WORKER_ZOMBIE_SWEEP_MINUTES", DefaultWorkerZombieSweepMinutes),
-		GitAutoSyncMinutes:         envInt("GIT_AUTO_SYNC_MINUTES", DefaultGitAutoSyncMinutes),
+		WorkerZombieTimeoutMinutes:   envInt("WORKER_ZOMBIE_TIMEOUT_MINUTES", DefaultWorkerZombieTimeoutMinutes),
+		WorkerZombieSweepMinutes:     envInt("WORKER_ZOMBIE_SWEEP_MINUTES", DefaultWorkerZombieSweepMinutes),
+		WorkerQueuedTimeoutMinutes:   envInt("WORKER_QUEUED_TIMEOUT_MINUTES", DefaultWorkerQueuedTimeoutMinutes),
+		ChatContinuingTimeoutMinutes: envInt("CHAT_CONTINUING_TIMEOUT_MINUTES", DefaultChatContinuingTimeoutMinutes),
+		GitAutoSyncMinutes:           envInt("GIT_AUTO_SYNC_MINUTES", DefaultGitAutoSyncMinutes),
 
 		QueryRewriteEnabled:         envBool("QUERY_REWRITE_ENABLED", false),
 		QueryRewriteTimeoutMS:       envInt("QUERY_REWRITE_TIMEOUT_MS", 800),
@@ -313,7 +362,7 @@ func Load() *Config {
 			slog.Error("生产环境未设置 ENCRYPTION_KEY，启动将被拒绝")
 		} else {
 			cfg.EncryptionKey = devEncryptionKey
-			slog.Warn("ENCRYPTION_KEY 未设置，使用开发占位密钥；生产环境必须显式注入（M3 起 AES-256-GCM 依赖）")
+			slog.Warn("ENCRYPTION_KEY 未设置，使用开发占位密钥；生产环境必须显式注入")
 		}
 	}
 	return cfg

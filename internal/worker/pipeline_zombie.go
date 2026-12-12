@@ -26,8 +26,16 @@ func (p *Pipeline) SweepZombies(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	queued, queuedDocIDs, qerr := p.docs.FailStaleQueuedTasks(ctx, p.queuedTimeoutMinutes)
+	if qerr != nil {
+		return tasks, qerr
+	}
+	if queued > 0 {
+		slog.Warn("回收排队超时任务", "tasks", queued, "docs", queuedDocIDs,
+			"timeout_minutes", p.queuedTimeoutMinutes)
+	}
 	if tasks == 0 {
-		return 0, nil
+		return queued, nil
 	}
 	docs, derr := p.docs.FailProcessingDocs(ctx, docIDs)
 	if derr != nil {

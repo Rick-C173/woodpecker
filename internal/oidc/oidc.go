@@ -32,6 +32,9 @@ type Config struct {
 	GroupsClaim     string   `json:"groups_claim"`      // 组名数组所在 claim，默认 groups
 	AdminClaim      string   `json:"admin_claim"`       // 可空=不映射管理员（FR-19 默认关闭）
 	AdminClaimValue string   `json:"admin_claim_value"` // 该 claim 含此值 → is_admin
+	// AllowMissingEmailVerified 仅兼容完全不返回 email_verified 的旧 IdP；
+	// 显式 email_verified=false 无论如何都拒绝。
+	AllowMissingEmailVerified bool `json:"allow_missing_email_verified"`
 }
 
 // Valid 配置是否完整可发起登录。

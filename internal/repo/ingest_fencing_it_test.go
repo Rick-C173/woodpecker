@@ -94,7 +94,7 @@ func TestReplaceDocumentChunksFencedByTaskStatusIT(t *testing.T) {
 		{DocumentID: doc.ID, KBID: kb.ID, Content: "块一", ChunkIndex: 0, FilePath: itStr("a.md"), Embedding: itVec(0.3)},
 		{DocumentID: doc.ID, KBID: kb.ID, Content: "块二", ChunkIndex: 1, FilePath: itStr("a.md"), Embedding: itVec(0.4)},
 	}
-	applied, err := r.ReplaceDocumentChunksIfTaskRunning(ctx, task.ID, doc.ID, files, chunks)
+	applied, err := r.ReplaceDocumentChunksIfTaskRunning(ctx, task.ID, doc.ID, files, chunks, []string{"a.md"})
 	require.NoError(t, err)
 	require.True(t, applied)
 
@@ -113,7 +113,7 @@ func TestReplaceDocumentChunksFencedByTaskStatusIT(t *testing.T) {
 	chunks2 := []model.Chunk{
 		{DocumentID: doc.ID, KBID: kb.ID, Content: "被拒的新块", ChunkIndex: 0, FilePath: itStr("a.md"), Embedding: itVec(0.8)},
 	}
-	applied, err = r.ReplaceDocumentChunksIfTaskRunning(ctx, task.ID, doc.ID, files2, chunks2)
+	applied, err = r.ReplaceDocumentChunksIfTaskRunning(ctx, task.ID, doc.ID, files2, chunks2, []string{"a.md"})
 	require.NoError(t, err)
 	assert.False(t, applied, "整篇替换同样必须被 fencing 拒绝")
 

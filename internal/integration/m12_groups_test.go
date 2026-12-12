@@ -154,3 +154,98 @@ func TestM12Groups(t *testing.T) {
 	n = e.count(t, "SELECT count(*) FROM audit_logs WHERE action LIKE 'kb.group_%'")
 	assert.GreaterOrEqual(t, n, int64(3))
 }
+
+// 组授权必须贯通列表/全局检索/会话可见性，而不只是知识库详情中间件：
+// 组员能在列表与全局搜索中看到库，能看到自己在该库的最近会话/标题搜索结果并继续问答；
+// 未授权用户即使持有会话 ID 也一律 404。
+func TestM12GroupGrantVisibleInListSearchAndConversations(t *testing.T) {
+	e := setup(t)
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	e.createDefaultChatModel(t, rootToken)
+
+	for _, name := range []string{"member", "outsider"} {
+		sc, body := e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": name})
+		require.Equal(t, 201, sc, body)
+		e.loginReady(t, name, body["initial_password"].(string), name+"pass88")
+	}
+
+	sc, body := e.call(t, "POST", "/api/v1/kbs", rootToken, map[string]any{"name": "组授权检索库"})
+	require.Equal(t, 201, sc, body)
+	kb := int64(body["id"].(float64))
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/groups", rootToken, map[string]any{"name": "检索组"})
+	require.Equal(t, 201, sc, body)
+	group := int64(body["id"].(float64))
+	memberID := e.userID(t, "member")
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/groups/"+i64(group)+"/members", rootToken,
+		map[string]any{"user_id": memberID})
+	require.Equal(t, 201, sc, body)
+	sc, body = e.call(t, "POST", "/api/v1/kbs/"+i64(kb)+"/group-roles", rootToken,
+		map[string]any{"group_id": group, "role": "member"})
+	require.Equal(t, 201, sc, body)
+
+	memberToken := e.token(t, "member")
+	outsiderToken := e.token(t, "outsider")
+
+	// 列表可见且角色来自组授权
+	sc, body = e.call(t, "GET", "/api/v1/kbs", memberToken, nil)
+	require.Equal(t, 200, sc, body)
+	items, _ := body["items"].([]any)
+	require.Len(t, items, 1)
+	assert.Equal(t, "member", items[0].(map[string]any)["my_role"])
+
+	// 全局搜索：知识库名称可见
+	sc, body = e.call(t, "GET", "/api/v1/search?q=组授权", memberToken, nil)
+	require.Equal(t, 200, sc, body)
+	kbs, _ := body["kbs"].([]any)
+	require.Len(t, kbs, 1)
+	assert.EqualValues(t, kb, kbs[0].(map[string]any)["id"])
+
+	// 组员建会话、提问（零命中固定回答）
+	sc, body = e.call(t, "POST", "/api/v1/kbs/"+i64(kb)+"/conversations", memberToken, nil)
+	require.Equal(t, 201, sc, body)
+	conv := int64(body["id"].(float64))
+	sc, raw := e.sseCall(t, "POST", "/api/v1/conversations/"+i64(conv)+"/messages", memberToken,
+		map[string]any{"content": "组授权可见吗"})
+	require.Equal(t, 200, sc, raw)
+	assertSSEEvent(t, raw, "done")
+
+	// 最近会话可见
+	sc, body = e.call(t, "GET", "/api/v1/conversations", memberToken, nil)
+	require.Equal(t, 200, sc, body)
+	convs, _ := body["items"].([]any)
+	require.Len(t, convs, 1)
+	assert.EqualValues(t, conv, convs[0].(map[string]any)["id"])
+	assert.Equal(t, "组授权检索库", convs[0].(map[string]any)["kb_name"])
+
+	// 全局搜索：会话标题可见
+	sc, body = e.call(t, "GET", "/api/v1/search?q=组授权可见", memberToken, nil)
+	require.Equal(t, 200, sc, body)
+	found, _ := body["conversations"].([]any)
+	require.Len(t, found, 1)
+	assert.EqualValues(t, conv, found[0].(map[string]any)["id"])
+
+	// 未授权用户：列表/搜索不可见，持会话 ID 也 404
+	sc, body = e.call(t, "GET", "/api/v1/kbs", outsiderToken, nil)
+	require.Equal(t, 200, sc, body)
+	items, _ = body["items"].([]any)
+	assert.Empty(t, items)
+	sc, body = e.call(t, "GET", "/api/v1/search?q=组授权", outsiderToken, nil)
+	require.Equal(t, 200, sc, body)
+	kbs, _ = body["kbs"].([]any)
+	assert.Empty(t, kbs)
+	sc, body = e.call(t, "GET", "/api/v1/conversations/"+i64(conv), outsiderToken, nil)
+	assert.Equal(t, 404, sc, body)
+	sc, body = e.call(t, "POST", "/api/v1/conversations/"+i64(conv)+"/messages", outsiderToken,
+		map[string]any{"content": "越权提问"})
+	assert.Equal(t, 404, sc, body)
+
+	// 撤销组授权后最近会话立即隐藏（会话本身仍在）
+	sc, body = e.call(t, "DELETE", "/api/v1/kbs/"+i64(kb)+"/group-roles/"+i64(group), rootToken, nil)
+	require.Equal(t, 200, sc, body)
+	sc, body = e.call(t, "GET", "/api/v1/conversations", memberToken, nil)
+	require.Equal(t, 200, sc, body)
+	convs, _ = body["items"].([]any)
+	assert.Empty(t, convs)
+	sc, body = e.call(t, "GET", "/api/v1/conversations/"+i64(conv), memberToken, nil)
+	assert.Equal(t, 404, sc, body)
+}

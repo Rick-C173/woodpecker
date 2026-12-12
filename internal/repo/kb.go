@@ -172,11 +172,40 @@ SELECT kb.id, kb.name, COALESCE(kb.description, '') AS description, kb.visibilit
        (SELECT COUNT(*) FROM documents d WHERE d.kb_id = kb.id) AS doc_count
 FROM knowledge_bases kb
 LEFT JOIN kb_members m ON m.kb_id = kb.id AND m.user_id = ?
-WHERE m.id IS NOT NULL OR kb.visibility = 2
+WHERE m.id IS NOT NULL OR kb.visibility = 2 OR EXISTS (
+    SELECT 1 FROM kb_group_roles gr
+    JOIN group_members gm ON gm.group_id = gr.group_id
+    WHERE gr.kb_id = kb.id AND gm.user_id = ?
+)
 ORDER BY kb.updated_at DESC, kb.id DESC`
 	var rows []KBRow
-	err := r.dbx(ctx).Raw(q, userID).Scan(&rows).Error
-	return rows, err
+	if err := r.dbx(ctx).Raw(q, userID, userID).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	// 列表角色必须与详情/中间件的 effectiveRole 一致（直接 ∪ 组取最高）。
+	// 上面的主查询只取直接成员行；组授权角色单独批量取出后在内存合并，避免方言相关的 LEAST/MIN 差异。
+	var grants []struct {
+		KBID int64 `gorm:"column:kb_id"`
+		Role int16 `gorm:"column:role"`
+	}
+	if err := r.dbx(ctx).Raw(`
+		SELECT gr.kb_id, MIN(gr.role) AS role
+		FROM kb_group_roles gr
+		JOIN group_members gm ON gm.group_id = gr.group_id
+		WHERE gm.user_id = ?
+		GROUP BY gr.kb_id`, userID).Scan(&grants).Error; err != nil {
+		return nil, err
+	}
+	groupRole := make(map[int64]int16, len(grants))
+	for _, g := range grants {
+		groupRole[g.KBID] = g.Role
+	}
+	for i := range rows {
+		if gr, ok := groupRole[rows[i].ID]; ok && gr > 0 && (rows[i].Role == 0 || gr < rows[i].Role) {
+			rows[i].Role = gr
+		}
+	}
+	return rows, nil
 }
 
 // ListAll 管理员视角：全部知识库（role=0 表示无库内角色）。

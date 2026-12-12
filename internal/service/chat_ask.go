@@ -148,7 +148,7 @@ func (s *ChatService) ContinueWithModel(ctx context.Context, messageID, userID i
 		}
 		cfg = &resolved
 	}
-	claimed, err := s.store.ClaimMessageForContinuation(ctx, messageID)
+	claimed, err := s.store.ClaimMessageForContinuation(ctx, messageID, s.continuingTimeoutMinutes)
 	if err != nil {
 		return nil, err
 	}
@@ -193,15 +193,43 @@ func (s *ChatService) continueCore(
 			}
 		}
 
-		// 落库脱离取消信号（同 askCore P0-2）；释放占位也走该 ctx。
-		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
-		defer cancelPersist()
+		// 落库/释放使用独立的短超时 ctx，且必须在真正写库时创建：
+		// 不能在检索和流式生成之前创建，否则长回答结束后 5s 预算早已耗尽。
 		finalized := false
+		release := func() {
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+			defer rcancel()
+			_ = s.store.ReleaseContinuation(rctx, m.ID)
+		}
 		defer func() {
 			if !finalized {
-				_ = s.store.ReleaseContinuation(persistCtx, m.ID)
+				release()
 			}
 		}()
+		// 长回答可能超过占位超时：生成期间周期续心跳，避免被其他请求误抢占。
+		stopHeartbeat := make(chan struct{})
+		go func() {
+			interval := 5 * time.Minute
+			if s.continuingTimeoutMinutes > 0 {
+				interval = time.Duration(s.continuingTimeoutMinutes) * time.Minute / 3
+				if interval < 30*time.Second {
+					interval = 30 * time.Second
+				}
+			}
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					hctx, hcancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+					_ = s.store.HeartbeatContinuation(hctx, m.ID)
+					hcancel()
+				case <-stopHeartbeat:
+					return
+				}
+			}
+		}()
+		defer close(stopHeartbeat)
 
 		if cfg == nil {
 			resolved, rerr := s.resolveChatConfig(ctx, userID, nil, recordedModelID)
@@ -251,9 +279,12 @@ func (s *ChatService) continueCore(
 			}
 		}
 		if streamErr != nil {
-			// 续写中途上游断开：已生成的续写照常落库（interrupted=true），另发 error 告知前端
 			slog.Warn("模型流中断（续写）", "conversation_id", c.ID, "err", streamErr)
-			emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error()})
+			if strings.TrimSpace(sb.String()) == "" {
+				// 一个字都没续出来：不改写原消息，释放 continuing 占位即可再次重试。
+				emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error()})
+				return
+			}
 		}
 
 		continuation := strings.TrimLeft(sb.String(), " \t\r\n")
@@ -271,25 +302,33 @@ func (s *ChatService) continueCore(
 		cites := citationsOf(combined, hits)
 		promptTokens := utf8.RuneCountInString(prompt) + utf8.RuneCountInString(sys)
 		completionTokens := utf8.RuneCountInString(combined)
-		interrupted := ctx.Err() != nil || strings.TrimSpace(continuation) == ""
+		interrupted := ctx.Err() != nil || streamErr != nil || strings.TrimSpace(continuation) == ""
 
 		m.Content = combined
 		m.Interrupted = interrupted
 		m.Continuing = false
+		m.ContinuingAt = nil // 完整 SaveMessage 也必须清空心跳时间（D9）
 		m.PromptTokens = &promptTokens
 		m.CompletionTokens = &completionTokens
 		m.ModelEntryID = modelEntryID(curCfg)
 		pv := chatContinuationPromptVersion
 		m.PromptVersion = &pv
-		if gerr := s.store.SaveMessage(persistCtx, m); gerr != nil {
-			emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
-			return
+		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+		gerr := s.store.SaveMessage(persistCtx, m)
+		if gerr == nil {
+			gerr = s.store.ReplaceCitations(persistCtx, m.ID, citationModels(m.ID, cites))
 		}
-		if gerr := s.store.ReplaceCitations(persistCtx, m.ID, citationModels(m.ID, cites)); gerr != nil {
+		cancelPersist()
+		if gerr != nil {
 			emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
 			return
 		}
 		finalized = true
+		if streamErr != nil {
+			// 先完成落库再发 error：前端收到 message_id 后立即刷新，不会读到保存前的旧内容。
+			emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error(), MessageID: m.ID})
+			return
+		}
 		if len(cites) > 0 {
 			emit(ChatEvent{Type: "citations", Items: cites})
 		}
@@ -355,8 +394,7 @@ func (s *ChatService) askCore(
 		// 客户端断开后入参 ctx 已被取消，若沿用同一个 ctx 落库，database/sql 会立即返回
 		// context canceled，「已生成部分保留 + interrupted=true」就永远不成立（P0-2）。
 		// 故落库走脱离取消信号的 persistCtx（保留 ctx 的 value/trace，仅去掉取消与超时）。
-		persist := func(answer string, cites []CitationItem, promptTokens, completionTokens int) {
-			interrupted := ctx.Err() != nil
+		persist := func(answer string, cites []CitationItem, promptTokens, completionTokens int, interrupted, notifyDone bool) int64 {
 			persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 			defer cancelPersist()
 			now := s.now()
@@ -366,7 +404,7 @@ func (s *ChatService) askCore(
 				m, gerr := s.store.GetMessageByID(persistCtx, replaceMsgID)
 				if gerr != nil {
 					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
-					return
+					return 0
 				}
 				m.Content = answer
 				m.Interrupted = interrupted
@@ -376,11 +414,11 @@ func (s *ChatService) askCore(
 				m.PromptVersion = &pv
 				if gerr := s.store.SaveMessage(persistCtx, m); gerr != nil {
 					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
-					return
+					return 0
 				}
 				if gerr := s.store.ReplaceCitations(persistCtx, replaceMsgID, citationModels(replaceMsgID, cites)); gerr != nil {
 					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
-					return
+					return 0
 				}
 				savedMsgID = replaceMsgID
 			} else {
@@ -391,18 +429,21 @@ func (s *ChatService) askCore(
 				}
 				if gerr := s.store.CreateMessage(persistCtx, m); gerr != nil {
 					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
-					return
+					return 0
 				}
 				if gerr := s.store.ReplaceCitations(persistCtx, m.ID, citationModels(m.ID, cites)); gerr != nil {
 					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
-					return
+					return 0
 				}
 				savedMsgID = m.ID
 			}
-			if len(cites) > 0 {
-				emit(ChatEvent{Type: "citations", Items: cites})
+			if notifyDone {
+				if len(cites) > 0 {
+					emit(ChatEvent{Type: "citations", Items: cites})
+				}
+				emit(ChatEvent{Type: "done", MessageID: savedMsgID, PromptTokens: promptTokens, CompletionTokens: completionTokens})
 			}
-			emit(ChatEvent{Type: "done", MessageID: savedMsgID, PromptTokens: promptTokens, CompletionTokens: completionTokens})
+			return savedMsgID
 		}
 
 		// 检索零命中：知识库里没有可作依据的内容，直接给固定回答——省一次模型调用，
@@ -410,7 +451,7 @@ func (s *ChatService) askCore(
 		// 这个状态才真正会出现。
 		if s.search != nil && len(hits) == 0 {
 			emit(ChatEvent{Type: "delta", Content: noRetrievalAnswer})
-			persist(noRetrievalAnswer, nil, 0, utf8.RuneCountInString(noRetrievalAnswer))
+			persist(noRetrievalAnswer, nil, 0, utf8.RuneCountInString(noRetrievalAnswer), ctx.Err() != nil, true)
 			return
 		}
 
@@ -452,8 +493,20 @@ func (s *ChatService) askCore(
 				}
 			}
 			if streamErr != nil {
-				slog.Warn("模型流中断", "conversation_id", c.ID, "generated_runes", utf8.RuneCountInString(sb.String()), "err", streamErr)
-				emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error()})
+				// 与「停止生成」一致：已产出的非空部分必须落库并标记 interrupted。
+				// error 帧携带 message_id，前端据此转 interrupted 并刷新权威历史；
+				// 空文本不保存，重新生成时也就不会覆盖上一版可用回答（Q5=A）。
+				partial := strings.TrimSpace(sb.String())
+				slog.Warn("模型流中断", "conversation_id", c.ID, "generated_runes", utf8.RuneCountInString(partial), "err", streamErr)
+				var savedID int64
+				if partial != "" {
+					promptTokens := utf8.RuneCountInString(prompt) + utf8.RuneCountInString(sys)
+					savedID = persist(partial, citationsOf(partial, hits), promptTokens,
+						utf8.RuneCountInString(partial), true, false)
+				}
+				if savedID > 0 || partial == "" {
+					emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error(), MessageID: savedID})
+				}
 				return
 			}
 			if !generated && ctx.Err() == nil {
@@ -474,7 +527,8 @@ func (s *ChatService) askCore(
 		// 回答未引用任何命中（含「未找到足够依据」自述）→ cites 为空 → 不发明细帧；
 		// 落库与 SSE 使用同一份 cites，避免「库里 5 条、前端 1 条」的不一致。
 		persist(answer, citationsOf(answer, hits),
-			utf8.RuneCountInString(prompt)+utf8.RuneCountInString(sys), utf8.RuneCountInString(answer))
+			utf8.RuneCountInString(prompt)+utf8.RuneCountInString(sys), utf8.RuneCountInString(answer),
+			ctx.Err() != nil, true)
 	}()
 	return ch
 }

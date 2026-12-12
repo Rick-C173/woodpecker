@@ -35,7 +35,7 @@ type InviteRepo interface {
 	MarkSent(ctx context.Context, id int64, sendStatus int16, sendErr string) error
 	Revoke(ctx context.Context, id int64) error
 	List(ctx context.Context, q repo.InviteListQuery) ([]model.Invite, int64, error)
-	CountPendingByUsername(ctx context.Context, username string) (int64, error)
+	CountPendingByUsernameExceptEmail(ctx context.Context, username, exceptEmail string) (int64, error)
 	HealthStats(ctx context.Context, since time.Time) (pending, failed int64, err error)
 }
 
@@ -92,6 +92,14 @@ func inviteStatusName(s int16) string {
 	}
 }
 
+// inviteStatusAt 过期是派生展示/筛选状态：数据库仍保留 pending，重发可重置有效期。
+func inviteStatusAt(m *model.Invite, now time.Time) string {
+	if m.Status == model.InviteStatusPending && !m.ExpiresAt.After(now) {
+		return "expired"
+	}
+	return inviteStatusName(m.Status)
+}
+
 func sendStatusName(s int16) string {
 	switch s {
 	case model.InviteSentFailed:
@@ -111,7 +119,7 @@ func (s *InviteService) toItem(m *model.Invite) *InviteItem {
 		Username:    m.Username,
 		DisplayName: m.DisplayName,
 		Phone:       m.Phone,
-		Status:      inviteStatusName(m.Status),
+		Status:      inviteStatusAt(m, s.now()),
 		SendStatus:  sendStatusName(m.SendStatus),
 		ExpiresAt:   m.ExpiresAt.UTC().Format(time.RFC3339),
 		CreatedBy:   m.CreatedBy,
@@ -190,8 +198,17 @@ func (s *InviteService) CreateWithRequest(ctx context.Context, actorID int64, re
 	}
 
 	username := strings.TrimSpace(req.Username)
-	displayName := strings.TrimSpace(req.DisplayName)
-	phone := strings.TrimSpace(req.Phone)
+	displayName, err := validateDisplayName(req.DisplayName)
+	if err != nil {
+		return nil, err
+	}
+	phone := ""
+	if rawPhone := strings.TrimSpace(req.Phone); rawPhone != "" {
+		phone = NormalizePhone(rawPhone)
+		if phone == "" {
+			return nil, NewServiceError(CodeValidation, "手机号格式不正确")
+		}
+	}
 	if username != "" {
 		if len(normalized) != 1 {
 			return nil, NewServiceError(CodeValidation, "仅单个邮箱邀请时可指定用户名")
@@ -199,15 +216,9 @@ func (s *InviteService) CreateWithRequest(ctx context.Context, actorID int64, re
 		if len(username) > 64 {
 			return nil, NewServiceError(CodeValidation, "用户名不超过 64 字符")
 		}
-		if err := s.checkUsernameAvailable(ctx, username); err != nil {
+		if err := s.checkUsernameAvailableExceptEmail(ctx, username, strings.ToLower(strings.TrimSpace(req.Emails[0]))); err != nil {
 			return nil, err
 		}
-	}
-	if len(displayName) > 64 {
-		return nil, NewServiceError(CodeValidation, "昵称不超过 64 字符")
-	}
-	if len(phone) > 32 {
-		return nil, NewServiceError(CodeValidation, "手机号不超过 32 字符")
 	}
 
 	opt := inviteOptions{role: role, username: username, displayName: displayName, phone: phone, sendEmail: req.SendEmail}
@@ -221,17 +232,18 @@ func (s *InviteService) CreateWithRequest(ctx context.Context, actorID int64, re
 	return results, nil
 }
 
-// checkUsernameAvailable 用户名在用户表与待接受邀请中均未被占用。
-func (s *InviteService) checkUsernameAvailable(ctx context.Context, username string) error {
+// checkUsernameAvailableExceptEmail 用户名在用户表与其他邮箱的有效待接受邀请中未被占用。
+// exceptEmail 用于同邮箱重发/覆盖旧邀请：自己的 pending 记录不应阻止保留原用户名。
+func (s *InviteService) checkUsernameAvailableExceptEmail(ctx context.Context, username, exceptEmail string) error {
 	if n, err := s.users.CountByUsername(ctx, username); err != nil {
 		return err
 	} else if n > 0 {
 		return NewServiceError(CodeUserExists, "用户名已存在")
 	}
-	if n, err := s.invites.CountPendingByUsername(ctx, username); err != nil {
+	if n, err := s.invites.CountPendingByUsernameExceptEmail(ctx, username, exceptEmail); err != nil {
 		return err
 	} else if n > 0 {
-		return NewServiceError(CodeUserExists, "用户名已被待接受邀请占用")
+		return NewServiceError(CodeUserExists, "用户名已被其他待接受邀请占用")
 	}
 	return nil
 }
@@ -328,14 +340,18 @@ func (s *InviteService) List(ctx context.Context, status string, page, size int)
 		switch status {
 		case "pending":
 			st = model.InviteStatusPending
+		case "expired":
+			q.Expired = true
 		case "accepted":
 			st = model.InviteStatusAccepted
 		case "revoked":
 			st = model.InviteStatusRevoked
 		default:
-			return nil, 0, NewServiceError(CodeValidation, "status 取值 pending|accepted|revoked")
+			return nil, 0, NewServiceError(CodeValidation, "status 取值 pending|expired|accepted|revoked")
 		}
-		q.Status = &st
+		if !q.Expired {
+			q.Status = &st
+		}
 	}
 	rows, total, err := s.invites.List(ctx, q)
 	if err != nil {

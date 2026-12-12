@@ -68,6 +68,8 @@ type DocRepo interface {
 	ListChunksByFile(ctx context.Context, documentID, fileID int64) ([]model.Chunk, error)
 	DeleteFilesByPath(ctx context.Context, documentID int64, paths []string) error
 	CreateTask(ctx context.Context, t *model.IngestTask) error
+	// FinishTaskIfQueued 入队失败补偿：仅当任务仍为 queued 时将任务与文档同事务置失败。
+	FinishTaskIfQueued(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error)
 	SaveTask(ctx context.Context, t *model.IngestTask) error
 	GetTaskByID(ctx context.Context, id int64) (*model.IngestTask, error)
 	HasRunningTask(ctx context.Context, documentID int64) (bool, error)
@@ -318,18 +320,18 @@ func (s *DocumentService) CreateURL(ctx context.Context, actorID, kbID int64, ra
 	if err != nil {
 		return nil, err
 	}
-	return s.itemOf(d, id), nil
+	return s.itemOf(d, id, model.KBRoleEditor), nil
 }
 
 // List 文档列表（成员，API设计.md §3.6）。
-func (s *DocumentService) List(ctx context.Context, kbID int64, typ, status int16, page, perPage int) ([]DocumentItem, int64, error) {
+func (s *DocumentService) List(ctx context.Context, kbID int64, role int16, typ, status int16, page, perPage int) ([]DocumentItem, int64, error) {
 	rows, total, err := s.docs.ListDocuments(ctx, repo.DocumentListQuery{KBID: kbID, Type: typ, Status: status, Page: page, PerPage: perPage})
 	if err != nil {
 		return nil, 0, err
 	}
 	items := make([]DocumentItem, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, s.rowToItem(r))
+		items = append(items, s.rowToItem(r, role))
 	}
 	return items, total, nil
 }
@@ -342,12 +344,12 @@ const fileListLazyThreshold = 2000
 const filesPageMax = 200
 
 // Get 文档详情（成员）：状态、错误、文件清单（含已排除）、任务历史。
-func (s *DocumentService) Get(ctx context.Context, kbID, docID int64) (*DocumentDetail, error) {
+func (s *DocumentService) Get(ctx context.Context, kbID, docID int64, role int16) (*DocumentDetail, error) {
 	d, err := s.getOwned(ctx, kbID, docID)
 	if err != nil {
 		return nil, err
 	}
-	detail := &DocumentDetail{DocumentItem: *s.itemOf(d, d.ID)}
+	detail := &DocumentDetail{DocumentItem: *s.itemOf(d, d.ID, role)}
 	files, err := s.docs.ListFiles(ctx, docID)
 	if err != nil {
 		return nil, err
@@ -504,7 +506,7 @@ func (s *DocumentService) Delete(ctx context.Context, actorID, kbID, docID int64
 }
 
 // itemOf 从已落库的文档构造列表条目（id 为库中主键）。
-func (s *DocumentService) itemOf(d *model.Document, id int64) *DocumentItem {
+func (s *DocumentService) itemOf(d *model.Document, id int64, role int16) *DocumentItem {
 	var fc int
 	var ts int64
 	if d.FileCount != nil {
@@ -519,14 +521,14 @@ func (s *DocumentService) itemOf(d *model.Document, id int64) *DocumentItem {
 		AutoSync: d.AutoSync, HasWebhook: len(d.WebhookSecret) > 0, Pinned: d.Pinned,
 		FileCount: &fc, TotalSize: &ts, LastSyncedAt: d.LastSyncedAt,
 		CreatedBy: d.CreatedBy, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
-	})
+	}, role)
 	// FileCount/TotalSize 指针指向临时变量：立即拷贝值，避免悬挂语义
 	item.FileCount = fc
 	item.TotalSize = ts
 	return &item
 }
 
-func (s *DocumentService) rowToItem(r repo.DocumentRow) DocumentItem {
+func (s *DocumentService) rowToItem(r repo.DocumentRow, role int16) DocumentItem {
 	item := DocumentItem{
 		ID: r.ID, Type: docTypeName(r.Type), Name: r.Name,
 		Status: docStatusName(r.Status), Stage: stageName(r.Stage),
@@ -548,9 +550,12 @@ func (s *DocumentService) rowToItem(r repo.DocumentRow) DocumentItem {
 	if r.SourceURL != nil {
 		item.SourceURL = *r.SourceURL
 	}
-	item.CanSync = r.Type == model.DocTypeGit && (r.Status == model.DocStatusReady || r.Status == model.DocStatusFailed)
-	item.CanReindex = r.Status == model.DocStatusReady
-	item.CanRetry = r.Status == model.DocStatusFailed
+	// 操作字段同时按请求者角色与文档状态收敛：0=管理员；owner=1；editor=2。
+	canEdit := role == 0 || role <= model.KBRoleEditor
+	canOwn := role == 0 || role <= model.KBRoleOwner
+	item.CanSync = canEdit && r.Type == model.DocTypeGit && (r.Status == model.DocStatusReady || r.Status == model.DocStatusFailed)
+	item.CanReindex = canOwn && r.Status == model.DocStatusReady
+	item.CanRetry = canEdit && r.Status == model.DocStatusFailed
 	item.AutoSync = r.AutoSync
 	item.HasWebhook = r.HasWebhook
 	item.Pinned = r.Pinned

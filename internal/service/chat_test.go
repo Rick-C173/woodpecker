@@ -170,15 +170,32 @@ func (f *fakeConvStore) GetMessageByID(_ context.Context, id int64) (*model.Mess
 	return &cp, nil
 }
 
-func (f *fakeConvStore) ClaimMessageForContinuation(_ context.Context, messageID int64) (bool, error) {
+func (f *fakeConvStore) ClaimMessageForContinuation(_ context.Context, messageID int64, timeoutMinutes int) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	m, ok := f.msgs[messageID]
-	if !ok || m.Role != model.MsgRoleAssistant || !m.Interrupted || m.Continuing {
+	if !ok || m.Role != model.MsgRoleAssistant || !m.Interrupted {
 		return false, nil
 	}
+	if m.Continuing {
+		if timeoutMinutes <= 0 || m.ContinuingAt == nil || time.Since(*m.ContinuingAt) < time.Duration(timeoutMinutes)*time.Minute {
+			return false, nil
+		}
+	}
+	now := time.Now()
 	m.Continuing = true
+	m.ContinuingAt = &now
 	return true, nil
+}
+
+func (f *fakeConvStore) HeartbeatContinuation(_ context.Context, messageID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.msgs[messageID]; ok && m.Continuing {
+		now := time.Now()
+		m.ContinuingAt = &now
+	}
+	return nil
 }
 
 func (f *fakeConvStore) ReleaseContinuation(_ context.Context, messageID int64) error {
@@ -186,8 +203,33 @@ func (f *fakeConvStore) ReleaseContinuation(_ context.Context, messageID int64) 
 	defer f.mu.Unlock()
 	if m, ok := f.msgs[messageID]; ok {
 		m.Continuing = false
+		m.ContinuingAt = nil
 	}
 	return nil
+}
+
+func (f *fakeConvStore) ReleaseStaleContinuations(_ context.Context, timeoutMinutes int) (int64, error) {
+	if timeoutMinutes <= 0 {
+		return 0, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for _, m := range f.msgs {
+		if !m.Continuing {
+			continue
+		}
+		base := m.CreatedAt
+		if m.ContinuingAt != nil {
+			base = *m.ContinuingAt
+		}
+		if time.Since(base) >= time.Duration(timeoutMinutes)*time.Minute {
+			m.Continuing = false
+			m.ContinuingAt = nil
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (f *fakeConvStore) ListMessages(_ context.Context, conversationID int64) ([]repo.MessageRow, error) {
@@ -287,13 +329,23 @@ func (f *fakeConvStore) message(convID int64, role int16, content string) *model
 	return m
 }
 
-type fakeChatMembers struct{ role int16 }
+type fakeChatMembers struct {
+	role       int16
+	visibility int16
+}
 
-func (f *fakeChatMembers) GetMemberRole(context.Context, int64, int64) (int16, error) {
+func (f *fakeChatMembers) GetEffectiveRole(context.Context, int64, int64) (int16, error) {
 	if f.role == 0 {
 		return 0, repo.ErrNotFound
 	}
 	return f.role, nil
+}
+
+func (f *fakeChatMembers) GetVisibility(context.Context, int64) (int16, error) {
+	if f.visibility == 0 {
+		return model.KBVisibilityPrivate, nil
+	}
+	return f.visibility, nil
 }
 
 type fakeChatStream struct {
@@ -301,6 +353,7 @@ type fakeChatStream struct {
 	attempts [][]string // 多轮序列（每次 ChatStream 取下一个；耗尽后复用最后一轮）
 	delay    time.Duration
 	err      error
+	midErr   error // 产出全部 deltas 后通过 delta.Err 注入上游中断
 	mu       sync.Mutex
 	gotReq   llm.ChatRequest
 	lastCfg  llm.ResolvedConfig
@@ -338,6 +391,12 @@ func (f *fakeChatStream) ChatStream(ctx context.Context, cfg llm.ResolvedConfig,
 			case ch <- llm.ChatDelta{Content: d}:
 			case <-ctx.Done():
 				return
+			}
+		}
+		if f.midErr != nil {
+			select {
+			case ch <- llm.ChatDelta{Err: f.midErr}:
+			case <-ctx.Done():
 			}
 		}
 	}()
@@ -653,6 +712,76 @@ func TestAskInterruptedSavesPartial(t *testing.T) {
 	assert.NotEmpty(t, ans.Content)
 }
 
+// 上游已吐出部分文本后断流：部分答案落库为 interrupted，error 帧带 message_id（D4）。
+func TestAskMidStreamErrorPersistsPartial(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	stream := &fakeChatStream{deltas: []string{"第一段", "第二段"}, midErr: assert.AnError}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, &fakeChatResolver{}, &fakeChatSearch{})
+
+	events, err := svc.Ask(context.Background(), c.ID, 100, false, "问题")
+	require.NoError(t, err)
+	got := drainEvents(t, events)
+
+	require.Len(t, got, 3) // 两个 delta + error
+	assert.Equal(t, "error", got[2].Type)
+	assert.Equal(t, "LLM_001", got[2].Code)
+	msgs, _ := store.ListMessages(context.Background(), c.ID)
+	require.Len(t, msgs, 2)
+	ans := msgs[1]
+	assert.True(t, ans.Interrupted)
+	assert.Equal(t, "第一段第二段", ans.Content)
+	assert.Equal(t, ans.ID, got[2].MessageID, "error 必须带已保存消息 ID")
+}
+
+// 重新生成时零文本断流：不覆盖旧答案、不发 message_id（Q5=A）。
+func TestRegenerateMidStreamErrorEmptyKeepsOldAnswer(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	q := store.message(c.ID, model.MsgRoleUser, "问题")
+	old := store.message(c.ID, model.MsgRoleAssistant, "旧回答")
+	_ = q
+	before, err := store.GetMessageByID(context.Background(), old.ID)
+	require.NoError(t, err)
+	stream := &fakeChatStream{midErr: assert.AnError}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, &fakeChatResolver{}, &fakeChatSearch{})
+
+	events, err := svc.Regenerate(context.Background(), old.ID, 100, false)
+	require.NoError(t, err)
+	got := drainEvents(t, events)
+	require.Len(t, got, 1)
+	assert.Equal(t, "error", got[0].Type)
+	assert.Zero(t, got[0].MessageID)
+	after, gerr := store.GetMessageByID(context.Background(), old.ID)
+	require.NoError(t, gerr)
+	assert.Equal(t, before.Content, after.Content)
+}
+
+// 全员可见库的非成员可访问自己的会话；私有库非成员仍 404（D3）。
+func TestAskOrgVisitorAndGroupMemberCanAccessConversation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		members *fakeChatMembers
+		wantErr bool
+	}{
+		{name: "org visitor", members: &fakeChatMembers{visibility: model.KBVisibilityOrg}},
+		{name: "group effective member", members: &fakeChatMembers{role: model.KBRoleMember}},
+		{name: "private outsider", members: &fakeChatMembers{visibility: model.KBVisibilityPrivate}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newFakeConvStore()
+			c := store.conv(100)
+			svc := newChatSvc(store, tc.members, &fakeChatStream{}, &fakeChatResolver{}, &fakeChatSearch{})
+			_, err := svc.Ask(context.Background(), c.ID, 100, false, "问题")
+			if tc.wantErr {
+				requireSvcCode(t, err, service.CodeNotFound)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 // ---- Regenerate：替换回答保留提问 ----
 
 func TestRegenerateReplacesAnswer(t *testing.T) {
@@ -753,6 +882,32 @@ func TestContinueAppendsToInterruptedAnswer(t *testing.T) {
 	assert.Contains(t, req.Prompt, "已生成但因连接中断的回答")
 	assert.Contains(t, req.Prompt, "固定窗口按分钟计数")
 	assert.Contains(t, req.System, "【续写任务】")
+}
+
+// 续写中途断流：已追加内容与原回答合并落库，保持 interrupted，error 带同一消息 ID。
+func TestContinueMidStreamErrorStaysInterrupted(t *testing.T) {
+	store := newFakeConvStore()
+	c := store.conv(100)
+	_ = store.message(c.ID, model.MsgRoleUser, "问题")
+	a := store.message(c.ID, model.MsgRoleAssistant, "前半段")
+	a.Interrupted = true
+	require.NoError(t, store.SaveMessage(context.Background(), a))
+
+	stream := &fakeChatStream{deltas: []string{"，后半段"}, midErr: assert.AnError}
+	svc := newChatSvc(store, &fakeChatMembers{role: 1}, stream, &fakeChatResolver{}, &fakeChatSearch{})
+
+	events, err := svc.Continue(context.Background(), a.ID, 100, false)
+	require.NoError(t, err)
+	got := drainEvents(t, events)
+	require.Len(t, got, 2) // delta + error
+	assert.Equal(t, "error", got[1].Type)
+	assert.Equal(t, a.ID, got[1].MessageID)
+
+	after, gerr := store.GetMessageByID(context.Background(), a.ID)
+	require.NoError(t, gerr)
+	assert.Equal(t, "前半段，后半段", after.Content)
+	assert.True(t, after.Interrupted, "上游断流后必须仍可再次续写")
+	assert.False(t, after.Continuing)
 }
 
 func TestContinueValidation(t *testing.T) {

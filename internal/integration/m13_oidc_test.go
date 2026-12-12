@@ -209,6 +209,7 @@ func TestM13OIDC(t *testing.T) {
 		"enabled": true, "issuer": idp.ts.URL, "client_id": "wp-client", "client_secret": "wp-secret",
 		"redirect_uri": e.ts.URL + "/api/v1/auth/oidc/callback", "frontend_uri": "http://wp.test",
 		"groups_claim": "groups", "admin_claim": "", "admin_claim_value": "",
+		"allow_missing_email_verified": true,
 	})
 	require.Equal(t, 200, sc, sb)
 	// secret 不回显
@@ -309,6 +310,7 @@ func TestM13OIDC(t *testing.T) {
 		"enabled": true, "issuer": idp.ts.URL, "client_id": "wp-client", "client_secret": "wp-secret",
 		"redirect_uri": e.ts.URL + "/api/v1/auth/oidc/callback", "frontend_uri": "http://wp.test",
 		"groups_claim": "groups", "admin_claim": "roles", "admin_claim_value": "woodpecker-admin",
+		"allow_missing_email_verified": true,
 	})
 	require.Equal(t, 200, sc, sb)
 	sc, body, _ = e.oidcLogin(t, map[string]any{
