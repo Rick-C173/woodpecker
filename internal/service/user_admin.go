@@ -120,7 +120,7 @@ func (s *UserAdminService) Create(ctx context.Context, actorID int64, username, 
 		u.AdminRole = model.UserRoleTenantAdmin
 	}
 	if err := s.users.Create(ctx, u); err != nil {
-		return "", nil, err
+		return "", nil, userUniqueError(err)
 	}
 	s.audit.Record(ctx, &actorID, "user.create", "user", &u.ID,
 		map[string]any{"username": username, "role": u.AdminRole}, ip)

@@ -191,7 +191,7 @@ func (s *BootstrapService) EnsureFromEnv(ctx context.Context) error {
 		users = append(users, u)
 	}
 	if err := s.users.CreateUsers(ctx, users); err != nil {
-		return err
+		return userUniqueError(err)
 	}
 	s.record(ctx, users, "")
 	return nil

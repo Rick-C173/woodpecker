@@ -99,7 +99,12 @@ func TestEmailChangeRepoIT(t *testing.T) {
 	now := time.Now()
 
 	codeHash := "aaaa"
-	require.NoError(t, r.StartEmailChange(ctx, id, "new@corp.com", codeHash, now.Add(10*time.Minute), now))
+	started, err := r.StartEmailChange(ctx, id, "new@corp.com", codeHash, now.Add(10*time.Minute), now, now.Add(-time.Minute))
+	require.NoError(t, err)
+	require.True(t, started)
+	started, err = r.StartEmailChange(ctx, id, "other@corp.com", "bbbb", now.Add(10*time.Minute), now, now.Add(-time.Minute))
+	require.NoError(t, err)
+	assert.False(t, started, "同一用户的并发/重复请求不能越过 60 秒原子冷却")
 
 	// 错误哈希 → false，且不改变任何状态
 	ok, err := r.ConfirmEmailChange(ctx, id, "bbbb", now)
@@ -126,7 +131,9 @@ func TestEmailChangeRepoIT(t *testing.T) {
 	// 目标邮箱被另一账号持有 → 唯一冲突
 	other := itSeedUser(t, NewUserRepo(itDB), "bob", false).ID
 	newHash := "cccc"
-	require.NoError(t, r.StartEmailChange(ctx, other, "new@corp.com", newHash, now.Add(10*time.Minute), now))
+	started, err = r.StartEmailChange(ctx, other, "new@corp.com", newHash, now.Add(10*time.Minute), now, now.Add(-time.Minute))
+	require.NoError(t, err)
+	require.True(t, started)
 	_, err = r.ConfirmEmailChange(ctx, other, newHash, now)
 	var uc *UniqueConflictError
 	require.ErrorAs(t, err, &uc)

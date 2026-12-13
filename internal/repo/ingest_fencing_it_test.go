@@ -19,6 +19,29 @@ import (
 //
 // 为什么必须有这条：只守「任务状态收尾」不够——若 content_hash 先落库而 chunks 没写，
 // 新任务会因 hash 相同跳过该文件，文档永久缺块。本用例断言被 fencing 时两者都未落库。
+func TestClaimQueuedTaskAtomicIT(t *testing.T) {
+	itTruncate(t)
+	ctx := context.Background()
+	r, _, docs := itSeedDocKB(t, "a.md")
+	task := &model.IngestTask{DocumentID: docs[0].ID, Type: model.TaskTypeFull, Status: model.TaskStatusQueued}
+	require.NoError(t, r.CreateTask(ctx, task))
+
+	now := time.Now()
+	ok, err := r.ClaimQueuedTask(ctx, task.ID, "worker-a", now)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	ok, err = r.ClaimQueuedTask(ctx, task.ID, "worker-b", now)
+	require.NoError(t, err)
+	assert.False(t, ok, "同一任务不能被第二个执行者重复领取")
+
+	var got model.IngestTask
+	require.NoError(t, itDB.First(&got, task.ID).Error)
+	assert.Equal(t, model.TaskStatusRunning, got.Status)
+	require.NotNil(t, got.WorkerID)
+	assert.Equal(t, "worker-a", *got.WorkerID)
+	assert.Nil(t, got.HeartbeatAt)
+}
+
 func TestReplaceFileChunksFencedByTaskStatusIT(t *testing.T) {
 	itTruncate(t)
 	ctx := context.Background()

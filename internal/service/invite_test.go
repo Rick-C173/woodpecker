@@ -111,11 +111,11 @@ func (f *fakeInviteRepo) Upsert(_ context.Context, m *model.Invite) error {
 	return nil
 }
 
-func (f *fakeInviteRepo) MarkSent(_ context.Context, id int64, sendStatus int16, sendErr string) error {
+func (f *fakeInviteRepo) MarkSentIfUnchanged(_ context.Context, id int64, tokenHash string, sendStatus int16, sendErr string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, m := range f.byEmail {
-		if m.ID == id {
+		if m.ID == id && m.TokenHash == tokenHash {
 			m.SendStatus = sendStatus
 			if sendErr == "" {
 				m.SendError = nil
@@ -182,12 +182,16 @@ type fakeMailSender struct {
 	sent          []fakeMailMessage // 完整记录（subject/body，验证码断言用）
 	sendErr       error
 	notConfigured bool // true 时 Configured() 返回 false（默认已配置，兼容邀请用例）
+	onSend        func()
 }
 
 // fakeMailMessage 一条已发送邮件的记录。
 type fakeMailMessage struct{ to, subject, body string }
 
 func (f *fakeMailSender) Send(_ context.Context, to, subject, body string) error {
+	if f.onSend != nil {
+		f.onSend()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.sendErr != nil {
@@ -375,6 +379,20 @@ func TestInviteExpiredDerivedStatusAndResend(t *testing.T) {
 	require.NoError(t, rerr)
 	assert.Equal(t, "pending", updated.Status)
 	assert.True(t, updated.ExpiresAt != "")
+}
+
+func TestInvitePersistedBeforeSendingMail(t *testing.T) {
+	e := newInviteEnv(t)
+	persistedAtSend := false
+	e.sender.onSend = func() {
+		n, err := e.invites.CountPendingByUsernameExceptEmail(context.Background(), "persist-before-send", "")
+		persistedAtSend = err == nil && n == 1
+	}
+	_, err := e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"persist@example.com"}, Username: "persist-before-send",
+	}, "ip")
+	require.NoError(t, err)
+	assert.True(t, persistedAtSend, "SMTP 发送时邀请必须已经落库，避免邮件发出后无 token 记录")
 }
 
 func TestInviteResendSameEmailKeepsUsernameButOtherEmailConflict(t *testing.T) {

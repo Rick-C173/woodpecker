@@ -384,7 +384,7 @@ func (s *OIDCService) upsertOIDCUser(ctx context.Context, claims *oidcClaims, cf
 		DisplayName:        sanitizeDisplayName(claims.Raw["name"]), // IdP name → 初始昵称（本人可改）
 	}
 	if err := s.users.Create(ctx, nu); err != nil {
-		return 0, err
+		return 0, userUniqueError(err)
 	}
 	s.audit.Record(ctx, &nu.ID, "oidc.user_provisioned", "user", &nu.ID,
 		map[string]any{"username": username, "email": email, "role": adminRole}, "")

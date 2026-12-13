@@ -36,6 +36,8 @@ type FakeDocRepo struct {
 	ErrOnHistory    error
 	ErrOnReplace    error
 	ErrOnInsert     error
+	// ClaimHook 在 queued→running 条件更新前调用，用于制造重复投递的竞态起点。
+	ClaimHook func(taskID int64)
 }
 
 func NewFakeDocs() *FakeDocRepo {
@@ -680,6 +682,28 @@ func (f *FakeDocRepo) FinishTaskIfQueued(_ context.Context, taskID, documentID i
 	applyTaskUpdates(t, taskUpdates)
 	if d, ok := f.docs[documentID]; ok {
 		applyDocUpdates(d, docUpdates)
+	}
+	return true, nil
+}
+
+// ClaimQueuedTask 与真库一致：只允许 queued → running，且只让一个执行者成功。
+func (f *FakeDocRepo) ClaimQueuedTask(_ context.Context, taskID int64, workerID string, startedAt time.Time) (bool, error) {
+	if f.ClaimHook != nil {
+		f.ClaimHook(taskID)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.tasks[taskID]
+	if !ok || t.Status != model.TaskStatusQueued {
+		return false, nil
+	}
+	t.Status = model.TaskStatusRunning
+	t.StartedAt = &startedAt
+	t.HeartbeatAt = nil
+	t.FinishedAt = nil
+	t.Error = nil
+	if workerID != "" {
+		t.WorkerID = &workerID
 	}
 	return true, nil
 }

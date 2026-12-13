@@ -81,8 +81,9 @@ ON CONFLICT (email) DO UPDATE SET
 		m.AdminRole, m.Username, m.DisplayName, m.Phone, m.CreatedBy, time.Now(), time.Now()).Error
 }
 
-// MarkSent 记录发送结果（成功/失败）。
-func (r *InviteRepo) MarkSent(ctx context.Context, id int64, sendStatus int16, sendErr string) error {
+// MarkSentIfUnchanged 只在邀请仍持有本次 token 哈希时记录发送结果。
+// 管理员在 SMTP 期间重发会替换 token，此时旧请求不得覆盖新邀请的发送状态。
+func (r *InviteRepo) MarkSentIfUnchanged(ctx context.Context, id int64, tokenHash string, sendStatus int16, sendErr string) error {
 	updates := map[string]any{
 		"send_status": sendStatus,
 		"send_count":  gorm.Expr("send_count + 1"),
@@ -93,7 +94,9 @@ func (r *InviteRepo) MarkSent(ctx context.Context, id int64, sendStatus int16, s
 	} else {
 		updates["send_error"] = sendErr
 	}
-	return r.dbx(ctx).Model(&model.Invite{}).Where("id = ?", id).Updates(updates).Error
+	return r.dbx(ctx).Model(&model.Invite{}).
+		Where("id = ? AND token_hash = ?", id, tokenHash).
+		Updates(updates).Error
 }
 
 // MarkAccepted 标记已接受（注册成功调用）。

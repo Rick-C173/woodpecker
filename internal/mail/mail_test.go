@@ -3,10 +3,14 @@
 package mail
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
+	"fmt"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -188,4 +192,86 @@ func TestSenderSendNotConfigured(t *testing.T) {
 	s := NewSMTPSender(store)
 	err := s.Send(context.Background(), "a@b.c", "s", "b")
 	require.ErrorIs(t, err, ErrNotConfigured)
+}
+
+func TestSenderSMTPTotalDeadlineUnblocksWelcome(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = listener.Close() }()
+	go func() {
+		conn, aerr := listener.Accept()
+		if aerr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		// 故意不发送 220 欢迎语，模拟半开/挂起的 SMTP 服务。
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		buf := make([]byte, 1)
+		_, _ = conn.Read(buf)
+	}()
+
+	store, _ := newTestSMTPStore(t)
+	host, portText, _ := net.SplitHostPort(listener.Addr().String())
+	var port int
+	_, _ = fmt.Sscanf(portText, "%d", &port)
+	require.NoError(t, store.Save(context.Background(), 1, &Config{
+		Host: host, Port: port, From: "noreply@corp.com",
+	}, ""))
+	sender := NewSMTPSender(store)
+	sender.Timeout = 1
+
+	start := time.Now()
+	err = sender.Send(context.Background(), "a@b.c", "s", "b")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "超时或已取消")
+	assert.Less(t, time.Since(start), 4*time.Second, "欢迎语阶段必须受总 deadline 控制")
+}
+
+func TestSenderSMTPCancelUnblocksAuth(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = listener.Close() }()
+	go func() {
+		conn, aerr := listener.Accept()
+		if aerr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		r := bufio.NewReader(conn)
+		_, _ = conn.Write([]byte("220 test ESMTP\r\n"))
+		for {
+			line, rerr := r.ReadString('\n')
+			if rerr != nil {
+				return
+			}
+			switch {
+			case strings.HasPrefix(line, "EHLO"):
+				_, _ = conn.Write([]byte("250-test\r\n250 AUTH PLAIN\r\n"))
+			case strings.HasPrefix(line, "AUTH"):
+				// 收到 AUTH 后不回应，继续阻塞读直到客户端连接被关闭。
+				continue
+			default:
+				_, _ = conn.Write([]byte("250 OK\r\n"))
+			}
+		}
+	}()
+
+	store, _ := newTestSMTPStore(t)
+	host, portText, _ := net.SplitHostPort(listener.Addr().String())
+	var port int
+	_, _ = fmt.Sscanf(portText, "%d", &port)
+	require.NoError(t, store.Save(context.Background(), 1, &Config{
+		Host: host, Port: port, Username: "user", From: "noreply@corp.com",
+	}, "secret"))
+	sender := NewSMTPSender(store)
+	sender.Timeout = 30
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	err = sender.Send(ctx, "a@b.c", "s", "b")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "超时或已取消")
+	assert.Less(t, time.Since(start), 3*time.Second, "AUTH 阶段必须随 ctx 取消退出")
 }

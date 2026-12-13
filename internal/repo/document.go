@@ -364,10 +364,33 @@ func isTaskRunningConflict(err error) bool {
 }
 
 // SaveTask 全字段落库，但**不覆盖 heartbeat_at**：该列只由 HeartbeatTask 维护。
-// 否则 Process/fail/finishTask 里的 SaveTask 会用「从库里读出来的旧值（nil）」把它写回 NULL，
-// 心跳刚建立的租约信息立刻丢失（验收回归 8-1）。
+// 仅用于测试夹具/运维构造；生产领取与状态流转必须使用带前态条件的方法，避免旧快照覆盖。
 func (r *DocumentRepo) SaveTask(ctx context.Context, t *model.IngestTask) error {
 	return r.dbx(ctx).Omit("heartbeat_at").Save(t).Error
+}
+
+// ClaimQueuedTask 原子领取任务（D19）：重复投递/并发 worker 中只有一个调用能把
+// queued 改为 running。任务已被领取、终结、重试排队或级联删除时返回 false。
+// 领取时清空 heartbeat_at：重试任务可能保留上一次执行的旧心跳，若不清空，
+// 僵尸判定会把它误认为新执行刚心跳过；第一次立即心跳随后写入新值。
+func (r *DocumentRepo) ClaimQueuedTask(ctx context.Context, taskID int64, workerID string, startedAt time.Time) (bool, error) {
+	updates := map[string]any{
+		"status":       model.TaskStatusRunning,
+		"started_at":   startedAt,
+		"heartbeat_at": nil,
+		"finished_at":  nil,
+		"error":        nil,
+	}
+	if workerID != "" {
+		updates["worker_id"] = workerID
+	}
+	res := r.dbx(ctx).Model(&model.IngestTask{}).
+		Where("id = ? AND status = ?", taskID, model.TaskStatusQueued).
+		Updates(updates)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 func (r *DocumentRepo) GetTaskByID(ctx context.Context, id int64) (*model.IngestTask, error) {

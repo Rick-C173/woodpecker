@@ -234,7 +234,7 @@ func (s *AuthService) Register(ctx context.Context, username, password, ip strin
 		Status:       model.UserStatusActive,
 	}
 	if err := s.users.Create(ctx, u); err != nil {
-		return nil, err
+		return nil, userUniqueError(err)
 	}
 	s.audit.Record(ctx, &u.ID, "user.register", "user", &u.ID,
 		map[string]any{"username": username, "bootstrap_admin": isBootstrap}, ip)
@@ -317,7 +317,7 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 		u.Phone = &phone
 	}
 	if err := s.users.Create(ctx, u); err != nil {
-		return nil, err
+		return nil, userUniqueError(err)
 	}
 	if err := s.invites.MarkAccepted(ctx, m.ID, u.ID); err != nil {
 		return nil, err

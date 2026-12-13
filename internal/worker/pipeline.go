@@ -59,7 +59,8 @@ type CredentialCipher interface {
 // DocStore 摄取所需的文档存储（repo.DocumentRepo 满足）。
 type DocStore interface {
 	GetTaskByID(ctx context.Context, id int64) (*model.IngestTask, error)
-	SaveTask(ctx context.Context, t *model.IngestTask) error
+	// ClaimQueuedTask 原子领取 queued 任务：仅一个重复投递执行者能返回 true。
+	ClaimQueuedTask(ctx context.Context, taskID int64, workerID string, startedAt time.Time) (bool, error)
 	GetDocumentByID(ctx context.Context, id int64) (*model.Document, error)
 	ListFiles(ctx context.Context, documentID int64) ([]model.DocumentFile, error)
 	// 带 fencing 的写入（审查 #1/#5 补强）：事务内校验任务仍 running 才写，
@@ -220,16 +221,22 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		return nil // 已被处理或已取消
 	}
 	now := p.now()
+	// 原子领取（D19）：先读到 queued 的重复投递可能有多个，只有条件更新成功者继续。
+	// worker_id 与 running 同一条 UPDATE 落库，避免「running 但无归属」的中间态。
+	claimed, err := p.docs.ClaimQueuedTask(ctx, t.ID, p.workerID, now)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		slog.Info("任务已被其他执行者领取或终结，跳过重复投递", "task", t.ID, "worker_id", p.workerID)
+		return nil
+	}
 	t.Status = model.TaskStatusRunning
 	t.StartedAt = &now
-	// 归属标记（审计 P1-8）：重启恢复据此只清理本实例的残留，不再全库 UPDATE。
-	// 与状态同一次 SaveTask 落库，避免「running 但无归属」的中间态被其它实例当成历史数据清掉。
+	t.HeartbeatAt = nil
 	if p.workerID != "" {
 		workerID := p.workerID
 		t.WorkerID = &workerID
-	}
-	if err := p.docs.SaveTask(ctx, t); err != nil {
-		return err
 	}
 
 	// 心跳（验收回归 8-1）：任务进入 running 后周期性刷新 heartbeat_at，供其它实例按「时间兜底」

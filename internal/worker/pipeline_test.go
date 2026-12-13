@@ -171,6 +171,42 @@ func TestPipelineFullReplaceRemovesDisappearedFiles(t *testing.T) {
 	assert.NotContains(t, paths, "old.go")
 }
 
+func TestPipelineClaimQueuedOnlyOneDuplicateDeliveryRuns(t *testing.T) {
+	e := newPipeEnv(t)
+	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)
+	src := "http://127.0.0.1:1" // 确定性失败；本测试只验证重复领取，不关心抓取结果
+	d.SourceURL = &src
+	require.NoError(t, e.docs.SaveDocument(context.Background(), d))
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+
+	// 两个执行者都已读到 queued，并在条件更新前汇合，确保不是靠先后顺序偶然跳过。
+	arrived := make(chan struct{}, 2)
+	release := make(chan struct{})
+	e.docs.ClaimHook = func(int64) {
+		arrived <- struct{}{}
+		<-release
+	}
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() { results <- e.pipeline.Process(context.Background(), task.ID) }()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-arrived:
+		case <-time.After(5 * time.Second):
+			t.Fatal("两个执行者未同时到达领取点")
+		}
+	}
+	close(release)
+	for i := 0; i < 2; i++ {
+		require.NoError(t, <-results)
+	}
+	// 不可达 URL 会进入第一次重试排队；若两个执行者都抓取，会产生两次重试/状态推进。
+	assert.Equal(t, model.TaskStatusQueued, e.docs.TaskByID(task.ID).Status)
+	assert.Equal(t, 1, e.docs.TaskByID(task.ID).Retries)
+	assert.Len(t, e.queue.tasks, 1, "只有领取成功的执行者应安排一次重试")
+}
+
 func TestPipelineDocDeleted(t *testing.T) {
 	e := newPipeEnv(t)
 	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)
