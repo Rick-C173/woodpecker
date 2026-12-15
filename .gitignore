@@ -35,7 +35,7 @@ md/
 web/node_modules/
 web/dist/
 node_modules/
-web/package-lock.json
+# 注意：web/package-lock.json 必须入库（CI 与 Dockerfile 走 npm ci，缺 lock 直接失败）。
 
 # local dev artifacts
 *.log

@@ -3,7 +3,7 @@
 //
 //	@Title			Woodpecker API
 //	@Version		1.0
-//	@Description	AI 驱动的代码/技术文档知识库（RAG）。统一响应信封 {code,message,data,request_id}；错误码见 md/API设计.md §2。
+//	@Description	AI 驱动的代码/技术文档知识库（RAG）。响应约定：成功直接返回数据对象或分页信封 {items,total,page,page_size}；失败返回 {code,message,request_id}（HTTP 状态码由错误码决定，见 internal/httpx/errcode.go）。
 //
 // swag 约定：不使用 @BasePath，各 handler 的 @Router 直接写完整路径（含 /api/v1 前缀）——
 // docs/swagger.json 的 paths 即最终 URL，Apifox 导入与前端类型生成无需再拼接前缀；
