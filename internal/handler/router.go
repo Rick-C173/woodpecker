@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -106,6 +108,9 @@ func NewRouter(d Deps) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	if err := applyTrustedProxies(r, cfg); err != nil {
+		panic(fmt.Errorf("TRUSTED_PROXIES 无效: %w", err)) // config.Validate 已在启动期拦截
+	}
 	r.Use(
 		middleware.RequestID(),
 		middleware.Logger(),
@@ -157,6 +162,27 @@ func NewRouter(d Deps) *gin.Engine {
 	}
 
 	return r
+}
+
+// applyTrustedProxies 把 TRUSTED_PROXIES 应用到 gin 引擎：只有清单内的反代带来的
+// X-Forwarded-For / X-Real-IP 才被采信，其余请求的客户端 IP 取 TCP 对端地址。
+// gin 缺省信任所有来源，等于任何客户端都能伪造转发头绕过按 IP 的限流（登录/注册爆破防护）
+// 并污染审计记录，故这里显式收敛为「缺省不信任任何代理」。
+// 经 nginx / 网关访问时必须配置清单，否则全员共用一个 IP 桶。
+func applyTrustedProxies(r *gin.Engine, cfg *config.Config) error {
+	return r.SetTrustedProxies(trustedProxyList(cfg.TrustedProxies))
+}
+
+// trustedProxyList 把 TRUSTED_PROXIES（逗号分隔的 IP/CIDR）转成 gin.SetTrustedProxies
+// 需要的切片。空配置返回 nil —— gin 语义为「不信任任何代理」，ClientIP() 直接取 TCP 对端。
+func trustedProxyList(raw string) []string {
+	var list []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			list = append(list, part)
+		}
+	}
+	return list
 }
 
 // userLookup Auth 中间件的用户状态查询：一次回查同时提供 token_version 比对、

@@ -36,15 +36,45 @@ curl http://127.0.0.1:8080/api/v1/readyz   # {"db":"up","redis":"up"}
 
 > 生产环境必须显式注入 `JWT_SECRET` 与 `ENCRYPTION_KEY`（AES-256-GCM，32 字节）并将 `APP_ENV=production`，否则拒绝启动。
 
-### 首次登录（无默认账号）
+### 首次登录与管理员初始化
 
-系统**没有内置账号**：`POST /api/v1/auth/register` 注册的**第一个用户自动成为管理员**（首个用户只能由 API 直接注册产生）。本机开发环境当前管理员为：
+系统**没有内置账号**，也**不再**「首个注册用户自动成为管理员」（生产组合根已关闭该行为：
+空库时自助注册返回 `AUTH_005`）。首次初始化由 `BOOTSTRAP_MODE` 选择：
 
-| 用户名 | 密码 | 说明 |
+| 模式 | 行为 |
+|------|------|
+| `env`（缺省） | 空库时按 `BOOTSTRAP_SYSADMIN_*` / `BOOTSTRAP_TENANT_ADMIN_*` 创建后台管理员与平台管理员；已有角色不会被覆盖 |
+| `web` | 不建号；配置 ≥16 字符的 `BOOTSTRAP_TOKEN` 后访问 `/setup` 一次性创建两个管理员（仅空库可用） |
+| `disabled` | 关闭自动引导，适用于已有管理员的升级库，或改用 `make seed-dev` / `cmd/adminctl` |
+
+`.env.example` 提供的是**本机开发示例账号**（首次登录强制改密，生产部署务必替换）：
+
+| 用户名 | 密码 | 角色 |
 |--------|------|------|
-| `root` | `password8` | 开发库 bootstrap 注册的管理员（仅本机测试环境） |
+| `sysadmin` | `password8` | 后台管理员（系统设置 / 审计 / OIDC） |
+| `tenant_admin` | `password8` | 平台管理员（用户 / 知识库 / 模型 / 反馈） |
 
-管理员创建的用户（`POST /api/v1/admin/users`）首次登录强制改密（AUTH_007）。
+> `make seed-dev` 是另一套可选演示数据（`root` 与 kb_owner/editor/member 等，密码见
+> `migrations/seed/seed_dev.sql`），不要与 `.env.example` 的引导账号混用。
+> 管理员创建的用户（`POST /api/v1/admin/platform/users`）首次登录同样强制改密（AUTH_007）。
+
+### 反向代理与客户端 IP
+
+后端默认**不信任任何代理**：客户端 IP 取 TCP 对端地址，请求里的 `X-Forwarded-For` /
+`X-Real-IP` 一律忽略。这样可以防止伪造转发头绕过按 IP 的限流（登录/注册爆破防护）并污染审计记录。
+
+经 nginx / 网关访问时必须配置可信代理，否则所有客户端都会被识别成代理自己的地址：
+
+```env
+TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12
+```
+
+- 只放真正受控的反代地址/CIDR；清单外的对端带来的转发头不会被采信。
+- 反代侧应**覆盖**而非追加 `X-Forwarded-For`（`proxy_set_header X-Forwarded-For $remote_addr;`），
+  `web/nginx.conf` 与裸机模板已按此配置。
+- `docker-compose.yml` 的 api 服务默认信任 compose 网段（`172.16.0.0/12`），即只采信 nginx 的转发头。
+- `/api/v1/metrics` 是安全边界：nginx 已对该路径直接返回 404，只允许监控网段直连 API 抓取
+  （生产缺省白名单 `127.0.0.1/32,::1/128`，compose 部署默认放行 compose 网段）。
 
 ### 模型服务配置
 

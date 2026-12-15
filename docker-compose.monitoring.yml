@@ -3,8 +3,10 @@
 #   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
 #   # 或 make monitoring-up
 # 前提：主栈（至少 api）已启动；Prometheus 通过 compose 网络抓取 api:8080。
-# 生产必须设置 GRAFANA_ADMIN_PASSWORD；指标端点如配置了 METRICS_ALLOW_CIDRS，
-# 需放行 compose 网络网段（通常是 172.16.0.0/12，按实际网络调整）。
+# 生产必须设置 GRAFANA_ADMIN_PASSWORD。
+# 指标端点的来源白名单：docker-compose.yml 的 api 已默认放行 compose 网段（172.16.0.0/12），
+# 供 Prometheus 直连抓取；nginx 对 /api/v1/metrics 返回 404，公网无法经反代拿到指标。
+# 若把 api 的 METRICS_ALLOW_CIDRS 改成别的网段，请确认覆盖到 Prometheus 容器地址。
 name: woodpecker
 
 services:

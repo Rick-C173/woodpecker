@@ -2,6 +2,8 @@
 
 > 分析对象：`Rick-C173/woodpecker`（main 分支快照，HEAD `24ba3a0`）
 > 结论基于源码实读 + 实机验证：`go build ./...` 通过；`go test ./internal/{config,crypto,httpx,rag,jwt}` 全绿。
+> 同步状态：`git fetch` 后工作区与 `origin/main`（默认分支）完全一致，无需同步；上游 `dev` 分支另有
+> 199 个提交未合入 main，本次仍以 main 为基线（详见第 7 节的修复状态）。
 
 ---
 
@@ -123,62 +125,66 @@ FetchLocal`）→ chunk（`rag.Chunk`）→ embed（批量）→ `Replace*Chunks
 
 ## 7. 风险点与待改进项
 
-按严重度排序，均已在源码中定位到证据。
+按严重度排序，均已在源码中定位到证据。✅ = 本轮已修复（含回归测试），⬜ = 未修复并说明原因。
 
 ### 高
 
-1. **未设置可信代理，IP 维度限流与白名单可被伪造成本极低。** `middleware.IPKey` 用 `c.ClientIP()`
+1. ✅ **未设置可信代理，按 IP 的限流可被伪造成本极低。** `middleware.IPKey` 用 `c.ClientIP()`
    （`internal/middleware/ratelimit.go:110`），全仓无 `SetTrustedProxies` 调用；Gin 默认
-   `trustedProxies = 0.0.0.0/0`（gin@v1.12.0/gin.go:225），因此任意客户端伪造 `X-Forwarded-For`
-   即可绕过登录/注册的 60 req/min IP 限流（爆破防护）、`METRICS_ALLOW_CIDRS` 白名单，并污染审计 IP。
-   建议：启动时按部署形态 `SetTrustedProxies` 显式配置反代网段。
-2. **首启引导文档与代码冲突，新用户会按 README 卡住。** README:41-45 与 `docker-compose.yml:5`
-   都写「注册首个账号自动成为管理员」，但 `cmd/server/main.go:215` 调用了
-   `SetAllowFirstUserAdmin(false)`，`service/auth.go:196-199` 在零用户时直接返回 `AUTH_005`
-   （除非 `BOOTSTRAP_MODE=env` 配了账号或 `web`+token）。README 里 `root/password8` 也是特定开发库的
-   遗留信息，会误导新部署。
-3. **设计文档不在仓库内，注释大量悬空引用。** 代码/文档中 100+ 处引用 `md/API设计.md`、`md/数据库设计.md`、
+   `trustedProxies = 0.0.0.0/0`（gin@v1.12.0/gin.go:225），任意客户端伪造 `X-Forwarded-For`
+   即可绕过登录/注册的 60 req/min IP 限流（爆破防护）并污染审计 IP。
+   （更正：`/metrics` 的 `IPAllowlist` 用的是 `c.RemoteIP()`，本就不采信转发头，不受此问题影响。）
+   修复：新增 `TRUSTED_PROXIES`（缺省空 = 不信任任何代理）+ 启动期校验 + `applyTrustedProxies`；
+   nginx 模板改为覆盖而非追加 `X-Forwarded-For`；回归测试见 `internal/handler/trusted_proxy_test.go`。
+2. ✅ **首启引导文档与代码冲突，新用户会按 README 卡住。** README 与 `docker-compose.yml` 都写
+   「注册首个账号自动成为管理员」，但 `cmd/server/main.go:215` 调用了 `SetAllowFirstUserAdmin(false)`，
+   `service/auth.go:196-199` 在零用户时直接返回 `AUTH_005`（除非 `BOOTSTRAP_MODE=env` 配了账号或
+   `web`+token）；README 里的 `root/password8` 也与 `seed_dev.sql`（密码 `root`）不符。
+   修复：README 重写「首次登录与管理员初始化」（三种 `BOOTSTRAP_MODE` + 真实示例账号）、
+   `.env.example` 补齐 `BOOTSTRAP_*`（否则 `cp .env.example .env` 后空库无任何建号途径）、compose 头注释同步。
+3. ⬜ **设计文档不在仓库内，注释大量悬空引用。** 代码/文档中 100+ 处引用 `md/API设计.md`、`md/数据库设计.md`、
    `md/调参笔记.md`、`md/核心架构与痛点.md`、`md/运行手册.md` 等，但 `md/` 被 `.gitignore` 忽略且
-   工作区中不存在（`.gitignore`：`md/` 注释称「由自身 git 仓库管理，不推远程」）。外部读者无法追溯
-   错误码表、检索阈值、fencing 设计等关键决策依据。
-4. **CORS 默认全放行 + JWT 存 localStorage。** `CORS_ORIGINS=*`（`.env.example:23`）且 `middleware/cors.go`
-   在 `*` 时回显任意 Origin；前端 token 落 `localStorage`（`web/src/lib/auth.ts:2`）。一旦生产沿用默认值，
-   任意站点可跨域读取 API 响应；任一 XSS 即可长期窃取凭证。建议生产强校验 CORS_ORIGINS 非 `*`，
-   评估 HttpOnly Cookie + SameSite 方案。
+   工作区中不存在（注释称「由自身 git 仓库管理，不推远程」）。外部读者无法追溯错误码表、检索阈值、
+   fencing 设计等关键决策依据。**未修复**：这批文档在另一处版本控制中，重建等于编造，需作者决定是否公开。
+4. ✅ **CORS 默认全放行。** `CORS_ORIGINS` 缺省 `*` 且 `middleware/cors.go` 在 `*` 时回显任意 Origin，
+   叠加前端 token 存 `localStorage`（`web/src/lib/auth.ts:2`），生产沿用默认值即等于允许任意站点跨域读接口。
+   修复：生产缺省改为「不放行跨域」（同源 SPA/反代无需 CORS），开发仍 `*`；生产显式配 `*` 时启动告警；
+   生产模板 `.env.production.example` 改为注释显式 origin 示例。
+   （JWT 存 localStorage 属架构选择，改为 HttpOnly Cookie 涉及前后端契约，本轮未动。）
 
 ### 中
 
-5. **生产 PostgreSQL 语义在单测中不覆盖。** 集成测试默认临时 SQLite（`internal/testdb/open.go:28`，
-   注释明确「CI 不再注入」），而核心检索 SQL（HNSW 阈值、`pg_trgm`、RRF）、部分唯一索引、JSONB
-   行为只在 e2e/手工 `TEST_DSN` 下跑到；且 schema 有两份事实源（`migrations/schema.up.sql` 与
-   `internal/testdb/schema_sqlite.sql` 341 行），parity 测试（`schema_parity_test.go`）只校验「表存在」，
-   不校验列/索引/约束。建议 CI 增加 PG service 跑关键 repo 用例，并让 parity 校验列与索引。
-6. **多副本 Worker 与 `WORKER_ID` 冲突。** `docker-compose.yml:77,88` 用 `WORKER_REPLICAS` 配
-   `WORKER_ID: ${WORKER_ID:-worker-1}`，多副本会拿到同一 ID，正是 `.env.example:81-85` 警告的互杀场景；
-   非 swarm 的 compose 也不支持 `deploy.replicas`，配置实际不生效。
-7. **限流在 Redis 故障时 fail-open**（`middleware/ratelimit_redis.go:7`），且 `RATE_LIMIT_BACKEND`
-   默认 memory——多副本部署未显式切换时，限流精度按单实例计算。
-8. **响应契约描述自相矛盾。** `cmd/server/main.go:6` 的 swagger 描述写「统一信封
-   `{code,message,data,request_id}`」，实际成功响应是裸对象/分页信封（`internal/httpx/response.go:11-23`）；
-   前端与 Apifox 都以此为准，容易误导接入方。
-9. **CI 不可完全复现。** golangci-lint 用 `version: latest`（`ci.yml:17`），`go 1.27` 属很新工具链，
-   镜像/本地版本漂移时结论会变；`docs/docs.go`（9075 行生成物）入库换来了契约门禁，但也意味着每次改注解
-   都要提交生成物。
+5. ⬜ **生产 PostgreSQL 语义在单测中不覆盖。** 集成测试默认临时 SQLite（`internal/testdb/open.go:28`，
+   注释明确「CI 不再注入」），核心检索 SQL（HNSW 阈值、`pg_trgm`、RRF）、部分唯一索引等只在 e2e
+   （真 PG + Playwright）或手工 `TEST_DSN` 下跑到；schema 有两份事实源（`migrations/schema.up.sql` 与
+   `internal/testdb/schema_sqlite.sql`）。**部分更正**：`schema_parity_test.go` 已校验「表 + 列」，
+   未校验的是索引/约束。**未修复**：给 CI 加 PG service 需要重跑整套集成用例并修历史漂移，属独立任务。
+6. ✅ **多副本 Worker 与 `WORKER_ID` 冲突。** compose 用 `WORKER_REPLICAS` 配 `WORKER_ID: ${WORKER_ID:-worker-1}`，
+   多副本会拿到同一 ID（正是 `.env.example` 警告的互杀场景）；非 swarm 的 compose 也不支持 `deploy.replicas`。
+   修复：`WORKER_ID` 缺省留空（回落容器主机名，副本间唯一）、`deploy.replicas` 处补注扩容方式与限制。
+7. ⬜ **限流在 Redis 故障时 fail-open**（`middleware/ratelimit_redis.go:7`），且 `RATE_LIMIT_BACKEND`
+   默认 memory——多副本未显式切换时按单实例计数。**未修复**：属于可用性与精度的既有取舍，改动需产品决定。
+8. ✅ **响应契约描述自相矛盾。** `cmd/server/main.go:6` 的 swagger 描述写「统一信封 `{code,message,data,request_id}`」，
+   实际成功响应是裸对象/分页信封（`internal/httpx/response.go:11-23`），前端与 Apifox 都以此为准。
+   修复：改为准确描述并重新生成 `docs/docs.go`（契约门禁仍为 0 漂移）。
+9. ✅ **CI 不可完全复现。** golangci-lint 用 `version: latest`（`ci.yml:17`），新规则会让既有代码凭空变红。
+   修复：固定 `v2.15.0`（与 `.golangci.yml` 头部注释一致，本地已用该版本跑通 `0 issues`）。
+   `go 1.27` 与 `docs/docs.go` 入库属既定选型，未动。
 
 ### 低（代码卫生）
 
-10. `internal/service/modelcfg.go` 1129 行、`internal/repo/document.go` 748 行、`internal/handler/modelcfg.go`
-    655 行，其中 modelcfg 混合了服务/条目/用户模型/库级 rerank/库级 embedding 五类职责，是该仓最需要按
-    topic 再拆的文件（此前 chat.go → chat_ask/chat_citation/prompt 的拆分已是正确示范）。
-11. `httpx/errcode.go:21,29-31` 用 `"AUTH_0" + "7"` 字符串拼接「绕开工具链改写」，属于对工具行为的
-    经验性规避，建议改为单一常量或从码表生成，避免后人误改。
-12. 依赖与配置残留：`web/package.json` 的 `cn` 包未被任何代码引用（`lib/utils.ts` 已用 clsx+tailwind-merge）；
-    `web/package-lock.json` 同时被 `.gitignore` 忽略又已入库；`is_admin` 与 `admin_role` 双轨（
-    `schema.up.sql:26` 自注「过渡兼容字段」）建议尽快收敛到单一字段。
-13. `internal/probe/`、`internal/qa_probe/` 是纯测试包（仅 `_test.go`），与 `internal/testutil`、
-    `internal/eval` 定位重叠，可合并到 `test/` 或 `internal/testutil` 下。
-14. Git 历史只有一个 squash 合并提交（`24ba3a0 Merge pull request #13 from Rick-C173/dev`），
-    无法做增量 review 或追溯「哪次改动引入的」，建议保留可追溯的分支提交。
+10. ⬜ `internal/service/modelcfg.go` 1129 行、`internal/repo/document.go` 748 行、`internal/handler/modelcfg.go`
+    655 行；modelcfg 混合服务/条目/用户模型/库级 rerank/库级 embedding 五类职责，最需要按 topic 再拆。
+    **未修复**：拆分纯结构性、风险与收益不匹配，建议单独提 PR。
+11. ⬜ `httpx/errcode.go:21,29-31` 用 `"AUTH_0" + "7"` 拼接「绕开工具链改写」。**未修复**：作者注释表明是
+    对既有工具链的经验性规避，直接改字面量可能被工具再次改写，需先确认工具行为。
+12. ✅ 依赖与配置残留：`cn` 包无人引用（`lib/utils.ts` 已用 clsx+tailwind-merge）——已从 `package.json`
+    与 lock 移除（`npm ci --dry-run` 通过）；`web/package-lock.json` 被 `.gitignore` 忽略却又入库——
+    已删除该忽略行（`npm ci`/Dockerfile 都依赖 lock）。
+13. ⬜ `internal/probe/`、`internal/qa_probe/` 是纯测试包（仅 `_test.go`），与 `internal/testutil`、
+    `internal/eval` 定位重叠，可合并。**未修复**：仅目录整理，无功能影响。
+14. ⬜ Git 历史只有一个 squash 合并提交，无法做增量 review 或追溯「哪次改动引入的」。
+    **未修复**：历史无法回填，建议后续保留可追溯的分支提交。
 
 ### 值得肯定
 
@@ -186,3 +192,20 @@ FetchLocal`）→ chunk（`rag.Chunk`）→ embed（批量）→ `Replace*Chunks
 心跳 + 周期 sweeper + 启动恢复三层僵尸回收、SSE 落库脱离取消信号（`context.WithoutCancel`）、
 RRF/rerank 失败显式降级并可观测、单一事实源的领域常量、以及把「契约漂移/路由前缀」做成 CI 门禁，
 都是超出一般项目水准的工程实践。
+
+## 8. 本轮修复清单（可核对）
+
+| # | 文件 | 改动 |
+|---|------|------|
+| 1 | `internal/config/config.go`、`internal/handler/router.go` | 新增 `TRUSTED_PROXIES`、启动期校验、`applyTrustedProxies`（缺省不信任任何代理） |
+| 2 | `internal/handler/trusted_proxy_test.go`（新增） | 伪造 XFF 被忽略 / 可信反代被采信 / 清单解析 |
+| 3 | `internal/config/config_test.go` | 可信代理校验、生产 CORS 与指标默认值收敛 |
+| 4 | `internal/config/config.go` | 生产缺省：`CORS_ORIGINS` 空、`METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128`；生产 `CORS=*` 告警 |
+| 5 | `README.md`、`.env.example`、`docker-compose.yml`、`deploy/.env.production.example` | 首启引导文档与代码对齐（`BOOTSTRAP_MODE`）、补充 `BOOTSTRAP_*`、可信代理与多副本说明 |
+| 6 | `web/nginx.conf`、`scripts/deploy/nginx/woodpecker.conf.template` | `X-Forwarded-For` 改为覆盖（`$remote_addr`） |
+| 7 | `cmd/server/main.go`、`docs/docs.go` | 修正 swagger 响应契约描述并重新生成 |
+| 8 | `.github/workflows/ci.yml` | golangci-lint 固定 `v2.15.0` |
+| 9 | `web/package.json`、`web/package-lock.json`、`.gitignore` | 移除未使用的 `cn` 依赖；取消忽略必须入库的 lock |
+
+验证：`go build ./...`、`go test ./...`、`golangci-lint run`（0 issues）、`swag init` 后 `docs/docs.go`
+零漂移、`npm ci --dry-run` 通过。集成测试（`-tags=integration`，SQLite）另行执行。

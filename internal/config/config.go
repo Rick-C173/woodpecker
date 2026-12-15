@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -75,7 +76,14 @@ type Config struct {
 	RateLimitBackend string
 	// MetricsAllowCIDRs Prometheus 指标端点的来源 IP 白名单（P1-C）：逗号分隔的 IP/CIDR。
 	// 空=不限制（向后兼容；公网部署建议配置）。非空但无有效条目时拒绝所有来源（fail-closed）。
+	// 生产缺省收敛为回环地址（同源 SPA/反代不需要外部抓取）。
 	MetricsAllowCIDRs string
+	// TrustedProxies 可信反向代理清单（TRUSTED_PROXIES）：逗号分隔的 IP/CIDR。
+	// 缺省为空 = 不信任任何代理，客户端 IP 取 TCP 对端地址，请求里的
+	// X-Forwarded-For / X-Real-IP 一律忽略。gin 默认信任所有来源，等于任何客户端都能
+	// 伪造转发头绕过按 IP 的限流（登录爆破防护）并污染审计记录，故这里显式收敛。
+	// 仅当服务部署在受控反代（nginx/网关）之后时，把反代地址填进来。
+	TrustedProxies string
 
 	// 密码策略（PRD FR-01）
 	PasswordMinLen        int // 密码最小长度
@@ -200,7 +208,7 @@ func Load() *Config {
 		JWTSecret:     envStr("JWT_SECRET", ""),
 		EncryptionKey: envStr("ENCRYPTION_KEY", ""),
 		LogLevel:      envStr("LOG_LEVEL", "info"),
-		CORSOrigins:   envStr("CORS_ORIGINS", "*"),
+		CORSOrigins:   envStr("CORS_ORIGINS", defaultCORSOrigins(env)),
 		JWTTLHours:    envInt("JWT_TTL_HOURS", 24),
 
 		BannerEnabled: envBool("BANNER_ENABLED", true),
@@ -210,7 +218,8 @@ func Load() *Config {
 		RateLimitPerMin:       envInt("RATE_LIMIT_PER_MIN", 100),
 		PublicRateLimitPerMin: envInt("PUBLIC_RATE_LIMIT_PER_MIN", 60),
 		RateLimitBackend:      envStr("RATE_LIMIT_BACKEND", "memory"),
-		MetricsAllowCIDRs:     envStr("METRICS_ALLOW_CIDRS", ""),
+		MetricsAllowCIDRs:     envStr("METRICS_ALLOW_CIDRS", defaultMetricsAllowCIDRs(env)),
+		TrustedProxies:        envStr("TRUSTED_PROXIES", ""),
 
 		PasswordMinLen:        envInt("PASSWORD_MIN_LEN", 8),
 		PasswordLockThreshold: envInt("PASSWORD_LOCK_THRESHOLD", 5),
@@ -296,6 +305,51 @@ func (c *Config) IsProduction() bool {
 	return false
 }
 
+// defaultCORSOrigins 跨域缺省值：生产收敛为「不放行跨域」（同源 SPA/反代不需要 CORS，
+// 单二进制内嵌前端与 nginx 反代都是同源访问）；开发环境仍放行 * 以便 Vite 直连。
+// 显式配置 CORS_ORIGINS 时以环境变量为准。
+func defaultCORSOrigins(env string) string {
+	switch strings.ToLower(strings.TrimSpace(env)) {
+	case EnvProduction, EnvProdAlias:
+		return ""
+	default:
+		return "*"
+	}
+}
+
+// defaultMetricsAllowCIDRs 指标端点来源白名单缺省值：生产只允许本机抓取，避免指标裸奔；
+// 开发环境不限制。显式配置 METRICS_ALLOW_CIDRS 时以环境变量为准。
+func defaultMetricsAllowCIDRs(env string) string {
+	switch strings.ToLower(strings.TrimSpace(env)) {
+	case EnvProduction, EnvProdAlias:
+		return "127.0.0.1/32,::1/128"
+	default:
+		return ""
+	}
+}
+
+// ValidateTrustedProxies 校验 TRUSTED_PROXIES 的每一项都是合法 IP 或 CIDR。
+// 空清单合法（= 不信任任何代理）。启动期拦截而不是运行期静默忽略，
+// 避免「配了反代地址但写错一个字符」导致全站客户端 IP 退化。
+func (c *Config) ValidateTrustedProxies() error {
+	for _, part := range strings.Split(c.TrustedProxies, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if strings.Contains(part, "/") {
+			if _, _, err := net.ParseCIDR(part); err != nil {
+				return fmt.Errorf("TRUSTED_PROXIES 含非法 CIDR %q: %w", part, err)
+			}
+			continue
+		}
+		if net.ParseIP(part) == nil {
+			return fmt.Errorf("TRUSTED_PROXIES 含非法 IP %q", part)
+		}
+	}
+	return nil
+}
+
 // Validate 启动前安全校验（审计 P1-5）：生产缺密钥或密钥过弱必须拒绝启动，
 // 不做「打条 Warn 继续跑」。开发环境不做任何限制（保留占位密钥，便于本地起服务）。
 //
@@ -335,6 +389,12 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("BOOTSTRAP_MODE 取值非法: %q（可选 env|web|disabled）", c.BootstrapMode)
 	}
 
+	// 可信代理清单：各环境均校验（写错一个字符会让全站客户端 IP 退化成反代地址，
+	// 进而把按 IP 的限流变成「全员共用一个桶」，属于启动期配置错误）。
+	if err := c.ValidateTrustedProxies(); err != nil {
+		return err
+	}
+
 	if !c.IsProduction() {
 		return nil
 	}
@@ -347,6 +407,12 @@ func (c *Config) Validate() error {
 	if len(c.EncryptionKey) < MinEncryptionKeyLen {
 		return fmt.Errorf("ENCRYPTION_KEY 长度为 %d 字节，生产环境不得短于 %d 字节（弱密钥）",
 			len(c.EncryptionKey), MinEncryptionKeyLen)
+	}
+	// 生产跨域放行 * 不阻断启动（避免升级即宕机），但必须显式告警：
+	// 任意站点都能跨域读取接口响应，而前端把 JWT 存在 localStorage。
+	if strings.Contains(c.CORSOrigins, "*") {
+		slog.Warn("生产环境 CORS_ORIGINS 含 *：任意来源可跨域访问，请改为显式站点来源",
+			"cors_origins", c.CORSOrigins)
 	}
 	return nil
 }

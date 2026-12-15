@@ -1,13 +1,16 @@
 # Woodpecker 生产编排：postgres(pgvector) + redis + api + worker + nginx
 # 用法：
-#   cp deploy/.env.production.example .env && vim .env   # 必改全部 CHANGE_ME
+#   cp deploy/.env.production.example .env && vim .env   # 必改全部 CHANGE_ME 与初始账号密码
 #   docker compose up -d
-#   浏览器打开 http://<host>/ → 注册首个账号（自动成为管理员）
+#   浏览器打开 http://<host>/ → 用 .env 里 BOOTSTRAP_* 创建的账号登录（首次登录强制改密）。
+#   系统不会把「首个注册用户」自动升为管理员：空库必须配置 BOOTSTRAP_MODE=env 的账号，
+#   或设 BOOTSTRAP_MODE=web + BOOTSTRAP_TOKEN 后访问 /setup 一次性创建。
 #
 # 依赖说明：
 #   - 迁移由 api/worker 启动时自动执行（自研 runner：幂等 + advisory lock 并发安全）
 #   - api 与 worker 挂同一 uploads 卷（上传暂存 + 摄取读取必须共享）
-#   - WORKER_ID 多 worker 必须唯一（缺省主机名，k8s 重建 Pod 场景见运行手册）
+#   - 客户端 IP：api 只信任 compose 网络内的反代（TRUSTED_PROXIES），公网直连无法伪造
+#     X-Forwarded-For 绕过按 IP 的登录限流
 
 name: woodpecker
 
@@ -53,6 +56,12 @@ services:
       APP_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER:-woodpecker}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-woodpecker}?sslmode=disable
       REDIS_ADDR: redis:6379
+      # 只信任 compose 网络内的反代（nginx）带来的 X-Forwarded-For / X-Real-IP：
+      # 既保住按客户端 IP 的限流粒度，又不给公网直连伪造转发头的机会。
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12}
+      # 指标端点只放行 compose 网段（Prometheus 直连抓取）；nginx 已对 /api/v1/metrics 返回 404，
+      # 公网无法经反代拿到指标。需要本机 curl 抓取时改为 127.0.0.1/32,172.16.0.0/12。
+      METRICS_ALLOW_CIDRS: ${METRICS_ALLOW_CIDRS:-172.16.0.0/12}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # 容器内访问宿主机模型服务（Ollama 等）
     volumes:
@@ -74,7 +83,9 @@ services:
       APP_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER:-woodpecker}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-woodpecker}?sslmode=disable
       REDIS_ADDR: redis:6379
-      WORKER_ID: ${WORKER_ID:-worker-1}
+      # 留空 = 用容器主机名（副本间天然唯一，重启换了主机名也有心跳超时兜底）；
+      # 外部编排（k8s StatefulSet / 同主机多容器）请显式设置唯一值，否则会互相当僵尸回收。
+      WORKER_ID: ${WORKER_ID:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -84,8 +95,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # 注意：docker compose（非 swarm）会忽略 replicas，扩容请用
+    #   docker compose up -d --scale worker=N
+    # 上面 WORKER_ID 留空即可按主机名区分。
     deploy:
-      replicas: ${WORKER_REPLICAS:-1}   # 多副本必须各自设置唯一 WORKER_ID（见运行手册）
+      replicas: ${WORKER_REPLICAS:-1}
 
   nginx:
     build: ./web

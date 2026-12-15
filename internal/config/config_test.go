@@ -10,7 +10,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{"APP_ENV", "APP_PORT", "DATABASE_URL", "REDIS_ADDR", "REDIS_PASSWORD", "REDIS_DB", "JWT_SECRET", "ENCRYPTION_KEY", "LOG_LEVEL", "CORS_ORIGINS",
-		"RATE_LIMIT_PER_MIN", "PUBLIC_RATE_LIMIT_PER_MIN", "RATE_LIMIT_BACKEND", "METRICS_ALLOW_CIDRS",
+		"RATE_LIMIT_PER_MIN", "PUBLIC_RATE_LIMIT_PER_MIN", "RATE_LIMIT_BACKEND", "METRICS_ALLOW_CIDRS", "TRUSTED_PROXIES",
 		"QUERY_REWRITE_ENABLED", "QUERY_REWRITE_TIMEOUT_MS", "QUERY_REWRITE_MIN_RUNES", "QUERY_REWRITE_CACHE_TTL_MINUTES",
 		"PASSWORD_MIN_LEN", "PASSWORD_LOCK_THRESHOLD", "PASSWORD_LOCK_MINUTES", "INITIAL_PASSWORD_LEN",
 		"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS", "DB_CONN_MAX_LIFETIME_MINUTES",
@@ -231,4 +231,61 @@ func TestLoadProductionDoesNotFallbackSecrets(t *testing.T) {
 	dev := Load()
 	assert.Equal(t, devJWTSecret, dev.JWTSecret)
 	assert.Equal(t, devEncryptionKey, dev.EncryptionKey)
+}
+
+// TestTrustedProxies 可信代理清单：缺省为空（= 不信任任何代理），非法条目在启动期拒绝。
+func TestTrustedProxies(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantErr string
+	}{
+		{name: "缺省为空", raw: ""},
+		{name: "IP 与 CIDR 混合", raw: "127.0.0.1, 172.16.0.0/12"},
+		{name: "IPv6 回环", raw: "::1"},
+		{name: "非法 CIDR", raw: "10.0.0.0/33", wantErr: "非法 CIDR"},
+		{name: "非法 IP", raw: "not-an-ip", wantErr: "非法 IP"},
+		{name: "空条目忽略", raw: " , 10.0.0.1 , "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("TRUSTED_PROXIES", tc.raw)
+			cfg := Load()
+			err := cfg.ValidateTrustedProxies()
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+
+	// 缺省下 Validate 也必须通过（空清单合法）
+	clearEnv(t)
+	assert.Empty(t, Load().TrustedProxies)
+	assert.NoError(t, Load().Validate())
+}
+
+// TestProductionDefaultsCloseExposure 生产缺省收敛暴露面：不放行跨域、指标只允许本机抓取；
+// 开发环境保持宽松（Vite 直连 + 本地调试）。
+func TestProductionDefaultsCloseExposure(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("APP_ENV", "production")
+	prod := Load()
+	assert.Empty(t, prod.CORSOrigins, "生产缺省不放行跨域（同源 SPA / 反代不需要 CORS）")
+	assert.Equal(t, "127.0.0.1/32,::1/128", prod.MetricsAllowCIDRs, "生产缺省只允许本机抓取指标")
+
+	// 显式配置优先
+	t.Setenv("CORS_ORIGINS", "https://wp.example.com")
+	t.Setenv("METRICS_ALLOW_CIDRS", "10.0.0.0/8")
+	explicit := Load()
+	assert.Equal(t, "https://wp.example.com", explicit.CORSOrigins)
+	assert.Equal(t, "10.0.0.0/8", explicit.MetricsAllowCIDRs)
+
+	clearEnv(t)
+	dev := Load()
+	assert.Equal(t, "*", dev.CORSOrigins, "开发环境缺省放行跨域（Vite 5173 → 8080）")
+	assert.Empty(t, dev.MetricsAllowCIDRs, "开发环境指标端点不限制来源")
 }

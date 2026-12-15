@@ -1,5 +1,6 @@
 # Prometheus 抓取配置（P1-C）：/api/v1/metrics 为 Prometheus 文本格式。
-# 若 API 配置了 METRICS_ALLOW_CIDRS，需放行 compose 网络网段（通常 172.16.0.0/12）。
+# 指标端点的来源白名单由 docker-compose.yml 的 api 注入（默认放行 compose 网段 172.16.0.0/12），
+# 生产缺省只允许本机；如改成自定义网段，请确认覆盖 Prometheus 容器地址。
 global:
   scrape_interval: 15s
   evaluation_interval: 15s

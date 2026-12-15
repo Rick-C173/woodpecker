@@ -9063,7 +9063,7 @@ var SwaggerInfo = &swag.Spec{
 	BasePath:         "",
 	Schemes:          []string{},
 	Title:            "Woodpecker API",
-	Description:      "AI 驱动的代码/技术文档知识库（RAG）。统一响应信封 {code,message,data,request_id}；错误码见 md/API设计.md §2。",
+	Description:      "AI 驱动的代码/技术文档知识库（RAG）。响应约定：成功直接返回数据对象或分页信封 {items,total,page,page_size}；失败返回 {code,message,request_id}（HTTP 状态码由错误码决定，见 internal/httpx/errcode.go）。",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",
