@@ -89,6 +89,7 @@ func TestFetchLocalDirCtxCancel(t *testing.T) {
 // ---- FetchURL（httptest 本地服务，无外部网络） ----
 
 func TestFetchURL(t *testing.T) {
+	allowLoopbackDial(t)
 	page := `<!doctype html><html><head><title>部署指南</title></head><body>
 		<nav>导航</nav><script>alert(1)</script>
 		<article>正文第一步第二步</article>
@@ -109,6 +110,7 @@ func TestFetchURL(t *testing.T) {
 }
 
 func TestFetchURLFailures(t *testing.T) {
+	allowLoopbackDial(t)
 	// 非法地址
 	_, _, err := FetchURL(context.Background(), "ftp://example.com/x")
 	require.ErrorIs(t, err, ErrURLUnreachable)

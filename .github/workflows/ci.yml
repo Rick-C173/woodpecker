@@ -13,10 +13,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # golangci-lint v2 官方 action；配置读取 .golangci.yml
+      # golangci-lint v2 官方 action；配置读取 .golangci.yml。
+      # 版本固定（与 .golangci.yml 头部注释一致）：用 latest 会让新增 linter 规则凭空变红。
       - uses: golangci/golangci-lint-action@v7
         with:
-          version: latest
+          version: v2.15.0
 
   backend:
     runs-on: ubuntu-latest

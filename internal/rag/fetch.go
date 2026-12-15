@@ -22,6 +22,8 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	xssh "golang.org/x/crypto/ssh"
+
+	"woodpecker/internal/netguard"
 )
 
 // 分类错误：service 层映射到 DOC_001/DOC_003 错误码。
@@ -321,6 +323,32 @@ func FetchLocalDir(ctx context.Context, root string, maxRepoBytes int64, maxFile
 	return res, nil
 }
 
+// urlDial 抓取 URL 文档时的拨号实现。生产固定为 netguard.DialPublicContext（拨号期拒内网），
+// 仅测试用本地 httptest 服务器时替换为直连拨号。
+var urlDial = netguard.DialPublicContext
+
+// newURLClient 构造网页抓取客户端：拨号期做 IP 校验，阻止 http://169.254.169.254/、
+// http://redis:6379、http://127.0.0.1:8080 这类内网目标，也挡住「公网页面 302 到内网」的绕过。
+// URL 文档由普通成员（编辑能力）创建，目标地址属于**用户可控**，必须按 SSRF 处理。
+func newURLClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = urlDial
+	return &http.Client{
+		Timeout:   urlTimeout,
+		Transport: transport,
+		// 限制跳转次数并复核每一跳的协议，避免被重定向链拖住或被降级到非 http(s)。
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("重定向次数过多")
+			}
+			if s := req.URL.Scheme; s != "http" && s != "https" {
+				return fmt.Errorf("非法重定向协议：%s", s)
+			}
+			return nil
+		},
+	}
+}
+
 // FetchURL 抓取单个页面并提取正文文本（MVP：单页，去导航/脚本/样式）。
 func FetchURL(ctx context.Context, rawURL string) (body []byte, title string, err error) {
 	u, err := url.Parse(rawURL)
@@ -334,7 +362,7 @@ func FetchURL(ctx context.Context, rawURL string) (body []byte, title string, er
 		return nil, "", fmt.Errorf("%w: %s", ErrURLUnreachable, err.Error())
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Woodpecker/0.1)")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := newURLClient().Do(req)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %s", ErrURLUnreachable, err.Error())
 	}

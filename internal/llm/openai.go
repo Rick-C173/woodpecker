@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,34 +47,7 @@ func (p *OpenAIProvider) client(cfg ResolvedConfig) *openai.Client {
 func (p *OpenAIProvider) httpClient(cfg ResolvedConfig, timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if cfg.PublicEgressOnly {
-		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-			if err != nil {
-				return nil, err
-			}
-			for _, a := range addrs {
-				if netguard.BlockedIP(a.IP) {
-					return nil, fmt.Errorf("用户模型地址解析到受限 IP：%s", a.IP)
-				}
-			}
-			var lastErr error
-			for _, a := range addrs {
-				conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(a.IP.String(), port))
-				if derr == nil {
-					return conn, nil
-				}
-				lastErr = derr
-			}
-			if lastErr == nil {
-				lastErr = fmt.Errorf("用户模型地址无可用 IP")
-			}
-			return nil, lastErr
-		}
+		transport.DialContext = netguard.DialPublicContext
 	}
 	httpClient := &http.Client{Transport: transport}
 	if timeout > 0 {
