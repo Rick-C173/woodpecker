@@ -75,6 +75,8 @@ type SearchItem struct {
 	LineEnd *int `json:"line_end"`
 	// Markdown 标题路径
 	HeadingPath *string `json:"heading_path"`
+	// 网页文档原文地址（仅 url 类型文档；其余为 null）
+	SourceURL *string `json:"source_url"`
 	// 分块内容快照
 	Content string `json:"content"`
 	// 融合得分（RRF 倒数排名之和，越大越相关）。仅供排查：rerank 精排后它与展示顺序无关；
@@ -86,8 +88,12 @@ type SearchItem struct {
 type SearchResult struct {
 	// 命中条目（按相关度排序）
 	Items []SearchItem `json:"items"`
-	// 命中总数
+	// 当前候选集条数（rerank/阈值过滤后、分页前；不是全库命中总数）
 	Total int64 `json:"total"`
+	// 混合检索送入精排的候选上限（固定 50）
+	CandidateLimit int `json:"candidate_limit"`
+	// 原始检索候选是否达到上限；true 表示可能还有未进入精排的内容
+	Truncated bool `json:"truncated"`
 	// 当前页码
 	Page int `json:"page"`
 	// 每页条数（默认 20，最大 100）
@@ -128,7 +134,7 @@ func (s *SearchService) SearchTopNWithHistory(
 	if n <= 0 {
 		n = 5
 	}
-	items, _, err := s.searchAll(ctx, kbID, q, history)
+	items, _, _, err := s.searchAll(ctx, kbID, q, history)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +146,7 @@ func (s *SearchService) SearchTopNWithHistory(
 
 // Search 检索页。
 func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, perPage int) (*SearchResult, error) {
-	items, reranked, err := s.searchAll(ctx, kbID, q, nil)
+	items, reranked, rawCandidates, err := s.searchAll(ctx, kbID, q, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -152,24 +158,29 @@ func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, 
 	}
 	total := int64(len(items))
 	start := (page - 1) * perPage
+	meta := func() (int, bool) { return searchCandidates, rawCandidates >= searchCandidates }
 	if start >= len(items) {
-		return &SearchResult{Items: []SearchItem{}, Total: total, Page: page, PageSize: perPage, Reranked: reranked}, nil
+		limit, truncated := meta()
+		return &SearchResult{Items: []SearchItem{}, Total: total, CandidateLimit: limit, Truncated: truncated,
+			Page: page, PageSize: perPage, Reranked: reranked}, nil
 	}
 	end := start + perPage
 	if end > len(items) {
 		end = len(items)
 	}
-	return &SearchResult{Items: items[start:end], Total: total, Page: page, PageSize: perPage, Reranked: reranked}, nil
+	limit, truncated := meta()
+	return &SearchResult{Items: items[start:end], Total: total, CandidateLimit: limit, Truncated: truncated,
+		Page: page, PageSize: perPage, Reranked: reranked}, nil
 }
 
 // searchAll 公共管道：校验 → 查询改写 → 向量化 → 混合检索 → rerank 精排；返回结果集与「是否经过精排」。
-func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, history []ChatTurn) ([]SearchItem, bool, error) {
+func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, history []ChatTurn) ([]SearchItem, bool, int, error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
-		return nil, false, NewServiceError(CodeValidation, "查询词 q 不能为空")
+		return nil, false, 0, NewServiceError(CodeValidation, "查询词 q 不能为空")
 	}
 	if len([]rune(q)) > searchMaxQueryLen {
-		return nil, false, NewServiceError(CodeValidation, "查询词不超过 500 字符")
+		return nil, false, 0, NewServiceError(CodeValidation, "查询词不超过 500 字符")
 	}
 
 	// 查询改写（P1-E）：单句改写仅对中文长问句按需触发，产物用于向量化与关键词两路；
@@ -195,14 +206,14 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
 		cfg, err = s.resolver.GetDefault(ctx, model.ModelPurposeEmbedding)
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	vecs, err := s.embedder.Embed(ctx, cfg, []string{retrievalQuery})
 	if err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	if len(vecs) == 0 {
-		return nil, false, NewServiceError("INTERNAL", "查询向量化无结果")
+		return nil, false, 0, NewServiceError("INTERNAL", "查询向量化无结果")
 	}
 
 	// 混合检索（DB 侧耗时单独计量；向量化/精排的耗时与失败由 llm.Provider 层埋点覆盖）。
@@ -218,10 +229,11 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
 	metrics.ObserveStage("search_hybrid", time.Since(start))
 	if err != nil {
 		metrics.StageFailure("search_hybrid", "error")
-		return nil, false, err
+		return nil, false, 0, err
 	}
+	rawCandidates := len(hits)
 	if len(hits) == 0 {
-		return []SearchItem{}, false, nil
+		return []SearchItem{}, false, 0, nil
 	}
 
 	// rerank 精排：库级覆盖 > 全局默认；未配置或调用失败时降级为 RRF 排序（调参笔记 §2）
@@ -236,11 +248,12 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
 			LineStart:   h.LineStart,
 			LineEnd:     h.LineEnd,
 			HeadingPath: h.HeadingPath,
+			SourceURL:   h.SourceURL,
 			Content:     h.Content,
 			Score:       h.Score,
 		})
 	}
-	return items, reranked, nil
+	return items, reranked, rawCandidates, nil
 }
 
 // rewrite 选择改写入口：改写器支持结合历史（追问改写）且带有历史时走多轮入口，否则走单句入口。

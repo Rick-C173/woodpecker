@@ -21,13 +21,12 @@ import { adminRoleOf, onAuthEvent } from '@/lib/auth';
 import { LoginPage } from '@/pages/login';
 import { SetupPage } from '@/pages/setup';
 import { RegisterPage } from '@/pages/register';
-import { ChatHomePage } from '@/pages/chat-home';
-import { ChangePasswordPage } from '@/pages/change-password';
+import { KbChatPage } from '@/pages/kb-chat';
 import { KbsPage } from '@/pages/kbs';
 import { KbDetailPage } from '@/pages/kb-detail';
 import { KbDocumentDetailPage } from '@/pages/kb-document-detail';
 import { KbSearchPage } from '@/pages/kb-search';
-import { KbChatPage } from '@/pages/kb-chat';
+import { ChangePasswordPage } from '@/pages/change-password';
 import { AdminUsersPage } from '@/pages/admin/users';
 import { AdminInvitationsPage } from '@/pages/admin/invitations';
 import { AdminEmailSettingsPage } from '@/pages/admin/email-settings';
@@ -93,9 +92,9 @@ function TenantAdminGuard({ children }: { children: ReactElement }) {
 }
 
 /**
- * 根路径：SSO 回跳中转 + 问答首页。
+ * 根路径：SSO 回跳中转 + 统一问答（空态/新对话）。
  * - 后端回调 302 到 `/?oidc=<code>`（或 `/?oidc_error=`）→ 透传 /login（登录页负责兑换/提示）；
- * - 无参数时渲染问答首页（核心任务首屏），不再默认跳知识库列表。
+ * - 无参数时渲染统一问答（§4.4.2：未选会话 = 空态）。
  */
 function RootRedirect() {
   const params = new URLSearchParams(window.location.search);
@@ -109,7 +108,7 @@ function RootRedirect() {
   }
   return (
     <AuthGuard>
-      <ChatHomePage />
+      <KbChatPage />
     </AuthGuard>
   );
 }

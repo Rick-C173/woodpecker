@@ -54,6 +54,7 @@ type MessageRow struct {
 	Content          string
 	Interrupted      bool
 	Continuing       bool
+	ContinuingAt     *time.Time
 	PromptTokens     *int
 	CompletionTokens *int
 	ModelEntryID     *int64
@@ -121,8 +122,13 @@ func (r *ConversationRepo) ListRecentByUser(ctx context.Context, userID int64, l
 	args := []any{userID}
 	if !isAdmin {
 		sql += ` AND (kb.visibility = ? OR EXISTS (
-			SELECT 1 FROM kb_members km WHERE km.kb_id = c.kb_id AND km.user_id = ?))`
-		args = append(args, model.KBVisibilityOrg, userID)
+			SELECT 1 FROM kb_members km WHERE km.kb_id = c.kb_id AND km.user_id = ?
+		) OR EXISTS (
+			SELECT 1 FROM kb_group_roles gr
+			JOIN group_members gm ON gm.group_id = gr.group_id
+			WHERE gr.kb_id = c.kb_id AND gm.user_id = ?
+		))`
+		args = append(args, model.KBVisibilityOrg, userID, userID)
 	}
 	sql += ` ORDER BY c.updated_at DESC LIMIT ?`
 	args = append(args, limit)
@@ -158,8 +164,13 @@ func (r *ConversationRepo) SearchConversations(ctx context.Context, userID int64
 	args := []any{userID, "%" + strings.ToLower(q) + "%"}
 	if !isAdmin {
 		sql += ` AND (kb.visibility = ? OR EXISTS (
-			SELECT 1 FROM kb_members km WHERE km.kb_id = c.kb_id AND km.user_id = ?))`
-		args = append(args, model.KBVisibilityOrg, userID)
+			SELECT 1 FROM kb_members km WHERE km.kb_id = c.kb_id AND km.user_id = ?
+		) OR EXISTS (
+			SELECT 1 FROM kb_group_roles gr
+			JOIN group_members gm ON gm.group_id = gr.group_id
+			WHERE gr.kb_id = c.kb_id AND gm.user_id = ?
+		))`
+		args = append(args, model.KBVisibilityOrg, userID, userID)
 	}
 	sql += ` ORDER BY c.updated_at DESC LIMIT ?`
 	args = append(args, limit)
@@ -193,21 +204,48 @@ func (r *ConversationRepo) GetMessageByID(ctx context.Context, id int64) (*model
 }
 
 // ClaimMessageForContinuation 原子抢占「继续生成」资格（P2-A 幂等）：
-// 仅当消息是 assistant、interrupted=true 且当前未在续写时成功；并发请求只有一个拿到 true。
-func (r *ConversationRepo) ClaimMessageForContinuation(ctx context.Context, messageID int64) (bool, error) {
-	res := r.dbx(ctx).Model(&model.Message{}).
-		Where("id = ? AND role = ? AND interrupted = ? AND continuing = ?", messageID, model.MsgRoleAssistant, true, false).
-		Update("continuing", true)
+// 仅当消息是 assistant、interrupted=true，且未在续写或占位已超过 timeoutMinutes 时成功。
+// timeoutMinutes<=0 表示不允许抢占未超时的占位；成功时刷新 continuing_at。
+func (r *ConversationRepo) ClaimMessageForContinuation(ctx context.Context, messageID int64, timeoutMinutes int) (bool, error) {
+	q := r.dbx(ctx).Model(&model.Message{}).
+		Where("id = ? AND role = ? AND interrupted = ?", messageID, model.MsgRoleAssistant, true)
+	if timeoutMinutes > 0 {
+		cutoff := time.Now().Add(-time.Duration(timeoutMinutes) * time.Minute)
+		q = q.Where("(continuing = ? OR COALESCE(continuing_at, created_at) < ?)", false, cutoff)
+	} else {
+		q = q.Where("continuing = ?", false)
+	}
+	res := q.Updates(map[string]any{"continuing": true, "continuing_at": time.Now()})
 	if res.Error != nil {
 		return false, res.Error
 	}
 	return res.RowsAffected == 1, nil
 }
 
+// HeartbeatContinuation 刷新续写占位时间；只更新仍由当前请求持有的 continuing 行。
+func (r *ConversationRepo) HeartbeatContinuation(ctx context.Context, messageID int64) error {
+	return r.dbx(ctx).Model(&model.Message{}).
+		Where("id = ? AND continuing = ?", messageID, true).
+		Update("continuing_at", time.Now()).Error
+}
+
 // ReleaseContinuation 释放续写占位（失败/客户端断开后保持 interrupted=true，可再次续写）。
 func (r *ConversationRepo) ReleaseContinuation(ctx context.Context, messageID int64) error {
 	return r.dbx(ctx).Model(&model.Message{}).Where("id = ?", messageID).
-		Update("continuing", false).Error
+		Updates(map[string]any{"continuing": false, "continuing_at": nil}).Error
+}
+
+// ReleaseStaleContinuations 复位超过 timeoutMinutes 未心跳的续写占位；
+// timeoutMinutes<=0 关闭。返回复位条数，供 API 多实例周期清扫使用。
+func (r *ConversationRepo) ReleaseStaleContinuations(ctx context.Context, timeoutMinutes int) (int64, error) {
+	if timeoutMinutes <= 0 {
+		return 0, nil
+	}
+	cutoff := time.Now().Add(-time.Duration(timeoutMinutes) * time.Minute)
+	res := r.dbx(ctx).Model(&model.Message{}).
+		Where("continuing = ? AND COALESCE(continuing_at, created_at) < ?", true, cutoff).
+		Updates(map[string]any{"continuing": false, "continuing_at": nil})
+	return res.RowsAffected, res.Error
 }
 
 // ListMessages 会话全部消息（按时间正序）。
@@ -240,7 +278,8 @@ func (r *ConversationRepo) ListMessages(ctx context.Context, conversationID int6
 	for _, m := range msgs {
 		rows = append(rows, MessageRow{
 			ID: m.ID, ConversationID: m.ConversationID, Role: m.Role, Content: m.Content,
-			Interrupted: m.Interrupted, Continuing: m.Continuing, PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens,
+			Interrupted: m.Interrupted, Continuing: m.Continuing, ContinuingAt: m.ContinuingAt,
+			PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens,
 			ModelEntryID: m.ModelEntryID, CreatedAt: m.CreatedAt, Citations: cites[m.ID],
 		})
 	}

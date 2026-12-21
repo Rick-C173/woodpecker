@@ -197,7 +197,7 @@ func TestDocListGetDelete(t *testing.T) {
 	d1 := e.docs.SeedDoc(10, model.DocTypeGit, model.DocStatusReady)
 	e.docs.SeedDoc(11, model.DocTypeGit, model.DocStatusReady) // 其他库
 
-	items, total, err := e.svc.List(ctx, 10, 0, 0, 1, 20)
+	items, total, err := e.svc.List(ctx, 10, 0, 0, 0, 1, 20)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), total)
 	assert.Len(t, items, 1)
@@ -205,18 +205,39 @@ func TestDocListGetDelete(t *testing.T) {
 	assert.True(t, items[0].CanReindex)
 
 	// 类型过滤
-	_, total, err = e.svc.List(ctx, 10, model.DocTypeUpload, 0, 1, 20)
+	_, total, err = e.svc.List(ctx, 10, 0, model.DocTypeUpload, 0, 1, 20)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), total)
 
 	// 详情（跨库 → 404）
-	_, err = e.svc.Get(ctx, 11, d1.ID)
+	_, err = e.svc.Get(ctx, 11, d1.ID, 0)
 	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
-	_, err = e.svc.Get(ctx, 10, 9999)
+	_, err = e.svc.Get(ctx, 10, 9999, 0)
 	assert.Equal(t, service.CodeNotFound, svcErr(t, err).Code)
-	detail, err := e.svc.Get(ctx, 10, d1.ID)
+	detail, err := e.svc.Get(ctx, 10, d1.ID, 0)
 	require.NoError(t, err)
 	assert.Equal(t, d1.ID, detail.ID)
+
+	// D7：can_* 同时按角色与状态收敛（同一份列表/详情数据）
+	for _, tc := range []struct {
+		role                int16
+		canSync, canReindex bool
+	}{
+		{role: model.KBRoleMember, canSync: false, canReindex: false},
+		{role: model.KBRoleEditor, canSync: true, canReindex: false},
+		{role: model.KBRoleOwner, canSync: true, canReindex: true},
+	} {
+		role := tc.role
+		items, _, lerr := e.svc.List(ctx, 10, role, 0, 0, 1, 20)
+		require.NoError(t, lerr)
+		require.Len(t, items, 1)
+		assert.Equal(t, tc.canSync, items[0].CanSync, "role=%d canSync", role)
+		assert.Equal(t, tc.canReindex, items[0].CanReindex, "role=%d canReindex", role)
+		got, gerr := e.svc.Get(ctx, 10, d1.ID, role)
+		require.NoError(t, gerr)
+		assert.Equal(t, tc.canSync, got.CanSync)
+		assert.Equal(t, tc.canReindex, got.CanReindex)
+	}
 
 	// 删除
 	require.NoError(t, e.svc.Delete(ctx, 1, 10, d1.ID, "ip"))
@@ -299,13 +320,13 @@ func TestDocRepoErrorPaths(t *testing.T) {
 	e.docs.ErrOnCreateTask = nil
 
 	e.docs.ErrOnList = boom
-	_, _, err = e.svc.List(ctx, 10, 0, 0, 1, 20)
+	_, _, err = e.svc.List(ctx, 10, 0, 0, 0, 1, 20)
 	require.ErrorIs(t, err, boom)
 	e.docs.ErrOnList = nil
 
 	e.docs.ErrOnHistory = boom
 	d := e.docs.SeedDoc(10, model.DocTypeGit, model.DocStatusReady)
-	_, err = e.svc.Get(ctx, 10, d.ID)
+	_, err = e.svc.Get(ctx, 10, d.ID, 0)
 	require.ErrorIs(t, err, boom)
 }
 
@@ -360,7 +381,7 @@ func TestDocDetailLazyThreshold(t *testing.T) {
 		}))
 	}
 
-	detail, err := e.svc.Get(ctx, 10, d.ID)
+	detail, err := e.svc.Get(ctx, 10, d.ID, 0)
 	require.NoError(t, err)
 	assert.True(t, detail.FilesLazy, "超过阈值进入懒加载")
 	assert.Equal(t, 2001, detail.FilesTotal)

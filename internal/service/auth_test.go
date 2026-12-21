@@ -59,7 +59,7 @@ func TestRegisterDuplicateAndWeak(t *testing.T) {
 	assert.Equal(t, service.CodeUserExists, svcErr(t, err).Code)
 
 	_, err = env.AuthSvc.Register(context.Background(), "bob", "short", "ip")
-	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+	assert.Equal(t, service.CodePasswordWeak, svcErr(t, err).Code)
 
 	_, err = env.AuthSvc.Register(context.Background(), "", "password8", "ip")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code, "空用户名")
@@ -96,8 +96,15 @@ func TestLoginAndLockout(t *testing.T) {
 	_, err = env.AuthSvc.Login(context.Background(), "alice", "password8", "ip")
 	assert.Equal(t, service.CodeAuthLocked, svcErr(t, err).Code)
 
-	// 锁过期后可登录并复位计数
+	// 锁过期后第一次输错：上一轮计数已清零，不应立即再次锁定（D12）
 	expired := time.Now().Add(-time.Minute)
+	env.Users.Mutate("alice", func(u *model.User) { u.LockedUntil = &expired; u.FailedAttempts = 5 })
+	_, err = env.AuthSvc.Login(context.Background(), "alice", "wrong-pass", "ip")
+	assert.Equal(t, service.CodeAuthInvalid, svcErr(t, err).Code)
+	assert.Equal(t, 1, env.Users.Snapshot("alice").FailedAttempts)
+	assert.Nil(t, env.Users.Snapshot("alice").LockedUntil)
+
+	// 再次模拟锁过期后成功登录并复位计数
 	env.Users.Mutate("alice", func(u *model.User) { u.LockedUntil = &expired; u.FailedAttempts = 5 })
 	res, err := env.AuthSvc.Login(context.Background(), "alice", "password8", "ip")
 	require.NoError(t, err)
@@ -120,6 +127,17 @@ func TestLoginUnknownUserAndDisabled(t *testing.T) {
 }
 
 // ---- 改密（FR-01：首登强制改密 + token_version 失效 + 审计）----
+
+func TestPasswordLengthCountsUnicodeCharacters(t *testing.T) {
+	// 8 个中文字符 = 24 字节，按 rune 计数应满足最小长度（D13）。
+	env := testutil.NewTestEnv(t, nil)
+	_, err := env.AuthSvc.Register(context.Background(), "unicode", "密码长度足够八个字符", "ip")
+	require.NoError(t, err)
+
+	shortEnv := testutil.NewTestEnv(t, nil)
+	_, err = shortEnv.AuthSvc.Register(context.Background(), "short", "一二三四", "ip")
+	assert.Equal(t, service.CodePasswordWeak, svcErr(t, err).Code)
+}
 
 func TestChangePasswordInvalidatesOldToken(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)

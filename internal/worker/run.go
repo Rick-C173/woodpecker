@@ -67,6 +67,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	pipeline.SetWorkerID(cfg.WorkerID) // 审计 P1-8：重启恢复只清理本实例残留
 	// 验收回归 8-1：心跳超时阈值，覆盖「WORKER_ID 跨重启变化后按归属匹配不到」的僵尸任务。
 	pipeline.SetZombieTimeoutMinutes(cfg.WorkerZombieTimeoutMinutes)
+	pipeline.SetQueuedTimeoutMinutes(cfg.WorkerQueuedTimeoutMinutes)
 	pipeline.RecoverStartup(ctx, docs)
 
 	// 周期性僵尸回收（验收回归 8-1 补强）：覆盖「Pod 秒级重建」——崩溃后新 Pod 立刻起来时

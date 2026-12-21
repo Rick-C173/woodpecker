@@ -167,6 +167,8 @@ func TestSearchNormalAndPaging(t *testing.T) {
 	res, err := svc.Search(ctx, 10, "限流实现", 1, 2)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), res.Total)
+	assert.Equal(t, 50, res.CandidateLimit)
+	assert.False(t, res.Truncated)
 	require.Len(t, res.Items, 2)
 	assert.Equal(t, int64(1), res.Items[0].ChunkID)
 	assert.Equal(t, int64(10), store.gotKB)
@@ -189,6 +191,28 @@ func TestSearchNormalAndPaging(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.Page)
 	assert.Equal(t, 20, res.PageSize)
+}
+
+func TestSearchSourceURLAndTruncatedCandidates(t *testing.T) {
+	source := "https://example.com/guide"
+	hit := mkHit(1, "网页内容")
+	hit.SourceURL = &source
+	store := &fakeSearchStore{hits: []repo.SearchHit{hit}}
+	svc := newSearchSvc(store, &fakeSearchEmbedder{}, &fakeSearchResolver{}, nil)
+	res, err := svc.Search(context.Background(), 10, "网页", 1, 20)
+	require.NoError(t, err)
+	require.Len(t, res.Items, 1)
+	require.NotNil(t, res.Items[0].SourceURL)
+	assert.Equal(t, source, *res.Items[0].SourceURL)
+
+	store.hits = make([]repo.SearchHit, 50)
+	for i := range store.hits {
+		store.hits[i] = mkHit(int64(i+1), "候选")
+	}
+	res, err = svc.Search(context.Background(), 10, "候选", 1, 20)
+	require.NoError(t, err)
+	assert.True(t, res.Truncated, "原始候选达到 50 即提示可能截断")
+	assert.Equal(t, int64(50), res.Total)
 }
 
 func TestSearchValidation(t *testing.T) {

@@ -7,6 +7,7 @@ package service_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -267,6 +268,34 @@ func TestEmailChangeGuards(t *testing.T) {
 	item, err := env.svc.Get(context.Background(), uid)
 	require.NoError(t, err)
 	assert.Nil(t, item.PendingEmail)
+}
+
+func TestEmailChangeSendFailureRestoresPreviousFlow(t *testing.T) {
+	env := newProfileEnv(t)
+	uid := env.seed(t, "alice")
+
+	_, err := env.svc.RequestEmailChange(context.Background(), uid, "first@corp.com", "ip")
+	require.NoError(t, err)
+	before, err := env.env.Users.GetByID(context.Background(), uid)
+	require.NoError(t, err)
+	oldCode := *before.EmailCodeHash
+
+	env.mail.sendErr = errors.New("smtp down")
+	_, err = env.svc.RequestEmailChange(context.Background(), uid, "second@corp.com", "ip")
+	assert.Equal(t, service.CodeRateLimited, errCode(t, err), "旧冷却仍有效，第二次应先被冷却拦截")
+
+	// 越过冷却后发送失败：新码已先持久化，失败后恢复旧码、旧待验证邮箱和旧冷却。
+	env.svc.SetClock(func() time.Time { return time.Now().Add(2 * time.Minute) })
+	before, _ = env.env.Users.GetByID(context.Background(), uid)
+	oldCode = *before.EmailCodeHash
+	_, err = env.svc.RequestEmailChange(context.Background(), uid, "second@corp.com", "ip")
+	assert.Equal(t, service.CodeEmailSendFail, errCode(t, err))
+	after, gerr := env.env.Users.GetByID(context.Background(), uid)
+	require.NoError(t, gerr)
+	require.NotNil(t, after.EmailCodeHash)
+	assert.Equal(t, oldCode, *after.EmailCodeHash)
+	require.NotNil(t, after.PendingEmail)
+	assert.Equal(t, "first@corp.com", *after.PendingEmail)
 }
 
 func TestProcessAvatar(t *testing.T) {

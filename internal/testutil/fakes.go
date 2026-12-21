@@ -198,7 +198,7 @@ func (f *FakeUserRepo) Create(_ context.Context, u *model.User) error {
 		return f.ErrOnCreate
 	}
 	if _, ok := f.byName[u.Username]; ok {
-		return errors.New("duplicate")
+		return &repo.UniqueConflictError{Constraint: repo.UniqueUsername}
 	}
 	u.ID = f.nextID
 	f.nextID++
@@ -218,7 +218,7 @@ func (f *FakeUserRepo) CreateUsers(_ context.Context, users []*model.User) error
 	seen := make(map[string]bool, len(users))
 	for _, u := range users {
 		if _, ok := f.byName[u.Username]; ok || seen[u.Username] {
-			return errors.New("duplicate")
+			return &repo.UniqueConflictError{Constraint: repo.UniqueUsername}
 		}
 		seen[u.Username] = true
 	}
@@ -298,14 +298,38 @@ func (f *FakeUserRepo) SetPhone(_ context.Context, userID int64, phone *string) 
 	return f.updateByIDLocked(userID, func(u *model.User) { u.Phone = phone })
 }
 
-// StartEmailChange 记录待验证邮箱与验证码。
-func (f *FakeUserRepo) StartEmailChange(_ context.Context, userID int64, email, codeHash string, expiresAt, sentAt time.Time) error {
-	return f.updateByID(userID, func(u *model.User) {
+// StartEmailChange 原子检查冷却并记录待验证邮箱与验证码。
+func (f *FakeUserRepo) StartEmailChange(_ context.Context, userID int64, email, codeHash string, expiresAt, sentAt, cooldownBefore time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.byName {
+		if u.ID != userID {
+			continue
+		}
+		if u.EmailCodeSentAt != nil && !u.EmailCodeSentAt.Before(cooldownBefore) {
+			return false, nil
+		}
 		u.PendingEmail = &email
 		u.EmailCodeHash = &codeHash
 		u.EmailCodeExpiresAt = &expiresAt
 		u.EmailCodeAttempts = 0
 		u.EmailCodeSentAt = &sentAt
+		return true, nil
+	}
+	return false, repo.ErrNotFound
+}
+
+// RestoreEmailChangeOnSendFailure 仅当当前哈希仍是本次新码时恢复旧流程状态。
+func (f *FakeUserRepo) RestoreEmailChangeOnSendFailure(_ context.Context, userID int64, codeHash string, previous *model.User) error {
+	return f.updateByID(userID, func(u *model.User) {
+		if u.EmailCodeHash == nil || *u.EmailCodeHash != codeHash {
+			return
+		}
+		u.PendingEmail = previous.PendingEmail
+		u.EmailCodeHash = previous.EmailCodeHash
+		u.EmailCodeExpiresAt = previous.EmailCodeExpiresAt
+		u.EmailCodeAttempts = previous.EmailCodeAttempts
+		u.EmailCodeSentAt = previous.EmailCodeSentAt
 	})
 }
 

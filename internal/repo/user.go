@@ -270,16 +270,44 @@ func (r *UserRepo) SetPhone(ctx context.Context, userID int64, phone *string) er
 	}).Error)
 }
 
-// StartEmailChange 记录待验证邮箱与验证码（哈希 + 有效期），并重置尝试次数。
-func (r *UserRepo) StartEmailChange(ctx context.Context, userID int64, email, codeHash string, expiresAt, sentAt time.Time) error {
-	return r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
-		"pending_email":         email,
-		"email_code_hash":       codeHash,
-		"email_code_expires_at": expiresAt,
-		"email_code_attempts":   0,
-		"email_code_sent_at":    sentAt,
+// StartEmailChange 原子占用发送冷却并记录新验证码（D21）。
+// 仅当没有未过期的冷却记录时更新；cooldownBefore 为 nil 表示不限制（测试/管理员强制场景不用）。
+// 返回 false 表示 60 秒内已有发送请求，调用方重新读取剩余秒数。
+func (r *UserRepo) StartEmailChange(
+	ctx context.Context, userID int64, email, codeHash string, expiresAt, sentAt, cooldownBefore time.Time,
+) (bool, error) {
+	res := r.dbx(ctx).Model(&model.User{}).
+		Where("id = ? AND (email_code_sent_at IS NULL OR email_code_sent_at < ?)", userID, cooldownBefore).
+		Updates(map[string]any{
+			"pending_email":         email,
+			"email_code_hash":       codeHash,
+			"email_code_expires_at": expiresAt,
+			"email_code_attempts":   0,
+			"email_code_sent_at":    sentAt,
+			"updated_at":            time.Now(),
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// RestoreEmailChangeOnSendFailure 发信失败时按本次验证码哈希恢复发送前状态。
+// 条件 hash 防止误清除并发的新请求；旧状态由调用方从发送前快照提供。
+func (r *UserRepo) RestoreEmailChangeOnSendFailure(
+	ctx context.Context, userID int64, codeHash string, previous *model.User,
+) error {
+	updates := map[string]any{
+		"pending_email":         previous.PendingEmail,
+		"email_code_hash":       previous.EmailCodeHash,
+		"email_code_expires_at": previous.EmailCodeExpiresAt,
+		"email_code_attempts":   previous.EmailCodeAttempts,
+		"email_code_sent_at":    previous.EmailCodeSentAt,
 		"updated_at":            time.Now(),
-	}).Error
+	}
+	return r.dbx(ctx).Model(&model.User{}).
+		Where("id = ? AND email_code_hash = ?", userID, codeHash).
+		Updates(updates).Error
 }
 
 // BumpEmailCodeAttempts 验证码错误一次：尝试次数 +1，返回更新后的次数。

@@ -5,10 +5,11 @@
 | 操作 | pwsh | cmd |
 |---|---|---|
 | 安装 | `.\install.ps1 [-Repo ...] [-InstallDir ...] [-DataDir ...] [-Port 8080]` | `install.cmd [Repo] [安装目录] [数据目录] [端口]` |
-| 升级 | `.\upgrade.ps1 [-Repo ...] [-SkipPull]` | `upgrade.cmd [Repo] [/skip-pull]` |
+| 升级 | `.\upgrade.ps1 [-Repo ...] [-SkipPull] [-SkipDbBackup]` | `upgrade.cmd [Repo] [/skip-pull] [/skip-db-backup]` |
+| 仅备份数据库 | `.\backup-db.ps1 [-InstallDir ...] [-BackupDir ...]` | 由升级脚本自动调用，也可直接用 PowerShell 执行 |
 | 卸载 | `.\uninstall.ps1 [-Purge]` | `uninstall.cmd [/purge]` |
 
-pwsh 策略受限时可用：`powershell -ExecutionPolicy Bypass -File .\install.ps1`。
+pwsh 策略受限时可用：`powershell -ExecutionPolicy Bypass -File .\install.ps1`（`upgrade.ps1`、`backup-db.ps1` 同理）。
 
 ## 要点
 
@@ -18,6 +19,15 @@ pwsh 策略受限时可用：`powershell -ExecutionPolicy Bypass -File .\install
   模板 `deploy/.env.production.example`，`CHANGE_ME` 必须替换，否则生产模式拒绝启动。
 - **数据**：`<DataDir>\uploads`（上传/staging 目录，api 与 worker 共用同进程无需挂载）。
   卸载默认保留数据目录与数据库，`/purge`（`-Purge`）才删数据；PostgreSQL 始终手动清理。
+- **升级前数据库备份**：默认在构建成功后、**停服和替换二进制之前**调用 `backup-db.ps1`。
+  脚本从 `<InstallDir>\.env` 读取 `DATABASE_URL`（支持单/双引号和注释），优先使用 PATH 中的
+  `pg_dump.exe`，也搜索 `D:\PostgreSQL\bin`、`C:\Program Files\PostgreSQL\<版本>\bin`；
+  以 custom format 写入 `%ProgramData%\Woodpecker\backups\woodpecker-yyyyMMdd-HHmmss.dump`，
+  成功后保留最近 **14** 份。缺少 DSN、`pg_dump` 或备份失败都会中止升级，此时旧服务仍在运行。
+  可手工执行 `.\backup-db.ps1 -InstallDir "..." -BackupDir "..."`；恢复使用
+  `pg_restore --clean --if-exists --dbname=<DATABASE_URL> <备份文件>`（按实际恢复流程调整，
+  恢复前先确认目标库和连接）。只有明确接受风险时才用 `-SkipDbBackup` 或 `/skip-db-backup`
+  继续；该开关可与 `-SkipPull`/`/skip-pull` 组合，cmd 的两个开关可任意顺序排列。
 - **安装目录记录**：写注册表 `HKLM\SOFTWARE\Woodpecker`（InstallDir/DataDir），upgrade/uninstall
   据此定位非默认路径。
 - **端口**：默认 8080，install 时可用参数改；脚本同步加防火墙入站规则。

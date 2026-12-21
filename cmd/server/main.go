@@ -279,6 +279,7 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 
 	// M6：对话问答（FR-07/08/09/14）—— SSE 流式问答 + 会话管理 + 引用落库 + 点踩反馈
 	chatSvc := service.NewChatService(repo.NewConversationRepo(db), kbs, modelCfgSvc, provider, searchSvc)
+	chatSvc.SetContinuingTimeoutMinutes(cfg.ChatContinuingTimeoutMinutes)
 
 	// M7：系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15）
 	settingsSvc := service.NewSettingsService(repo.NewSettingRepo(db), auditSvc)
@@ -369,6 +370,29 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+
+	// 续写占位超时清扫：与请求抢占使用同一阈值，覆盖实例崩溃后无人再次点击续写的场景。
+	go func() {
+		timeout := cfg.ChatContinuingTimeoutMinutes
+		if timeout <= 0 {
+			return
+		}
+		ticker := time.NewTicker(2 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				n, err := chatSvc.ReleaseStaleContinuations(context.Background())
+				if err != nil {
+					slog.Warn("清扫超时续写占位失败", "err", err)
+				} else if n > 0 {
+					slog.Info("清扫超时续写占位", "messages", n)
+				}
+			}
+		}
+	}()
 
 	go func() {
 		slog.Info("api 已启动", "addr", srv.Addr, "mode", "api")

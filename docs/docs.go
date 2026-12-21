@@ -671,7 +671,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "pending|accepted|revoked",
+                        "description": "pending|expired|accepted|revoked",
                         "name": "status",
                         "in": "query"
                     },
@@ -2059,6 +2059,9 @@ const docTemplate = `{
                                 "admin_claim_value": {
                                     "type": "string"
                                 },
+                                "allow_missing_email_verified": {
+                                    "type": "boolean"
+                                },
                                 "client_id": {
                                     "type": "string"
                                 },
@@ -3128,7 +3131,7 @@ const docTemplate = `{
         },
         "/api/v1/conversations/{c}": {
             "get": {
-                "description": "会话详情：基础信息 + 全部消息（含每条回答的 citations 引用与我（当前请求者）的 feedback 点踩）。\n\n访问规则：先校验会话所属知识库的成员资格（R6 非成员 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可访问任意会话。被移除的成员立即失去历史会话访问。\n\n权限：会话所属用户或管理员。",
+                "description": "会话详情：基础信息 + 全部消息（含每条回答的 citations 引用与我（当前请求者）的 feedback 点踩）。\n\n访问规则：先校验会话所属知识库的访问资格（直接/组授权成员；全员可见库的非成员按 org 访客放行；无资格 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可读取任意会话。授权撤销或库转私有后立即失去历史会话访问。\n\n权限：会话所属用户或管理员。",
                 "produces": [
                     "application/json"
                 ],
@@ -3167,7 +3170,7 @@ const docTemplate = `{
                 }
             },
             "delete": {
-                "description": "删除会话及其全部消息，反馈记录级联删除。\n\n权限：会话所属用户（管理员可删任意会话）。",
+                "description": "删除会话及其全部消息，反馈记录级联删除。\n\n权限：仅会话所属用户；管理员可读取任意会话，但不能删除或重命名他人会话。",
                 "produces": [
                     "application/json"
                 ],
@@ -3211,7 +3214,7 @@ const docTemplate = `{
                 }
             },
             "patch": {
-                "description": "重命名会话。字段缺省不修改；title 必填。\n\n权限：会话所属用户（管理员也只能改自己的？——与实现一致：管理员可访问任意会话，但重命名/删除按所属用户语义处理）。",
+                "description": "重命名会话。字段缺省不修改；title 必填。\n\n权限：仅会话所属用户；管理员可读取任意会话，但不能重命名他人会话。",
                 "consumes": [
                     "application/json"
                 ],
@@ -3275,7 +3278,7 @@ const docTemplate = `{
         },
         "/api/v1/conversations/{c}/messages": {
             "post": {
-                "description": "提问（SSE 流式回答）。Content-Type: text/event-stream。\n\n事件流顺序：delta*（回答增量，多次）→ citations?（引用列表，仅当回答中出现 [n] 标注且引用有效时发一次）→ done（结束）。异常时发 error 终止；每 15s 发 ping 心跳防代理断连。\n\ncitations 规则（审计 P1-16）：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done（PRD FR-07）。\n\n停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。\n\n流式期间消息不落库，done 时才写库（含 tokens 与 citations）。\n\n权限：会话所属用户（管理员可代任意会话提问）；问答限流 10 req/min/用户 → 429 RATE_LIMITED。",
+                "description": "提问（SSE 流式回答）。Content-Type: text/event-stream。\n\n事件流顺序：delta*（回答增量，多次）→ citations?（引用列表，仅当回答中出现 [n] 标注且引用有效时发一次）→ done（结束）。异常时发 error 终止；每 15s 发 ping 心跳防代理断连。\n\ncitations 规则（审计 P1-16）：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done（PRD FR-07）。\n\n停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。\n上游中途报错且已有非空文本时同样落库为 interrupted，随后 error 帧携带可选 message_id（前端据此刷新权威历史）；零文本不落库、不覆盖重新生成前的旧回答。\n\n流式期间消息不落库，done 时才写库（含 tokens 与 citations）。\n\n权限：会话所属用户（管理员可代任意会话提问）；问答限流 10 req/min/用户 → 429 RATE_LIMITED。",
                 "consumes": [
                     "application/json"
                 ],
@@ -3417,7 +3420,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "我可见的知识库列表（管理员=全部，普通用户=所在库），每条含 my_role（owner/editor/member）。返回 {items:[...]}，不分页。\n\n权限：登录。",
+                "description": "我可见的知识库列表（管理员=全部；普通用户=直接成员 ∪ 组授权 ∪ 全员可见库），每条含 my_role（owner/editor/member/org；组授权与直授取最高）。返回 {items:[...]}，不分页。\n\n权限：登录。",
                 "produces": [
                     "application/json"
                 ],
@@ -3745,7 +3748,7 @@ const docTemplate = `{
         },
         "/api/v1/kbs/{kb}/conversations": {
             "get": {
-                "description": "我在该知识库下的会话列表（仅自己的，不含他人），按最近活跃排序。返回 {items:[...]}，不分页（会话数规模小）。\n\n权限：库成员。",
+                "description": "我在该知识库下的会话列表（仅自己的，不含他人），按最近活跃排序。返回 {items:[...]}，不分页（会话数规模小）。\n\n权限：库成员（直接/组授权）或全员可见库的 org 访客；仅返回自己的会话。",
                 "produces": [
                     "application/json"
                 ],
@@ -3786,7 +3789,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "在该知识库下新建空会话，返回会话条目。标题默认为「新会话」，首条提问后自动改为提问摘要（≤50 字）。\n\n权限：库成员。",
+                "description": "在该知识库下新建空会话，返回会话条目。标题默认为「新会话」，首条提问后自动改为提问摘要（≤50 字）。\n\n权限：库成员（直接/组授权）或全员可见库的 org 访客；新会话归当前用户所有。",
                 "produces": [
                     "application/json"
                 ],
@@ -5850,7 +5853,7 @@ const docTemplate = `{
         },
         "/api/v1/kbs/{kb}/search": {
             "get": {
-                "description": "纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。\n\nscore 为 RRF 融合得分（倒数排名之和，越大越相关），rerank 精排后与展示顺序无关，仅供排查。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。\n\n权限：库成员。",
+                "description": "纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。\n\nscore 为 RRF 融合得分（倒数排名之和，越大越相关），rerank 精排后与展示顺序无关，仅供排查。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。\ntotal 是 rerank/阈值过滤后的当前候选集条数（不是全库命中总数）；candidate_limit=50，truncated=true 表示原始检索候选达到上限、可能还有未进入精排的内容。分页仅在候选集内进行。\n\n权限：库成员。",
                 "produces": [
                     "application/json"
                 ],
@@ -6572,7 +6575,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "按权限过滤：知识库=成员库 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；\n会话=本人的标题匹配。一期仅名称/标题包含匹配，每类最多 limit 条。",
+                "description": "按权限过滤：知识库=直接成员 ∪ 组授权 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；\n会话=本人的标题匹配。一期仅名称/标题包含匹配，每类最多 limit 条。",
                 "produces": [
                     "application/json"
                 ],
@@ -7271,6 +7274,9 @@ const docTemplate = `{
                 "admin_claim_value": {
                     "type": "string"
                 },
+                "allow_missing_email_verified": {
+                    "type": "boolean"
+                },
                 "client_id": {
                     "type": "string"
                 },
@@ -7369,11 +7375,11 @@ const docTemplate = `{
         "handler.registerReq": {
             "type": "object",
             "required": [
-                "password",
                 "username"
             ],
             "properties": {
                 "password": {
+                    "description": "不在 binding 层强制 required：空/短密码统一由 service 返回 AUTH_006（D14）。",
                     "type": "string"
                 },
                 "username": {
@@ -9018,12 +9024,20 @@ const docTemplate = `{
                 "score": {
                     "description": "融合得分（RRF 倒数排名之和，越大越相关）。仅供排查：rerank 精排后它与展示顺序无关；\n前端按名次展示相关度档位，不展示该分数。",
                     "type": "number"
+                },
+                "source_url": {
+                    "description": "网页文档原文地址（仅 url 类型文档；其余为 null）",
+                    "type": "string"
                 }
             }
         },
         "service.SearchResult": {
             "type": "object",
             "properties": {
+                "candidate_limit": {
+                    "description": "混合检索送入精排的候选上限（固定 50）",
+                    "type": "integer"
+                },
                 "items": {
                     "description": "命中条目（按相关度排序）",
                     "type": "array",
@@ -9044,8 +9058,12 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "total": {
-                    "description": "命中总数",
+                    "description": "当前候选集条数（rerank/阈值过滤后、分页前；不是全库命中总数）",
                     "type": "integer"
+                },
+                "truncated": {
+                    "description": "原始检索候选是否达到上限；true 表示可能还有未进入精排的内容",
+                    "type": "boolean"
                 }
             }
         },

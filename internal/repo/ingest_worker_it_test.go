@@ -5,6 +5,7 @@ package repo
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -98,6 +99,107 @@ func TestIngestTaskLegacyNullWorkerIT(t *testing.T) {
 	gotRunning, err := r.GetTaskByID(ctx, running.ID)
 	require.NoError(t, err)
 	assert.Equal(t, model.TaskStatusFailed, gotRunning.Status, "运行中僵尸应置失败")
+}
+
+// TestFailStaleQueuedTasksIT 排队超时只终结陈旧 queued 任务及其文档；
+// 运行中与未超时的排队任务、以及它们的文档状态均不受影响。
+func TestFailStaleQueuedTasksIT(t *testing.T) {
+	itTruncate(t)
+	ctx := context.Background()
+	r, _, docs := itSeedDocKB(t, "stale-queued.md", "now-running.md", "fresh-queued.md")
+	staleDoc, activeDoc, freshDoc := docs[0], docs[1], docs[2]
+	stale := time.Now().Add(-3 * time.Hour)
+	now := time.Now()
+
+	for _, d := range []*model.Document{staleDoc, freshDoc} {
+		d.Status = model.DocStatusPending
+		require.NoError(t, r.SaveDocument(ctx, d))
+	}
+
+	staleTask := &model.IngestTask{DocumentID: staleDoc.ID, Type: model.TaskTypeFull,
+		Status: model.TaskStatusQueued, QueuedAt: &stale}
+	runningTask := &model.IngestTask{DocumentID: activeDoc.ID, Type: model.TaskTypeFull,
+		Status: model.TaskStatusRunning, StartedAt: &now, HeartbeatAt: &now}
+	freshTask := &model.IngestTask{DocumentID: freshDoc.ID, Type: model.TaskTypeFull,
+		Status: model.TaskStatusQueued, QueuedAt: &now}
+	for _, task := range []*model.IngestTask{staleTask, runningTask, freshTask} {
+		require.NoError(t, r.CreateTask(ctx, task))
+	}
+
+	n, _, err := r.FailStaleQueuedTasks(ctx, 120)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n, "陈旧 queued 任务置失败；running/fresh 不命中")
+
+	gotStale, err := r.GetDocumentByID(ctx, staleDoc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusFailed, gotStale.Status)
+	require.NotNil(t, gotStale.Error)
+	assert.Contains(t, *gotStale.Error, "排队超时")
+
+	gotActive, err := r.GetDocumentByID(ctx, activeDoc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusProcessing, gotActive.Status, "已有 running 任务的文档不得被排队清扫误杀")
+
+	gotFresh, err := r.GetDocumentByID(ctx, freshDoc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusPending, gotFresh.Status)
+	gotFreshTask, err := r.GetTaskByID(ctx, freshTask.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.TaskStatusQueued, gotFreshTask.Status)
+
+	gotRunning, err := r.GetTaskByID(ctx, runningTask.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.TaskStatusRunning, gotRunning.Status)
+
+	// <=0 关闭：不再产生任何变更
+	n, _, err = r.FailStaleQueuedTasks(ctx, 0)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+}
+
+// TestFailStaleQueuedTasksProtectsRunningDocIT 覆盖清扫的 SELECT/UPDATE 竞态：
+// docIDs 在批量更新前取出；若任务更新后、文档更新前同一文档已有 running 任务，
+// 文档更新必须被 NOT EXISTS running 条件排除。用 AFTER UPDATE 触发器在该时点插入
+// 新的 running 任务，精确复现并发接管（部分唯一索引不允许两个未结束任务并存）。
+func TestFailStaleQueuedTasksProtectsRunningDocIT(t *testing.T) {
+	if isSQLiteDB(itDB) {
+		t.Skip("触发器按 PostgreSQL 语法构造；SQLite 由 fake 单测覆盖同口径")
+	}
+	itTruncate(t)
+	ctx := context.Background()
+	r, _, docs := itSeedDocKB(t, "raced.md")
+	doc := docs[0]
+	stale := time.Now().Add(-3 * time.Hour)
+	queued := &model.IngestTask{DocumentID: doc.ID, Type: model.TaskTypeFull,
+		Status: model.TaskStatusQueued, QueuedAt: &stale}
+	require.NoError(t, r.CreateTask(ctx, queued))
+
+	const (
+		fn      = "wp_test_spawn_running_after_fail"
+		trigger = "trg_wp_test_spawn_running"
+	)
+	require.NoError(t, itDB.Exec(`CREATE OR REPLACE FUNCTION `+fn+`() RETURNS trigger AS $$
+		BEGIN
+			INSERT INTO ingest_tasks (document_id, type, status, created_at)
+			VALUES (NEW.document_id, NEW.type, 2, now());
+			RETURN NULL;
+		END;
+		$$ LANGUAGE plpgsql`).Error)
+	require.NoError(t, itDB.Exec(`CREATE TRIGGER `+trigger+` AFTER UPDATE ON ingest_tasks
+		FOR EACH ROW WHEN (OLD.status = 1 AND NEW.status = 4) EXECUTE FUNCTION `+fn+`()`).Error)
+	t.Cleanup(func() {
+		_ = itDB.Exec(`DROP TRIGGER IF EXISTS ` + trigger + ` ON ingest_tasks`).Error
+		_ = itDB.Exec(`DROP FUNCTION IF EXISTS ` + fn + `()`).Error
+	})
+
+	n, _, err := r.FailStaleQueuedTasks(ctx, 120)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	got, err := r.GetDocumentByID(ctx, doc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusProcessing, got.Status, "running 任务所在文档不得被置失败")
+	assert.Equal(t, int64(1), itCount(t,
+		"SELECT count(*) FROM ingest_tasks WHERE document_id = "+strconv.FormatInt(doc.ID, 10)+" AND status = 2"))
 }
 
 // TestIngestTaskCrossWorkerStaleIT 验收回归 8-1（原本会永久卡死的场景）：

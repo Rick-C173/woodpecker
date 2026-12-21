@@ -29,6 +29,8 @@ interface SearchPageResult {
     score?: number | null;
   }[];
   total: number;
+  candidate_limit: number;
+  truncated: boolean;
   page: number;
   page_size: number;
 }
@@ -51,6 +53,8 @@ export function KbSearchPage() {
       return {
         items: data?.items ?? [],
         total: data?.total ?? 0,
+        candidate_limit: data?.candidate_limit ?? 50,
+        truncated: data?.truncated ?? false,
         page: data?.page ?? 1,
         page_size: data?.page_size ?? 20,
       };
@@ -115,7 +119,12 @@ export function KbSearchPage() {
         >
           {(data) => (
             <>
-              <p className="mb-3 text-xs text-[var(--faint)]">共 {data.total} 条命中</p>
+              <p className="mb-1 text-xs text-[var(--faint)]">当前候选 {data.total} 条</p>
+              {data.truncated && (
+                <p className="mb-3 text-xs text-[var(--faint)]">
+                  混合检索最多取前 {data.candidate_limit} 条候选，可能还有未进入精排的内容；分页仅在候选集内进行。
+                </p>
+              )}
               <div className="space-y-3">
                 {data.items.map((item, idx) => {
                   // 相关度按本页名次分三档。不展示 RRF 融合分：它只在融合阶段排序有效，

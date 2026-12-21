@@ -20,7 +20,7 @@ import { api } from '@/api/client';
 const changePasswordSchema = z
   .object({
     old_password: z.string().min(1, '请输入当前密码'),
-    new_password: z.string().min(8, '密码长度至少 8 位'),
+    new_password: z.string().refine((v) => Array.from(v).length >= 8, '密码长度至少 8 位'),
     confirm_password: z.string().min(1, '请再次输入新密码'),
   })
   .refine((v) => v.new_password === v.confirm_password, {

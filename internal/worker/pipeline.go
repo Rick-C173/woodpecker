@@ -59,14 +59,15 @@ type CredentialCipher interface {
 // DocStore 摄取所需的文档存储（repo.DocumentRepo 满足）。
 type DocStore interface {
 	GetTaskByID(ctx context.Context, id int64) (*model.IngestTask, error)
-	SaveTask(ctx context.Context, t *model.IngestTask) error
+	// ClaimQueuedTask 原子领取 queued 任务：仅一个重复投递执行者能返回 true。
+	ClaimQueuedTask(ctx context.Context, taskID int64, workerID string, startedAt time.Time) (bool, error)
 	GetDocumentByID(ctx context.Context, id int64) (*model.Document, error)
 	ListFiles(ctx context.Context, documentID int64) ([]model.DocumentFile, error)
 	// 带 fencing 的写入（审查 #1/#5 补强）：事务内校验任务仍 running 才写，
 	// 任务被 sweeper 回收后拒绝落库，避免与新任务并发写同一文档。
 	IsTaskRunning(ctx context.Context, taskID int64) (bool, error)
 	ReplaceFileChunksIfTaskRunning(ctx context.Context, taskID, documentID int64, filePath string, file *model.DocumentFile, chunks []model.Chunk) (bool, error)
-	ReplaceDocumentChunksIfTaskRunning(ctx context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk) (bool, error)
+	ReplaceDocumentChunksIfTaskRunning(ctx context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk, keepPaths []string) (bool, error)
 	// MaintainFilesIfTaskRunning 带 fencing 的清单维护：删除远端已删文件及其分块、写入排除/超大标记。
 	MaintainFilesIfTaskRunning(ctx context.Context, taskID, documentID int64, removePaths []string, files []*model.DocumentFile) (bool, error)
 	// UpdateDocumentIfTaskRunning 带 fencing 的文档状态写入（阶段推进）。
@@ -81,6 +82,9 @@ type DocStore interface {
 	// FailStaleTasks 周期性僵尸回收：只按心跳时间判定，**不带归属条件**（否则会杀掉本实例
 	// 正在处理的任务）。返回任务数与被波及文档 ID。
 	FailStaleTasks(ctx context.Context, timeoutMinutes int) (int64, []int64, error)
+	// FailStaleQueuedTasks 回收长时间未开始的 queued 任务（队列消息丢失/入队补偿失败等）。
+	// 返回任务数与被波及文档 ID。
+	FailStaleQueuedTasks(ctx context.Context, timeoutMinutes int) (int64, []int64, error)
 	// FailProcessingDocs 只把给定文档中仍是处理中的置失败。
 	FailProcessingDocs(ctx context.Context, docIDs []int64) (int64, error)
 }
@@ -113,6 +117,8 @@ type Pipeline struct {
 	notifier Notifier
 	// zombieTimeoutMinutes 僵尸任务心跳超时阈值（分钟，验收回归 8-1），来自配置。
 	zombieTimeoutMinutes int
+	// queuedTimeoutMinutes queued 任务排队超时阈值；<=0 关闭清扫。
+	queuedTimeoutMinutes int
 	// sweepInterval 周期性僵尸回收间隔（验收回归 8-1 补强）；<=0 表示不启动 sweeper。
 	sweepInterval time.Duration
 	// fetchPolicy 网页/Git 拉取的出站策略（防 SSRF）；nil 时 rag 层使用默认策略。
@@ -149,6 +155,7 @@ func NewPipeline(docs DocStore, settings SettingGetter, cipher CredentialCipher,
 		embedder: embedder, queue: queue, uploadDir: "data/uploads",
 		workerID: config.DefaultWorkerID(), now: time.Now,
 		zombieTimeoutMinutes: config.DefaultWorkerZombieTimeoutMinutes,
+		queuedTimeoutMinutes: config.DefaultWorkerQueuedTimeoutMinutes,
 		sweepInterval:        sweeperIntervalDefault,
 	}
 }
@@ -173,6 +180,9 @@ func (p *Pipeline) SetZombieSweepMinutes(minutes int) {
 // SetZombieSweepInterval 直接设置回收间隔（测试注入用；生产走 SetZombieSweepMinutes）。
 func (p *Pipeline) SetZombieSweepInterval(d time.Duration) { p.sweepInterval = d }
 
+// SetQueuedTimeoutMinutes 设置排队超时阈值；<=0 关闭 queued 清扫。
+func (p *Pipeline) SetQueuedTimeoutMinutes(minutes int) { p.queuedTimeoutMinutes = minutes }
+
 // SetUploadDir 修改上传目录（与 service.CreateUpload 的落地规则一致）：
 // 同时置 blobs 为该目录的 LocalStore（fetch 走 EnsureLocal，本地实现返回同一目录）。
 func (p *Pipeline) SetUploadDir(dir string) {
@@ -195,7 +205,9 @@ func (p *Pipeline) SetWorkerID(id string) {
 func (p *Pipeline) WorkerID() string { return p.workerID }
 
 // Process 处理一次摄取任务。
-// 返回 nil：任务终结（成功/最终失败/已排重试）；返回 error：临时故障（asynq 保留任务，下次重投）。
+// 返回 nil：任务终结（成功/最终失败/已排重试/已被其他执行方处理）；
+// 返回 error：置 running 前后的 DB 等临时故障。asynq 入队为 MaxRetry(0)，不会自动重投；
+// running 由心跳僵尸清扫兜底，仍为 queued 的由排队超时清扫兜底。
 func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 	t, err := p.docs.GetTaskByID(ctx, taskID)
 	if err != nil {
@@ -209,16 +221,22 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		return nil // 已被处理或已取消
 	}
 	now := p.now()
+	// 原子领取（D19）：先读到 queued 的重复投递可能有多个，只有条件更新成功者继续。
+	// worker_id 与 running 同一条 UPDATE 落库，避免「running 但无归属」的中间态。
+	claimed, err := p.docs.ClaimQueuedTask(ctx, t.ID, p.workerID, now)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		slog.Info("任务已被其他执行者领取或终结，跳过重复投递", "task", t.ID, "worker_id", p.workerID)
+		return nil
+	}
 	t.Status = model.TaskStatusRunning
 	t.StartedAt = &now
-	// 归属标记（审计 P1-8）：重启恢复据此只清理本实例的残留，不再全库 UPDATE。
-	// 与状态同一次 SaveTask 落库，避免「running 但无归属」的中间态被其它实例当成历史数据清掉。
+	t.HeartbeatAt = nil
 	if p.workerID != "" {
 		workerID := p.workerID
 		t.WorkerID = &workerID
-	}
-	if err := p.docs.SaveTask(ctx, t); err != nil {
-		return err
 	}
 
 	// 心跳（验收回归 8-1）：任务进入 running 后周期性刷新 heartbeat_at，供其它实例按「时间兜底」
@@ -259,7 +277,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		return err
 	}
 	isSync := t.Type == model.TaskTypeSync
-	groups, fileCount, totalSize, err := p.buildChunks(ctx, t.ID, d, res, isSync)
+	groups, fileCount, totalSize, keepPaths, err := p.buildChunks(ctx, t.ID, d, res, isSync)
 	if err != nil {
 		if errors.Is(err, ErrTaskFenced) {
 			return p.abandonFenced(t, d)
@@ -271,7 +289,12 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 	if err := p.markStage(ctx, t, d, model.DocStageEmbed); err != nil {
 		return err
 	}
-	if err := p.embedAndStore(ctx, t.ID, d, groups, isSync); err != nil {
+	// 同步只处理新增/变更分组，未变更文件不在待处理集合中；
+	// 只有全量替换才能用完整清单清理消失文件，避免误删未变更文件记录。
+	if isSync {
+		keepPaths = nil
+	}
+	if err := p.embedAndStore(ctx, t.ID, d, groups, isSync, keepPaths); err != nil {
 		if errors.Is(err, ErrTaskFenced) {
 			return p.abandonFenced(t, d)
 		}
@@ -321,7 +344,7 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 		// 审查 #1：与 finishTask 同一守卫——任务已被 sweeper 回收（failed）时不得把它写回
 		// queued（否则僵尸任务重新占用唯一索引、与回收判定打架）。
 		requeued, err := p.docs.TransitionTaskIfRunning(ctx, t.ID, map[string]any{
-			"status": model.TaskStatusQueued, "retries": t.Retries,
+			"status": model.TaskStatusQueued, "retries": t.Retries, "queued_at": p.now(),
 		})
 		if err != nil {
 			return err

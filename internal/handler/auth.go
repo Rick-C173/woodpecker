@@ -51,7 +51,8 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 type registerReq struct {
 	Username string `json:"username" binding:"required"`
-	Password string `json:"password" binding:"required"`
+	// 不在 binding 层强制 required：空/短密码统一由 service 返回 AUTH_006（D14）。
+	Password string `json:"password"`
 }
 
 // Register POST /api/v1/auth/register
@@ -74,7 +75,7 @@ type registerReq struct {
 func (h *AuthHandler) Register(c *gin.Context) {
 	var req registerReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.CodeValidation, "用户名与密码不能为空")
+		httpx.Fail(c, httpx.CodeValidation, "请求体格式错误或用户名为空")
 		return
 	}
 	res, err := h.svc.Register(c.Request.Context(), req.Username, req.Password, c.ClientIP())

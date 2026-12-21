@@ -112,6 +112,26 @@ describe('chatStore 状态机（§4.2）', () => {
     expect(s.buffer).toBe('部分回答');
   });
 
+  it('上游中途断流但部分回答已落库：markInterrupted(messageId) 记录权威消息 ID', () => {
+    state().startStream(new AbortController(), { question: '什么是 X' });
+    state().appendDelta('已生成的半截回答');
+    state().markInterrupted(9917);
+    const s = state();
+    expect(s.status).toBe('interrupted');
+    expect(s.messageId).toBe(9917);
+    expect(s.error).toBeNull();
+    expect(s.controller).toBeNull();
+    expect(s.buffer).toBe('已生成的半截回答');
+  });
+
+  it('markInterrupted() 未传 ID 时保留已有 messageId（停止生成场景）', () => {
+    state().startStream(new AbortController());
+    state().markDone(55);
+    state().startStream(new AbortController());
+    state().markInterrupted();
+    expect(state().messageId).toBeNull();
+  });
+
   it('streaming → error：记录错误体、保留 buffer（部分内容 + 重试卡）', () => {
     state().startStream(new AbortController(), { question: '什么是 X' });
     state().appendDelta('部分回答');

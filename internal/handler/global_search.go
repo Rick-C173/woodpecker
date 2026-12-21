@@ -22,7 +22,7 @@ func NewGlobalSearchHandler(svc *service.GlobalSearchService) *GlobalSearchHandl
 // Get GET /api/v1/search
 //
 //	@Summary	全局搜索（名称/标题）
-//	@Description	按权限过滤：知识库=成员库 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；
+//	@Description	按权限过滤：知识库=直接成员 ∪ 组授权 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；
 //	@Description	会话=本人的标题匹配。一期仅名称/标题包含匹配，每类最多 limit 条。
 //	@Tags		search
 //	@Produce	json

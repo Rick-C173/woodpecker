@@ -20,6 +20,7 @@ type SearchHit struct {
 	LineStart   *int
 	LineEnd     *int
 	HeadingPath *string
+	SourceURL   *string // 网页文档原文地址（documents.source_url；其他类型为空）
 	Content     string
 	Score       float64 // RRF 融合分（k=60），越大越相关
 }
@@ -87,7 +88,7 @@ WITH vec_top AS (
     LIMIT @candidate
 )
 SELECT c.id AS chunk_id, c.document_id, c.file_path, c.line_start, c.line_end,
-       c.heading_path, c.content,
+       c.heading_path, d.source_url, c.content,
        COALESCE(1.0 / (60 + vec.rank), 0) + COALESCE(1.0 / (60 + kw.rank), 0) AS score
 FROM chunks c
 LEFT JOIN vec ON vec.id = c.id

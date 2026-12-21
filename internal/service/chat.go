@@ -115,8 +115,10 @@ type ConvStore interface {
 	CreateMessage(ctx context.Context, m *model.Message) error
 	SaveMessage(ctx context.Context, m *model.Message) error
 	GetMessageByID(ctx context.Context, id int64) (*model.Message, error)
-	ClaimMessageForContinuation(ctx context.Context, messageID int64) (bool, error)
+	ClaimMessageForContinuation(ctx context.Context, messageID int64, timeoutMinutes int) (bool, error)
+	HeartbeatContinuation(ctx context.Context, messageID int64) error
 	ReleaseContinuation(ctx context.Context, messageID int64) error
+	ReleaseStaleContinuations(ctx context.Context, timeoutMinutes int) (int64, error)
 	ListMessages(ctx context.Context, conversationID int64) ([]repo.MessageRow, error)
 	LastMessages(ctx context.Context, conversationID int64, n int) ([]model.Message, error)
 	ReplaceCitations(ctx context.Context, messageID int64, cs []model.MessageCitation) error
@@ -125,9 +127,11 @@ type ConvStore interface {
 	GetFeedbackByUser(ctx context.Context, messageID, userID int64) (*repo.FeedbackRow, error)
 }
 
-// ChatMemberChecker 会话所属库的成员资格查询（repo.KBRepo 满足；R6 非成员 404）。
+// ChatMemberChecker 会话所属库的访问资格查询（repo.KBRepo 满足）：
+// 有效角色合并直接成员与用户组；GetVisibility 用于全员可见库的只读访客（FR-17/18）。
 type ChatMemberChecker interface {
-	GetMemberRole(ctx context.Context, kbID, userID int64) (int16, error)
+	GetEffectiveRole(ctx context.Context, kbID, userID int64) (int16, error)
+	GetVisibility(ctx context.Context, kbID int64) (int16, error)
 }
 
 // ChatStreamer 流式对话（llm.Provider 满足）。
@@ -159,12 +163,25 @@ type ChatService struct {
 	streamer ChatStreamer
 	search   ChatSearcher
 	now      func() time.Time
+	// continuingTimeoutMinutes 续写占位超时；<=0 关闭抢占与周期清扫。
+	continuingTimeoutMinutes int
 	// modelSelectionEnabled 运行时判断 model_selection 开关；nil=保持测试/旧装配的启用语义。
 	modelSelectionEnabled func(ctx context.Context) bool
 }
 
 func NewChatService(store ConvStore, members ChatMemberChecker, resolver ChatConfigResolver, streamer ChatStreamer, search ChatSearcher) *ChatService {
-	return &ChatService{store: store, members: members, resolver: resolver, streamer: streamer, search: search, now: time.Now}
+	return &ChatService{store: store, members: members, resolver: resolver, streamer: streamer, search: search,
+		now: time.Now, continuingTimeoutMinutes: 30}
+}
+
+// SetContinuingTimeoutMinutes 设置续写占位超时（分钟）；<=0 关闭超时抢占/清扫。
+func (s *ChatService) SetContinuingTimeoutMinutes(minutes int) {
+	s.continuingTimeoutMinutes = minutes
+}
+
+// ReleaseStaleContinuations 清扫超时续写占位（API 多实例均可周期调用）。
+func (s *ChatService) ReleaseStaleContinuations(ctx context.Context) (int64, error) {
+	return s.store.ReleaseStaleContinuations(ctx, s.continuingTimeoutMinutes)
 }
 
 // SetModelSelectionGate 注入 model_selection 开关判断（仅影响显式/历史模型选择，不影响系统默认问答）。
@@ -219,14 +236,22 @@ func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdm
 		return nil, err
 	}
 	if !isAdmin {
-		role, err := s.members.GetMemberRole(ctx, c.KBID, userID)
-		if err != nil {
-			if errors.Is(err, repo.ErrNotFound) {
+		// 直接成员 ∪ 组授权；全员可见库的非成员按只读访客放行（可使用问答）。
+		if _, err := s.members.GetEffectiveRole(ctx, c.KBID, userID); err != nil {
+			if !errors.Is(err, repo.ErrNotFound) {
+				return nil, err
+			}
+			vis, verr := s.members.GetVisibility(ctx, c.KBID)
+			if verr != nil {
+				if errors.Is(verr, repo.ErrNotFound) {
+					return nil, NewServiceError(CodeNotFound, "会话不存在")
+				}
+				return nil, verr
+			}
+			if vis != model.KBVisibilityOrg {
 				return nil, NewServiceError(CodeNotFound, "会话不存在")
 			}
-			return nil, err
 		}
-		_ = role
 	}
 	if !isAdmin && c.UserID != userID {
 		return nil, NewServiceError(CodeNotFound, "会话不存在")
@@ -342,7 +367,7 @@ func (s *ChatService) Rename(ctx context.Context, convID, userID int64, isAdmin 
 	return s.store.SaveConversation(ctx, c)
 }
 
-// Delete 删除会话（所属用户或管理员；反馈级联删）。
+// Delete 删除会话：仅所属用户；管理员可读取他人会话，但同样不能删除（反馈级联删）。
 func (s *ChatService) Delete(ctx context.Context, convID, userID int64, isAdmin bool) error {
 	c, err := s.canAccess(ctx, convID, userID, isAdmin)
 	if err != nil {

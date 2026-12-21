@@ -19,7 +19,7 @@ import { usePublicSelfRegister } from '@/hooks/use-feature-flags';
 
 const registerSchema = z.object({
   username: z.string().min(1, '请输入用户名'),
-  password: z.string().min(8, '密码至少 8 位'),
+  password: z.string().refine((v) => Array.from(v).length >= 8, '密码至少 8 位'),
 });
 
 type RegisterFormValues = z.infer<typeof registerSchema>;

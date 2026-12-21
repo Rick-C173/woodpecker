@@ -140,6 +140,73 @@ func TestPipelineUploadSuccess(t *testing.T) {
 	require.Len(t, e.embed.batches, 1, "批量向量化调用")
 }
 
+// 全量重建/重试以本次完整清单为准：旧的消失文件应删除；本次仍存在的排除标记保留。
+func TestPipelineFullReplaceRemovesDisappearedFiles(t *testing.T) {
+	e := newPipeEnv(t)
+	ctx := context.Background()
+	d := e.docs.SeedDoc(10, model.DocTypeUpload, model.DocStatusReady)
+	dir := filepath.Join(e.upload, "10", fmt.Sprint(d.ID))
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "current.md"), []byte("# 当前文件"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET=1"), 0o600))
+
+	for _, old := range []string{"disappeared.md", "old.go"} {
+		require.NoError(t, e.docs.UpsertFile(ctx, &model.DocumentFile{
+			DocumentID: d.ID, Path: old, Status: model.FileStatusIndexed,
+		}))
+	}
+
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+	require.NoError(t, e.pipeline.Process(ctx, task.ID))
+
+	files, err := e.docs.ListFiles(ctx, d.ID)
+	require.NoError(t, err)
+	paths := make(map[string]int16, len(files))
+	for _, f := range files {
+		paths[f.Path] = f.Status
+	}
+	assert.Contains(t, paths, "current.md")
+	assert.Equal(t, model.FileStatusExcluded, paths[".env"], "排除标记属于完整保留集合")
+	assert.NotContains(t, paths, "disappeared.md")
+	assert.NotContains(t, paths, "old.go")
+}
+
+func TestPipelineClaimQueuedOnlyOneDuplicateDeliveryRuns(t *testing.T) {
+	e := newPipeEnv(t)
+	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)
+	src := "http://127.0.0.1:1" // 确定性失败；本测试只验证重复领取，不关心抓取结果
+	d.SourceURL = &src
+	require.NoError(t, e.docs.SaveDocument(context.Background(), d))
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+
+	// 两个执行者都已读到 queued，并在条件更新前汇合，确保不是靠先后顺序偶然跳过。
+	arrived := make(chan struct{}, 2)
+	release := make(chan struct{})
+	e.docs.ClaimHook = func(int64) {
+		arrived <- struct{}{}
+		<-release
+	}
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() { results <- e.pipeline.Process(context.Background(), task.ID) }()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-arrived:
+		case <-time.After(5 * time.Second):
+			t.Fatal("两个执行者未同时到达领取点")
+		}
+	}
+	close(release)
+	for i := 0; i < 2; i++ {
+		require.NoError(t, <-results)
+	}
+	// 不可达 URL 会进入第一次重试排队；若两个执行者都抓取，会产生两次重试/状态推进。
+	assert.Equal(t, model.TaskStatusQueued, e.docs.TaskByID(task.ID).Status)
+	assert.Equal(t, 1, e.docs.TaskByID(task.ID).Retries)
+	assert.Len(t, e.queue.tasks, 1, "只有领取成功的执行者应安排一次重试")
+}
+
 func TestPipelineDocDeleted(t *testing.T) {
 	e := newPipeEnv(t)
 	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)

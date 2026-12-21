@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"woodpecker/internal/model"
 	"woodpecker/internal/service"
@@ -80,6 +81,32 @@ func TestDocEnqueueFastPathStillRunning(t *testing.T) {
 	assert.Equal(t, service.CodeDocTaskRunning, svcErr(t, err).Code)
 	assert.Empty(t, e.queue.IDs, "409 时不再入队")
 	assert.Equal(t, 1, e.docs.RunningTaskCount(doc.ID), "不得产生第二条任务")
+}
+
+// 入队失败必须补偿 queued 任务与文档状态，否则用户无法立即重试（D5）。
+func TestDocEnqueueFailureMarksTaskAndDocFailed(t *testing.T) {
+	e := newDocEnv(t)
+	e.queue.Err = errors.New("redis down")
+	ctx := context.Background()
+	doc := e.docs.SeedDoc(10, model.DocTypeGit, model.DocStatusFailed)
+
+	err := e.svc.Retry(ctx, 1, 10, doc.ID, "ip")
+	require.Error(t, err)
+	assert.Equal(t, model.DocStatusFailed, e.docs.DocByID(doc.ID).Status)
+	assert.Equal(t, 0, e.docs.RunningTaskCount(doc.ID), "失败补偿后不得占用唯一运行中名额")
+
+	// 失败任务 ID 由队列载荷不可见（入队失败未记录），通过递增 ID 区间读取：
+	// FakeDocRepo 初始 nextTaskID=1，本用例是该库第一条任务。
+	failedTask := e.docs.TaskByID(1)
+	require.NotNil(t, failedTask)
+	assert.Equal(t, model.TaskStatusFailed, failedTask.Status)
+	require.NotNil(t, failedTask.Error)
+	assert.Contains(t, *failedTask.Error, "任务入队失败")
+
+	// Redis 恢复后同一文档可立即重试成功。
+	e.queue.Err = nil
+	require.NoError(t, e.svc.Retry(ctx, 1, 10, doc.ID, "ip"))
+	assert.Equal(t, 1, e.docs.RunningTaskCount(doc.ID))
 }
 
 // isTaskRunning 判定业务错误是否为 DOC_TASK_RUNNING（409 幂等冲突）。

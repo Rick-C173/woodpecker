@@ -68,7 +68,7 @@ func (h *InviteHandler) CreateInvitations(c *gin.Context) {
 //	@Description	按状态/时间筛选，created_at 倒序分页。
 //	@Tags		invitations
 //	@Produce	json
-//	@Param		status	query		string	false	"pending|accepted|revoked"
+//	@Param		status	query		string	false	"pending|expired|accepted|revoked"
 //	@Param		page	query		int		false	"页码（默认 1）"
 //	@Param		page_size	query	int		false	"页大小（默认 20）"
 //	@Success	200	{object}	object{items=[]service.InviteItem,total=int,page=int,page_size=int}
@@ -171,10 +171,10 @@ func (h *InviteHandler) RegisterInvited(c *gin.Context) {
 	var req struct {
 		Token    string `json:"token" binding:"required"`
 		Username string `json:"username" binding:"required"`
-		Password string `json:"password" binding:"required"`
+		Password string `json:"password"` // 空/短密码由 service 返回 AUTH_006
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.CodeValidation, "token、用户名与密码不能为空")
+		httpx.Fail(c, httpx.CodeValidation, "请求体格式错误，或 token/用户名为空")
 		return
 	}
 	result, err := h.auth.RegisterInvited(c.Request.Context(), req.Token, req.Username, req.Password, c.ClientIP())

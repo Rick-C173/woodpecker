@@ -76,8 +76,8 @@ interface ChatState {
   setCitations: (items: Citation[]) => void;
   /** done 帧：记录 message_id 并转 done */
   markDone: (messageId: number | null) => void;
-  /** 用户点停止 / 断连 → interrupted（不展示任何失败错误） */
-  markInterrupted: () => void;
+  /** 用户点停止 / 断连 / 上游中断但已落库 → interrupted（不展示错误卡） */
+  markInterrupted: (messageId?: number | null) => void;
   /** error 帧 / 非 200 / 超时 → error */
   markError: (error: ChatErrorBody) => void;
   /** 回 idle（清空缓冲与引用） */
@@ -118,7 +118,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   markDone: (messageId) => set({ status: 'done', messageId, controller: null }),
 
-  markInterrupted: () => set({ status: 'interrupted', controller: null }),
+  markInterrupted: (messageId) =>
+    set((s) => ({
+      status: 'interrupted',
+      controller: null,
+      messageId: messageId !== undefined && messageId !== null ? messageId : s.messageId,
+    })),
 
   markError: (error) => set({ status: 'error', error, controller: null }),
 

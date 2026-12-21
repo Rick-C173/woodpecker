@@ -255,6 +255,13 @@ export function useChatStream(kbId: number, cId: number) {
                   s.markDone(normalizeDoneMessageId(event.data));
                   break;
                 case 'error': {
+                  // 上游中途失败但已保存部分回答：后端先落库再发 message_id，
+                  // 按 interrupted 处理并在流结束后刷新服务端历史（不显示「未落库」重试卡）。
+                  const savedMessageId = normalizeDoneMessageId(event.data);
+                  if (savedMessageId !== null) {
+                    s.markInterrupted(savedMessageId);
+                    break;
+                  }
                   const body = normalizeErrorBody(event.data);
                   if (body) s.markError(body);
                   break;

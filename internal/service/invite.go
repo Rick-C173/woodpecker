@@ -32,10 +32,10 @@ type InviteRepo interface {
 	GetByTokenHash(ctx context.Context, tokenHash string) (*model.Invite, error)
 	GetByID(ctx context.Context, id int64) (*model.Invite, error)
 	Upsert(ctx context.Context, m *model.Invite) error
-	MarkSent(ctx context.Context, id int64, sendStatus int16, sendErr string) error
+	MarkSentIfUnchanged(ctx context.Context, id int64, tokenHash string, sendStatus int16, sendErr string) error
 	Revoke(ctx context.Context, id int64) error
 	List(ctx context.Context, q repo.InviteListQuery) ([]model.Invite, int64, error)
-	CountPendingByUsername(ctx context.Context, username string) (int64, error)
+	CountPendingByUsernameExceptEmail(ctx context.Context, username, exceptEmail string) (int64, error)
 	HealthStats(ctx context.Context, since time.Time) (pending, failed int64, err error)
 }
 
@@ -92,6 +92,14 @@ func inviteStatusName(s int16) string {
 	}
 }
 
+// inviteStatusAt 过期是派生展示/筛选状态：数据库仍保留 pending，重发可重置有效期。
+func inviteStatusAt(m *model.Invite, now time.Time) string {
+	if m.Status == model.InviteStatusPending && !m.ExpiresAt.After(now) {
+		return "expired"
+	}
+	return inviteStatusName(m.Status)
+}
+
 func sendStatusName(s int16) string {
 	switch s {
 	case model.InviteSentFailed:
@@ -111,7 +119,7 @@ func (s *InviteService) toItem(m *model.Invite) *InviteItem {
 		Username:    m.Username,
 		DisplayName: m.DisplayName,
 		Phone:       m.Phone,
-		Status:      inviteStatusName(m.Status),
+		Status:      inviteStatusAt(m, s.now()),
 		SendStatus:  sendStatusName(m.SendStatus),
 		ExpiresAt:   m.ExpiresAt.UTC().Format(time.RFC3339),
 		CreatedBy:   m.CreatedBy,
@@ -190,8 +198,17 @@ func (s *InviteService) CreateWithRequest(ctx context.Context, actorID int64, re
 	}
 
 	username := strings.TrimSpace(req.Username)
-	displayName := strings.TrimSpace(req.DisplayName)
-	phone := strings.TrimSpace(req.Phone)
+	displayName, err := validateDisplayName(req.DisplayName)
+	if err != nil {
+		return nil, err
+	}
+	phone := ""
+	if rawPhone := strings.TrimSpace(req.Phone); rawPhone != "" {
+		phone = NormalizePhone(rawPhone)
+		if phone == "" {
+			return nil, NewServiceError(CodeValidation, "手机号格式不正确")
+		}
+	}
 	if username != "" {
 		if len(normalized) != 1 {
 			return nil, NewServiceError(CodeValidation, "仅单个邮箱邀请时可指定用户名")
@@ -199,15 +216,9 @@ func (s *InviteService) CreateWithRequest(ctx context.Context, actorID int64, re
 		if len(username) > 64 {
 			return nil, NewServiceError(CodeValidation, "用户名不超过 64 字符")
 		}
-		if err := s.checkUsernameAvailable(ctx, username); err != nil {
+		if err := s.checkUsernameAvailableExceptEmail(ctx, username, strings.ToLower(strings.TrimSpace(req.Emails[0]))); err != nil {
 			return nil, err
 		}
-	}
-	if len(displayName) > 64 {
-		return nil, NewServiceError(CodeValidation, "昵称不超过 64 字符")
-	}
-	if len(phone) > 32 {
-		return nil, NewServiceError(CodeValidation, "手机号不超过 32 字符")
 	}
 
 	opt := inviteOptions{role: role, username: username, displayName: displayName, phone: phone, sendEmail: req.SendEmail}
@@ -221,17 +232,18 @@ func (s *InviteService) CreateWithRequest(ctx context.Context, actorID int64, re
 	return results, nil
 }
 
-// checkUsernameAvailable 用户名在用户表与待接受邀请中均未被占用。
-func (s *InviteService) checkUsernameAvailable(ctx context.Context, username string) error {
+// checkUsernameAvailableExceptEmail 用户名在用户表与其他邮箱的有效待接受邀请中未被占用。
+// exceptEmail 用于同邮箱重发/覆盖旧邀请：自己的 pending 记录不应阻止保留原用户名。
+func (s *InviteService) checkUsernameAvailableExceptEmail(ctx context.Context, username, exceptEmail string) error {
 	if n, err := s.users.CountByUsername(ctx, username); err != nil {
 		return err
 	} else if n > 0 {
 		return NewServiceError(CodeUserExists, "用户名已存在")
 	}
-	if n, err := s.invites.CountPendingByUsername(ctx, username); err != nil {
+	if n, err := s.invites.CountPendingByUsernameExceptEmail(ctx, username, exceptEmail); err != nil {
 		return err
 	} else if n > 0 {
-		return NewServiceError(CodeUserExists, "用户名已被待接受邀请占用")
+		return NewServiceError(CodeUserExists, "用户名已被其他待接受邀请占用")
 	}
 	return nil
 }
@@ -265,18 +277,34 @@ func (s *InviteService) inviteOne(ctx context.Context, actorID int64, email stri
 		Phone:       opt.phone,
 		CreatedBy:   actorID,
 	}
+	cfg, cfgErr := s.smtpConfig(ctx)
+	if cfgErr != nil && !errors.Is(cfgErr, mail.ErrNotConfigured) {
+		res.Error = cfgErr.Error()
+		return res
+	}
+	// 先持久化有效邀请，再执行可能耗时/失败的 SMTP 发送（D21）：
+	// 已发出的 token 不会因进程崩溃或落库失败而成为“无记录邀请”。
+	m.SendStatus = model.InviteSentNotSent
+	if err := s.invites.Upsert(ctx, m); err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	// repo.Upsert 使用 ON CONFLICT，不保证回填自增 ID；发送结果 MarkSent 需要真实 ID。
+	persisted, err := s.invites.GetByEmail(ctx, email)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	m.ID = persisted.ID
 	// 发送（未配置/失败不阻断创建）；send_email=false 时只生成激活链接。
 	send := opt.sendEmail == nil || *opt.sendEmail
-	cfg, cfgErr := s.smtpConfig(ctx)
 	switch {
 	case !send:
-		m.SendStatus = model.InviteSentNotSent
 		res.Link = s.inviteLink(token)
 	case cfgErr != nil && !errors.Is(cfgErr, mail.ErrNotConfigured):
 		res.Error = cfgErr.Error()
 		return res
 	case cfg == nil || !cfg.Valid():
-		m.SendStatus = model.InviteSentNotSent
 		res.Link = s.inviteLink(token)
 	default:
 		if serr := s.sender.Send(ctx, email, "Woodpecker 知识库邀请", s.inviteBody(token)); serr != nil {
@@ -285,18 +313,23 @@ func (s *InviteService) inviteOne(ctx context.Context, actorID int64, email stri
 			res.Error = "邮件发送失败: " + serr.Error()
 		} else {
 			m.SendStatus = 1
+			m.SendError = nil
 			res.Sent = true
+		}
+		if uerr := s.invites.MarkSentIfUnchanged(ctx, m.ID, m.TokenHash, m.SendStatus, sendErrorString(m.SendError)); uerr != nil {
+			res.Error = uerr.Error()
+			return res
 		}
 		// 链接始终返回：邮件丢失时管理员可复制手动转发
 		res.Link = s.inviteLink(token)
 	}
-	if err := s.invites.Upsert(ctx, m); err != nil {
-		res.Error = err.Error()
-		return res
-	}
 	saved, err := s.invites.GetByEmail(ctx, email)
 	if err != nil {
 		res.Error = err.Error()
+		return res
+	}
+	if saved.TokenHash != m.TokenHash {
+		res.Error = "邀请在邮件发送期间已被其他操作更新，请刷新后使用最新邀请链接"
 		return res
 	}
 	res.OK = true
@@ -328,14 +361,18 @@ func (s *InviteService) List(ctx context.Context, status string, page, size int)
 		switch status {
 		case "pending":
 			st = model.InviteStatusPending
+		case "expired":
+			q.Expired = true
 		case "accepted":
 			st = model.InviteStatusAccepted
 		case "revoked":
 			st = model.InviteStatusRevoked
 		default:
-			return nil, 0, NewServiceError(CodeValidation, "status 取值 pending|accepted|revoked")
+			return nil, 0, NewServiceError(CodeValidation, "status 取值 pending|expired|accepted|revoked")
 		}
-		q.Status = &st
+		if !q.Expired {
+			q.Status = &st
+		}
 	}
 	rows, total, err := s.invites.List(ctx, q)
 	if err != nil {
@@ -364,10 +401,20 @@ func (s *InviteService) Resend(ctx context.Context, actorID, id int64, ip string
 	if err != nil {
 		return nil, err
 	}
+	cfg, cfgErr := s.smtpConfig(ctx)
+	if cfgErr != nil && !errors.Is(cfgErr, mail.ErrNotConfigured) {
+		return nil, cfgErr
+	}
 	m.TokenHash = mail.HashToken(token)
 	m.Status = model.InviteStatusPending
 	m.ExpiresAt = s.now().Add(inviteTokenTTL)
-	cfg, cfgErr := s.smtpConfig(ctx)
+	m.SendStatus = model.InviteSentNotSent
+	m.SendError = nil
+	m.UpdatedAt = s.now()
+	// 先让新 token 生效并落库，再发信（D21）。
+	if err := s.invites.Upsert(ctx, m); err != nil {
+		return nil, err
+	}
 	sendErr := ""
 	switch {
 	case cfgErr != nil && !errors.Is(cfgErr, mail.ErrNotConfigured):
@@ -384,19 +431,18 @@ func (s *InviteService) Resend(ctx context.Context, actorID, id int64, ip string
 			m.SendStatus = 1
 			m.SendError = nil
 		}
-	}
-	m.UpdatedAt = s.now()
-	if err := s.invites.Upsert(ctx, m); err != nil {
-		return nil, err
-	}
-	if m.SendStatus == model.InviteSentFailed {
-		_ = s.invites.MarkSent(ctx, m.ID, model.InviteSentFailed, sendErr)
+		if err := s.invites.MarkSentIfUnchanged(ctx, m.ID, m.TokenHash, m.SendStatus, sendErr); err != nil {
+			return nil, err
+		}
 	}
 	s.audit.Record(ctx, &actorID, "invite.resend", "user", &m.ID,
 		map[string]any{"email": m.Email}, ip)
 	saved, err := s.invites.GetByID(ctx, m.ID)
 	if err != nil {
 		return nil, err
+	}
+	if saved.TokenHash != m.TokenHash {
+		return nil, NewServiceError(CodeInviteUsed, "邀请已被其他操作更新，请刷新后重试")
 	}
 	item := s.toItem(saved)
 	item.Link = s.inviteLink(token)
@@ -521,3 +567,10 @@ func (s *InviteService) inviteBody(token string) string {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func sendErrorString(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}

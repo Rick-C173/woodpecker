@@ -19,6 +19,8 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
+
+	"woodpecker/migrations"
 )
 
 // baselineV1 / incrementalV1 是最小化的迁移文件集，代替真实的 schema.up.sql。
@@ -54,7 +56,8 @@ func scratchDSN(t *testing.T) string {
 	require.NoError(t, err, "创建独立 schema")
 
 	q := u.Query()
-	q.Set("search_path", schema)
+	// public 用于解析已安装的 vector/pg_trgm 扩展类型；业务对象仍全部建在独立 schema。
+	q.Set("search_path", schema+",public")
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -149,6 +152,84 @@ func TestMigrateLegacyRecordWithoutChecksum(t *testing.T) {
 	// 回填之后，内容再被修改同样会拒绝启动
 	modified := fstest.MapFS{"schema.up.sql": &fstest.MapFile{Data: []byte(modifiedBaseline)}}
 	require.ErrorIs(t, migrate(dsn, modified, Options{TrustUncheckedsummed: true}), ErrMigrationMismatch)
+}
+
+// 开发期两代旧基线校验和：放行并回填为当前校验和，后续增量正常执行。
+func TestMigrateAcceptsLegacyBaselineChecksums(t *testing.T) {
+	for _, recorded := range []string{
+		"51df58632a1a294f1d1bb8686db6e3d7617d8beef9d64aaa59f072991748d881", // 5b92a1e
+		"65e76991e13bee98b7147258fd1a72208b88dce36aa064156c0a7bf725312076", // 48b776d
+	} {
+		t.Run(recorded[:12], func(t *testing.T) {
+			dsn := scratchDSN(t)
+			db, err := sql.Open("pgx", dsn)
+			require.NoError(t, err)
+			// 旧基线已建出 a 表，这里只伪造迁移记录，避免基线被重复执行。
+			_, err = db.Exec("CREATE TABLE a (id INTEGER PRIMARY KEY)")
+			require.NoError(t, err)
+			_, err = db.Exec(`CREATE TABLE applied_migrations (
+				name TEXT PRIMARY KEY, checksum TEXT, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`)
+			require.NoError(t, err)
+			_, err = db.Exec("INSERT INTO applied_migrations (name, checksum) VALUES ('schema.up.sql', $1)", recorded)
+			require.NoError(t, err)
+			_ = db.Close()
+
+			require.NoError(t, migrate(dsn, migrationFiles(baselineV1, incrementalV1), Options{}))
+			require.Equal(t, migrationChecksum(baselineV1), appliedChecksum(t, dsn, "schema.up.sql"))
+			require.Equal(t, int64(1), queryScalar(t, dsn,
+				"SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'a' AND column_name = 'name'"))
+		})
+	}
+}
+
+// 2026-12-09 合并版基线（b1f03b71…，即本轮改动前的 HEAD 内容）必须原样通过校验：
+// 新功能字段只能进增量文件，不能回改已发布基线。这里直接校验嵌入文件的实际摘要。
+func TestReleasedBaselineChecksumUnchanged(t *testing.T) {
+	content, err := migrations.FS.ReadFile("schema.up.sql")
+	require.NoError(t, err)
+	require.Equal(t, "b1f03b71c33085a770f29158bfba6e2200e5fde785ab9365e3df379025b89620",
+		migrationChecksum(string(content)),
+		"schema.up.sql 已发布，禁止修改；新结构请写入新的 schema_000N_*.up.sql")
+}
+
+// 昨天版本的库（基线已应用、尚无增量）升级到当前版本：基线校验通过，仅执行新增量。
+func TestMigrateUpgradesReleasedBaselineDatabase(t *testing.T) {
+	dsn := scratchDSN(t)
+	content, err := migrations.FS.ReadFile("schema.up.sql")
+	require.NoError(t, err)
+	db, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	_, err = db.Exec(string(content))
+	require.NoError(t, err, "按已发布基线建库")
+	_, err = db.Exec(`CREATE TABLE applied_migrations (
+		name TEXT PRIMARY KEY, checksum TEXT, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`)
+	require.NoError(t, err)
+	_, err = db.Exec("INSERT INTO applied_migrations (name, checksum) VALUES ('schema.up.sql', $1)",
+		migrationChecksum(string(content)))
+	require.NoError(t, err)
+	_ = db.Close()
+
+	require.NoError(t, Migrate(dsn))
+	require.Equal(t, int64(1), queryScalar(t, dsn,
+		"SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'ingest_tasks' AND column_name = 'queued_at'"))
+	require.Equal(t, migrationChecksum(string(content)), appliedChecksum(t, dsn, "schema.up.sql"))
+}
+
+// 未知的基线校验和（含更早的开发期基线）仍必须拒绝启动。
+func TestMigrateRejectsUnknownLegacyBaselineChecksum(t *testing.T) {
+	dsn := scratchDSN(t)
+	db, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TABLE applied_migrations (
+		name TEXT PRIMARY KEY, checksum TEXT, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`)
+	require.NoError(t, err)
+	_, err = db.Exec("INSERT INTO applied_migrations (name, checksum) VALUES ('schema.up.sql', 'deadbeef')")
+	require.NoError(t, err)
+	_ = db.Close()
+
+	err = migrate(dsn, migrationFiles(baselineV1, incrementalV1), Options{})
+	require.ErrorIs(t, err, ErrMigrationMismatch)
+	require.Equal(t, "deadbeef", appliedChecksum(t, dsn, "schema.up.sql"))
 }
 
 // 多进程同时启动：并发执行同一组迁移，只有一个进程真正应用文件，其余全部成功返回。
