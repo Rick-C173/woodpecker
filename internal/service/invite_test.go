@@ -378,7 +378,7 @@ func TestInviteExpiredDerivedStatusAndResend(t *testing.T) {
 	updated, rerr := e.svc.Resend(context.Background(), 1, id, "ip")
 	require.NoError(t, rerr)
 	assert.Equal(t, "pending", updated.Status)
-	assert.True(t, updated.ExpiresAt != "")
+	assert.NotEmpty(t, updated.ExpiresAt)
 }
 
 func TestInvitePersistedBeforeSendingMail(t *testing.T) {

@@ -223,14 +223,14 @@ const docTemplate = `{
         },
         "/api/v1/admin/platform/feedbacks": {
             "get": {
-                "description": "点踩反馈列表（FR-14，分页，新到旧）。联查被点踩回答与反馈人，message_text 为回答内容截断摘要。\n\n权限：管理员。",
+                "description": "点踩反馈列表（分页，新到旧）。联查被点踩回答与反馈人，message_text 为回答内容截断摘要。\n\n权限：管理员。",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "audit"
                 ],
-                "summary": "反馈列表（FR-14，筛选分页）",
+                "summary": "反馈列表（筛选分页）",
                 "parameters": [
                     {
                         "type": "integer",
@@ -1805,7 +1805,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。\n\n权限：管理员。",
+                "description": "审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录；detail 为动作相关附加信息。\n\n权限：管理员。",
                 "produces": [
                     "application/json"
                 ],
@@ -2869,7 +2869,7 @@ const docTemplate = `{
                 "tags": [
                     "auth"
                 ],
-                "summary": "SSO 登录兑换（公开，FR-19）",
+                "summary": "SSO 登录兑换（公开）",
                 "parameters": [
                     {
                         "description": "一次性 code",
@@ -3017,7 +3017,7 @@ const docTemplate = `{
                 "tags": [
                     "auth"
                 ],
-                "summary": "持邀注册（公开，FR-16）",
+                "summary": "持邀注册（公开）",
                 "parameters": [
                     {
                         "description": "邀请 token + 账号信息",
@@ -3278,7 +3278,7 @@ const docTemplate = `{
         },
         "/api/v1/conversations/{c}/messages": {
             "post": {
-                "description": "提问（SSE 流式回答）。Content-Type: text/event-stream。\n\n事件流顺序：delta*（回答增量，多次）→ citations?（引用列表，仅当回答中出现 [n] 标注且引用有效时发一次）→ done（结束）。异常时发 error 终止；每 15s 发 ping 心跳防代理断连。\n\ncitations 规则（审计 P1-16）：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done（PRD FR-07）。\n\n停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。\n上游中途报错且已有非空文本时同样落库为 interrupted，随后 error 帧携带可选 message_id（前端据此刷新权威历史）；零文本不落库、不覆盖重新生成前的旧回答。\n\n流式期间消息不落库，done 时才写库（含 tokens 与 citations）。\n\n权限：会话所属用户（管理员可代任意会话提问）；问答限流 10 req/min/用户 → 429 RATE_LIMITED。",
+                "description": "提问（SSE 流式回答）。Content-Type: text/event-stream。\n\n事件流顺序：delta*（回答增量，多次）→ citations?（引用列表，仅当回答中出现 [n] 标注且引用有效时发一次）→ done（结束）。异常时发 error 终止；每 15s 发 ping 心跳防代理断连。\n\ncitations 规则：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done。\n\n停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。\n上游中途报错且已有非空文本时同样落库为 interrupted，随后 error 帧携带可选 message_id（前端据此刷新权威历史）；零文本不落库、不覆盖重新生成前的旧回答。\n\n流式期间消息不落库，done 时才写库（含 tokens 与 citations）。\n\n权限：会话所属用户（管理员可代任意会话提问）；问答限流 10 req/min/用户 → 429 RATE_LIMITED。",
                 "consumes": [
                     "application/json"
                 ],
@@ -3558,7 +3558,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "库详情。**R6 不可见原则：非成员按 404 返回（NOT_FOUND），不泄露库名存在性**；管理员以非成员身份访问会记审计（kb.access.denied_admin_bypass）。\n\n权限：库成员（或管理员）。",
+                "description": "库详情。** 不可见原则：非成员按 404 返回（NOT_FOUND），不泄露库名存在性**；管理员以非成员身份访问会记审计（kb.access.denied_admin_bypass）。\n\n权限：库成员（或管理员）。",
                 "produces": [
                     "application/json"
                 ],
@@ -3824,7 +3824,7 @@ const docTemplate = `{
         },
         "/api/v1/kbs/{kb}/documents": {
             "get": {
-                "description": "文档列表（分页，新到旧）。返回 {items,total,page,page_size}。\n\n权限：库成员（R6：非成员按 404 处理，不泄露库名；管理员越权访问会记审计）。\n\n操作类字段 can_sync/can_reindex/can_retry 按请求者权限与文档状态动态返回，前端据此渲染按钮。",
+                "description": "文档列表（分页，新到旧）。返回 {items,total,page,page_size}。\n\n权限：库成员（非成员按 404 处理，不泄露库名；管理员越权访问会记审计）。\n\n操作类字段 can_sync/can_reindex/can_retry 按请求者权限与文档状态动态返回，前端据此渲染按钮。",
                 "produces": [
                     "application/json"
                 ],
@@ -3975,7 +3975,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "multipart 上传，每个文件创建一个独立文档，摄取任务异步执行。\n\n限制（R2）：单次最多 50 个文件、单文件 5MB。请求体超过 50×5MB+1MB 直接 413（不读取文件内容）；文件数超过 50 返回 422。\n\n格式不支持的文件逐个记入响应 rejected 数组（code=DOC_002），不影响其他文件继续入库。\n\n权限：编辑者及以上（owner/editor，含管理员）。",
+                "description": "multipart 上传，每个文件创建一个独立文档，摄取任务异步执行。\n\n限制：单次最多 50 个文件、单文件 5MB。请求体超过 50×5MB+1MB 直接 413（不读取文件内容）；文件数超过 50 返回 422。\n\n格式不支持的文件逐个记入响应 rejected 数组（code=DOC_002），不影响其他文件继续入库。\n\n权限：编辑者及以上（owner/editor，含管理员）。",
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -5346,7 +5346,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "成员列表（user_id/username/role/加入时间）。\n\n角色定义（PRD R6）：owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）。\n\n权限：管理员或库内管理者。",
+                "description": "成员列表（user_id/username/role/加入时间）。\n\n角色定义：owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）。\n\n权限：管理员或库内管理者。",
                 "produces": [
                     "application/json"
                 ],
@@ -5409,7 +5409,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "添加成员并指派角色：{user_id, role: owner|editor|member}。\n\n错误：404 目标用户不存在；409 已是成员。\n\n权限：管理员或库内管理者（R6）。",
+                "description": "添加成员并指派角色：{user_id, role: owner|editor|member}。\n\n错误：404 目标用户不存在；409 已是成员。\n\n权限：管理员或库内管理者。",
                 "consumes": [
                     "application/json"
                 ],
@@ -5503,7 +5503,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "移除成员，**其历史会话保留但立即失访**（后续访问会话 404）；管理者不能移除自己（403，需管理员处理）。\n\n权限：管理员或库内管理者（R6）。",
+                "description": "移除成员，**其历史会话保留但立即失访**（后续访问会话 404）；管理者不能移除自己（403，需管理员处理）。\n\n权限：管理员或库内管理者。",
                 "produces": [
                     "application/json"
                 ],
@@ -5598,7 +5598,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "变更成员角色（owner|editor|member）；管理者不能变更自己的角色（403，需管理员处理）。\n\n权限：管理员或库内管理者（R6）。",
+                "description": "变更成员角色（owner|editor|member）；管理者不能变更自己的角色（403，需管理员处理）。\n\n权限：管理员或库内管理者。",
                 "consumes": [
                     "application/json"
                 ],
@@ -6207,7 +6207,7 @@ const docTemplate = `{
         },
         "/api/v1/messages/{m}/feedback": {
             "post": {
-                "description": "对回答点踩（FR-14）。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。\n\n权限：会话所属用户。",
+                "description": "对回答点踩。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。\n\n权限：会话所属用户。",
                 "consumes": [
                     "application/json"
                 ],
@@ -7506,7 +7506,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "action": {
-                    "description": "动作（枚举见数据库设计 §5，如 user.create、kb.delete、document.git_add、setting.update、kb.access.denied_admin_bypass 等）",
+                    "description": "动作（枚举见数据库设计 ，如 user.create、kb.delete、document.git_add、setting.update、kb.access.denied_admin_bypass 等）",
                     "type": "string"
                 },
                 "created_at": {
@@ -7923,7 +7923,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "auto_sync": {
-                    "description": "定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync",
+                    "description": "定时同步开关（仅 git 类型）：true=worker 周期扫描并入队增量 sync",
                     "type": "boolean"
                 },
                 "can_reindex": {
@@ -7974,7 +7974,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "has_webhook": {
-                    "description": "是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显）",
+                    "description": "是否已配置 webhook 验签 token（仅 git 类型；secret 本体永不回显）",
                     "type": "boolean"
                 },
                 "id": {
@@ -8123,7 +8123,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "auto_sync": {
-                    "description": "定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync",
+                    "description": "定时同步开关（仅 git 类型）：true=worker 周期扫描并入队增量 sync",
                     "type": "boolean"
                 },
                 "can_reindex": {
@@ -8159,7 +8159,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "has_webhook": {
-                    "description": "是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显）",
+                    "description": "是否已配置 webhook 验签 token（仅 git 类型；secret 本体永不回显）",
                     "type": "boolean"
                 },
                 "id": {
@@ -9082,7 +9082,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "self_register": {
-                    "description": "自助注册开关（POST /auth/register 是否可用，默认关闭，FR-01）",
+                    "description": "自助注册开关（POST /auth/register 是否可用，默认关闭）",
                     "type": "boolean"
                 }
             }

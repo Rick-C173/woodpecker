@@ -241,7 +241,7 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 // smtpTimeoutError 让调用方能区分“总预算耗尽/请求取消”和普通 SMTP 协议错误。
 func smtpTimeoutError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
-		return fmt.Errorf("SMTP 发送超时或已取消（%w）: %v", ctx.Err(), err)
+		return fmt.Errorf("SMTP 发送超时或已取消（%w）: %w", ctx.Err(), err)
 	}
 	return err
 }

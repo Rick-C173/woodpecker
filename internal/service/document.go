@@ -324,7 +324,7 @@ func (s *DocumentService) CreateURL(ctx context.Context, actorID, kbID int64, ra
 }
 
 // List 文档列表（成员，API设计.md §3.6）。
-func (s *DocumentService) List(ctx context.Context, kbID int64, role int16, typ, status int16, page, perPage int) ([]DocumentItem, int64, error) {
+func (s *DocumentService) List(ctx context.Context, kbID int64, role, typ, status int16, page, perPage int) ([]DocumentItem, int64, error) {
 	rows, total, err := s.docs.ListDocuments(ctx, repo.DocumentListQuery{KBID: kbID, Type: typ, Status: status, Page: page, PerPage: perPage})
 	if err != nil {
 		return nil, 0, err

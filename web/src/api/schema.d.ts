@@ -192,8 +192,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 反馈列表（FR-14，筛选分页）
-         * @description 点踩反馈列表（FR-14，分页，新到旧）。联查被点踩回答与反馈人，message_text 为回答内容截断摘要。
+         * 反馈列表（筛选分页）
+         * @description 点踩反馈列表（分页，新到旧）。联查被点踩回答与反馈人，message_text 为回答内容截断摘要。
          *
          *     权限：管理员。
          */
@@ -1708,7 +1708,7 @@ export interface paths {
         };
         /**
          * 审计日志查询（筛选分页）
-         * @description 审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。
+         * @description 审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录；detail 为动作相关附加信息。
          *
          *     权限：管理员。
          */
@@ -2984,7 +2984,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * SSO 登录兑换（公开，FR-19）
+         * SSO 登录兑换（公开）
          * @description `{code}` 一次性 60s；响应与密码登录同构 AuthResult。
          */
         post: {
@@ -3182,7 +3182,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 持邀注册（公开，FR-16）
+         * 持邀注册（公开）
          * @description token 一次性且 7 天有效；注册成功即作废邀请；一律普通用户（管理员由提升产生）。
          */
         post: {
@@ -3523,7 +3523,7 @@ export interface paths {
          *
          *     事件流顺序：delta*（回答增量，多次）→ citations?（引用列表，仅当回答中出现 [n] 标注且引用有效时发一次）→ done（结束）。异常时发 error 终止；每 15s 发 ping 心跳防代理断连。
          *
-         *     citations 规则（审计 P1-16）：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done（PRD FR-07）。
+         *     citations 规则：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done。
          *
          *     停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。
          *     上游中途报错且已有非空文本时同样落库为 interrupted，随后 error 帧携带可选 message_id（前端据此刷新权威历史）；零文本不落库、不覆盖重新生成前的旧回答。
@@ -3836,7 +3836,7 @@ export interface paths {
         };
         /**
          * 知识库详情（成员）
-         * @description 库详情。**R6 不可见原则：非成员按 404 返回（NOT_FOUND），不泄露库名存在性**；管理员以非成员身份访问会记审计（kb.access.denied_admin_bypass）。
+         * @description 库详情。** 不可见原则：非成员按 404 返回（NOT_FOUND），不泄露库名存在性**；管理员以非成员身份访问会记审计（kb.access.denied_admin_bypass）。
          *
          *     权限：库成员（或管理员）。
          */
@@ -4109,7 +4109,7 @@ export interface paths {
          * 文档列表
          * @description 文档列表（分页，新到旧）。返回 {items,total,page,page_size}。
          *
-         *     权限：库成员（R6：非成员按 404 处理，不泄露库名；管理员越权访问会记审计）。
+         *     权限：库成员（非成员按 404 处理，不泄露库名；管理员越权访问会记审计）。
          *
          *     操作类字段 can_sync/can_reindex/can_retry 按请求者权限与文档状态动态返回，前端据此渲染按钮。
          */
@@ -4256,7 +4256,7 @@ export interface paths {
          * 上传文件（每文件一个文档）
          * @description multipart 上传，每个文件创建一个独立文档，摄取任务异步执行。
          *
-         *     限制（R2）：单次最多 50 个文件、单文件 5MB。请求体超过 50×5MB+1MB 直接 413（不读取文件内容）；文件数超过 50 返回 422。
+         *     限制：单次最多 50 个文件、单文件 5MB。请求体超过 50×5MB+1MB 直接 413（不读取文件内容）；文件数超过 50 返回 422。
          *
          *     格式不支持的文件逐个记入响应 rejected 数组（code=DOC_002），不影响其他文件继续入库。
          *
@@ -5705,7 +5705,7 @@ export interface paths {
          * 成员列表（管理员/管理者）
          * @description 成员列表（user_id/username/role/加入时间）。
          *
-         *     角色定义（PRD R6）：owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）。
+         *     角色定义：owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）。
          *
          *     权限：管理员或库内管理者。
          */
@@ -5763,7 +5763,7 @@ export interface paths {
          *
          *     错误：404 目标用户不存在；409 已是成员。
          *
-         *     权限：管理员或库内管理者（R6）。
+         *     权限：管理员或库内管理者。
          */
         post: {
             parameters: {
@@ -5851,7 +5851,7 @@ export interface paths {
          * 移除成员（管理员/管理者）
          * @description 移除成员，**其历史会话保留但立即失访**（后续访问会话 404）；管理者不能移除自己（403，需管理员处理）。
          *
-         *     权限：管理员或库内管理者（R6）。
+         *     权限：管理员或库内管理者。
          */
         delete: {
             parameters: {
@@ -5925,7 +5925,7 @@ export interface paths {
          * 修改成员角色（管理员/管理者）
          * @description 变更成员角色（owner|editor|member）；管理者不能变更自己的角色（403，需管理员处理）。
          *
-         *     权限：管理员或库内管理者（R6）。
+         *     权限：管理员或库内管理者。
          */
         patch: {
             parameters: {
@@ -6584,7 +6584,7 @@ export interface paths {
         put?: never;
         /**
          * 点踩反馈
-         * @description 对回答点踩（FR-14）。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。
+         * @description 对回答点踩。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。
          *
          *     权限：会话所属用户。
          */
@@ -7608,7 +7608,7 @@ export interface components {
             username?: string;
         };
         "repo.AuditRow": {
-            /** @description 动作（枚举见数据库设计 §5，如 user.create、kb.delete、document.git_add、setting.update、kb.access.denied_admin_bypass 等） */
+            /** @description 动作（枚举见数据库设计 ，如 user.create、kb.delete、document.git_add、setting.update、kb.access.denied_admin_bypass 等） */
             action?: string;
             /** @description 发生时间 RFC3339 UTC */
             created_at?: string;
@@ -7795,7 +7795,7 @@ export interface components {
             token?: string;
         };
         "service.DocumentDetail": {
-            /** @description 定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync */
+            /** @description 定时同步开关（仅 git 类型）：true=worker 周期扫描并入队增量 sync */
             auto_sync?: boolean;
             /** @description 当前用户可否重建索引（管理者+且 ready） */
             can_reindex?: boolean;
@@ -7819,7 +7819,7 @@ export interface components {
             files_total?: number;
             /** @description 分支/标签（仅 git，空=默认分支） */
             git_ref?: string;
-            /** @description 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显） */
+            /** @description 是否已配置 webhook 验签 token（仅 git 类型；secret 本体永不回显） */
             has_webhook?: boolean;
             /** @description 文档 ID */
             id?: number;
@@ -7887,7 +7887,7 @@ export interface components {
             total_files?: number;
         };
         "service.DocumentItem": {
-            /** @description 定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync */
+            /** @description 定时同步开关（仅 git 类型）：true=worker 周期扫描并入队增量 sync */
             auto_sync?: boolean;
             /** @description 当前用户可否重建索引（管理者+且 ready） */
             can_reindex?: boolean;
@@ -7905,7 +7905,7 @@ export interface components {
             file_count?: number;
             /** @description 分支/标签（仅 git，空=默认分支） */
             git_ref?: string;
-            /** @description 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显） */
+            /** @description 是否已配置 webhook 验签 token（仅 git 类型；secret 本体永不回显） */
             has_webhook?: boolean;
             /** @description 文档 ID */
             id?: number;
@@ -8295,7 +8295,7 @@ export interface components {
             exclusion_rules?: string[];
             /** @description 排除规则是否已自定义 */
             exclusion_rules_customized?: boolean;
-            /** @description 自助注册开关（POST /auth/register 是否可用，默认关闭，FR-01） */
+            /** @description 自助注册开关（POST /auth/register 是否可用，默认关闭） */
             self_register?: boolean;
         };
         "service.UpdateRequest": {

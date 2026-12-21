@@ -174,7 +174,7 @@ func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, 
 }
 
 // searchAll 公共管道：校验 → 查询改写 → 向量化 → 混合检索 → rerank 精排；返回结果集与「是否经过精排」。
-func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, history []ChatTurn) ([]SearchItem, bool, int, error) {
+func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, history []ChatTurn) (items []SearchItem, reranked bool, rawCandidates int, err error) {
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return nil, false, 0, NewServiceError(CodeValidation, "查询词 q 不能为空")
@@ -199,7 +199,6 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
 
 	// 查询向量化（库级 embedding 覆盖 > 全局默认；缺省 → MODEL_001）
 	var cfg llm.ResolvedConfig
-	var err error
 	if r, ok := s.resolver.(kbEmbeddingResolver); ok {
 		cfg, err = r.ResolveEmbedding(ctx, kbID)
 	} else {
@@ -231,15 +230,15 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
 		metrics.StageFailure("search_hybrid", "error")
 		return nil, false, 0, err
 	}
-	rawCandidates := len(hits)
+	rawCandidates = len(hits)
 	if len(hits) == 0 {
 		return []SearchItem{}, false, 0, nil
 	}
 
 	// rerank 精排：库级覆盖 > 全局默认；未配置或调用失败时降级为 RRF 排序（调参笔记 §2）
-	hits, reranked := s.tryRerank(ctx, kbID, rerankQuery, hits)
+	hits, reranked = s.tryRerank(ctx, kbID, rerankQuery, hits)
 
-	items := make([]SearchItem, 0, len(hits))
+	items = make([]SearchItem, 0, len(hits))
 	for _, h := range hits {
 		items = append(items, SearchItem{
 			ChunkID:     h.ChunkID,

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,7 +29,7 @@ func TestValidateEmailVerified(t *testing.T) {
 			if tc.wantErr {
 				require.Error(t, err)
 				var se *ServiceError
-				require.True(t, errors.As(err, &se))
+				require.ErrorAs(t, err, &se)
 				assert.Equal(t, CodeAuthInvalid, se.Code)
 			} else {
 				assert.NoError(t, err)

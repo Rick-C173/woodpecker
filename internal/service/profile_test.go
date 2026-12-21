@@ -276,9 +276,6 @@ func TestEmailChangeSendFailureRestoresPreviousFlow(t *testing.T) {
 
 	_, err := env.svc.RequestEmailChange(context.Background(), uid, "first@corp.com", "ip")
 	require.NoError(t, err)
-	before, err := env.env.Users.GetByID(context.Background(), uid)
-	require.NoError(t, err)
-	oldCode := *before.EmailCodeHash
 
 	env.mail.sendErr = errors.New("smtp down")
 	_, err = env.svc.RequestEmailChange(context.Background(), uid, "second@corp.com", "ip")
@@ -286,8 +283,9 @@ func TestEmailChangeSendFailureRestoresPreviousFlow(t *testing.T) {
 
 	// 越过冷却后发送失败：新码已先持久化，失败后恢复旧码、旧待验证邮箱和旧冷却。
 	env.svc.SetClock(func() time.Time { return time.Now().Add(2 * time.Minute) })
-	before, _ = env.env.Users.GetByID(context.Background(), uid)
-	oldCode = *before.EmailCodeHash
+	before, berr := env.env.Users.GetByID(context.Background(), uid)
+	require.NoError(t, berr)
+	oldCode := *before.EmailCodeHash
 	_, err = env.svc.RequestEmailChange(context.Background(), uid, "second@corp.com", "ip")
 	assert.Equal(t, service.CodeEmailSendFail, errCode(t, err))
 	after, gerr := env.env.Users.GetByID(context.Background(), uid)
