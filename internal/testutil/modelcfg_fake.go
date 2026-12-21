@@ -135,7 +135,7 @@ func (f *FakeModelCfgRepo) CountEntriesByService(_ context.Context, serviceID in
 	return n, nil
 }
 
-// CountDefaultEntries 该服务下 is_default=true 的条目数（与真实现同口径，审计 P1-6）。
+// CountDefaultEntries 该服务下 is_default=true 的条目数（与真实现同口径）。
 func (f *FakeModelCfgRepo) CountDefaultEntries(_ context.Context, serviceID int64) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -1,5 +1,5 @@
 /**
- * QueryBoundary（三态规范 §4.5）：loading / error / empty / 成功 统一包装。
+ * QueryBoundary（三态规范）：loading / error / empty / 成功 统一包装。
  * - 加载：Skeleton 按目标布局占形（skeleton 传入），禁止裸 spinner 全屏。
  * - 错误：ErrorState（重试按钮 + request_id）。
  * - 空：emptyWhen(data) 判定或默认「数组 items 为空」兜底；渲染 empty 节点或 emptyProps。

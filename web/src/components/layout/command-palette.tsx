@@ -76,7 +76,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
   const globalSearchEnabled = useFeatureFlag('global_search');
   const remote = useGlobalSearch(globalSearchEnabled ? debounced : '');
 
-  // 当前库上下文：/kbs/:kbId(/search|/chat|/documents/:docId)
+  // 当前库上下文：kbs/:kbId(/search|/chat|/documents/:docId)
   const kbMatch = location.pathname.match(/^\/kbs\/(\d+)/);
   const currentKbId = kbMatch ? Number(kbMatch[1]) : null;
 

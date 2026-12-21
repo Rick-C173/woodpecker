@@ -14,7 +14,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// ChatHandler 会话与问答（FR-07/08/09/14，API设计.md §3.7/§4）。
+// ChatHandler 会话与问答（md/API设计.md）。
 type ChatHandler struct{ svc *service.ChatService }
 
 func NewChatHandler(svc *service.ChatService) *ChatHandler {
@@ -99,7 +99,7 @@ func (h *ChatHandler) CreateConversation(c *gin.Context) {
 //	@Description	访问规则：先校验会话所属知识库的访问资格（直接/组授权成员；全员可见库的非成员按 org 访客放行；无资格 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可读取任意会话。授权撤销或库转私有后立即失去历史会话访问。
 //	@Description
 //	@Description	权限：会话所属用户或管理员。
-//	@Tags		conversations
+//	@Tags conversations
 //	@Produce	json
 //	@Success	200	{object}	service.ConversationDetail
 //	@Param	c	path	integer	true	"会话 ID"
@@ -177,7 +177,7 @@ func (h *ChatHandler) DeleteConversation(c *gin.Context) {
 //	@Description
 //	@Description	事件流顺序：delta*（回答增量，多次）→ citations?（引用列表，仅当回答中出现 [n] 标注且引用有效时发一次）→ done（结束）。异常时发 error 终止；每 15s 发 ping 心跳防代理断连。
 //	@Description
-//	@Description	citations 规则（审计 P1-16）：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done（PRD FR-07）。
+//	@Description	citations 规则：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done。
 //	@Description
 //	@Description	停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。
 //	@Description	上游中途报错且已有非空文本时同样落库为 interrupted，随后 error 帧携带可选 message_id（前端据此刷新权威历史）；零文本不落库、不覆盖重新生成前的旧回答。
@@ -185,8 +185,8 @@ func (h *ChatHandler) DeleteConversation(c *gin.Context) {
 //	@Description	流式期间消息不落库，done 时才写库（含 tokens 与 citations）。
 //	@Description
 //	@Description	权限：会话所属用户（管理员可代任意会话提问）；问答限流 10 req/min/用户 → 429 RATE_LIMITED。
-//	@Tags		conversations
-//	@Accept		json
+//	@Tags conversations
+//	@Accept json
 //	@Produce	text/event-stream
 //	@Param	c	path	integer	true	"会话 ID"
 //	@Param	body	body	object{content=string,model_entry_id=integer}	true	"提问内容（≤4000 字符）与可选对话模型条目 ID"
@@ -222,7 +222,7 @@ func (h *ChatHandler) Ask(c *gin.Context) {
 //	@Description	重新生成指定回答（SSE 流，事件协议同提问接口）。成功后**替换**该条 assistant 消息内容与引用，原回答不保留版本。
 //	@Description
 //	@Description	权限：会话所属用户；同样受问答限流 10 req/min → 429。
-//	@Tags		messages
+//	@Tags messages
 //	@Produce	text/event-stream
 //	@Param	m	path	integer	true	"回答消息 ID（须为 assistant 消息）"
 //	@Param	body	body	object{model_entry_id=integer}	false	"可选：本次重新生成使用的对话模型条目 ID"
@@ -292,11 +292,11 @@ type messageFeedbackReq struct {
 // Feedback POST /api/v1/messages/{m}/feedback（所属用户）：点踩（重复覆盖）。
 //
 //	@Summary	点踩反馈
-//	@Description	对回答点踩（FR-14）。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。
+//	@Description	对回答点踩。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。
 //	@Description
 //	@Description	权限：会话所属用户。
-//	@Tags		messages
-//	@Accept		json
+//	@Tags messages
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body	messageFeedbackReq	true	"点踩原因与补充说明"
 //	@Success	200	{object}	object{message=string}
@@ -325,7 +325,7 @@ func (h *ChatHandler) Feedback(c *gin.Context) {
 //	@Description	撤销自己对某条回答的点踩。未点踩时同样返回成功（幂等）。
 //	@Description
 //	@Description	权限：会话所属用户。
-//	@Tags		messages
+//	@Tags messages
 //	@Produce	json
 //	@Success	200	{object}	object{message=string}
 //	@Param	m	path	integer	true	"回答消息 ID"

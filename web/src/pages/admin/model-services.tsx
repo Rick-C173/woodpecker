@@ -1,5 +1,5 @@
 /**
- * 模型服务配置（FR-12，/admin/models）：服务/条目两级管理。
+ * 模型服务配置（/admin/models）：服务/条目两级管理。
  * - 服务列表：名称 / Base URL / enabled 徽标 / has_key 图标 / 条目数；新建/编辑
  *   dialog（key 字段 placeholder「留空不修改」）；启停（MODEL_004 toast）；删除
  *   （MODEL_003 toast）；测试连接 → POST test → 三用途结果徽标（ok 绿 / err 红+详情）。

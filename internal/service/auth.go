@@ -15,10 +15,10 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// 业务错误 httpx.ServiceError（唯一定义在 internal/httpx）：Code 与 md/API设计.md §2
+// 业务错误 httpx.ServiceError（唯一定义在 internal/httpx）：Code 与 md/API设计.md
 // 一一对应，常量全局唯一定义于 httpx/errcode.go，service 与 handler 共用。
 
-// PasswordPolicy 密码与锁定策略（PRD FR-01）：默认值见 DefaultPasswordPolicy，
+// PasswordPolicy 密码与锁定策略：默认值见 DefaultPasswordPolicy，
 // 可通过 SetPolicy 由配置文件注入。
 type PasswordPolicy struct {
 	MinLen        int           // 密码最小长度
@@ -48,7 +48,7 @@ type UserRepo interface {
 	UpdatePassword(ctx context.Context, userID int64, passwordHash string, tokenVersion int) error
 }
 
-// InviteLookup 持邀注册所需（repo.InviteRepo 满足，FR-16）。
+// InviteLookup 持邀注册所需（repo.InviteRepo 满足）。
 type InviteLookup interface {
 	GetByTokenHash(ctx context.Context, tokenHash string) (*model.Invite, error)
 	MarkAccepted(ctx context.Context, id, userID int64) error

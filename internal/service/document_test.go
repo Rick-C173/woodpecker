@@ -55,7 +55,7 @@ func TestDocCreateGit(t *testing.T) {
 
 	stored := e.docs.DocByID(item.ID)
 	require.NotNil(t, stored)
-	// 凭证按契约 {kind,secret} 序列化后加密落库（审计 P1-12：kind 不再丢失）
+	// 凭证按契约 {kind,secret} 序列化后加密落库（kind 不再丢失）
 	assert.Equal(t, `enc:{"kind":"token","secret":"gh-token"}`, string(stored.CredentialEnc), "凭证加密落库且保留 kind")
 	assert.Equal(t, model.StringArray{"*.tmp"}, stored.IgnoreRules)
 
@@ -65,7 +65,7 @@ func TestDocCreateGit(t *testing.T) {
 	_, err = e.svc.CreateGit(ctx, 1, 10, "ftp://x", "", service.GitCredential{}, nil, "")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
 
-	// 凭证校验（审计 P1-12）：kind 非法 / ssh 非 PEM / secret 超长 → 422
+	// 凭证校验：kind 非法 / ssh 非 PEM / secret 超长 → 422
 	_, err = e.svc.CreateGit(ctx, 1, 10, "https://x/y.git", "", service.GitCredential{Kind: "basic", Secret: "s"}, nil, "")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
 	_, err = e.svc.CreateGit(ctx, 1, 10, "git@x:y.git", "", service.GitCredential{Kind: service.CredentialKindSSH, Secret: "not-a-key"}, nil, "")
@@ -73,7 +73,7 @@ func TestDocCreateGit(t *testing.T) {
 	_, err = e.svc.CreateGit(ctx, 1, 10, "https://x/y.git", "", service.GitCredential{Kind: service.CredentialKindToken, Secret: strings.Repeat("t", 4097)}, nil, "")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
 
-	// ssh:// 前缀被放行（P1-11：SSH 传输层）
+	// ssh:// 前缀被放行（SSH 传输层）
 	item, err = e.svc.CreateGit(ctx, 1, 10, "ssh://git@git.internal/o/r.git", "", service.GitCredential{}, nil, "")
 	require.NoError(t, err, "ssh:// 地址应被接受")
 	assert.NotEmpty(t, item.ID)

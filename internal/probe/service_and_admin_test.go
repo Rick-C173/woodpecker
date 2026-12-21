@@ -2,10 +2,10 @@
 
 package probe_test
 
-// P0-2 / P0-3 回归探针（审计 2026-11-24，原为 /tmp 下的缺陷复现用例，修复后固化为回归测试）：
-//  1) 真库 + 已取消 ctx 时 CreateMessage 是否立即失败 —— 证明「SSE 中断不落库」的机制根因，
-//     也是 service/chat.go 必须用 context.WithoutCancel 落库的依据。
-//  2) 「最后一个管理员」保护能否被「先禁用其他管理员」绕过 —— 系统可用管理员不得降到 0。
+// 回归探针（原为 /tmp 下的缺陷复现用例，修复后固化为回归测试）：
+// 1) 真库 + 已取消 ctx 时 CreateMessage 是否立即失败 —— 证明「SSE 中断不落库」的机制根因，
+// 也是 service/chat.go 必须用 context.WithoutCancel 落库的依据。
+// 2) 「最后一个管理员」保护能否被「先禁用其他管理员」绕过 —— 系统可用管理员不得降到 0。
 //
 // 断言写的是**正确行为**：修复前 1) 复现失败机制成立、2) 撤销返回 nil 且可用管理员 0。
 
@@ -40,7 +40,7 @@ func openDB(t *testing.T) *gorm.DB {
 }
 
 // TestProbeCancelledCtxBlocksSave 证明：真库 + 已取消 ctx → 写入立即失败。
-// 即 service/chat.go 若沿用入参 ctx 落库，客户端断连后部分回答必然丢失（P0-2 的机制根因）；
+// 即 service/chat.go 若沿用入参 ctx 落库，客户端断连后部分回答必然丢失（机制根因）；
 // 修复后在 chat.go 落库处改用 context.WithoutCancel，本用例继续守护该机制不被「优化」掉。
 func TestProbeCancelledCtxBlocksSave(t *testing.T) {
 	db := openDB(t)

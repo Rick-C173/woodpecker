@@ -1,6 +1,6 @@
 //go:build integration
 
-// M1 集成测试：验收标准 —— AUTH_001~004、USER_001~003 全部可复现，
+// 集成测试：验收标准 —— AUTH_001~004、USER_001~003 全部可复现，
 // 禁用账号下一个请求即 401。环境准备见 setup_test.go。
 package integration_test
 
@@ -90,17 +90,17 @@ func setup(t *testing.T) *env {
 	adminSvc := service.NewUserAdminService(users, auditSvc)
 	kbs := repo.NewKBRepo(db)
 	kbSvc := service.NewKBService(kbs, auditSvc)
-	// M3：模型配置（AES-GCM 用独立测试密钥；缓存用 Noop 保持环境封闭）
+	// 模型配置（AES-GCM 用独立测试密钥；缓存用 Noop 保持环境封闭）
 	cipher, err := crypto.NewAESGCM("it-encryption-key")
 	require.NoError(t, err)
 	modelCfgRepo := repo.NewModelCfgRepo(db)
 	modelCfgSvc := service.NewModelConfigService(modelCfgRepo, cipher, cache.NoopCache{}, llm.NewOpenAIProvider(), auditSvc)
-	// M10：邮箱邀请制（SMTP 用真实 Sender，用例配置不可达主机验证失败路径）
+	// 邮箱邀请制（SMTP 用真实 Sender，用例配置不可达主机验证失败路径）
 	invites := repo.NewInviteRepo(db)
 	smtpStore := &mail.SMTPSettingStore{Store: settings, Encrypt: cipher.Encrypt, Decrypt: cipher.Decrypt}
 	inviteSvc := service.NewInviteService(invites, users, mail.NewSMTPSender(smtpStore), smtpStore, cfg.InviteBaseURL, auditSvc)
 	authSvc.SetInvites(invites)
-	// M12：用户组与组授权（FR-18）
+	// 用户组与组授权
 	groupRepo := repo.NewGroupRepo(db)
 	groupSvc := service.NewGroupService(groupRepo, users, kbs, auditSvc)
 	// 会话/全局搜索集成测试：检索返回空命中（走固定回答，不依赖外部模型），
@@ -111,7 +111,7 @@ func setup(t *testing.T) *env {
 	// M13：SSO / OIDC（FR-19）
 	oidcStore := &oidcpkg.SettingStore{Store: settings, Encrypt: cipher.Encrypt, Decrypt: cipher.Decrypt}
 	oidcSvc := service.NewOIDCService(oidcStore, users, groupRepo, issuer, auditSvc)
-	// M15：个人 API Token（FR-20）
+	// 个人 API Token
 	tokenSvc := service.NewAPITokenService(repo.NewAPITokenRepo(db), auditSvc)
 	// 个人资料：SMTP 用真实 Sender（不可达主机 → 发信失败路径可测）
 	avatarRepo := repo.NewUserAvatarRepo(db)
@@ -167,7 +167,7 @@ func (e *env) call(t *testing.T, method, path, token string, payload any) (int, 
 	return w.StatusCode, out
 }
 
-// loginReady 管理员创建的账号首登必须改密（P1-4 起服务端强制）：登录 → 改密 → 返回新 token。
+// loginReady 管理员创建的账号首登必须改密（服务端强制）：登录 → 改密 → 返回新 token。
 // 需要访问业务接口的集成用例统一走这里，与真实用户流一致。
 func (e *env) loginReady(t *testing.T, username, initial, newPassword string) string {
 	t.Helper()
@@ -298,7 +298,7 @@ func TestM1Acceptance(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, sc)
 	assert.Equal(t, "AUTH_002", code(t, sb))
 
-	// 14. 审计已记录（FR-15 写入侧）
+	// 14. 审计已记录（写入侧）
 	n := e.count(t, "SELECT count(*) FROM audit_logs WHERE action IN ('auth.login_failed','auth.locked','user.create','user.disable')")
 	assert.Greater(t, n, int64(0), "应已有审计记录")
 }

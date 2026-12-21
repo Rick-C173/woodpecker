@@ -23,7 +23,7 @@ func svcErr(t *testing.T, err error) *service.ServiceError {
 	return se
 }
 
-// ---- 注册（FR-01）----
+// ---- 注册----
 
 func TestRegisterBootstrapFirstAdmin(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil) // 开关默认关闭
@@ -72,7 +72,7 @@ func svcErrNil(t *testing.T, err error) *service.ServiceError {
 	return se
 }
 
-// ---- 登录与锁定（FR-01）----
+// ---- 登录与锁定----
 
 func TestLoginAndLockout(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
@@ -126,7 +126,7 @@ func TestLoginUnknownUserAndDisabled(t *testing.T) {
 	assert.Equal(t, service.CodeAuthDisabled, svcErr(t, err).Code)
 }
 
-// ---- 改密（FR-01：首登强制改密 + token_version 失效 + 审计）----
+// ---- 改密（首登强制改密 + token_version 失效 + 审计）----
 
 func TestPasswordLengthCountsUnicodeCharacters(t *testing.T) {
 	// 8 个中文字符 = 24 字节，按 rune 计数应满足最小长度（D13）。
@@ -165,7 +165,7 @@ func TestChangePasswordInvalidatesOldToken(t *testing.T) {
 	assert.Equal(t, 1, env.Audit.CountAction("user.change_password"))
 }
 
-// ---- 审计失败不影响主流程（FR-15 例外）----
+// ---- 审计失败不影响主流程----
 
 func TestAuditFailureDoesNotBlockLogin(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
@@ -174,7 +174,7 @@ func TestAuditFailureDoesNotBlockLogin(t *testing.T) {
 	require.NoError(t, err, "审计写入失败不应阻塞注册")
 }
 
-// ---- 管理员用户管理（FR-13）----
+// ---- 管理员用户管理----
 
 func TestAdminCreateListResetDisable(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
@@ -246,7 +246,7 @@ func TestAdminSetAdminLastAdminProtection(t *testing.T) {
 	assert.True(t, env.Users.Snapshot("root").IsAdmin)
 }
 
-// P0-3 回归：禁用一名管理员后，撤销另一名（唯一**可用**）管理员必须 USER_003。
+// 回归：禁用一名管理员后，撤销另一名（唯一**可用**）管理员必须 USER_003。
 // 旧实现 CountAdmins 不过滤 status，禁用保留 is_admin=true → 系统可用管理员会降到 0（后台永久锁死）。
 func TestAdminRevokeAfterDisableLastAdmin(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)

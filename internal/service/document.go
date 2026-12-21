@@ -27,11 +27,11 @@ const (
 	maxSSHKeyLen       = 16384 // SSH 私钥（PEM）长度上限
 )
 
-// 导出给 handler 做上传前置限制复用（避免两处魔数漂移，审计 P2-28）。
+// 导出给 handler 做上传前置限制复用（避免两处魔数漂移）。
 const (
-	// MaxUploadFiles 单次上传文件数上限（R2）。
+	// MaxUploadFiles 单次上传文件数上限。
 	MaxUploadFiles = maxUploadFiles
-	// MaxUploadFileBytes 单文件字节上限（R2：5MB）。
+	// MaxUploadFileBytes 单文件字节上限（5MB）。
 	MaxUploadFileBytes = maxUploadFileBytes
 )
 
@@ -74,7 +74,7 @@ type DocRepo interface {
 	GetTaskByID(ctx context.Context, id int64) (*model.IngestTask, error)
 	HasRunningTask(ctx context.Context, documentID int64) (bool, error)
 	ListTaskHistory(ctx context.Context, documentID int64, limit int) ([]repo.TaskRow, error)
-	// ListAutoSyncDocs 待定时同步的 Git 文档（M14：auto_sync=true 且非 processing）
+	// ListAutoSyncDocs 待定时同步的 Git 文档（auto_sync=true 且非 processing）
 	ListAutoSyncDocs(ctx context.Context) ([]model.Document, error)
 }
 
@@ -110,9 +110,9 @@ type DocumentItem struct {
 	CanReindex bool `json:"can_reindex"` // 管理者以上
 	// 当前用户可否重试（失败态且编辑者+）
 	CanRetry bool `json:"can_retry"` // 失败态
-	// 定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync
+	// 定时同步开关（仅 git 类型）：true=worker 周期扫描并入队增量 sync
 	AutoSync bool `json:"auto_sync"`
-	// 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显）
+	// 是否已配置 webhook 验签 token（仅 git 类型；secret 本体永不回显）
 	HasWebhook bool `json:"has_webhook"`
 	// G1 入门清单：置顶「必读」文档（管理者+ 切换，列表 pinned 优先）
 	Pinned bool `json:"pinned"`
@@ -275,7 +275,7 @@ func (s *DocumentService) checkFetchTarget(ctx context.Context, host string) err
 // SetClock 注入时钟（测试用）。
 func (s *DocumentService) SetClock(now func() time.Time) { s.now = now }
 
-// ExclusionRules 读取 R1b 排除清单（settings 可覆盖）。
+// ExclusionRules 读取 排除清单（settings 可覆盖）。
 func (s *DocumentService) ExclusionRules(ctx context.Context) rag.ExclusionRules {
 	raw, err := s.settings.GetString(ctx, "exclusion_rules", "")
 	if err != nil {
@@ -284,7 +284,7 @@ func (s *DocumentService) ExclusionRules(ctx context.Context) rag.ExclusionRules
 	return rag.ParseExclusionRules(raw)
 }
 
-// checkKBCapacity R2：每库文档数 ≤ 1000。
+// checkKBCapacity：每库文档数 ≤ 1000。
 func (s *DocumentService) checkKBCapacity(ctx context.Context, kbID int64) error {
 	n, err := s.docs.CountByKB(ctx, kbID)
 	if err != nil {

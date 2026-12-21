@@ -10,7 +10,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// InviteRepo 邀请存储（FR-16）：每邮箱一条，重复邀请覆盖 token。
+// InviteRepo 邀请存储：每邮箱一条，重复邀请覆盖 token。
 type InviteRepo struct{ db *gorm.DB }
 
 func NewInviteRepo(db *gorm.DB) *InviteRepo { return &InviteRepo{db: db} }

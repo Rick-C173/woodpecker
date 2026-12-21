@@ -12,7 +12,7 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// 检索参数（技术选型 §6.2；调参笔记 md/调参笔记.md 记录迭代）。
+// 检索参数（调参笔记 md/调参笔记.md 记录迭代）。
 const (
 	searchCandidates  = 50  // 混合检索候选数（送 rerank）
 	searchMaxQueryLen = 500 // 查询词最大长度
@@ -61,7 +61,7 @@ type SearchReranker interface {
 	Rerank(ctx context.Context, cfg llm.ResolvedConfig, query string, docs []string) ([]float64, error)
 }
 
-// SearchItem 检索结果条目（API设计.md §5 快照字段）。
+// SearchItem 检索结果条目（md/API设计.md 快照字段）。
 type SearchItem struct {
 	// 分块 ID
 	ChunkID int64 `json:"chunk_id"`
@@ -103,7 +103,7 @@ type SearchResult struct {
 	Reranked bool `json:"reranked"`
 }
 
-// SearchService 混合检索（FR-10 检索页 + M6 问答引用复用）。
+// SearchService 混合检索（检索页 + 问答引用复用）。
 type SearchService struct {
 	store    SearchStore
 	resolver SearchConfigResolver

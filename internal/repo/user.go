@@ -113,7 +113,7 @@ func (r *UserRepo) GetByUsername(ctx context.Context, username string) (*model.U
 	return &u, nil
 }
 
-// GetByEmail 按邮箱取用户（FR-16 登录支持邮箱）；不存在返回 ErrNotFound。
+// GetByEmail 按邮箱取用户（登录支持邮箱）；不存在返回 ErrNotFound。
 func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*model.User, error) {
 	var u model.User
 	if err := r.dbx(ctx).Where("email = ?", email).First(&u).Error; err != nil {
@@ -359,7 +359,7 @@ func (r *UserRepo) ClearEmailChange(ctx context.Context, userID int64) error {
 	}).Error
 }
 
-// CountKBMemberships 用户可访问的知识库数（FR-13 用户列表展示）。
+// CountKBMemberships 用户可访问的知识库数（用户列表展示）。
 func (r *UserRepo) CountKBMemberships(ctx context.Context, userID int64) (int64, error) {
 	var n int64
 	err := r.dbx(ctx).Table("kb_members").Where("user_id = ?", userID).Count(&n).Error

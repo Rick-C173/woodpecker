@@ -1,9 +1,9 @@
 //go:build integration
 
-// M11 集成测试（FR-17 可见性 + owner 授权）：
-//   - org 库：非成员列表可见（my_role=org）、详情可读、成员管理 403；切回私有立即 404
-//   - 私有库：非成员保持 404（不可见原则）；PATCH 仅管理员
-//   - owner 可授权：owner 添加成员/改角色；owner 不能变更/移除自己（403）；editor 无授权权
+// 集成测试（可见性 + owner 授权）：
+// - org 库：非成员列表可见（my_role=org）、详情可读、成员管理 403；切回私有立即 404
+// - 私有库：非成员保持 404（不可见原则）；PATCH 仅管理员
+// - owner 可授权：owner 添加成员/改角色；owner 不能变更/移除自己（403）；editor 无授权权
 package integration_test
 
 import (
@@ -101,7 +101,7 @@ func TestM11VisibilityAndOwnerGrant(t *testing.T) {
 	assert.Equal(t, 403, sc)
 	assert.Contains(t, sb["message"], "移除自己")
 
-	// 10. editor 无授权权（R6）
+	// 10. editor 无授权权
 	eveToken := e.loginReady(t, "eve", eveInitial, "evepass88")
 	sc, sb = e.call(t, "POST", "/api/v1/kbs/"+i64(privKB)+"/members", eveToken, map[string]any{"user_id": eveID, "role": "member"})
 	assert.Equal(t, 403, sc, "editor 不能管理成员")

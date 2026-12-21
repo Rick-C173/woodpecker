@@ -10,7 +10,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// GroupHandler 用户组与组授权（FR-18）：管理端组管理 + KB 组授权。
+// GroupHandler 用户组与组授权：管理端组管理 + KB 组授权。
 type GroupHandler struct {
 	svc *service.GroupService
 }
@@ -23,7 +23,7 @@ func NewGroupHandler(svc *service.GroupService) *GroupHandler {
 //
 //	@Summary	用户组列表（管理员）
 //	@Description	含成员数与授权库数。
-//	@Tags		groups
+//	@Tags groups
 //	@Produce	json
 //	@Success	200	{object}	object{items=[]service.GroupItem}
 //	@Router		/api/v1/admin/platform/groups [get]
@@ -41,8 +41,8 @@ func (h *GroupHandler) List(c *gin.Context) {
 //
 //	@Summary	建组（管理员）
 //	@Description	name 全局唯一 ≤50 字符；重名 409 GROUP_001。
-//	@Tags		groups
-//	@Accept		json
+//	@Tags groups
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body		object{name=string,description=string}	true	"组名与描述"
 //	@Success	201		{object}	service.GroupItem
@@ -69,8 +69,8 @@ func (h *GroupHandler) Create(c *gin.Context) {
 // Update PATCH /api/v1/admin/platform/groups/{id}（管理员）。
 //
 //	@Summary	改组（管理员）
-//	@Tags		groups
-//	@Accept		json
+//	@Tags groups
+//	@Accept json
 //	@Produce	json
 //	@Param		id		path		int										true	"组 ID"
 //	@Param		body	body		object{name=string,description=string}	true	"待修改字段（均可缺省）"
@@ -102,9 +102,9 @@ func (h *GroupHandler) Update(c *gin.Context) {
 // Delete DELETE /api/v1/admin/platform/groups/{id}（管理员，级联）。
 //
 //	@Summary	删组（管理员，级联解除组员与授权）
-//	@Tags		groups
+//	@Tags groups
 //	@Produce	json
-//	@Param		id	path		int	true	"组 ID"
+//	@Param id	path int	true	"组 ID"
 //	@Success	200	{object}	object{message=string}
 //	@Router		/api/v1/admin/platform/groups/{id} [delete]
 //	@Security	BearerAuth
@@ -124,9 +124,9 @@ func (h *GroupHandler) Delete(c *gin.Context) {
 // ListMembers GET /api/v1/admin/platform/groups/{id}/members（管理员）。
 //
 //	@Summary	组成员列表（管理员）
-//	@Tags		groups
+//	@Tags groups
 //	@Produce	json
-//	@Param		id	path		int	true	"组 ID"
+//	@Param id	path int	true	"组 ID"
 //	@Success	200	{object}	object{items=[]service.GroupMemberItem}
 //	@Router		/api/v1/admin/platform/groups/{id}/members [get]
 //	@Security	BearerAuth
@@ -148,8 +148,8 @@ func (h *GroupHandler) ListMembers(c *gin.Context) {
 //
 //	@Summary	加组员（管理员）
 //	@Description	用户不存在 404；已在组内 409 GROUP_002。
-//	@Tags		groups
-//	@Accept		json
+//	@Tags groups
+//	@Accept json
 //	@Produce	json
 //	@Param		id		path		int					true	"组 ID"
 //	@Param		body	body		object{user_id=int}	true	"用户"
@@ -181,7 +181,7 @@ func (h *GroupHandler) AddMember(c *gin.Context) {
 // RemoveMember DELETE /api/v1/admin/platform/groups/{id}/members/{user}（管理员）。
 //
 //	@Summary	移出组（管理员，即时失去组授库访问）
-//	@Tags		groups
+//	@Tags groups
 //	@Produce	json
 //	@Param		id		path		int	true	"组 ID"
 //	@Param		user	path		int	true	"用户 ID"
@@ -209,9 +209,9 @@ func (h *GroupHandler) RemoveMember(c *gin.Context) {
 // ListGrants GET /api/v1/kbs/{kb}/group-roles（管理员/管理者）。
 //
 //	@Summary	组授权列表（管理员/管理者）
-//	@Tags		kbs
+//	@Tags kbs
 //	@Produce	json
-//	@Param		kb	path		int	true	"知识库 ID"
+//	@Param kb	path int	true	"知识库 ID"
 //	@Success	200	{object}	object{items=[]service.KBGroupRoleItem}
 //	@Router		/api/v1/kbs/{kb}/group-roles [get]
 //	@Security	BearerAuth
@@ -228,8 +228,8 @@ func (h *GroupHandler) ListGrants(c *gin.Context) {
 //
 //	@Summary	组授权（管理员/管理者）
 //	@Description	{group_id, role: owner|editor|member}；已授权 409 GROUP_003。
-//	@Tags		kbs
-//	@Accept		json
+//	@Tags kbs
+//	@Accept json
 //	@Produce	json
 //	@Param		kb		path		int									true	"知识库 ID"
 //	@Param		body	body		object{group_id=int,role=string}	true	"组与角色"
@@ -257,8 +257,8 @@ func (h *GroupHandler) Grant(c *gin.Context) {
 // UpdateGrant PATCH /api/v1/kbs/{kb}/group-roles/{group}（管理员/管理者）。
 //
 //	@Summary	变更组角色（管理员/管理者）
-//	@Tags		kbs
-//	@Accept		json
+//	@Tags kbs
+//	@Accept json
 //	@Produce	json
 //	@Param		kb		path		int						true	"知识库 ID"
 //	@Param		group	path		int						true	"组 ID"
@@ -289,7 +289,7 @@ func (h *GroupHandler) UpdateGrant(c *gin.Context) {
 // RevokeGrant DELETE /api/v1/kbs/{kb}/group-roles/{group}（管理员/管理者）。
 //
 //	@Summary	撤销组授权（管理员/管理者，组员即时失访）
-//	@Tags		kbs
+//	@Tags kbs
 //	@Produce	json
 //	@Param		kb		path		int	true	"知识库 ID"
 //	@Param		group	path		int	true	"组 ID"

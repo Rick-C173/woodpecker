@@ -1,4 +1,4 @@
-/** ingest.ts 单测：上传预校验（R1/R2）与 ignore_rules 解析。 */
+/** ingest.ts 单测：上传预校验与 ignore_rules 解析。 */
 
 import { describe, expect, it } from 'vitest';
 import {

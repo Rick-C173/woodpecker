@@ -1,6 +1,6 @@
 //go:build integration
 
-// M15 集成测试（FR-20 个人 API Token）：创建/列表/机器凭证访问/改密不影响/吊销失效/
+// 集成测试（个人 API Token）：创建/列表/机器凭证访问/改密不影响/吊销失效/
 // 禁用即时失效/数量上限/越权不可见。环境准备见 setup_test.go。
 package integration_test
 

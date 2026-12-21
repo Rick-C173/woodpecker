@@ -70,7 +70,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	pipeline.SetQueuedTimeoutMinutes(cfg.WorkerQueuedTimeoutMinutes)
 	pipeline.RecoverStartup(ctx, docs)
 
-	// 周期性僵尸回收（验收回归 8-1 补强）：覆盖「Pod 秒级重建」——崩溃后新 Pod 立刻起来时
+	// 周期性僵尸回收：覆盖「Pod 秒级重建」——崩溃后新 Pod 立刻起来时
 	// 心跳还没过期，启动恢复看不到陈旧任务；由后台循环在心跳过期后的第一个周期内回收。
 	// 跟随 worker 的 ctx 退出（Run 返回即停），不会泄漏。<=0 关闭并在日志中说明。
 	if cfg.WorkerZombieSweepMinutes <= 0 {
@@ -81,7 +81,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		go pipeline.RunSweeper(ctx)
 	}
 
-	// Git 定时同步扫描（M14）：周期遍历 auto_sync=true 的 git 文档并入队增量 sync
+	// Git 定时同步扫描：周期遍历 auto_sync=true 的 git 文档并入队增量 sync
 	// （内容变化由 sync 任务的 last_commit diff 判定）。<=0 关闭（webhook 触发不受影响）。
 	if cfg.GitAutoSyncMinutes <= 0 {
 		slog.Warn("GIT_AUTO_SYNC_MINUTES<=0：Git 定时同步已关闭（webhook 触发不受影响）")
@@ -96,7 +96,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	return NewServer(cfg, pipeline).Run(ctx)
 }
 
-// RunAutoSyncLoop Git 定时同步扫描循环（M14）：每 interval 分钟调一次 DocumentService.AutoSyncAll；
+// RunAutoSyncLoop Git 定时同步扫描循环：每 interval 分钟调一次 DocumentService.AutoSyncAll；
 // 首次扫描延迟一个周期（避免启动高峰与任务恢复抢资源），跟随 ctx 退出。
 func RunAutoSyncLoop(ctx context.Context, docSvc *service.DocumentService, intervalMinutes int) {
 	interval := time.Duration(intervalMinutes) * time.Minute

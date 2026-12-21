@@ -1,7 +1,7 @@
 package worker_test
 
 // 周期性僵尸回收（sweeper）单测：覆盖「只按心跳判定、不碰活任务」与
-// 「跟随 ctx 退出、不泄漏」两条关键性质（验收回归 8-1 补强）。
+// 「跟随 ctx 退出、不泄漏」两条关键性质。
 
 import (
 	"context"

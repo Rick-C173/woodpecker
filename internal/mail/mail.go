@@ -1,4 +1,4 @@
-// Package mail 邮件发送（FR-16 邀请制注册）：SMTP 配置管理 + 发送抽象。
+// Package mail 邮件发送（邀请制注册）：SMTP 配置管理 + 发送抽象。
 //
 // 配置持久化在 settings 表（key=email_smtp，JSON），SMTP 密码经 AESGCM 加密落库。
 // Sender 抽象便于测试替身；SMTP 未配置时返回 ErrNotConfigured，调用方降级

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---- R1 支持格式 ----
+// ---- 支持格式 ----
 
 func TestIsSupportedExt(t *testing.T) {
 	assert.True(t, IsSupportedExt("README.md"))
@@ -20,7 +20,7 @@ func TestIsSupportedExt(t *testing.T) {
 	assert.False(t, IsSupportedExt("noext"))
 }
 
-// ---- R1b 敏感排除 ----
+// ---- 敏感排除 ----
 
 func TestIsExcludedDefaults(t *testing.T) {
 	excl := ParseExclusionRules("")

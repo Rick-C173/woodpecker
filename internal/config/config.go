@@ -1,6 +1,6 @@
 // Package config 从环境变量加载配置，内部工具不引配置库。
 // 密钥类配置仅在**非生产**环境给出占位默认值并打警告；生产（APP_ENV=production）
-// 缺失或过弱时由 Validate 返回错误，由 cmd/server/main.go 拒绝启动（审计 P1-5）。
+// 缺失或过弱时由 Validate 返回错误，由 cmd/server/main.go 拒绝启动。
 package config
 
 import (
@@ -24,7 +24,7 @@ const (
 )
 
 // MinEncryptionKeyLen ENCRYPTION_KEY 最小长度（字节）：
-// AES-256-GCM 密钥派生不允许弱密钥，过短等同可穷举（审计 P1-5）。
+// AES-256-GCM 密钥派生不允许弱密钥，过短等同可穷举。
 const MinEncryptionKeyLen = 16
 
 // RecommendedJWTSecretLen 生产 JWT_SECRET 推荐长度（字节）；不足 32 字节时告警，
@@ -48,7 +48,7 @@ func hasPlaceholder(v string) bool {
 // worker 心跳间隔为 30s（worker 包常量），5 分钟 = 心跳间隔的 10 倍，留足两次以上容错。
 const DefaultWorkerZombieTimeoutMinutes = 5
 
-// DefaultWorkerZombieSweepMinutes 周期性僵尸回收间隔缺省值（分钟，验收回归 8-1 补强）。
+// DefaultWorkerZombieSweepMinutes 周期性僵尸回收间隔缺省值（分钟）。
 // <=0 关闭 sweeper；2 分钟 = 4 个心跳周期（心跳 30s），用于覆盖「Pod 秒级重建」时
 // 启动恢复看不到陈旧心跳的场景。
 const DefaultWorkerZombieSweepMinutes = 2
@@ -78,19 +78,19 @@ type Config struct {
 	DatabaseURL   string
 	RedisAddr     string
 	JWTSecret     string
-	EncryptionKey string // AES-256-GCM 密钥（M3 模型凭证加密用）
+	EncryptionKey string // AES-256-GCM 密钥（模型凭证加密用）
 	LogLevel      string
 	CORSOrigins   string
 	JWTTLHours    int
 
-	// 启动展示（PRD FR-00 体验项）
+	// 启动展示
 	BannerEnabled bool // 启动 banner 开关（BANNER_ENABLED，缺省开）
 
 	// 日志输出
 	LogToFile   bool   // 日志写文件开关（LOG_TO_FILE，缺省关=仅控制台）
 	LogFilePath string // 日志文件路径（LOG_FILE_PATH，append 追加；开=true 时与控制台双写）
 
-	// 限流（API 设计 §1）：登录态全局窗口限流，req/min/用户，<=0 关闭
+	// 限流（API设计.md）：登录态全局窗口限流，req/min/用户，<=0 关闭
 	RateLimitPerMin int
 	// PublicRateLimitPerMin 公开认证端点 IP 限流（P1-A：登录/注册/邀请校验/OIDC），
 	// req/min/IP，<=0 关闭。默认 60，避免正常登录与邀请流程被误伤。
@@ -106,7 +106,7 @@ type Config struct {
 	// 空=不信任任何代理；反代部署必须配置，否则按 IP 的限流与审计 IP 都取到代理地址。
 	TrustedProxies string
 
-	// 密码策略（PRD FR-01）
+	// 密码策略
 	PasswordMinLen        int // 密码最小长度
 	PasswordLockThreshold int // 连续失败 N 次锁定
 	PasswordLockMinutes   int // 锁定时长（分钟）
@@ -164,18 +164,18 @@ type Config struct {
 	// 部署属性，独立于 SMTP 配置；为空时邀请降级链接为空（仅邮件路径可用）。
 	InviteBaseURL string
 
-	// WorkerID 摄取 worker 标识（审计 P1-8）。任务开始处理时写入 ingest_tasks.worker_id，
+	// WorkerID 摄取 worker 标识。任务开始处理时写入 ingest_tasks.worker_id，
 	// 重启恢复只清理「本标识」的残留任务。多实例部署（含同主机多容器）**必须各自配置唯一值**，
 	// 缺省取主机名：同主机多容器会得到相同的值，退化为互相清理对方任务。
 	WorkerID string
 
-	// WorkerZombieTimeoutMinutes 僵尸任务的心跳超时阈值（分钟，验收回归 8-1）。
+	// WorkerZombieTimeoutMinutes 僵尸任务的心跳超时阈值（分钟）。
 	// 运行中任务超过该时长未刷新 heartbeat_at 即被视为孤儿任务并置失败，
 	// 用于覆盖「WORKER_ID 跨重启变化 → 按归属匹配不到」的场景（k8s 重建 Pod 是常态）。
 	// 必须显著大于 worker 心跳间隔（默认 30s，建议 ≥5 倍），否则正常任务会被误杀。
 	WorkerZombieTimeoutMinutes int
 
-	// WorkerZombieSweepMinutes 周期性僵尸回收间隔（分钟，验收回归 8-1 补强）。
+	// WorkerZombieSweepMinutes 周期性僵尸回收间隔（分钟）。
 	// 心跳超时的运行中任务由后台循环定期置失败，覆盖「Pod 秒级重建 → 启动恢复时心跳还没过期」
 	// 的场景（否则文档只能等下一次重启才被回收）。<=0 关闭 sweeper。
 	WorkerZombieSweepMinutes int
@@ -347,7 +347,7 @@ func Load() *Config {
 	}
 	if cfg.JWTSecret == "" {
 		if cfg.IsProduction() {
-			// 生产缺失：不回落占位密钥，留空交由 Validate 拒绝启动（审计 P1-5）。
+			// 生产缺失：不回落占位密钥，留空交由 Validate 拒绝启动。
 			slog.Error("生产环境未设置 JWT_SECRET，启动将被拒绝")
 		} else {
 			cfg.JWTSecret = devJWTSecret
@@ -358,7 +358,7 @@ func Load() *Config {
 	}
 	if cfg.EncryptionKey == "" {
 		if cfg.IsProduction() {
-			// 同上：生产缺失不回落占位密钥（否则库泄露即等同明文，审计 P1-5）。
+			// 同上：生产缺失不回落占位密钥（否则库泄露即等同明文）。
 			slog.Error("生产环境未设置 ENCRYPTION_KEY，启动将被拒绝")
 		} else {
 			cfg.EncryptionKey = devEncryptionKey
@@ -411,7 +411,7 @@ func (c *Config) IsProduction() bool {
 	return false
 }
 
-// Validate 启动前安全校验（审计 P1-5）：生产缺密钥或密钥过弱必须拒绝启动，
+// Validate 启动前安全校验：生产缺密钥或密钥过弱必须拒绝启动，
 // 不做「打条 Warn 继续跑」。开发环境不做任何限制（保留占位密钥，便于本地起服务）。
 //
 // 由 cmd/server/main.go 调用后 os.Exit(1)，保持本函数可测（不在此处退出进程）。
@@ -497,7 +497,7 @@ func envStr(key, def string) string {
 	return def
 }
 
-// DefaultWorkerID 缺省 worker 标识：主机名（审计 P1-8）。worker 包组装 Pipeline 时复用本函数，
+// DefaultWorkerID 缺省 worker 标识：主机名。worker 包组装 Pipeline 时复用本函数，
 // 保证「缺省值」只有一处定义。
 // 取不到主机名时回落固定值并告警——不可留空，否则重启恢复会退化为清理 worker_id IS NULL 的分支，
 // 把所有「刚入队尚未被消费」的任务一并置失败。

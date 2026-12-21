@@ -2,10 +2,10 @@
 # Woodpecker 裸机/VM 首次安装（Linux + systemd）。
 #
 # 用法（root 或 sudo）：
-#   sudo bash install.sh [--repo /path/to/woodpecker] [--install-dir /opt/woodpecker] [--data-dir /data/woodpecker]
+# sudo bash install.sh [--repo /path/to/woodpecker] [--install-dir /opt/woodpecker] [--data-dir /data/woodpecker]
 #
 # 流程：依赖检查 → 构建单二进制（内嵌前端）→ 系统用户/目录 → .env 就绪检查 →
-#       systemd 注册 → 启动 → 健康检查。
+# systemd 注册 → 启动 → 健康检查。
 # PostgreSQL/pgvector 与 Redis 需自行就绪（本机或远程），本脚本只校验连通性不代装。
 set -euo pipefail
 
@@ -20,7 +20,7 @@ while [[ $# -gt 0 ]]; do
     --repo)       REPO_DIR="$2"; shift 2 ;;
     --install-dir) INSTALL_DIR="$2"; shift 2 ;;
     --data-dir)   DATA_DIR="$2"; shift 2 ;;
-    *) echo "未知参数: $1"; exit 2 ;;
+    *) echo "未知参数: $1"; exit 2 ，
   esac
 done
 

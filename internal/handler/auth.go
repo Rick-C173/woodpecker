@@ -8,7 +8,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// AuthHandler 认证端点（FR-01）。
+// AuthHandler 认证端点。
 type AuthHandler struct {
 	svc *service.AuthService
 }
@@ -28,8 +28,8 @@ type loginReq struct {
 //	@Description	连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /api/v1/healthz 外所有接口返回 403 AUTH_07。
 //	@Description
 //	@Description	权限：公开。
-//	@Tags		auth
-//	@Accept		json
+//	@Tags auth
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body	loginReq	true	"登录凭证"
 //	@Success	200	{object}	service.AuthResult
@@ -63,8 +63,8 @@ type registerReq struct {
 //	@Description	错误：403 AUTH_005 自助注册未开放；409 USER_001 用户名已存在；422 AUTH_006 密码不符合规则（至少 8 位）。
 //	@Description
 //	@Description	权限：公开（设置开启时）。
-//	@Tags		auth
-//	@Accept		json
+//	@Tags auth
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body	registerReq	true	"用户名与密码"
 //	@Success	201	{object}	service.AuthResult	"注册成功，直接返回登录态"
@@ -101,8 +101,8 @@ type changePasswordReq struct {
 //	@Description	错误：401 原密码错误（AUTH_001）；422 AUTH_006 新密码不符合规则（至少 8 位）。
 //	@Description
 //	@Description	权限：登录。
-//	@Tags		auth
-//	@Accept		json
+//	@Tags auth
+//	@Accept json
 //	@Produce	json
 //	@Security	ApiKeyAuth
 //	@Param		body	body	changePasswordReq	true	"原密码与新密码"

@@ -29,7 +29,7 @@ func (f *fakeKBLookup) GetMemberRole(_ context.Context, kbID, userID int64) (int
 	return 0, repo.ErrNotFound
 }
 
-// GetVisibility 未登记的库视为私有（FR-17：默认值语义）。
+// GetVisibility 未登记的库视为私有（默认值语义）。
 func (f *fakeKBLookup) GetVisibility(_ context.Context, kbID int64) (int16, error) {
 	if f.err != nil {
 		return 0, f.err
@@ -40,7 +40,7 @@ func (f *fakeKBLookup) GetVisibility(_ context.Context, kbID int64) (int16, erro
 	return model.KBVisibilityPrivate, nil
 }
 
-// GetEffectiveRole FR-18：测试替身直接返回 GetMemberRole 语义（单测不覆盖组合并，见 IT）。
+// GetEffectiveRole：测试替身直接返回 GetMemberRole 语义（单测不覆盖组合并，见 IT）。
 func (f *fakeKBLookup) GetEffectiveRole(ctx context.Context, kbID, userID int64) (int16, error) {
 	return f.GetMemberRole(ctx, kbID, userID)
 }
@@ -94,13 +94,13 @@ func TestKBAccess(t *testing.T) {
 	assert.Equal(t, 404, w.Code)
 	assert.NotContains(t, w.Body.String(), "kb_name")
 
-	// FR-17：全员可见库非成员 → 放行且等效 member 只读
+	// 全员可见库非成员 → 放行且等效 member 只读
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/kbs/2", nil))
 	assert.Equal(t, 200, w.Code)
 	assert.JSONEq(t, `{"kb":2,"role":3}`, w.Body.String())
 
-	// FR-17：org 库非成员不可获得成员管理权（KBMemberManager 拦截 member 角色）
+	// org 库非成员不可获得成员管理权（KBMemberManager 拦截 member 角色）
 	gin.SetMode(gin.TestMode)
 	mr := gin.New()
 	mr.Use(func(c *gin.Context) {
@@ -147,7 +147,7 @@ func TestKBAccess(t *testing.T) {
 	assert.Equal(t, 500, w.Code)
 }
 
-// TestKBRoleMatrix 四角色 × 编辑者/管理者门槛（R6 矩阵核心行）。
+// TestKBRoleMatrix 四角色 × 编辑者/管理者门槛（矩阵核心行）。
 func TestKBRoleMatrix(t *testing.T) {
 	cases := []struct {
 		name   string

@@ -227,7 +227,7 @@ func TestPipelineRetryThenFinalFail(t *testing.T) {
 	require.NoError(t, e.docs.SaveDocument(ctx, d))
 	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
 
-	// 三次失败 → 三次重排（R3）
+	// 三次失败 → 三次重排
 	require.NoError(t, e.pipeline.Process(ctx, task.ID))
 	require.NoError(t, e.pipeline.Process(ctx, task.ID))
 	require.NoError(t, e.pipeline.Process(ctx, task.ID))
@@ -352,7 +352,7 @@ func TestPipelineRecoverStartup(t *testing.T) {
 	queued := e.docs.SeedTask(proc.ID, model.TaskTypeFull)
 	queued.Status = model.TaskStatusRunning
 	require.NoError(t, e.docs.SaveTask(ctx, queued))
-	// 崩溃发生在 1 小时前：心跳/开始时间远早于僵尸阈值（验收回归 8-1 的时间兜底依据）
+	// 崩溃发生在 1 小时前：心跳/开始时间远早于僵尸阈值（时间兜底依据）
 	e.docs.BackdateTask(queued.ID, time.Hour)
 
 	e.pipeline.RecoverStartup(ctx, e.docs)
@@ -360,10 +360,10 @@ func TestPipelineRecoverStartup(t *testing.T) {
 	assert.Equal(t, model.TaskStatusFailed, e.docs.TaskByID(queued.ID).Status, "遗留任务置失败")
 }
 
-// ---- 增量同步三态（P0-1 回归，替身已改为真实内存实现）----
+// ---- 增量同步三态（回归，替身已改为真实内存实现）----
 //
 // 这三条用例在 FakeDocRepo.ReplaceDocumentChunks / DeleteChunksByFile 为「空实现」时
-// 原理上测不出缺陷（审计 §3.4 第 1 条），因此与替身改造同批提交。
+// 原理上测不出缺陷（第 1 条），因此与替身改造同批提交。
 
 // seedSyncDoc 落地 files 到上传目录并建一个上传文档（不进数据库，走 FakeDocRepo）。
 func (e *pipeEnv) seedSyncDoc(t *testing.T, files map[string]string) *model.Document {

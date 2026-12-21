@@ -288,7 +288,7 @@ type rerankRequest struct {
 }
 
 // rerankTopN 重排请求的 top_n：默认取候选文档数（全量打分），
-// 模型条目 params.top_n 存在时透传该值（审计 P1-14 同一 params 契约）。
+// 模型条目 params.top_n 存在时透传该值（同一 params 契约）。
 func rerankTopN(params string, docs int) int {
 	if n, ok := paramInt(params, "top_n"); ok && n > 0 {
 		return n

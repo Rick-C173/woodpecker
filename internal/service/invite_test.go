@@ -18,7 +18,7 @@ import (
 	"woodpecker/internal/testutil"
 )
 
-// ---- 测试替身（FR-16）----
+// ---- 测试替身----
 
 type fakeInviteRepo struct {
 	mu      sync.Mutex
@@ -264,7 +264,7 @@ func newInviteEnv(t *testing.T) *inviteEnv {
 	require.NoError(t, store.Set(context.Background(), "email_smtp", []byte(
 		`{"host":"smtp.test","port":587,"from":"noreply@test.com","base_url":"https://wp.test"}`), 0))
 	svc := service.NewInviteService(invites, base.Users, sender, smtpStore, "https://wp.test", base.AuditSvc)
-	base.AuthSvc.SetInvites(invites) // 持邀注册（FR-16）
+	base.AuthSvc.SetInvites(invites) // 持邀注册
 	return &inviteEnv{TestEnv: base, invites: invites, sender: sender, store: store, svc: svc}
 }
 
@@ -443,7 +443,7 @@ func (e *inviteEnv) rootID(t *testing.T) int64 {
 	return u.ID
 }
 
-// ---- 创建邀请（FR-16）----
+// ---- 创建邀请----
 
 func TestInviteCreateBatchDedupeAndDegrade(t *testing.T) {
 	e := notConfiguredEnv(t)
@@ -558,7 +558,7 @@ func TestInviteResendAndRevokeState(t *testing.T) {
 	assert.Equal(t, service.CodeInviteUsed, svcErr(t, err).Code)
 }
 
-// ---- 持邀注册（FR-16）----
+// ---- 持邀注册----
 
 func TestAuthRegisterInvited(t *testing.T) {
 	e := notConfiguredEnv(t)
@@ -597,7 +597,7 @@ func TestAuthRegisterInvited(t *testing.T) {
 	assert.Equal(t, service.CodePasswordWeak, svcErr(t, err).Code)
 }
 
-// ---- 登录支持邮箱（FR-16）----
+// ---- 登录支持邮箱----
 
 func TestLoginByEmail(t *testing.T) {
 	e := notConfiguredEnv(t)

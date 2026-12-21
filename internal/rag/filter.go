@@ -1,5 +1,5 @@
-// Package rag 摄取管道纯逻辑：格式过滤（R1/R1b）、切块（R1 三策略）、拉取解析。
-// 上游文档：PRD §6 共享规则、技术选型 §6.2。
+// Package rag 摄取管道纯逻辑：格式过滤、切块（三策略）、拉取解析。
+// 上游文档： 共享规则、。
 package rag
 
 import (
@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// supportedExts R1 支持格式清单（按扩展名识别）：
+// supportedExts 支持格式清单（按扩展名识别）：
 // Markdown、纯文本、常见代码/配置源文件。不在清单内：上传拒绝、仓库/网页静默跳过。
 var supportedExts = map[string]bool{
 	".md": true, ".markdown": true, ".txt": true,
@@ -20,7 +20,7 @@ var supportedExts = map[string]bool{
 	".css": true, ".proto": true, ".graphql": true, ".dockerfile": true, ".makefile": true,
 }
 
-// IsSupportedExt R1：扩展名是否受支持（小写比较；Dockerfile/Makefile 等无扩展名特判）。
+// IsSupportedExt：扩展名是否受支持（小写比较；Dockerfile/Makefile 等无扩展名特判）。
 func IsSupportedExt(p string) bool {
 	base := strings.ToLower(path.Base(p))
 	if base == "dockerfile" || base == "makefile" || base == "gnumakefile" {
@@ -29,12 +29,12 @@ func IsSupportedExt(p string) bool {
 	return supportedExts[strings.ToLower(path.Ext(p))]
 }
 
-// defaultExcludeRules R1b 默认敏感文件排除清单（glob，路径匹配用 /）。
+// defaultExcludeRules 默认敏感文件排除清单（glob，路径匹配用 /）。
 var defaultExcludeRules = []string{
 	".env*", "*.pem", "*.key", "id_rsa*", "credentials*", "*secret*", "*.p12", "secrets/",
 }
 
-// ExclusionRules R1b 排除规则（settings 键 exclusion_rules 可由管理员覆盖）。
+// ExclusionRules 排除规则（settings 键 exclusion_rules 可由管理员覆盖）。
 type ExclusionRules struct {
 	Patterns []string `json:"patterns"`
 }
@@ -60,9 +60,9 @@ func DefaultExcludeRules() []string {
 }
 
 // IsExcluded 判断相对路径是否命中排除规则：
-//   - 形如 secrets/ 的目录规则匹配该路径的任意层目录；
-//   - 其余 glob 与完整路径及文件名匹配（.env* 这类点前缀规则只命中文件名）；
-//   - 文档自身 ignore_rules（用户配置）与 R1b 清单取并集。
+// - 形如 secrets/ 的目录规则匹配该路径的任意层目录；
+// - 其余 glob 与完整路径及文件名匹配（.env* 这类点前缀规则只命中文件名）；
+// - 文档自身 ignore_rules（用户配置）与 清单取并集。
 func IsExcluded(relPath string, userRules []string, exclusion ExclusionRules) bool {
 	relPath = strings.ReplaceAll(relPath, "\\", "/")
 	relPath = strings.TrimPrefix(relPath, "./")
@@ -95,7 +95,7 @@ func matchGlob(s, pattern string) bool {
 	if strings.Contains(pattern, "/") {
 		return globMatch(s, pattern)
 	}
-	// 任意目录层下的文件名匹配：/a/b.env 命中 .env*
+	// 任意目录层下的文件名匹配：a/b.env 命中 .env*
 	for i := 0; i < len(s); i++ {
 		if s[i] == '/' && globMatch(s[i+1:], pattern) {
 			return true

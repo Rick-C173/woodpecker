@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 上传请求体超过硬上限 → 413，且在 multipart 解析阶段就被 MaxBytesReader 截断（P2-28）。
+// 上传请求体超过硬上限 → 413，且在 multipart 解析阶段就被 MaxBytesReader 截断。
 func TestUploadRejectsOversizedBody(t *testing.T) {
 	old := uploadBodyLimit
 	uploadBodyLimit = 1024

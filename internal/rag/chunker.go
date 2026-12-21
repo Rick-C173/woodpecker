@@ -5,7 +5,7 @@ import (
 	"unicode/utf8"
 )
 
-// 切块参数（技术选型 §6.2；M5 调参后可调整）。
+// 切块参数（调参后可调整）。
 const (
 	maxChunkRunes  = 800 // 单块上限（rune）
 	minChunkRunes  = 80  // 小于该值的段落并入相邻块

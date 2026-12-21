@@ -1,5 +1,5 @@
 /**
- * Toaster（sonner）—— 对齐本项目的主题系统（架构 §5.4）：
+ * Toaster（sonner）—— 对齐本项目的主题系统：
  * 不用 next-themes，改读自定义 ThemeProvider 的解析结果（light/dark）。
  * toast 用于操作失败提示（错误码文案见 lib/errors.ts）。
  */

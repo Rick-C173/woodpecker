@@ -1,5 +1,5 @@
 /**
- * 文档状态轮询（架构 §4.4）：函数式 refetchInterval，3s 周期，数据驱动自动启停。
+ * 文档状态轮询：函数式 refetchInterval，3s 周期，数据驱动自动启停。
  * pending 与 processing 都算活跃态；全部终态（ready/failed）自动停止。
  * 纯函数实现（不耦合 React），供列表与详情查询共用 + 单测。
  */

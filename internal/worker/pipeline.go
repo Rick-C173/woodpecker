@@ -1,5 +1,5 @@
-// Package worker asynq 摄取任务：拉取（R1/R1b/R2）→ 切块 → 批量向量化 → 写 chunks。
-// 重试由本包自管理（R3：≤3 次间隔递增），asynq 层关闭自动重试。
+// Package worker asynq 摄取任务：拉取→ 切块 → 批量向量化 → 写 chunks。
+// 重试由本包自管理（≤3 次间隔递增），asynq 层关闭自动重试。
 package worker
 
 import (
@@ -63,7 +63,7 @@ type DocStore interface {
 	ClaimQueuedTask(ctx context.Context, taskID int64, workerID string, startedAt time.Time) (bool, error)
 	GetDocumentByID(ctx context.Context, id int64) (*model.Document, error)
 	ListFiles(ctx context.Context, documentID int64) ([]model.DocumentFile, error)
-	// 带 fencing 的写入（审查 #1/#5 补强）：事务内校验任务仍 running 才写，
+	// 带 fencing 的写入：事务内校验任务仍 running 才写，
 	// 任务被 sweeper 回收后拒绝落库，避免与新任务并发写同一文档。
 	IsTaskRunning(ctx context.Context, taskID int64) (bool, error)
 	ReplaceFileChunksIfTaskRunning(ctx context.Context, taskID, documentID int64, filePath string, file *model.DocumentFile, chunks []model.Chunk) (bool, error)
@@ -74,10 +74,10 @@ type DocStore interface {
 	UpdateDocumentIfTaskRunning(ctx context.Context, taskID, documentID int64, updates map[string]any) (bool, error)
 	// FinishTaskIfRunning 原子收尾任务终态与文档终态。
 	FinishTaskIfRunning(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error)
-	// HeartbeatTask 刷新运行中任务的心跳时刻（验收回归 8-1：跨实例僵尸任务的时间兜底依据）。
+	// HeartbeatTask 刷新运行中任务的心跳时刻（跨实例僵尸任务的时间兜底依据）。
 	HeartbeatTask(ctx context.Context, taskID int64) error
 	// TransitionTaskIfRunning 带守卫的状态流转：仅当任务仍为 running 时应用 updates
-	// （审查 #1：任务被 sweeper 回收后，原 worker 的收尾不得覆写其失败判定）。
+	// （任务被 sweeper 回收后，原 worker 的收尾不得覆写其失败判定）。
 	TransitionTaskIfRunning(ctx context.Context, taskID int64, updates map[string]any) (bool, error)
 	// FailStaleTasks 周期性僵尸回收：只按心跳时间判定，**不带归属条件**（否则会杀掉本实例
 	// 正在处理的任务）。返回任务数与被波及文档 ID。
@@ -90,11 +90,11 @@ type DocStore interface {
 }
 
 // FailZombieStore 启动恢复所需操作（repo.DocumentRepo 满足）。
-// 两个方法都按 worker 限定范围：多实例部署下不得全库 UPDATE（审计 P1-8）。
+// 两个方法都按 worker 限定范围：多实例部署下不得全库 UPDATE。
 type FailZombieStore interface {
 	// FailZombieTasks 置失败本实例遗留的运行中任务，以及心跳超过 timeoutMinutes 未更新的运行中任务；
 	// 排队任务（status=1）无论归属如何都不动（asynq 会重投）。返回任务数与被波及文档 ID。
-	// timeoutMinutes 为心跳超时阈值（验收回归 8-1：WORKER_ID 跨重启变化时按归属匹配不到，靠时间兜底）。
+	// timeoutMinutes 为心跳超时阈值（WORKER_ID 跨重启变化时按归属匹配不到，靠时间兜底）。
 	FailZombieTasks(ctx context.Context, workerID string, timeoutMinutes int) (int64, []int64, error)
 	// FailProcessingDocs 只把给定文档（本实例刚失败任务对应的）置失败。
 	FailProcessingDocs(ctx context.Context, docIDs []int64) (int64, error)
@@ -160,7 +160,7 @@ func NewPipeline(docs DocStore, settings SettingGetter, cipher CredentialCipher,
 	}
 }
 
-// SetZombieTimeoutMinutes 设置僵尸任务心跳超时阈值（分钟，验收回归 8-1）。
+// SetZombieTimeoutMinutes 设置僵尸任务心跳超时阈值（分钟）。
 // <=0 忽略，保持缺省值——阈值配成 0 会让「任何心跳都算超时」，把活任务当僵尸杀掉。
 func (p *Pipeline) SetZombieTimeoutMinutes(minutes int) {
 	if minutes > 0 {
@@ -168,7 +168,7 @@ func (p *Pipeline) SetZombieTimeoutMinutes(minutes int) {
 	}
 }
 
-// SetZombieSweepMinutes 设置周期性僵尸回收间隔（分钟，验收回归 8-1 补强）。
+// SetZombieSweepMinutes 设置周期性僵尸回收间隔（分钟）。
 // 缺省 2 分钟；<=0 关闭 sweeper（RunSweeper 立即返回），此时心跳超时的僵尸任务只能靠
 // worker 重启时的 RecoverStartup 回收——Pod 秒级重建 + 长期不重启的场景会再次卡死，慎用。
 func (p *Pipeline) SetZombieSweepMinutes(minutes int) {
@@ -193,7 +193,7 @@ func (p *Pipeline) SetUploadDir(dir string) {
 // SetBlobStore 替换上传暂存存储（阶段三-8：Local/S3 等后端注入；nil 恢复直读 uploadDir）。
 func (p *Pipeline) SetBlobStore(b blobstore.Store) { p.blobs = b }
 
-// SetWorkerID 设置本实例标识（配置 WORKER_ID，缺省主机名；审计 P1-8）。
+// SetWorkerID 设置本实例标识（配置 WORKER_ID，缺省主机名）。
 // 空值忽略，保持缺省值——留空会让重启恢复退化为清理 worker_id IS NULL 的分支，误杀刚入队的任务。
 func (p *Pipeline) SetWorkerID(id string) {
 	if id = strings.TrimSpace(id); id != "" {
@@ -239,7 +239,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		t.WorkerID = &workerID
 	}
 
-	// 心跳（验收回归 8-1）：任务进入 running 后周期性刷新 heartbeat_at，供其它实例按「时间兜底」
+	// 心跳：任务进入 running 后周期性刷新 heartbeat_at，供其它实例按「时间兜底」
 	// 判定本任务是否还活着——WORKER_ID 跨重启变化（k8s 重建 Pod → 主机名必变）时按归属匹配不到，
 	// 只能靠心跳时间识别僵尸。WithoutCancel：请求 ctx 被取消也要能落心跳；defer + WaitGroup
 	// 保证 Process 返回前心跳 goroutine 已退出，不留泄漏。
@@ -301,7 +301,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		return p.fail(ctx, t, d, err)
 	}
 
-	// ---- 完成（审查 #5：任务终态与文档终态同事务，防止僵尸回收后互相覆盖）----
+	// ---- 完成（任务终态与文档终态同事务，防止僵尸回收后互相覆盖）----
 	docUpdates := map[string]any{
 		"status":     model.DocStatusReady,
 		"stage":      nil,
@@ -341,7 +341,7 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 	if !noRetry && t.Retries < len(retryDelays) && p.queue != nil {
 		t.Retries++
 		t.Status = model.TaskStatusQueued // 重排后等待下一次投递重新进入 running
-		// 审查 #1：与 finishTask 同一守卫——任务已被 sweeper 回收（failed）时不得把它写回
+		// 与 finishTask 同一守卫——任务已被 sweeper 回收（failed）时不得把它写回
 		// queued（否则僵尸任务重新占用唯一索引、与回收判定打架）。
 		requeued, err := p.docs.TransitionTaskIfRunning(ctx, t.ID, map[string]any{
 			"status": model.TaskStatusQueued, "retries": t.Retries, "queued_at": p.now(),
@@ -362,7 +362,7 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 			return nil
 		}
 	}
-	// 审查 #5：文档失败态与任务失败态同事务落库。任务已被 sweeper 回收时两者都不写——
+	// 文档失败态与任务失败态同事务落库。任务已被 sweeper 回收时两者都不写——
 	// 否则旧 worker 会把接管方（新任务）刚写入的文档状态覆盖回 failed。
 	applied, err := p.docs.FinishTaskIfRunning(ctx, t.ID, d.ID,
 		map[string]any{"status": model.TaskStatusFailed, "finished_at": p.now(), "error": msg},
@@ -383,7 +383,7 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 	return nil
 }
 
-// finishTask 收尾任务状态（审查 #1：CAS 守卫）。
+// finishTask 收尾任务状态（CAS 守卫）。
 // 仅当任务仍为 running 时写终态——任务已被 sweeper 回收（僵尸判定）或随文档级联删除时，
 // 放弃覆写并视为终结，不返回临时错误：交给 asynq 重投只会重复失败，覆写失败态会与
 // 回收判定打架并给 retry 让出双跑窗口。

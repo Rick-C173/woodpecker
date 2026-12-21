@@ -84,7 +84,7 @@ export function LoginPage() {
     }
   });
 
-  // M13：SSO 回跳（一次性 code 兑换 / 错误提示）；先清 URL 参数防刷新重复兑换。
+  // SSO 回跳（一次性 code 兑换 / 错误提示）；先清 URL 参数防刷新重复兑换。
   // ref 兜住 React StrictMode 双执行 effect——code 一次性，重复兑换必然 AUTH_010。
   const oidcExchanged = useRef(false);
   useEffect(() => {
@@ -128,7 +128,7 @@ export function LoginPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // M13：SSO 可用性（公开 status 端点；未启用/未部署则不显示按钮）
+  // SSO 可用性（公开 status 端点；未启用/未部署则不显示按钮）
   useEffect(() => {
     void (async () => {
       try {

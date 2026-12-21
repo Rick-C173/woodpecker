@@ -86,7 +86,7 @@ h3 {
   border: 1px solid var(--border);
 }
 
-/* org=全员可见库的只读访客（FR-17）：弱化描边样式，与成员区分 */
+/* org=全员可见库的只读访客：弱化描边样式，与成员区分 */
 .badge.role-org {
   background: var(--primary-soft);
   color: var(--faint);

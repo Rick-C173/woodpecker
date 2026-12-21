@@ -147,7 +147,7 @@ func (r *KBRepo) CountDocuments(ctx context.Context, kbID int64) (int64, error) 
 	return n, err
 }
 
-// GetVisibility 库可见性（FR-17）：KBAccess 中间件判定非成员访问用。
+// GetVisibility 库可见性：KBAccess 中间件判定非成员访问用。
 func (r *KBRepo) GetVisibility(ctx context.Context, kbID int64) (int16, error) {
 	var vis int16
 	err := r.dbx(ctx).Table("knowledge_bases").Select("visibility").Where("id = ?", kbID).Scan(&vis).Error
@@ -160,7 +160,7 @@ func (r *KBRepo) GetVisibility(ctx context.Context, kbID int64) (int16, error) {
 	return vis, nil
 }
 
-// ListForUser 我可见的库（FR-02 列表页 + FR-17）：成员库 ∪ 全员可见库，附角色与文档数。
+// ListForUser 我可见的库（列表页 +）：成员库 ∪ 全员可见库，附角色与文档数。
 // role=0 表示无成员行（仅全员可见访客），由 service 层映射为 my_role=org。
 func (r *KBRepo) ListForUser(ctx context.Context, userID int64) ([]KBRow, error) {
 	const q = `
@@ -225,7 +225,7 @@ ORDER BY kb.updated_at DESC, kb.id DESC`
 }
 
 // GetMemberRole 指定用户在库内直接角色；非成员返回 ErrNotFound。
-// 注意：成员资格判定请用 GroupRepo.GetEffectiveRole（FR-18：直接 ∪ 组取最高）。
+// 注意：成员资格判定请用 GroupRepo.GetEffectiveRole（直接 ∪ 组取最高）。
 func (r *KBRepo) GetMemberRole(ctx context.Context, kbID, userID int64) (int16, error) {
 	var m model.KBMember
 	if err := r.dbx(ctx).Where("kb_id = ? AND user_id = ?", kbID, userID).First(&m).Error; err != nil {
@@ -237,7 +237,7 @@ func (r *KBRepo) GetMemberRole(ctx context.Context, kbID, userID int64) (int16, 
 	return m.Role, nil
 }
 
-// GetEffectiveRole 库内有效角色（FR-18）：
+// GetEffectiveRole 库内有效角色：
 // 直接授权(kb_members) 与组授权(kb_group_roles ∩ group_members) 的最高者（数值越小权限越高）；
 // 无任何角色 → ErrNotFound。实时查询，组员/授权变化即时生效。
 func (r *KBRepo) GetEffectiveRole(ctx context.Context, kbID, userID int64) (int16, error) {

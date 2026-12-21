@@ -1,6 +1,6 @@
 //go:build integration
 
-// 分块写入 fencing 真库集成测试（审查 #1 补强）。
+// 分块写入 fencing 真库集成测试。
 package repo
 
 import (
@@ -150,7 +150,7 @@ func TestReplaceDocumentChunksFencedByTaskStatusIT(t *testing.T) {
 }
 
 // TestUpdateDocumentFencedByTaskStatusIT 任务被回收后，僵尸 worker 不得把文档改回 processing
-// （审查 #5：否则文档永久卡死，Retry 只接受 failed、Sync 拒绝 processing）。
+// （否则文档永久卡死，Retry 只接受 failed、Sync 拒绝 processing）。
 func TestUpdateDocumentFencedByTaskStatusIT(t *testing.T) {
 	itTruncate(t)
 	ctx := context.Background()

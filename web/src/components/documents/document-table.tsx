@@ -41,9 +41,9 @@ type SortKey = 'name' | 'type' | 'status' | 'file_count' | 'updated_at';
 interface DocumentTableProps {
   kbId: number;
   documents: DocumentItem[];
-  /** 接入权限（R6 编辑者+）：同步/重试按钮 = mayIngest && can_sync/can_retry */
+  /** 接入权限（编辑者+）：同步/重试按钮 = mayIngest && can_sync/can_retry */
   mayIngest: boolean;
-  /** 管理权限（R6 管理者+）：删除/重建索引按钮 = mayManageContent && can_reindex */
+  /** 管理权限（管理者+）：删除/重建索引按钮 = mayManageContent && can_reindex */
   mayManageContent: boolean;
   /** 删除成功回调（详情页删除后导航回列表用） */
   onDeleted?: (docId: number) => void;

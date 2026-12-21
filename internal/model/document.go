@@ -9,7 +9,7 @@ const (
 	DocTypeURL    int16 = 3
 )
 
-// 文档状态机（数据库设计.md §5）：1 待处理 → 2 处理中 → 3 已就绪 / 4 失败。
+// 文档状态机（数据库设计.md）：1 待处理 → 2 处理中 → 3 已就绪 / 4 失败。
 // 禁止 4→2 直接流转；重试经 ingest_tasks 产生新任务。
 const (
 	DocStatusPending    int16 = 1
@@ -28,7 +28,7 @@ const (
 // 文件清单状态（document_files.status）。
 const (
 	FileStatusIndexed  int16 = 1
-	FileStatusExcluded int16 = 2 // R1b 命中
+	FileStatusExcluded int16 = 2 // 命中
 	FileStatusFailed   int16 = 3
 )
 
@@ -61,7 +61,7 @@ type Document struct {
 	IgnoreRules   StringArray `gorm:"column:ignore_rules;type:text[]"`
 	LastCommit    *string     `gorm:"column:last_commit;size:40"`
 	LastSyncedAt  *time.Time  `gorm:"column:last_synced_at"`
-	// M14 Git 自动同步（FR-03 增强）：auto_sync=true 时 worker 周期扫描并入队增量 sync；
+	// Git 自动同步：auto_sync=true 时 worker 周期扫描并入队增量 sync；
 	// webhook_secret 为 AES-GCM 加密的验签 token（X-Woodpecker-Token 头比对，NULL=未启用）。
 	AutoSync      bool   `gorm:"column:auto_sync"`
 	WebhookSecret []byte `gorm:"column:webhook_secret"`
@@ -95,7 +95,7 @@ func (DocumentFile) TableName() string { return "document_files" }
 // IngestTask 摄取任务（全量/增量），支持重试计数。
 //
 // WorkerID 为任务归属实例（配置 WORKER_ID，迁移 000005）：入队时为 NULL，worker 开始处理时
-// 写入自己的标识；重启恢复只清理「本实例」的残留，避免多实例互杀（审计 P1-8）。
+// 写入自己的标识；重启恢复只清理「本实例」的残留，避免多实例互杀。
 type IngestTask struct {
 	ID         int64      `gorm:"primaryKey;column:id"`
 	DocumentID int64      `gorm:"column:document_id"`
@@ -110,13 +110,13 @@ type IngestTask struct {
 	StartedAt  *time.Time `gorm:"column:started_at"`
 	FinishedAt *time.Time `gorm:"column:finished_at"`
 	// HeartbeatAt 运行中任务的心跳时刻（迁移 000007）。worker 处理期间周期性刷新，
-	// 重启恢复据此判定「归属陈旧但确实已死」的跨实例僵尸任务（验收回归 8-1）。
+	// 重启恢复据此判定「归属陈旧但确实已死」的跨实例僵尸任务。
 	HeartbeatAt *time.Time `gorm:"column:heartbeat_at"`
 }
 
 func (IngestTask) TableName() string { return "ingest_tasks" }
 
-// Chunk 文本分块（向量化入库，M5 检索使用）。
+// Chunk 文本分块（向量化入库，检索使用）。
 type Chunk struct {
 	ID          int64   `gorm:"primaryKey;column:id"`
 	DocumentID  int64   `gorm:"column:document_id"`

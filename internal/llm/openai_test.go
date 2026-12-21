@@ -125,7 +125,7 @@ func TestEmbed(t *testing.T) {
 	assert.Nil(t, vecs)
 }
 
-// TestEmbedSendsDimensions params.dimensions 透传到请求体 dimensions 字段（审计 P1-14）。
+// TestEmbedSendsDimensions params.dimensions 透传到请求体 dimensions 字段。
 func TestEmbedSendsDimensions(t *testing.T) {
 	var body map[string]any
 	ts := mockOpenAI(t, func(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +215,7 @@ func TestRerank(t *testing.T) {
 	assert.ErrorIs(t, err, llm.ErrUnavailable)
 }
 
-// TestRerankTopNFromParams params.top_n 存在时透传，否则取候选文档数（审计 P1-14）。
+// TestRerankTopNFromParams params.top_n 存在时透传，否则取候选文档数。
 func TestRerankTopNFromParams(t *testing.T) {
 	var body map[string]any
 	ts := mockOpenAI(t, func(w http.ResponseWriter, r *http.Request) {

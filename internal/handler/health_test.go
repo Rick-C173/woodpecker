@@ -51,7 +51,7 @@ func TestReadyzOK(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `"redis":"up"`)
 }
 
-// DB 挂掉必须被就绪探针发现（P2-27）：503 + SYS_001 + 依赖明细。
+// DB 挂掉必须被就绪探针发现：503 + SYS_001 + 依赖明细。
 func TestReadyzDBDown(t *testing.T) {
 	r := testRouter(pingerErr, pingerOK)
 
@@ -66,7 +66,7 @@ func TestReadyzDBDown(t *testing.T) {
 }
 
 // Redis 挂掉（asynq 队列与默认配置缓存同时失效）必须被就绪探针发现，
-// 且错误码为 SYS_002（审查 #2：SYS_001 语义是「数据库不可用」，不能混用）。
+// 且错误码为 SYS_002（SYS_001 语义是「数据库不可用」，不能混用）。
 func TestReadyzRedisDown(t *testing.T) {
 	r := testRouter(pingerOK, pingerErr)
 

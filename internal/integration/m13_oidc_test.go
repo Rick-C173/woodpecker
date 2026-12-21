@@ -1,13 +1,13 @@
 //go:build integration
 
-// M13 集成测试（FR-19 SSO / OIDC）：httptest 伪造 IdP（discovery/token/userinfo/jwks），
+// 集成测试（SSO / OIDC）：httptest 伪造 IdP（discovery/token/userinfo/jwks），
 // 驱动完整 Authorization Code 流：
-//   - OIDC 配置保存/连接测试/状态端点
-//   - JIT 建号（auth_source=oidc、普通用户）+ 审计
-//   - 组自动同步：claim 自动组自动创建、双向对齐（移出不在 claim 的自动组）
-//   - 绑定已有同邮箱账号（角色不变）
-//   - 管理员映射可选生效
-//   - 禁用账号拒绝、state 校验失败拒绝
+// - OIDC 配置保存/连接测试/状态端点
+// - JIT 建号（auth_source=oidc、普通用户）+ 审计
+// - 组自动同步：claim 自动组自动创建、双向对齐（移出不在 claim 的自动组）
+// - 绑定已有同邮箱账号（角色不变）
+// - 管理员映射可选生效
+// - 禁用账号拒绝、state 校验失败拒绝
 package integration_test
 
 import (

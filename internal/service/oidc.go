@@ -21,7 +21,7 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// OIDCUserStore 用户存取（repo.UserRepo 满足；FR-19 JIT 建号/绑定）。
+// OIDCUserStore 用户存取（repo.UserRepo 满足； JIT 建号/绑定）。
 type OIDCUserStore interface {
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
 	GetByUsername(ctx context.Context, username string) (*model.User, error)
@@ -30,7 +30,7 @@ type OIDCUserStore interface {
 	Save(ctx context.Context, u *model.User) error
 }
 
-// OIDCGroupStore 组存取（repo.GroupRepo 满足；FR-19 组自动同步）。
+// OIDCGroupStore 组存取（repo.GroupRepo 满足； 组自动同步）。
 type OIDCGroupStore interface {
 	GetByName(ctx context.Context, name string) (*model.UserGroup, error)
 	Create(ctx context.Context, g *model.UserGroup) error
@@ -40,7 +40,7 @@ type OIDCGroupStore interface {
 	ListAutoGroupsByUser(ctx context.Context, userID int64) ([]model.UserGroup, error)
 }
 
-// OIDCService 企业单点登录（FR-19）：授权 URL 构造、回调处理（JIT + 组同步）、配置管理。
+// OIDCService 企业单点登录：授权 URL 构造、回调处理（JIT + 组同步）、配置管理。
 type OIDCService struct {
 	cfg    *oidc.SettingStore
 	users  OIDCUserStore
@@ -401,7 +401,7 @@ func claimsHasAdmin(claims *oidcClaims, cfg *oidc.Config) bool {
 	return false
 }
 
-// syncGroups 组自动同步（FR-19）：双向对齐该用户的自动组（auto=true）；
+// syncGroups 组自动同步：双向对齐该用户的自动组（auto=true）；
 // claim 中的组不存在则自动建组并加入；自动组不在 claim 中则移出；手动组不碰。
 func (s *OIDCService) syncGroups(ctx context.Context, userID int64, claimGroups []string) (added, removed []string) {
 	claim := map[string]struct{}{}

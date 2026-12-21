@@ -35,31 +35,31 @@ type Deps struct {
 	UserRepo UserLookupRepo
 	Issuer   *jwt.Issuer
 
-	// M3：模型服务配置（FR-12）
+	// 模型服务配置
 	ModelCfg *ModelCfgHandler
 
-	// M4：文档与摄取（FR-03/04/05/11）
+	// 文档与摄取
 	Document *DocumentHandler
 
-	// M5：混合检索（FR-10）
+	// 混合检索
 	Search *SearchHandler
 
-	// M6：会话与问答（FR-07/08/09/14）
+	// 会话与问答
 	Chat *ChatHandler
 
-	// M7：系统设置与审计/反馈查询（FR-13 / FR-14 / FR-15）
+	// 系统设置与审计/反馈查询
 	AdminSettings *AdminSettingsHandler
 
-	// M10：邮箱邀请制注册（FR-16）
+	// 邮箱邀请制注册
 	Invite *InviteHandler
 
-	// M12：用户组与组授权（FR-18）
+	// 用户组与组授权
 	Groups *GroupHandler
 
-	// M13：企业单点登录 SSO / OIDC（FR-19）
+	// 企业单点登录 SSO / OIDC
 	OIDC *OIDCHandler
 
-	// M15：个人 API Token（FR-20）；nil=不注册路由（最小组装兼容）
+	// 个人 API Token；nil=不注册路由（最小组装兼容）
 	Tokens *APITokenHandler
 
 	// 个人资料（昵称/手机号/邮箱改绑/头像）；nil=不注册路由（最小组装兼容）
@@ -84,7 +84,7 @@ type Deps struct {
 	OnAdminKBAccess func(ctx context.Context, userID, kbID int64, method, path, ip string)
 
 	Pinger Pinger // 可选：测试注入探针；为空时由 DB 派生
-	// RedisPinger 可选：Redis（asynq 队列/默认配置缓存）探针；为空时探针视为未配置该依赖（P2-27）
+	// RedisPinger 可选：Redis（asynq 队列/默认配置缓存）探针；为空时探针视为未配置该依赖
 	RedisPinger Pinger
 	// RateLimiter 可选：登录态全局限流器（阶段三：nil=进程内 memory 缺省；生产组合根
 	// 按 RATE_LIMIT_BACKEND 注入 memory/Redis 分布式后端）。头像上传等路由级限流
@@ -197,7 +197,7 @@ func registerNoRoute(r *gin.Engine, d Deps) {
 }
 
 // userLookup Auth 中间件的用户状态查询：一次回查同时提供 token_version 比对、
-// 禁用校验与首登强制改密标记（审计 P1-4，避免每请求多一次查库）。
+// 禁用校验与首登强制改密标记（避免每请求多一次查库）。
 func userLookup(users UserLookupRepo) middleware.UserLookup {
 	return func(c *gin.Context, userID int64) (middleware.UserState, error) {
 		u, err := users.GetByID(c.Request.Context(), userID)

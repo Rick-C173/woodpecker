@@ -38,7 +38,7 @@ func probeDeps(ctx context.Context, db, redis Pinger) (dbUp, redisUp bool) {
 
 // dependencyProbe 生成探针 handler：所有依赖就绪 → 200，否则 503。
 // 响应体固定带 db/redis 两个字段（up|down），便于运维一眼定位是哪个依赖挂了；
-// 503 时仍保持统一错误信封（code/message/request_id）与依赖明细并存（审计 P2-27）。
+// 503 时仍保持统一错误信封（code/message/request_id）与依赖明细并存。
 func dependencyProbe(db, redis Pinger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		dbUp, redisUp := probeDeps(c.Request.Context(), db, redis)
@@ -49,7 +49,7 @@ func dependencyProbe(db, redis Pinger) gin.HandlerFunc {
 		}
 		code, message := httpx.CodeDBUnreachable, "数据库不可用"
 		if dbUp && !redisUp {
-			code, message = httpx.CodeRedisUnreachable, "Redis 不可用" // 审查 #2：SYS_001 语义是「数据库不可用」，勿混用
+			code, message = httpx.CodeRedisUnreachable, "Redis 不可用" // SYS_001 语义是「数据库不可用」，勿混用
 		} else if !dbUp && !redisUp {
 			message = "数据库与 Redis 均不可用"
 		}
@@ -79,7 +79,7 @@ func upDown(ok bool) string {
 //	@Description	存活探针（livenessProbe 用）。进程可服务请求即返回 {"status":"ok"}；**有意不探测** DB/Redis（依赖抖动时重启进程只会放大故障），依赖就绪判定交给 /api/v1/readyz。全部端点统一挂在 /api/v1 下，根路径不提供副本。
 //	@Description
 //	@Description	权限：公开。
-//	@Tags		infra
+//	@Tags infra
 //	@Produce	json
 //	@Success	200	{object}	object{status=string}
 //	@Router		/api/v1/healthz [get]
@@ -98,7 +98,7 @@ func Health() gin.HandlerFunc {
 //	@Description	任一依赖不可用返回 503，响应体保持统一错误信封（code/message/request_id）并附带 db/redis 明细，便于一眼定位是哪个依赖挂了。探测超时 3s。
 //	@Description
 //	@Description	权限：公开，无需认证。
-//	@Tags		infra
+//	@Tags infra
 //	@Produce	json
 //	@Success	200	{object}	object{status=string,db=string,redis=string}
 //	@Failure	503	{object}	object{status=string,code=string,message=string,request_id=string,db=string,redis=string}

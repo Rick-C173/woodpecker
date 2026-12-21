@@ -12,7 +12,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// SearchHit 混合检索单条命中（快照字段，API设计.md §5）。
+// SearchHit 混合检索单条命中（快照字段，md/API设计.md）。
 type SearchHit struct {
 	ChunkID     int64
 	DocumentID  int64
@@ -44,7 +44,7 @@ func (t SearchThresholds) maxDistance() float64 {
 	return DefaultVectorMaxDistance
 }
 
-// SearchRepo 手写检索 SQL（数据库设计.md §4：不走 GORM 条件构造）。
+// SearchRepo 手写检索 SQL（数据库设计.md：不走 GORM 条件构造）。
 type SearchRepo struct{ db *gorm.DB }
 
 func NewSearchRepo(db *gorm.DB) *SearchRepo { return &SearchRepo{db: db} }

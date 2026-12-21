@@ -13,7 +13,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// ModelCfgHandler 模型服务配置端点（FR-12，管理员）。
+// ModelCfgHandler 模型服务配置端点（管理员）。
 type ModelCfgHandler struct {
 	svc *service.ModelConfigService
 }
@@ -28,7 +28,7 @@ func NewModelCfgHandler(svc *service.ModelConfigService) *ModelCfgHandler {
 //	@Description	模型服务列表。**API Key 永不回显**，仅返回 has_key 标记；entry_count 为服务下条目数。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		model-config
+//	@Tags model-config
 //	@Produce	json
 //	@Success	200	{object}	object{items=[]service.ModelServiceItem}
 //	@Failure	403	{object}	object{code=string,message=string,request_id=string}
@@ -55,12 +55,12 @@ type createModelServiceReq struct {
 //	@Description	新建模型服务。base_url 为 OpenAI 兼容端点前缀；api_key 以 AES-GCM 加密落库、永不回显。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		model-config
-//	@Accept		json
+//	@Tags model-config
+//	@Accept json
 //	@Produce	json
-//	@Param		body	body		object{name=string,base_url=string,api_key=string}	true	"服务名称、端点与密钥"
-//	@Success	201		{object}	service.ModelServiceItem
-//	@Failure	422		{object}	object{code=string,message=string,request_id=string}
+//	@Param body	body object{name=string,base_url=string,api_key=string}	true	"服务名称、端点与密钥"
+//	@Success	201 {object}	service.ModelServiceItem
+//	@Failure	422 {object}	object{code=string,message=string,request_id=string}
 //	@Failure	403	{object}	httpx.ErrorBody	"FORBIDDEN：非管理员"
 //	@Router		/api/v1/admin/platform/model-services [post]
 //	@Security	BearerAuth
@@ -93,8 +93,8 @@ type patchModelServiceReq struct {
 //	@Description	保护规则：停用（enabled=false）仍持有默认条目的服务 → 422 MODEL_004（须先把该用途默认条目切到其他服务）。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		model-config
-//	@Accept		json
+//	@Tags model-config
+//	@Accept json
 //	@Produce	json
 //	@Param		id		path		int															true	"服务 ID"
 //	@Param		body	body		object{name=string,base_url=string,api_key=string,enabled=bool}	true	"待修改字段（均可缺省）"
@@ -130,9 +130,9 @@ func (h *ModelCfgHandler) UpdateService(c *gin.Context) {
 //	@Description	保护规则：服务下仍有条目 → 409 MODEL_003（须先删除全部条目）。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		model-config
+//	@Tags model-config
 //	@Produce	json
-//	@Param		id	path		int	true	"服务 ID"
+//	@Param id	path int	true	"服务 ID"
 //	@Success	200	{object}	object{message=string}
 //	@Failure	404	{object}	object{code=string,message=string,request_id=string}
 //	@Failure	409	{object}	object{code=string,message=string,request_id=string}
@@ -158,9 +158,9 @@ func (h *ModelCfgHandler) DeleteService(c *gin.Context) {
 //	@Description	连通性测试：逐个用途（chat/embedding/rerank）发一次最小请求，响应仅包含该服务已配置的用途，值为 "ok" 或 "err: <原因>"。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		model-config
+//	@Tags model-config
 //	@Produce	json
-//	@Param		id	path		int	true	"服务 ID"
+//	@Param id	path int	true	"服务 ID"
 //	@Success	200	{object}	object{chat=string,embedding=string,rerank=string}
 //	@Failure	404	{object}	object{code=string,message=string,request_id=string}
 //	@Router		/api/v1/admin/platform/model-services/{id}/test [post]
@@ -185,7 +185,7 @@ func (h *ModelCfgHandler) TestConnection(c *gin.Context) {
 //	@Description	模型条目列表。purpose 取值 chat|embedding|rerank，缺省=全部；service_id 按服务筛选。is_default 表示该用途唯一默认条目。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		model-config
+//	@Tags model-config
 //	@Produce	json
 //	@Param		service_id	query		int		false	"按服务筛选"
 //	@Param		purpose		query		string	false	"按用途筛选：chat|embedding|rerank"
@@ -226,8 +226,8 @@ type createModelEntryReq struct {
 //	@Description	支持不同维度的 embedding 模型；建议在 params.dimensions 显式声明实际输出维度（1～16000），未声明时以首批返回向量长度为准并校验整批一致。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		model-config
-//	@Accept		json
+//	@Tags model-config
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body	createModelEntryReq	true	"条目定义"
 //	@Success	201		{object}	service.ModelEntryItem
@@ -262,8 +262,8 @@ type patchModelEntryReq struct {
 //	@Description	修改模型条目，字段缺省不修改；is_default=true 切换该用途默认（同用途仅一条默认，原默认自动让位）。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		model-config
-//	@Accept		json
+//	@Tags model-config
+//	@Accept json
 //	@Produce	json
 //	@Param		id		path		int	true	"条目 ID"
 //	@Param		body	body		patchModelEntryReq	true	"待修改字段（均可缺省）"
@@ -304,9 +304,9 @@ func (h *ModelCfgHandler) UpdateEntry(c *gin.Context) {
 //	@Description	保护规则：默认条目不可删 → 422 MODEL_002（须先把默认切到其他条目）。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		model-config
+//	@Tags model-config
 //	@Produce	json
-//	@Param		id	path		int	true	"条目 ID"
+//	@Param id	path int	true	"条目 ID"
 //	@Success	200	{object}	object{message=string}
 //	@Failure	404	{object}	object{code=string,message=string,request_id=string}
 //	@Failure	422	{object}	object{code=string,message=string,request_id=string}

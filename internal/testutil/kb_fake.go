@@ -21,7 +21,7 @@ type FakeKBRepo struct {
 	mu        sync.Mutex
 	kbs       map[int64]*model.KnowledgeBase
 	members   map[int64]map[int64]int16 // kb_id → user_id → role
-	effective map[int64]map[int64]int16 // FR-18 有效角色覆盖（模拟组合并结果）
+	effective map[int64]map[int64]int16 // 有效角色覆盖（模拟组合并结果）
 	docCount  map[int64]int64
 	icons     map[int64]bool
 	iconKeys  map[int64]string
@@ -224,7 +224,7 @@ func (f *FakeKBRepo) ListForUser(_ context.Context, userID int64) ([]repo.KBRow,
 		return nil, f.ErrOnList
 	}
 	var rows []repo.KBRow
-	// FR-17：成员库 ∪ 全员可见库（非成员 role=0，service 层映射 my_role=org）
+	// 成员库 ∪ 全员可见库（非成员 role=0，service 层映射 my_role=org）
 	for _, kb := range f.kbs {
 		role, isMember := f.members[kb.ID][userID]
 		if !isMember && kb.Visibility != model.KBVisibilityOrg {
@@ -288,7 +288,7 @@ func (f *FakeKBRepo) GetMemberRole(_ context.Context, kbID, userID int64) (int16
 	return role, nil
 }
 
-// EffectiveRoles 组授权合并后的有效角色覆盖（FR-18 单测用）：kb_id → user_id → role。
+// EffectiveRoles 组授权合并后的有效角色覆盖（单测用）：kb_id → user_id → role。
 // 未登记的 (kb,user) 落回直接授权（GetMemberRole 语义）。
 func (f *FakeKBRepo) GetEffectiveRole(ctx context.Context, kbID, userID int64) (int16, error) {
 	f.mu.Lock()
@@ -322,7 +322,7 @@ func (f *FakeKBRepo) SetEffectiveRole(kbID, userID int64, role int16) {
 	f.effective[kbID][userID] = role
 }
 
-// GetVisibility 库可见性（FR-17）：0 值视为私有（SeedKB 建的库未显式设置）。
+// GetVisibility 库可见性：0 值视为私有（SeedKB 建的库未显式设置）。
 func (f *FakeKBRepo) GetVisibility(_ context.Context, kbID int64) (int16, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

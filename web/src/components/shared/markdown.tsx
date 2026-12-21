@@ -1,10 +1,10 @@
 /**
- * Markdown 渲染组件（架构 §1.5）：
+ * Markdown 渲染组件：
  * - react-markdown v9 + remark-gfm；表格样式对齐站内卡片；外链新窗口。
  * - shiki fine-grained bundle（createHighlighterCore + JS 正则引擎，无 WASM），
  *   白名单语言静态注册（go/ts/tsx/js/py/java/sql/yaml/json/bash/md/css/html），
  *   其余语言降级纯文本 pre；明暗两套主题（github-light/dark），随 html[data-theme]
- *   经 CSS 变量切换（不随 5 套配色联动，§5.4 第 6 条）。
+ *   经 CSS 变量切换（不随 5 套配色联动，第 6 条）。
  * - 流式期间（streaming=true）代码块不高亮（纯 pre），done 后整段一次性高亮。
  * - 行内 [n] 引用编号渲染为可点击徽标（onCite 打开引用抽屉）。
  * - shiki 输出经 codeToHtml 生成、代码文本已转义，为标准受信管道（dangerouslySetInnerHTML
@@ -26,7 +26,7 @@ import type { HighlighterCore } from 'shiki/core';
 import { splitInlineCitations, splitPathLinks, type PathLink } from '@/lib/chat-events';
 import { cn } from '@/lib/utils';
 
-/** 高亮白名单（PRD R1 全部支持格式 + 前端常用；其余语言降级纯文本）。 */
+/** 高亮白名单（全部支持格式 + 前端常用；其余语言降级纯文本）。 */
 const WHITELIST_LANGS = new Set([
   'go',
   'typescript',
@@ -242,7 +242,7 @@ function decorateInlineCitations(
 
 export interface MarkdownProps {
   content: string;
-  /** 流式期间：代码块纯 pre 不高亮（§1.5 增量渲染策略） */
+  /** 流式期间：代码块纯 pre 不高亮（增量渲染策略） */
   streaming?: boolean;
   /** 行内 [n] 引用徽标点击回调（未传则不渲染徽标） */
   onCite?: (seq: number) => void;

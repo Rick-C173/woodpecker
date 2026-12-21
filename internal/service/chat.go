@@ -16,8 +16,8 @@ import (
 const (
 	chatMaxContentLen = 4000 // 提问长度上限（rune）
 	chatHistoryTurns  = 8    // 多轮上下文携带的最近消息数
-	chatTopN          = 5    // 引用上限（PRD R5）
-	titleMaxRunes     = 50   // 会话标题截断（FR-09 首条提问摘要）
+	chatTopN          = 5    // 引用上限
+	titleMaxRunes     = 50   // 会话标题截断（首条提问摘要）
 	chatMaxAttempts   = 2    // 回答生成次数上限（引用编号越界时重试一次）
 
 	recentConvDefaultLimit = 10 // 最近会话默认条数
@@ -226,7 +226,7 @@ func (s *ChatService) resolveChatConfig(
 	return s.resolver.GetDefault(ctx, model.ModelPurposeChat)
 }
 
-// canAccess 会话访问规则（API设计.md §3.7）：非成员 404（不泄露库名）→ 他人会话 404 → 管理员放行。
+// canAccess 会话访问规则（md/API设计.md）：非成员 404（不泄露库名）→ 他人会话 404 → 管理员放行。
 func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdmin bool) (*model.Conversation, error) {
 	c, err := s.store.GetConversationByID(ctx, convID)
 	if err != nil {
@@ -259,7 +259,7 @@ func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdm
 	return c, nil
 }
 
-// CreateConversation 新建会话（FR-09）。
+// CreateConversation 新建会话。
 func (s *ChatService) CreateConversation(ctx context.Context, kbID, userID int64) (*ConversationItem, error) {
 	c := &model.Conversation{KBID: kbID, UserID: userID, CreatedAt: s.now(), UpdatedAt: s.now()}
 	if err := s.store.CreateConversation(ctx, c); err != nil {
@@ -268,7 +268,7 @@ func (s *ChatService) CreateConversation(ctx context.Context, kbID, userID int64
 	return &ConversationItem{ID: c.ID, KBID: kbID, Title: "", UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339)}, nil
 }
 
-// ListMine 我的会话列表（FR-09）。
+// ListMine 我的会话列表。
 func (s *ChatService) ListMine(ctx context.Context, kbID, userID int64) ([]ConversationItem, error) {
 	rows, err := s.store.ListMine(ctx, kbID, userID)
 	if err != nil {

@@ -1,5 +1,5 @@
 /**
- * 路由表 + 守卫（架构 §3）。react-router v7 data router，不用 loader/action——
+ * 路由表 + 守卫。react-router v7 data router，不用 loader/action——
  * 数据获取全部归 TanStack Query；守卫用「路由包装组件 + <Navigate replace>」。
  *
  * 守卫流程：有 token? → 无 → /login?from=当前路径；must_change_password → /change-password

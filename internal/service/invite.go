@@ -16,7 +16,7 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// 邀请参数（FR-16）。
+// 邀请参数。
 const (
 	inviteTokenTTL = 7 * 24 * time.Hour
 	inviteEmailMax = 255
@@ -45,7 +45,7 @@ type InviteUserLookup interface {
 	CountByUsername(ctx context.Context, username string) (int64, error)
 }
 
-// InviteService 邀请生命周期（FR-16）：创建/发送/列表/重发/撤销/校验。
+// InviteService 邀请生命周期：创建/发送/列表/重发/撤销/校验。
 // 持邀注册（创建用户）在 AuthService.RegisterInvited。
 type InviteService struct {
 	invites InviteRepo

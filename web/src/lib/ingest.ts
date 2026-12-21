@@ -1,5 +1,5 @@
 /**
- * 接入/上传前端预校验（PRD R1/R2）：
+ * 接入/上传前端预校验：
  * - 扩展名白名单与后端 internal/rag/filter.go supportedExts 一一对应
  * - 上传 ≤50 个文件、单文件 ≤5MB（DOC_002 拒绝在服务端逐个报，前端先拦）
  * - ignore_rules 输入解析（逗号/换行分隔 glob）
@@ -9,7 +9,7 @@
 export const MAX_UPLOAD_FILES = 50;
 export const MAX_UPLOAD_FILE_BYTES = 5 * 1024 * 1024;
 
-/** R1 支持格式清单（与 internal/rag/filter.go supportedExts 同步维护）。 */
+/** 支持格式清单（与 internal/rag/filter.go supportedExts 同步维护）。 */
 export const SUPPORTED_UPLOAD_EXTS: readonly string[] = [
   '.md', '.markdown', '.txt',
   '.go', '.py', '.java', '.js', '.ts',

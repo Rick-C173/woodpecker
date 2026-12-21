@@ -237,7 +237,7 @@ func TestLoadBannerAndLogSwitches(t *testing.T) {
 	assert.False(t, cfg.LogToFile, "非法布尔应回退默认（关）")
 }
 
-// TestEnvDefaultsAndIsProduction 运行环境读取与判定（审计 P1-5）。
+// TestEnvDefaultsAndIsProduction 运行环境读取与判定。
 func TestEnvDefaultsAndIsProduction(t *testing.T) {
 	clearEnv(t)
 	cfg := Load()

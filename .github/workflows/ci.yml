@@ -66,7 +66,7 @@ jobs:
         env:
           TEST_DSN: postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_test?sslmode=disable
 
-  # 前端：类型检查 + ESLint + 单测 + 生产构建（M8 起生效）
+  # 前端：类型检查 + ESLint + 单测 + 生产构建
   web:
     runs-on: ubuntu-latest
     defaults:

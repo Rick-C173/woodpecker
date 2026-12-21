@@ -1,6 +1,6 @@
 /**
  * 文档详情页（F4）：状态与错误信息、文件清单表（含「已排除」标记）、任务历史、
- * 操作按钮（同列表页 R6 规则）、内容预览（url 类型展示原文链接）。
+ * 操作按钮（同列表页  规则）、内容预览（url 类型展示原文链接）。
  * 处理中 → 3s 轮询；终态自动停。
  */
 
@@ -57,7 +57,7 @@ export function KbDocumentDetailPage() {
   const docIdNum = Number(docId);
 
   const query = useDocumentDetail(kbIdNum, docIdNum);
-  // 文档详情无 my_role 字段：借库详情判定操作按钮（R6：同步/重试=编辑者+，重建/删除=管理者+）
+  // 文档详情无 my_role 字段：借库详情判定操作按钮（同步/重试=编辑者+，重建/删除=管理者+）
   const kbQuery = useKbDetail(kbIdNum);
   const { mayIngest, mayManageContent } = useRole(kbQuery.data?.my_role);
 
@@ -178,7 +178,7 @@ export function KbDocumentDetailPage() {
               ) : null}
             </div>
 
-            {/* M14 Git 自动同步（git 类型 + 编辑者+）：定时拉取开关 + webhook */}
+            {/* Git 自动同步（git 类型 + 编辑者+）：定时拉取开关 + webhook */}
             {doc.type === 'git' && mayIngest ? (
               <AutoSyncSection kbId={kbIdNum} doc={doc} />
             ) : null}
@@ -296,7 +296,7 @@ function DeleteDocButton({
   );
 }
 
-/** M14 Git 自动同步区块：定时拉取开关 + webhook（token 明文仅生成时弹窗展示一次）。 */
+/** Git 自动同步区块：定时拉取开关 + webhook（token 明文仅生成时弹窗展示一次）。 */
 function AutoSyncSection({ kbId, doc }: { kbId: number; doc: DocumentDetail }) {
   const autoSyncEnabled = useFeatureFlag('auto_sync');
   const docId = doc.id as number;

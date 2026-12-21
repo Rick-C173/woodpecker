@@ -10,7 +10,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// SearchHandler 检索页（FR-10，API设计.md §3.7）。
+// SearchHandler 检索页（md/API设计.md）。
 type SearchHandler struct{ svc *service.SearchService }
 
 func NewSearchHandler(svc *service.SearchService) *SearchHandler {
@@ -26,7 +26,7 @@ func NewSearchHandler(svc *service.SearchService) *SearchHandler {
 //	@Description	total 是 rerank/阈值过滤后的当前候选集条数（不是全库命中总数）；candidate_limit=50，truncated=true 表示原始检索候选达到上限、可能还有未进入精排的内容。分页仅在候选集内进行。
 //	@Description
 //	@Description	权限：库成员。
-//	@Tags		search
+//	@Tags search
 //	@Produce	json
 //	@Success	200	{object}	service.SearchResult
 //	@Param	kb	path	integer	true	"知识库 ID"

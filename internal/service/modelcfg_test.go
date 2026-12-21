@@ -163,7 +163,7 @@ func TestMCEntryAndDefaults(t *testing.T) {
 	_, err = e.svc.GetDefault(ctx, model.ModelPurposeEmbedding)
 	assert.Equal(t, service.CodeModelNoDefault, svcErr(t, err).Code)
 
-	// 停用持有默认条目的服务 → 422 MODEL_004（审计 P1-6 / PRD FR-12）
+	// 停用持有默认条目的服务 → 422 MODEL_004
 	// 修复前这里会成功，随后全站抛 MODEL_001：问答、检索、摄取同时失效。
 	_, err = e.svc.UpdateService(ctx, 1, svcID.ID, nil, nil, nil, boolPtr(false), "")
 	assert.Equal(t, httpx.CodeModelHasDefaultEntry, svcErr(t, err).Code)

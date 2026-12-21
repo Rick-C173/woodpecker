@@ -31,7 +31,7 @@ func randomToken64() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// OIDCHandler 企业单点登录（FR-19）：公开登录流 + 管理端配置。
+// OIDCHandler 企业单点登录：公开登录流 + 管理端配置。
 type OIDCHandler struct {
 	svc *service.OIDCService
 }
@@ -44,7 +44,7 @@ func NewOIDCHandler(svc *service.OIDCService) *OIDCHandler {
 //
 //	@Summary	SSO 状态（公开）
 //	@Description	`{enabled}`，登录页据此显隐「企业账号登录」。
-//	@Tags		auth
+//	@Tags auth
 //	@Produce	json
 //	@Success	200	{object}	object{enabled=bool}
 //	@Router		/api/v1/auth/oidc/status [get]
@@ -61,7 +61,7 @@ func (h *OIDCHandler) Status(c *gin.Context) {
 //
 //	@Summary	发起 SSO（公开）
 //	@Description	state+nonce+PKCE verifier 存 HttpOnly cookie（10 分钟）；未启用 404。
-//	@Tags		auth
+//	@Tags auth
 //	@Success	302	{string}	string	"Location: IdP 授权端点"
 //	@Failure	404	{object}	httpx.ErrorBody
 //	@Router		/api/v1/auth/oidc/login [get]
@@ -91,7 +91,7 @@ func secureCookie(c *gin.Context) bool { return c.Request.TLS != nil || c.Reques
 //
 //	@Summary	IdP 回调（公开）
 //	@Description	校验 state/cookie → 换 token、JIT 建号、组同步 → 302 前端 `/?oidc=<一次性code>`；失败 302 `/?oidc_error=<原因>`。
-//	@Tags		auth
+//	@Tags auth
 //	@Success	302	{string}	string	"Location: 前端地址"
 //	@Router		/api/v1/auth/oidc/callback [get]
 func (h *OIDCHandler) Callback(c *gin.Context) {
@@ -144,10 +144,10 @@ func (h *OIDCHandler) frontendURI(c *gin.Context) string {
 
 // TokenExchange POST /api/v1/auth/oidc/token（公开）：一次性 code 换系统 JWT。
 //
-//	@Summary	SSO 登录兑换（公开，FR-19）
+//	@Summary	SSO 登录兑换（公开）
 //	@Description	`{code}` 一次性 60s；响应与密码登录同构 AuthResult。
-//	@Tags		auth
-//	@Accept		json
+//	@Tags auth
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body		object{code=string}	true	"一次性 code"
 //	@Success	200		{object}	service.AuthResult
@@ -188,7 +188,7 @@ type oidcSettingsRequest struct {
 // GetOidcSettings GET /api/v1/admin/system/oidc-settings（管理员）：密码不回显。
 //
 //	@Summary	读取 OIDC 配置（管理员）
-//	@Tags		oidc
+//	@Tags oidc
 //	@Produce	json
 //	@Success	200	{object}	object{enabled=bool,issuer=string,client_id=string,redirect_uri=string,frontend_uri=string,scopes=[]string,groups_claim=string,admin_claim=string,admin_claim_value=string,allow_missing_email_verified=bool,configured=bool}
 //	@Router		/api/v1/admin/system/oidc-settings [get]
@@ -211,8 +211,8 @@ func (h *OIDCHandler) GetOidcSettings(c *gin.Context) {
 //
 //	@Summary	保存 OIDC 配置（管理员）
 //	@Description	client_secret 空=不修改；保存记审计。
-//	@Tags		oidc
-//	@Accept		json
+//	@Tags oidc
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body	oidcSettingsRequest	true	"OIDC 配置"
 //	@Success	200		{object}	object{message=string}
@@ -247,7 +247,7 @@ func (h *OIDCHandler) PatchOidcSettings(c *gin.Context) {
 //
 //	@Summary	OIDC 连接测试（管理员）
 //	@Description	拉取 IdP 发现文档并报告可达性与关键端点。
-//	@Tags		oidc
+//	@Tags oidc
 //	@Produce	json
 //	@Success	200	{object}	object{issuer=string,authorization_endpoint=string,token_endpoint=string,userinfo_endpoint=string}
 //	@Failure	422	{object}	httpx.ErrorBody
