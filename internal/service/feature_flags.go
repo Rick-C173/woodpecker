@@ -90,20 +90,29 @@ func (s *FeatureFlagService) List(ctx context.Context) ([]FeatureFlagItem, error
 
 // Enabled 单个开关是否开启；DB 读取失败/缺行按内置默认（安全项默认关闭）。
 func (s *FeatureFlagService) Enabled(ctx context.Context, key string) bool {
-	def := defaultFeatureEnabled(key)
+	return s.EnabledMap(ctx)[key]
+}
+
+// EnabledMap 返回全部已知开关的有效值（DB 覆盖 + 内置默认），供登录用户前端消费。
+// 读取失败时整体回退内置默认，与 Enabled 的容错语义一致。
+func (s *FeatureFlagService) EnabledMap(ctx context.Context) map[string]bool {
+	out := make(map[string]bool, len(defaultFeatureFlags))
+	for _, d := range defaultFeatureFlags {
+		out[d.Key] = d.Enabled
+	}
 	if s == nil || s.store == nil {
-		return def
+		return out
 	}
 	rows, err := s.store.List(ctx)
 	if err != nil {
-		return def
+		return out
 	}
 	for _, r := range rows {
-		if r.Key == key {
-			return r.Enabled
+		if knownFeature(r.Key) {
+			out[r.Key] = r.Enabled
 		}
 	}
-	return def
+	return out
 }
 
 // Update 批量更新（仅允许已知 key），逐项记审计 feature_flag.update。
@@ -137,15 +146,6 @@ func knownFeature(key string) bool {
 	for _, d := range defaultFeatureFlags {
 		if d.Key == key {
 			return true
-		}
-	}
-	return false
-}
-
-func defaultFeatureEnabled(key string) bool {
-	for _, d := range defaultFeatureFlags {
-		if d.Key == key {
-			return d.Enabled
 		}
 	}
 	return false

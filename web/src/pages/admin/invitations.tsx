@@ -1,5 +1,5 @@
 /**
- * 邀请管理（FR-16，/admin/invitations）：
+ * 邀请管理（/admin/invitations）：
  * 批量邀请（textarea 粘贴邮箱，逗号/换行分隔）→ 逐条结果（成功/失败/降级链接复制）；
  * 邀请列表（状态徽标 + 发送状态 + 过期时间）+ 重发/撤销。
  */
@@ -42,6 +42,7 @@ function toastError(e: unknown): void {
 
 const STATUS_LABEL: Record<string, string> = {
   pending: '待接受',
+  expired: '已过期',
   accepted: '已接受',
   revoked: '已撤销',
 };
@@ -55,7 +56,9 @@ function StatusBadge({ status }: { status: string }) {
   const cls =
     status === 'accepted'
       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-      : status === 'revoked'
+      : status === 'expired'
+        ? 'bg-[var(--muted-bg)] text-[var(--warning)]'
+        : status === 'revoked'
         ? 'bg-[var(--destructive-soft)] text-[var(--destructive)]'
         : 'bg-[var(--muted-bg)] text-[var(--muted-foreground)]';
   return (
@@ -264,6 +267,7 @@ export function AdminInvitationsPage() {
             <SelectContent>
               <SelectItem value="all">全部状态</SelectItem>
               <SelectItem value="pending">待接受</SelectItem>
+              <SelectItem value="expired">已过期</SelectItem>
               <SelectItem value="accepted">已接受</SelectItem>
               <SelectItem value="revoked">已撤销</SelectItem>
             </SelectContent>
@@ -315,7 +319,7 @@ export function AdminInvitationsPage() {
                   <TableCell>{formatDateTime(inv.expires_at ?? '')}</TableCell>
                   <TableCell>{formatDateTime(inv.created_at ?? '')}</TableCell>
                   <TableCell className="text-right">
-                    {inv.status === 'pending' && (
+                    {(inv.status === 'pending' || inv.status === 'expired') && (
                       <div className="inline-flex gap-1">
                         <Button variant="outline" size="sm" onClick={() => handleResend(inv.id ?? 0)}>
                           <RotateCw className="size-3.5" aria-hidden="true" />

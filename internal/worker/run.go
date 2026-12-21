@@ -17,6 +17,7 @@ import (
 	"woodpecker/internal/metrics"
 	"woodpecker/internal/repo"
 	"woodpecker/internal/service"
+	"woodpecker/internal/wiring"
 )
 
 // Run 独立 worker 模式入口（--mode=worker|all）：自建连接与依赖后阻塞运行。
@@ -28,7 +29,9 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	sqlDB, _ := db.DB()
 	defer func() { _ = sqlDB.Close() }()
 
-	if err := database.Migrate(cfg.DatabaseURL); err != nil {
+	if err := database.MigrateWithOptions(cfg.DatabaseURL, database.Options{
+		TrustUncheckedsummed: cfg.MigrationsTrustUncheckedsummed,
+	}); err != nil {
 		return fmt.Errorf("worker 执行迁移: %w", err)
 	}
 
@@ -38,15 +41,21 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 	auditSvc := service.NewAuditService(repo.NewAuditRepo(db))
 	settings := repo.NewSettingRepo(db)
-	modelCfgSvc := service.NewModelConfigService(repo.NewModelCfgRepo(db), cipher,
-		cache.NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB), llm.NewOpenAIProvider(), auditSvc)
+	// 与 API 共用装配（wiring）：知识库级重排 / 向量覆盖两边必须一致——worker 少接这一项时，
+	// 启用了库级向量模型的知识库会被全局默认模型向量化，而检索按覆盖模型过滤，向量召回归零。
+	kvCache := cache.NewRedisCache(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+	defer func() { _ = kvCache.Close() }()
+	modelCfgSvc := wiring.ModelConfigService(db, cipher, kvCache, llm.NewOpenAIProvider(), auditSvc)
 
 	docs := repo.NewDocumentRepo(db)
 	queue := NewClient(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
 	defer func() { _ = queue.Close() }()
 
-	pipeline := NewPipeline(docs, settings, cipher, modelCfgSvc, llm.NewOpenAIProvider(), queue)
+	provider := llm.NewOpenAIProvider()
+	pipeline := NewPipeline(docs, settings, cipher, modelCfgSvc, provider, queue)
 	pipeline.SetUploadDir(cfg.UploadDir)
+	// 网页 / Git 拉取的出站策略（防 SSRF）：连接固定到校验通过的 IP
+	pipeline.SetFetchPolicy(cfg.FetchPolicy())
 	// 站内通知（P3）：摄取完成/最终失败通知文档创建人。
 	pipeline.SetNotifier(service.NewNotificationService(repo.NewNotificationRepo(db)))
 	// 上传暂存 BlobStore（阶段三-8）：统一走 Store（local 即 UPLOAD_DIR 本地目录，重复构造无害）。
@@ -58,9 +67,10 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	pipeline.SetWorkerID(cfg.WorkerID) // 审计 P1-8：重启恢复只清理本实例残留
 	// 验收回归 8-1：心跳超时阈值，覆盖「WORKER_ID 跨重启变化后按归属匹配不到」的僵尸任务。
 	pipeline.SetZombieTimeoutMinutes(cfg.WorkerZombieTimeoutMinutes)
+	pipeline.SetQueuedTimeoutMinutes(cfg.WorkerQueuedTimeoutMinutes)
 	pipeline.RecoverStartup(ctx, docs)
 
-	// 周期性僵尸回收（验收回归 8-1 补强）：覆盖「Pod 秒级重建」——崩溃后新 Pod 立刻起来时
+	// 周期性僵尸回收：覆盖「Pod 秒级重建」——崩溃后新 Pod 立刻起来时
 	// 心跳还没过期，启动恢复看不到陈旧任务；由后台循环在心跳过期后的第一个周期内回收。
 	// 跟随 worker 的 ctx 退出（Run 返回即停），不会泄漏。<=0 关闭并在日志中说明。
 	if cfg.WorkerZombieSweepMinutes <= 0 {
@@ -71,19 +81,22 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		go pipeline.RunSweeper(ctx)
 	}
 
-	// Git 定时同步扫描（M14）：周期遍历 auto_sync=true 的 git 文档并入队增量 sync
+	// Git 定时同步扫描：周期遍历 auto_sync=true 的 git 文档并入队增量 sync
 	// （内容变化由 sync 任务的 last_commit diff 判定）。<=0 关闭（webhook 触发不受影响）。
 	if cfg.GitAutoSyncMinutes <= 0 {
 		slog.Warn("GIT_AUTO_SYNC_MINUTES<=0：Git 定时同步已关闭（webhook 触发不受影响）")
 	} else {
-		docSvc := service.NewDocumentService(docs, settings, cipher, queue, auditSvc)
+		docSvc, err := wiring.DocumentService(db, cfg, cipher, queue, auditSvc)
+		if err != nil {
+			return err
+		}
 		go RunAutoSyncLoop(ctx, docSvc, cfg.GitAutoSyncMinutes)
 	}
 
 	return NewServer(cfg, pipeline).Run(ctx)
 }
 
-// RunAutoSyncLoop Git 定时同步扫描循环（M14）：每 interval 分钟调一次 DocumentService.AutoSyncAll；
+// RunAutoSyncLoop Git 定时同步扫描循环：每 interval 分钟调一次 DocumentService.AutoSyncAll；
 // 首次扫描延迟一个周期（避免启动高峰与任务恢复抢资源），跟随 ctx 退出。
 func RunAutoSyncLoop(ctx context.Context, docSvc *service.DocumentService, intervalMinutes int) {
 	interval := time.Duration(intervalMinutes) * time.Minute

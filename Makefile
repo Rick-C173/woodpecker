@@ -11,6 +11,23 @@ COVER_OUT  := coverage.out
 COVER_HTML := coverage.html
 MODE       ?= all
 
+# 构建信息：release/CI 可显式传 VERSION/COMMIT/BUILD_TIME。
+VERSION    ?= $(shell git describe --tags --always --dirty)
+COMMIT     ?= $(shell git rev-parse --short HEAD)
+ifeq ($(strip $(VERSION)),)
+VERSION := dev
+endif
+ifeq ($(strip $(COMMIT)),)
+COMMIT := unknown
+endif
+ifeq ($(OS),Windows_NT)
+BUILD_TIME ?= $(shell powershell -NoProfile -Command "[DateTime]::UtcNow.ToString('o')")
+else
+BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+endif
+BUILD_PKG  := woodpecker/internal/handler
+LDFLAGS    := -s -w -X $(BUILD_PKG).BuildVersion=$(VERSION) -X $(BUILD_PKG).BuildCommit=$(COMMIT) -X $(BUILD_PKG).BuildTime=$(BUILD_TIME)
+
 # 测试库配置：.env.test 提供 TEST_DSN（集成/探针测试专用库 woodpecker_test）。
 # shell 已设置的 TEST_DSN（如 CI 注入）优先生效；文件缺失时回退测试代码内置 DSN。
 -include .env.test
@@ -22,7 +39,7 @@ DOCS_DIR       := docs
 BACKUP_DIR     := bin/apifox-backup
 
 .DEFAULT_GOAL := help
-.PHONY: help run api worker build build-all test cover cover-html integration seed-dev seed-prod fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup docker-build docker-up docker-down monitoring-up monitoring-down clean
+.PHONY: help run api worker build build-all test cover cover-html integration seed-dev fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup docker-build docker-up docker-down monitoring-up monitoring-down clean
 
 ## ---- 帮助 ----
 help:
@@ -37,8 +54,7 @@ help:
 	@echo   make cover                     单测 + 语句覆盖率汇总
 	@echo   make cover-html                生成 coverage.html 覆盖率详情
 	@echo   make integration               集成测试(默认临时 SQLite,无需 PostgreSQL;TEST_DSN 可切 PG 对拍)
-	@echo   make seed-dev                  开发库种子数据(初始 root/root 与各角色演示账号,幂等)
-	@echo   make seed-prod                 正式库种子数据(仅初始 root/root 管理员,幂等)
+	@echo   make seed-dev                  开发库演示数据(账号/密码见 seed_dev.sql,幂等)
 	@echo   make lint                      golangci-lint run(配置见 .golangci.yml)
 	@echo   make lint-fix                  golangci-lint run --fix(含 gofmt/goimports 自动修复)
 	@echo   make fmt                       golangci-lint fmt(格式化)
@@ -77,7 +93,7 @@ worker:
 ## ---- 构建 ----
 build:
 	@-chcp 65001 >nul
-	go build -o $(BIN) $(SERVER_DIR)
+	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) $(SERVER_DIR)
 	@echo 已生成 $(BIN)
 	@-chcp 936 >nul
 
@@ -109,16 +125,13 @@ integration:
 	go test -count=1 -p 1 -tags=integration ./...
 
 ## ---- 种子数据(migrations/seed/) ----
-# 初始账号：正式环境仅 root/root 管理员；开发环境额外预置各角色演示账号(密码均 root)。
-# 脚本幂等：先跑 schema.up.sql 建表,再单事务执行种子 SQL,唯一键冲突自动跳过。
+# seed-dev 预置各角色演示账号（密码以 seed_dev.sql 注释为准），仅用于开发库。
+# 生产不提供种子账号：首次初始化走 BOOTSTRAP_MODE=env / web，兜底用 cmd/adminctl bootstrap
+#（固定的 root/root 生产种子已删除）。
+# 脚本幂等：先跑迁移，再单事务执行种子 SQL，唯一键冲突自动跳过。
 seed-dev:
 	@-chcp 65001 >nul
 	go run scripts/seed.go dev
-	@-chcp 936 >nul
-
-seed-prod:
-	@-chcp 65001 >nul
-	go run scripts/seed.go prod
 	@-chcp 936 >nul
 
 ## ---- 代码质量 ----
@@ -140,9 +153,9 @@ tidy:
 ## docker部署
 docker-build:
 	@-chcp 65001 >nul
-	docker build -t woodpecker-server:latest .
+	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t woodpecker-server:latest .
 	docker build -t woodpecker-web:latest ./web
-	@echo 已构建 woodpecker-server / woodpecker-web 镜像
+	@echo 已构建 woodpecker-server / woodpecker-web 镜像（server 版本 $(VERSION)）
 	@-chcp 936 >nul
 
 docker-up:

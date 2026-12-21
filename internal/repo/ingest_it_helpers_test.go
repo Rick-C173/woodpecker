@@ -1,6 +1,6 @@
 //go:build integration
 
-// 摄取链路的真库集成测试公共前置（P1-8 / P1-9 / P1-10）。
+// 摄取链路的真库集成测试公共前置。
 package repo
 
 import (

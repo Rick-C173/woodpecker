@@ -1,4 +1,4 @@
-// Package service 业务逻辑层：不出现 *gin.Context 与 GORM 类型，依赖以接口注入（技术选型 §8）。
+// Package service 业务逻辑层：不出现 *gin.Context 与 GORM 类型，依赖以接口注入。
 package service
 
 import (
@@ -20,7 +20,7 @@ type SettingRepo interface {
 	GetBool(ctx context.Context, key string, def bool) (bool, error)
 }
 
-// AuditService 统一审计写入器（PRD FR-15）：失败不影响业务主流程，仅记运行日志。
+// AuditService 统一审计写入器：失败不影响业务主流程，仅记运行日志。
 type AuditService struct {
 	repo AuditRepo
 	now  func() time.Time

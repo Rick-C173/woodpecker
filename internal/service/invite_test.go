@@ -18,7 +18,7 @@ import (
 	"woodpecker/internal/testutil"
 )
 
-// ---- 测试替身（FR-16）----
+// ---- 测试替身----
 
 type fakeInviteRepo struct {
 	mu      sync.Mutex
@@ -64,13 +64,14 @@ func (f *fakeInviteRepo) GetByID(_ context.Context, id int64) (*model.Invite, er
 	return nil, repo.ErrNotFound
 }
 
-// CountPendingByUsername 待接受邀请的用户名占用（P1）。
-func (f *fakeInviteRepo) CountPendingByUsername(_ context.Context, username string) (int64, error) {
+// CountPendingByUsernameExceptEmail 其他邮箱有效待接受邀请的用户名占用（P1）。
+func (f *fakeInviteRepo) CountPendingByUsernameExceptEmail(_ context.Context, username, exceptEmail string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var n int64
 	for _, m := range f.byEmail {
-		if m.Status == model.InviteStatusPending && m.Username == username {
+		if m.Status == model.InviteStatusPending && m.Username == username && m.ExpiresAt.After(time.Now()) &&
+			(exceptEmail == "" || !strings.EqualFold(m.Email, exceptEmail)) {
 			n++
 		}
 	}
@@ -83,7 +84,7 @@ func (f *fakeInviteRepo) HealthStats(_ context.Context, since time.Time) (int64,
 	defer f.mu.Unlock()
 	var pending, failed int64
 	for _, m := range f.byEmail {
-		if m.Status == model.InviteStatusPending {
+		if m.Status == model.InviteStatusPending && m.ExpiresAt.After(time.Now()) {
 			pending++
 		}
 		if m.SendStatus == model.InviteSentFailed && m.UpdatedAt.After(since) {
@@ -110,11 +111,11 @@ func (f *fakeInviteRepo) Upsert(_ context.Context, m *model.Invite) error {
 	return nil
 }
 
-func (f *fakeInviteRepo) MarkSent(_ context.Context, id int64, sendStatus int16, sendErr string) error {
+func (f *fakeInviteRepo) MarkSentIfUnchanged(_ context.Context, id int64, tokenHash string, sendStatus int16, sendErr string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, m := range f.byEmail {
-		if m.ID == id {
+		if m.ID == id && m.TokenHash == tokenHash {
 			m.SendStatus = sendStatus
 			if sendErr == "" {
 				m.SendError = nil
@@ -156,7 +157,17 @@ func (f *fakeInviteRepo) List(_ context.Context, q repo.InviteListQuery) ([]mode
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []model.Invite
+	now := time.Now()
 	for _, m := range f.byEmail {
+		if q.Expired {
+			if m.Status == model.InviteStatusPending && !m.ExpiresAt.After(now) {
+				out = append(out, *m)
+			}
+			continue
+		}
+		if q.Status != nil && *q.Status == model.InviteStatusPending && !m.ExpiresAt.After(now) {
+			continue
+		}
 		if q.Status == nil || *q.Status == m.Status {
 			out = append(out, *m)
 		}
@@ -171,12 +182,16 @@ type fakeMailSender struct {
 	sent          []fakeMailMessage // 完整记录（subject/body，验证码断言用）
 	sendErr       error
 	notConfigured bool // true 时 Configured() 返回 false（默认已配置，兼容邀请用例）
+	onSend        func()
 }
 
 // fakeMailMessage 一条已发送邮件的记录。
 type fakeMailMessage struct{ to, subject, body string }
 
 func (f *fakeMailSender) Send(_ context.Context, to, subject, body string) error {
+	if f.onSend != nil {
+		f.onSend()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.sendErr != nil {
@@ -249,7 +264,7 @@ func newInviteEnv(t *testing.T) *inviteEnv {
 	require.NoError(t, store.Set(context.Background(), "email_smtp", []byte(
 		`{"host":"smtp.test","port":587,"from":"noreply@test.com","base_url":"https://wp.test"}`), 0))
 	svc := service.NewInviteService(invites, base.Users, sender, smtpStore, "https://wp.test", base.AuditSvc)
-	base.AuthSvc.SetInvites(invites) // 持邀注册（FR-16）
+	base.AuthSvc.SetInvites(invites) // 持邀注册
 	return &inviteEnv{TestEnv: base, invites: invites, sender: sender, store: store, svc: svc}
 }
 
@@ -311,6 +326,94 @@ func TestInviteProfileRoleAndActivationLink(t *testing.T) {
 	assert.Equal(t, "13800000000", *u.Phone)
 }
 
+func TestInviteProfileValidationAndNormalization(t *testing.T) {
+	e := newInviteEnv(t)
+	send := false
+	_, err := e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"long@example.com"}, DisplayName: strings.Repeat("名", 33), SendEmail: &send,
+	}, "ip")
+	require.Error(t, err, "昵称超过 32 rune 拒绝")
+
+	_, err = e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"badphone@example.com"}, Phone: "123", SendEmail: &send,
+	}, "ip")
+	require.Error(t, err, "非法手机号拒绝")
+
+	results, err := e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"profile@example.com"}, DisplayName: "  小 新  ", Phone: "138-0000-0000", SendEmail: &send,
+	}, "ip")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	m, gerr := e.invites.GetByEmail(context.Background(), "profile@example.com")
+	require.NoError(t, gerr)
+	assert.Equal(t, "小 新", m.DisplayName)
+	assert.Equal(t, "13800000000", m.Phone)
+}
+
+func TestInviteExpiredDerivedStatusAndResend(t *testing.T) {
+	e := newInviteEnv(t)
+	send := false
+	results, err := e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"expire@example.com"}, Username: "expiredname", SendEmail: &send,
+	}, "ip")
+	require.NoError(t, err)
+	id := results[0].Invite.ID
+	m, _ := e.invites.GetByID(context.Background(), id)
+	m.ExpiresAt = time.Now().Add(-time.Hour)
+	require.NoError(t, e.invites.Upsert(context.Background(), m))
+
+	items, total, lerr := e.svc.List(context.Background(), "expired", 1, 20)
+	require.NoError(t, lerr)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, items, 1)
+	assert.Equal(t, "expired", items[0].Status)
+	_, total, _ = e.svc.List(context.Background(), "pending", 1, 20)
+	assert.Zero(t, total, "过期邀请不出现在待接受列表")
+
+	// 过期不占用用户名
+	n, cerr := e.invites.CountPendingByUsernameExceptEmail(context.Background(), "expiredname", "")
+	require.NoError(t, cerr)
+	assert.Zero(t, n)
+
+	updated, rerr := e.svc.Resend(context.Background(), 1, id, "ip")
+	require.NoError(t, rerr)
+	assert.Equal(t, "pending", updated.Status)
+	assert.NotEmpty(t, updated.ExpiresAt)
+}
+
+func TestInvitePersistedBeforeSendingMail(t *testing.T) {
+	e := newInviteEnv(t)
+	persistedAtSend := false
+	e.sender.onSend = func() {
+		n, err := e.invites.CountPendingByUsernameExceptEmail(context.Background(), "persist-before-send", "")
+		persistedAtSend = err == nil && n == 1
+	}
+	_, err := e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"persist@example.com"}, Username: "persist-before-send",
+	}, "ip")
+	require.NoError(t, err)
+	assert.True(t, persistedAtSend, "SMTP 发送时邀请必须已经落库，避免邮件发出后无 token 记录")
+}
+
+func TestInviteResendSameEmailKeepsUsernameButOtherEmailConflict(t *testing.T) {
+	e := newInviteEnv(t)
+	send := false
+	req := service.CreateRequest{
+		Emails: []string{"owner@example.com"}, Username: "sharedname", SendEmail: &send,
+	}
+	_, err := e.svc.CreateWithRequest(context.Background(), 1, req, "ip")
+	require.NoError(t, err)
+
+	// 同邮箱重复创建/重发会覆盖自己的 pending 邀请，不应被自己的用户名预占用拦截。
+	_, err = e.svc.CreateWithRequest(context.Background(), 1, req, "ip")
+	require.NoError(t, err)
+
+	_, err = e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+		Emails: []string{"other@example.com"}, Username: "sharedname", SendEmail: &send,
+	}, "ip")
+	requireSvcCode(t, err, service.CodeUserExists)
+}
+
 // TestInviteRejectsSysAdminRole 邀请不能创建后台管理员。
 func TestInviteRejectsSysAdminRole(t *testing.T) {
 	e := newInviteEnv(t)
@@ -340,7 +443,7 @@ func (e *inviteEnv) rootID(t *testing.T) int64 {
 	return u.ID
 }
 
-// ---- 创建邀请（FR-16）----
+// ---- 创建邀请----
 
 func TestInviteCreateBatchDedupeAndDegrade(t *testing.T) {
 	e := notConfiguredEnv(t)
@@ -455,7 +558,7 @@ func TestInviteResendAndRevokeState(t *testing.T) {
 	assert.Equal(t, service.CodeInviteUsed, svcErr(t, err).Code)
 }
 
-// ---- 持邀注册（FR-16）----
+// ---- 持邀注册----
 
 func TestAuthRegisterInvited(t *testing.T) {
 	e := notConfiguredEnv(t)
@@ -491,10 +594,10 @@ func TestAuthRegisterInvited(t *testing.T) {
 
 	// 弱密码 → AUTH_006
 	_, err = e.AuthSvc.RegisterInvited(context.Background(), tokenOf(res2.Link), "bob", "short", "ip")
-	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+	assert.Equal(t, service.CodePasswordWeak, svcErr(t, err).Code)
 }
 
-// ---- 登录支持邮箱（FR-16）----
+// ---- 登录支持邮箱----
 
 func TestLoginByEmail(t *testing.T) {
 	e := notConfiguredEnv(t)

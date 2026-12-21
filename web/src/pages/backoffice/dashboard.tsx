@@ -187,6 +187,14 @@ export function BackofficeDashboardPage() {
                   <span className="inline-flex items-center gap-2"><ShieldCheck className="size-4" aria-hidden /> 版本</span>
                   <span className="font-mono text-xs">{data.version}</span>
                 </li>
+                <li className="flex items-center justify-between gap-4">
+                  <span>提交</span>
+                  <span className="truncate font-mono text-xs" title={data.commit}>{data.commit || 'unknown'}</span>
+                </li>
+                <li className="flex items-center justify-between gap-4">
+                  <span>构建时间</span>
+                  <span className="text-xs">{formatDateTime(data.build_time) || data.build_time || 'unknown'}</span>
+                </li>
                 <li className="flex items-center justify-between">
                   <span>环境</span>
                   <span className="font-mono text-xs">{data.env}</span>

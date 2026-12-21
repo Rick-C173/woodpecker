@@ -20,6 +20,38 @@ func TestServiceErrorString(t *testing.T) {
 	assert.Equal(t, "X_001: msg", e.Error())
 }
 
+func TestUserCreateUniqueConflictMapped(t *testing.T) {
+	t.Run("自助注册", func(t *testing.T) {
+		env := testutil.NewTestEnv(t, nil)
+		env.AuthSvc.SetFeatureFlags(func(context.Context, string) bool { return true })
+		env.SeedUser(t, "seed", "password8", false)
+		env.Users.ErrOnCreate = &repo.UniqueConflictError{Constraint: repo.UniqueUsername}
+		_, err := env.AuthSvc.Register(context.Background(), "race", "password8", "ip")
+		assert.Equal(t, service.CodeUserExists, svcErr(t, err).Code)
+	})
+
+	t.Run("管理员创建", func(t *testing.T) {
+		env := testutil.NewTestEnv(t, nil)
+		admin := env.SeedUser(t, "root", "password8", true)
+		env.Users.ErrOnCreate = &repo.UniqueConflictError{Constraint: repo.UniqueUsername}
+		_, _, err := env.AdminSvc.Create(context.Background(), admin.ID, "race", "password8", false, "ip")
+		assert.Equal(t, service.CodeUserExists, svcErr(t, err).Code)
+	})
+
+	t.Run("邀请接受", func(t *testing.T) {
+		e := newInviteEnv(t)
+		send := false
+		results, err := e.svc.CreateWithRequest(context.Background(), 1, service.CreateRequest{
+			Emails: []string{"race@example.com"}, Username: "race", SendEmail: &send,
+		}, "ip")
+		require.NoError(t, err)
+		env := e.TestEnv
+		env.Users.ErrOnCreate = &repo.UniqueConflictError{Constraint: repo.UniqueEmail}
+		_, err = e.AuthSvc.RegisterInvited(context.Background(), tokenOf(results[0].Link), "race", "password8", "ip")
+		assert.Equal(t, service.CodeUserEmailExists, svcErr(t, err).Code)
+	})
+}
+
 func TestRepoErrorPropagation(t *testing.T) {
 	boom := errors.New("db boom")
 
@@ -48,7 +80,8 @@ func TestRepoErrorPropagation(t *testing.T) {
 	})
 
 	t.Run("Register Create 失败", func(t *testing.T) {
-		env := testutil.NewTestEnv(t, map[string]bool{"self_register_enabled": true})
+		env := testutil.NewTestEnv(t, nil)
+		env.AuthSvc.SetFeatureFlags(func(context.Context, string) bool { return true })
 		env.SeedUser(t, "seed", "password8", false)
 		env.Users.ErrOnCreate = boom
 		_, err := env.AuthSvc.Register(context.Background(), "other", "password8", "ip")

@@ -56,7 +56,7 @@ export function PlatformSettingsPage() {
       { exclusion_rules: [] },
       {
         onSuccess: () => {
-          toast.success('已恢复内置默认排除清单');
+          toast.success('已清空自定义规则，内置敏感文件保护仍生效');
           setRulesText('');
           setLoaded(false);
         },
@@ -89,7 +89,7 @@ export function PlatformSettingsPage() {
                 <div>
                   <h2 className="text-base font-semibold">摄取排除规则</h2>
                   <p className="text-xs text-[var(--muted)]">
-                    glob 模式，每行一条；命中文件不入库（如 README、锁文件）。
+                    追加 glob 规则，每行一条；.env、私钥/证书、secret 等内置敏感文件始终排除，自定义规则不能关闭这些保护。
                   </p>
                 </div>
                 <Button
@@ -97,7 +97,7 @@ export function PlatformSettingsPage() {
                   size="sm"
                   onClick={handleResetRules}
                   disabled={patchSettings.isPending}
-                  title="清空自定义规则，恢复内置默认清单"
+                  title="清空自定义规则；内置敏感文件排除仍然生效"
                 >
                   <RotateCcw aria-hidden="true" />
                   恢复默认清单
@@ -114,11 +114,11 @@ export function PlatformSettingsPage() {
               />
               {data.exclusion_rules_customized === false ? (
                 <p className="mt-2 text-xs text-[var(--faint)]">
-                  当前使用内置默认清单（未自定义）；编辑保存后即覆盖为自定义清单。
+                  当前没有追加规则；内置敏感文件排除始终生效。编辑保存只会增加自定义排除项。
                 </p>
               ) : (
                 <p className="mt-2 text-xs text-[var(--faint)]">
-                  当前为自定义清单；清空并保存（或点「恢复默认清单」）可回到内置默认。
+                  当前为追加规则；清空并保存（或点「恢复默认清单」）只移除这些追加项，不会关闭内置敏感文件保护。
                 </p>
               )}
             </section>

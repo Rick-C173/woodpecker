@@ -122,7 +122,7 @@ export function AdminUsersPage() {
       toast.error('请输入用户名');
       return;
     }
-    if (password.length > 0 && password.length < 8) {
+    if (Array.from(password).length > 0 && Array.from(password).length < 8) {
       toast.error('初始密码长度至少 8 位（留空则自动生成）');
       return;
     }

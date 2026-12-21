@@ -12,7 +12,7 @@ import (
 	"woodpecker/internal/testutil"
 )
 
-// ---- M14 Git 自动同步：定时拉取开关 / webhook 验签 / 扫描入队 ----
+// ---- Git 自动同步：定时拉取开关 / webhook 验签 / 扫描入队 ----
 
 func newAutoSyncEnv(t *testing.T) (*service.DocumentService, *testutil.FakeDocRepo, *testutil.FakeQueue) {
 	t.Helper()
@@ -122,4 +122,21 @@ func TestAutoSyncAll(t *testing.T) {
 	assert.Equal(t, 0, enqueued2)
 	assert.Equal(t, 2, skipped2)
 	assert.Len(t, queue.IDs, 1)
+}
+
+// TestAutoSyncAllDisabledByFeatureFlag 功能开关关闭时不得扫描/入队，即使文档 auto_sync=true。
+func TestAutoSyncAllDisabledByFeatureFlag(t *testing.T) {
+	svc, base, queue := newAutoSyncEnv(t)
+	ctx := context.Background()
+	doc := base.SeedDoc(1, model.DocTypeGit, model.DocStatusReady)
+	require.NoError(t, svc.SetAutoSync(ctx, 1, 1, doc.ID, true, ""))
+
+	svc.SetAutoSyncGate(func(_ context.Context, key string) bool {
+		assert.Equal(t, service.FeatureAutoSync, key)
+		return false
+	})
+	enqueued, skipped := svc.AutoSyncAll(ctx)
+	assert.Zero(t, enqueued)
+	assert.Zero(t, skipped)
+	assert.Empty(t, queue.IDs, "开关关闭时不应调用 ListAutoSyncDocs 后入队")
 }

@@ -238,7 +238,11 @@ say "前端资源：$FRONTEND_ASSET"
 say "内嵌前端并编译后端..."
 go run scripts/embed_web.go
 mkdir -p "$REPO_DIR/bin"
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -p 1 \
+VERSION="$(git -C "$REPO_DIR" describe --tags --always --dirty 2>/dev/null || echo dev)"
+COMMIT="$(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+LDFLAGS="-s -w -X woodpecker/internal/handler.BuildVersion=$VERSION -X woodpecker/internal/handler.BuildCommit=$COMMIT -X woodpecker/internal/handler.BuildTime=$BUILD_TIME"
+CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -p 1 \
   -o "$REPO_DIR/bin/woodpecker-linux-amd64" ./cmd/server
 BINARY="$REPO_DIR/bin/woodpecker-linux-amd64"
 [[ -x "$BINARY" ]] || die "构建产物不存在：$BINARY"

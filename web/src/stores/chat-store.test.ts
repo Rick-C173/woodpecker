@@ -1,5 +1,5 @@
 /**
- * chatStore 状态机转换单测（F5 验收：§4.2 状态机全路径）。
+ * chatStore 状态机转换单测（F5 验收： 状态机全路径）。
  * 纯 zustand store，直接驱动并断言状态切片。
  */
 
@@ -76,6 +76,19 @@ describe('chatStore 状态机（§4.2）', () => {
     expect(state().citations[0]?.seq).toBe(1);
   });
 
+  it('reset 帧（后端重新生成）：清空缓冲与引用，状态仍为 streaming', () => {
+    state().startStream(new AbortController());
+    state().appendDelta('上一版回答 [9]');
+    state().setCitations([{ seq: 1, source_index: 9, document_id: 1, file_path: null, line_start: null, line_end: null, heading_path: null, source_url: null, snippet: 'x' }]);
+    state().resetBuffer();
+    const s = state();
+    expect(s.buffer).toBe('');
+    expect(s.citations).toEqual([]);
+    expect(s.status).toBe('streaming');
+    state().appendDelta('重新生成的回答 [1]');
+    expect(state().buffer).toBe('重新生成的回答 [1]');
+  });
+
   it('streaming → done：记录 messageId、释放 controller', () => {
     state().startStream(new AbortController());
     state().appendDelta('完整回答');
@@ -97,6 +110,26 @@ describe('chatStore 状态机（§4.2）', () => {
     expect(s.error).toBeNull();
     expect(s.controller).toBeNull();
     expect(s.buffer).toBe('部分回答');
+  });
+
+  it('上游中途断流但部分回答已落库：markInterrupted(messageId) 记录权威消息 ID', () => {
+    state().startStream(new AbortController(), { question: '什么是 X' });
+    state().appendDelta('已生成的半截回答');
+    state().markInterrupted(9917);
+    const s = state();
+    expect(s.status).toBe('interrupted');
+    expect(s.messageId).toBe(9917);
+    expect(s.error).toBeNull();
+    expect(s.controller).toBeNull();
+    expect(s.buffer).toBe('已生成的半截回答');
+  });
+
+  it('markInterrupted() 未传 ID 时保留已有 messageId（停止生成场景）', () => {
+    state().startStream(new AbortController());
+    state().markDone(55);
+    state().startStream(new AbortController());
+    state().markInterrupted();
+    expect(state().messageId).toBeNull();
   });
 
   it('streaming → error：记录错误体、保留 buffer（部分内容 + 重试卡）', () => {

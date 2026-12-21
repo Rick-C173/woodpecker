@@ -2,12 +2,12 @@
  * 知识库详情页（F3/F4）：头部信息 + Tab（文档列表 / 成员管理[管理员或库管理者]）。
  * - 文档 tab：接入按钮（编辑者+）+ DocumentTable（3s 轮询自动启停）
  * - 成员 tab：成员列表、添加用户（user_id + role）、改角色、移除（二次确认）
- * - 非成员访问（后端 404 NOT_FOUND，R6 不可见原则）→ EmptyState「知识库不存在或无权访问」
+ * - 非成员访问（后端 404 NOT_FOUND，不可见原则）→ EmptyState「知识库不存在或无权访问」
  * 删库入口统一在列表页（输入库名确认），详情页不重复提供。
  */
 
 import { useEffect, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -59,7 +59,8 @@ import { ApiError } from '@/lib/errors';
 import { KB_ROLES, ROLE_LABELS } from '@/lib/role';
 import { pushRecentKb } from '@/lib/recent-kbs';
 import { fromNow } from '@/lib/time';
-import { useKbDetail } from '@/hooks/use-kbs';
+import { cn } from '@/lib/utils';
+import { useDeleteKb, useKbDetail, useUpdateKb } from '@/hooks/use-kbs';
 import { useRole } from '@/hooks/use-role';
 import {
   useDocumentsList,
@@ -73,12 +74,15 @@ import {
   type MemberRole,
 } from '@/hooks/use-members';
 import type { components } from '@/api/schema';
+import { useConversations } from '@/hooks/use-chat';
+
+type KBItem = components['schemas']['service.KBItem'];
 
 type KBMemberItem = components['schemas']['service.KBMemberItem'];
 
 /* ------------------------------ 成员管理 Tab ------------------------------ */
 
-/** 成员角色下拉（R6：owner=管理者 editor=编辑者 member=成员）。 */
+/** 成员角色下拉（owner=管理者 editor=编辑者 member=成员）。 */
 function RoleSelect({
   value,
   disabled,
@@ -297,7 +301,7 @@ function MembersTab({ kbId }: { kbId: number }) {
 
       <AddMemberDialog open={addOpen} onOpenChange={setAddOpen} kbId={kbId} />
 
-      {/* 组授权区块（FR-18） */}
+      {/* 组授权区块 */}
       <GroupGrantsSection kbId={kbId} />
 
       <ConfirmDialog
@@ -324,7 +328,7 @@ function MembersTab({ kbId }: { kbId: number }) {
   );
 }
 
-/* ------------------------------ 组授权区块（FR-18） ------------------------------ */
+/* ------------------------------ 组授权区块 ------------------------------ */
 
 /** 组授权：列表（组名/角色）+ 授权（组下拉 + 角色下拉）+ 变更/撤销。 */
 function GroupGrantsSection({ kbId }: { kbId: number }) {
@@ -462,7 +466,7 @@ function GroupGrantsSection({ kbId }: { kbId: number }) {
 
 /* ------------------------------ 文档列表 Tab ------------------------------ */
 
-/** 文档列表 Tab（复用 DocumentTable；接入入口按钮按 R6 控制）。 */
+/** 文档列表 Tab（复用 DocumentTable；接入入口按钮按权限控制）。 */
 function DocumentsTab({
   kbId,
   mayIngest,
@@ -534,10 +538,298 @@ function DocumentsTab({
   );
 }
 
+/* ------------------------------ 概览 Tab（v3） ------------------------------ */
+
+const DOC_STATUS_META: Record<string, { label: string; cls: string }> = {
+  ready: { label: '已就绪', cls: 'bg-[var(--success-weak)] text-[var(--success-text)]' },
+  processing: { label: '处理中', cls: 'bg-[var(--info-bg)] text-[var(--info-text)]' },
+  pending: { label: '待处理', cls: 'bg-[var(--muted-bg)] text-[var(--muted-foreground)]' },
+  failed: { label: '失败', cls: 'bg-[var(--destructive-soft)] text-[var(--destructive)]' },
+};
+
+/** 概览：快速提问 + 文档状态分布 + 最近会话；右列库信息卡。 */
+function OverviewPane({ kb, mayIngest, onWizard }: { kb: KBItem; mayIngest: boolean; onWizard: () => void }) {
+  const navigate = useNavigate();
+  const kbId = kb.id ?? 0;
+  const [q, setQ] = useState('');
+  const docs = useDocumentsList(kbId, { page: 1 });
+  const conversations = useConversations(kbId);
+  const docItems = docs.data?.items ?? [];
+  const statusCount = (s: string) => docItems.filter((d) => d.status === s).length;
+  const total = docItems.length;
+  const pct = (n: number) => (total === 0 ? 0 : Math.round((n / total) * 100));
+  const readyN = statusCount('ready');
+  const procN = statusCount('processing');
+  const pendN = statusCount('pending');
+  const failN = statusCount('failed');
+
+  return (
+    <div className="grid gap-7 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="min-w-0">
+        <section>
+          <h3 className="mb-3 text-[13px] font-bold tracking-wide text-[var(--faint)]">快速提问</h3>
+          <div className="flex gap-2">
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && q.trim()) navigate(`/chat?kb=${kbId}`, { state: { prompt: q.trim() } });
+              }}
+              placeholder={`向「${kb.name ?? ''}」提问，Enter 发送…`}
+              aria-label="向本库提问"
+              className="h-9 min-w-0 flex-1 rounded-[10px] border border-[var(--line-strong)] bg-[var(--surface)] px-3 text-sm outline-none focus:border-[var(--brand)]"
+            />
+            <Button onClick={() => q.trim() && navigate(`/chat?kb=${kbId}`, { state: { prompt: q.trim() } })}>
+              提问
+            </Button>
+          </div>
+        </section>
+
+        <section className="mt-7">
+          <h3 className="mb-3 text-[13px] font-bold tracking-wide text-[var(--faint)]">文档状态</h3>
+          <QueryBoundary
+            query={docs}
+            skeleton={<Skeleton className="h-20 w-full" />}
+            empty={
+              mayIngest ? (
+                <EmptyState
+                  icon={FolderOpen}
+                  title="还没有接入任何知识源"
+                  description="接入 Git 仓库、上传文件或接入网页后即可检索与问答。"
+                  action={{ label: '接入知识源', onClick: onWizard }}
+                />
+              ) : (
+                <p className="py-2 text-sm text-[var(--faint)]">暂无文档</p>
+              )
+            }
+          >
+            {() => (
+              <>
+                <div className="mb-3 flex flex-wrap items-center gap-2.5 text-[12.5px]">
+                  <span className={cn('badge', DOC_STATUS_META.ready.cls)}>已就绪 {readyN}</span>
+                  <span className={cn('badge', DOC_STATUS_META.processing.cls)}>处理中 {procN}</span>
+                  <span className={cn('badge', DOC_STATUS_META.pending.cls)}>待处理 {pendN}</span>
+                  <span className={cn('badge', DOC_STATUS_META.failed.cls)}>失败 {failN}</span>
+                  <div className="flex min-w-24 flex-1 overflow-hidden rounded-full bg-[var(--surface-2)]" aria-hidden="true">
+                    <i className="h-2 bg-[var(--success)]" style={{ width: `${pct(readyN)}%` }} />
+                    <i className="h-2 bg-[var(--info)]" style={{ width: `${pct(procN)}%` }} />
+                    <i className="h-2 bg-[var(--destructive)]" style={{ width: `${pct(failN)}%` }} />
+                  </div>
+                </div>
+                <div className="flex flex-col">
+                  {docItems.slice(0, 5).map((d) => {
+                    const meta = DOC_STATUS_META[d.status ?? ''] ?? DOC_STATUS_META.pending;
+                    return (
+                      <Link
+                        key={d.id}
+                        to={`/kbs/${kbId}/documents/${d.id}`}
+                        className="flex items-center gap-2.5 border-b border-[var(--border)] px-1 py-2.5 text-[13.5px] last:border-b-0 hover:bg-[var(--surface)]"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{d.name}</span>
+                        <span className={cn('badge shrink-0', meta.cls)}>{meta.label}</span>
+                        <span className="shrink-0 text-xs tabular-nums text-[var(--faint)]">
+                          {d.file_count ?? 0} 文件
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </QueryBoundary>
+        </section>
+
+        <section className="mt-7">
+          <h3 className="mb-3 text-[13px] font-bold tracking-wide text-[var(--faint)]">最近会话</h3>
+          <QueryBoundary
+            query={conversations}
+            skeleton={<Skeleton className="h-24 w-full" />}
+            empty={<p className="py-2 text-sm text-[var(--faint)]">还没有会话，提问后会出现在这里。</p>}
+          >
+            {(items) => (
+              <div className="flex flex-col">
+                {items.slice(0, 4).map((c) => (
+                  <Link
+                    key={c.id}
+                    to={`/chat/${c.id}`}
+                    className="flex items-center gap-2.5 border-b border-[var(--border)] px-1 py-2.5 text-[13.5px] last:border-b-0 hover:bg-[var(--surface)]"
+                  >
+                    <span className="min-w-0 flex-1 truncate">{c.title || '未命名对话'}</span>
+                    <span className="shrink-0 text-xs text-[var(--faint)]">{fromNow(c.updated_at)}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </QueryBoundary>
+        </section>
+      </div>
+
+      <div className="min-w-0">
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
+          <p className="flex justify-between gap-3 border-b border-dashed border-[var(--border)] py-2 text-[13px] last:border-b-0">
+            <span className="text-[var(--faint)]">可见性</span>
+            <span className="font-medium">{kb.visibility === 2 ? '全员可见（只读）' : '私有 · 仅成员'}</span>
+          </p>
+          <p className="flex justify-between gap-3 border-b border-dashed border-[var(--border)] py-2 text-[13px]">
+            <span className="text-[var(--faint)]">文档总数</span>
+            <span className="font-medium tabular-nums">{kb.document_count ?? 0}</span>
+          </p>
+          <p className="flex justify-between gap-3 border-b border-dashed border-[var(--border)] py-2 text-[13px]">
+            <span className="text-[var(--faint)]">创建于</span>
+            <span className="font-medium">{fromNow(kb.created_at) || '—'}</span>
+          </p>
+          <p className="flex justify-between gap-3 py-2 text-[13px]">
+            <span className="text-[var(--faint)]">最近更新</span>
+            <span className="font-medium">{fromNow(kb.updated_at) || '—'}</span>
+          </p>
+        </div>
+        <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
+          <p className="mb-2 flex items-center justify-between text-[13px]">
+            <span className="font-semibold">模型配置</span>
+            <span className="text-xs text-[var(--faint)]">设置 Tab 可覆盖</span>
+          </p>
+          <p className="text-[12.5px] text-[var(--muted)]">
+            未单独覆盖时，向量 / 对话 / 重排模型跟随平台全局默认。
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------ 设置 Tab（v3） ------------------------------ */
+
+/** 设置：可见性 radio 卡 + 模型覆盖（管理员）+ 危险区（删除库）。 */
+function SettingsPane({
+  kb,
+  isAdmin,
+  onDeleted,
+}: {
+  kb: KBItem;
+  isAdmin: boolean;
+  onDeleted: () => void;
+}) {
+  const kbId = kb.id ?? 0;
+  const updateKb = useUpdateKb(kbId);
+  const deleteKb = useDeleteKb();
+  const [visibility, setVisibility] = useState<'1' | '2'>(
+    String(kb.visibility ?? 1) === '2' ? '2' : '1',
+  );
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const radioCard =
+    'flex w-full cursor-pointer items-start gap-3 rounded-[10px] border bg-[var(--surface)] px-4 py-3 text-left transition-colors';
+
+  return (
+    <div className="max-w-[560px]">
+      <h3 className="mb-3 text-sm font-bold">可见性</h3>
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={visibility === '1'}
+          className={cn(radioCard, visibility === '1' ? 'border-[var(--brand)] bg-[var(--brand-soft)]' : 'border-[var(--border)] hover:border-[var(--border-strong)]')}
+          onClick={() => setVisibility('1')}
+        >
+          <span
+            className={cn(
+              'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border-[1.5px]',
+              visibility === '1' ? 'border-[var(--brand)]' : 'border-[var(--border-strong)]',
+            )}
+          >
+            {visibility === '1' ? <i className="size-2 rounded-full bg-[var(--brand)]" /> : null}
+          </span>
+          <span>
+            <b className="block text-[13.5px] font-semibold">私有 —— 仅成员可见</b>
+            <span className="text-[12.5px] text-[var(--faint)]">只有被授权的成员与组可以浏览和提问。</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={visibility === '2'}
+          className={cn(radioCard, visibility === '2' ? 'border-[var(--brand)] bg-[var(--brand-soft)]' : 'border-[var(--border)] hover:border-[var(--border-strong)]')}
+          onClick={() => setVisibility('2')}
+        >
+          <span
+            className={cn(
+              'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border-[1.5px]',
+              visibility === '2' ? 'border-[var(--brand)]' : 'border-[var(--border-strong)]',
+            )}
+          >
+            {visibility === '2' ? <i className="size-2 rounded-full bg-[var(--brand)]" /> : null}
+          </span>
+          <span>
+            <b className="block text-[13.5px] font-semibold">全员可见</b>
+            <span className="text-[12.5px] text-[var(--faint)]">登录用户可浏览与问答（只读），写操作仍按成员角色控制。</span>
+          </span>
+        </button>
+      </div>
+      <Button
+        className="mt-4"
+        disabled={updateKb.isPending || visibility === String(kb.visibility ?? 1)}
+        onClick={() =>
+          updateKb
+            .mutateAsync({ visibility: Number(visibility) })
+            .then(() => toast.success('可见性已更新'))
+            .catch((e) => toast.error(e instanceof Error ? e.message : '保存失败'))
+        }
+      >
+        {updateKb.isPending ? '保存中…' : '保存可见性'}
+      </Button>
+
+      {isAdmin ? (
+        <>
+          <h3 className="mb-3 mt-8 text-sm font-bold">模型覆盖</h3>
+          <KbModelConfigTab kbId={kbId} />
+
+          <h3 className="mb-3 mt-8 text-sm font-bold text-[var(--destructive)]">危险区</h3>
+          <div className="rounded-xl border border-[var(--destructive-soft)] bg-[var(--destructive-soft)] p-4">
+            <p className="mb-1.5 text-[13.5px] font-semibold text-[var(--destructive)]">删除知识库</p>
+            <p className="mb-3 text-[12.5px] text-[var(--muted)]">
+              将级联删除库内全部文档、分块、会话与反馈，不可恢复。需输入库名确认。
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-[var(--destructive)] text-[var(--destructive)] hover:bg-[var(--destructive)] hover:text-white"
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 aria-hidden="true" />
+              删除知识库…
+            </Button>
+          </div>
+        </>
+      ) : null}
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title="删除知识库"
+        description={`将级联删除「${kb.name ?? ''}」内的全部文档、分块、会话与反馈，不可恢复。`}
+        confirmLabel="删除"
+        confirmName={kb.name}
+        confirmNameHint={`输入「${kb.name ?? ''}」以确认删除`}
+        busy={deleteKb.isPending}
+        onConfirm={() => {
+          deleteKb.mutate(kbId, {
+            onSuccess: () => {
+              toast.success('知识库已删除');
+              onDeleted();
+            },
+            onError: (e) => toast.error(e instanceof Error ? e.message : '删除失败，请稍后重试'),
+          });
+        }}
+      />
+    </div>
+  );
+}
+
 /* ------------------------------ 页面 ------------------------------ */
 
 export function KbDetailPage() {
   const { kbId } = useParams();
+  const navigate = useNavigate();
   const kbIdNum = Number(kbId);
   const detail = useKbDetail(kbIdNum);
 
@@ -546,7 +838,7 @@ export function KbDetailPage() {
     detail.data?.my_role,
   );
 
-  const [tab, setTab] = useState<'documents' | 'members' | 'model-config'>('documents');
+  const [tab, setTab] = useState<'overview' | 'documents' | 'members' | 'settings'>('overview');
   const [searchParams, setSearchParams] = useSearchParams();
   const [wizardOpen, setWizardOpen] = useState(searchParams.get('wizard') === '1');
   const [iconOpen, setIconOpen] = useState(false);
@@ -571,7 +863,7 @@ export function KbDetailPage() {
     if (typeof visitedKbId === 'number' && visitedKbId > 0) pushRecentKb(visitedKbId);
   }, [visitedKbId]);
 
-  // R6 非成员 404（后端不泄露库名存在性）：统一 EmptyState
+  // 非成员 404（后端不泄露库名存在性）：统一 EmptyState
   const isNotFound =
     detail.isError && detail.error instanceof ApiError && detail.error.status === 404;
 
@@ -662,32 +954,41 @@ export function KbDetailPage() {
               </div>
             </div>
 
-            {/* Tab 切换：文档列表 / 成员管理 / 模型配置（shadcn Tabs，下划线风格） */}
+            {/* Tab 切换：概览 / 文档 / 成员 / 设置（shadcn Tabs，下划线风格） */}
             <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
               <TabsList className="mb-4 h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b border-[var(--border)] bg-transparent p-0">
+                <TabsTrigger
+                  value="overview"
+                  className="flex-none rounded-none border-b-2 border-transparent bg-transparent px-3 pb-2 pt-1 data-[state=active]:border-[var(--accent)] data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                >
+                  概览
+                </TabsTrigger>
                 <TabsTrigger
                   value="documents"
                   className="flex-none rounded-none border-b-2 border-transparent bg-transparent px-3 pb-2 pt-1 data-[state=active]:border-[var(--accent)] data-[state=active]:bg-transparent data-[state=active]:shadow-none"
                 >
-                  文档列表
+                  文档
                 </TabsTrigger>
                 {mayManageMembers ? (
                   <TabsTrigger
                     value="members"
                     className="flex-none rounded-none border-b-2 border-transparent bg-transparent px-3 pb-2 pt-1 data-[state=active]:border-[var(--accent)] data-[state=active]:bg-transparent data-[state=active]:shadow-none"
                   >
-                    成员管理
+                    成员
                   </TabsTrigger>
                 ) : null}
                 {isAdmin ? (
                   <TabsTrigger
-                    value="model-config"
+                    value="settings"
                     className="flex-none rounded-none border-b-2 border-transparent bg-transparent px-3 pb-2 pt-1 data-[state=active]:border-[var(--accent)] data-[state=active]:bg-transparent data-[state=active]:shadow-none"
                   >
-                    模型配置
+                    设置
                   </TabsTrigger>
                 ) : null}
               </TabsList>
+              <TabsContent value="overview">
+                <OverviewPane kb={data} mayIngest={mayIngest} onWizard={() => setWizardOpen(true)} />
+              </TabsContent>
               <TabsContent value="documents">
                 <DocumentsTab
                   kbId={kbIdNum}
@@ -702,8 +1003,12 @@ export function KbDetailPage() {
                 </TabsContent>
               ) : null}
               {isAdmin ? (
-                <TabsContent value="model-config">
-                  <KbModelConfigTab kbId={kbIdNum} />
+                <TabsContent value="settings">
+                  <SettingsPane
+                    kb={data}
+                    isAdmin={isAdmin}
+                    onDeleted={() => navigate('/kbs')}
+                  />
                 </TabsContent>
               ) : null}
             </Tabs>

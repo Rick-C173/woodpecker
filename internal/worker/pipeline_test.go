@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/testutil"
 	"woodpecker/internal/worker"
 )
@@ -96,7 +98,17 @@ func newPipeEnv(t *testing.T) *pipeEnv {
 	p := worker.NewPipeline(docs, &testutil.FakeSettingRepo{}, &testutil.FakeCipher{}, resolver, embed, queue)
 	dir := t.TempDir()
 	p.SetUploadDir(dir)
+	// URL 拉取用例访问的是本机 httptest 页面：显式放行回环地址（默认策略拒绝回环，见 TestPipelineURLBlocked）
+	p.SetFetchPolicy(loopbackPolicy(t))
 	return &pipeEnv{docs: docs, queue: queue, embed: embed, resolver: resolver, pipeline: p, upload: dir}
+}
+
+// loopbackPolicy 放行回环地址的出站策略（httptest 服务监听在 127.0.0.1）。
+func loopbackPolicy(t *testing.T) *netguard.Policy {
+	t.Helper()
+	policy, err := netguard.NewPolicy("127.0.0.0/8,::1/128")
+	require.NoError(t, err)
+	return policy
 }
 
 func (e *pipeEnv) resolverErr() { e.resolver.err = errors.New("MODEL_001") }
@@ -128,6 +140,73 @@ func TestPipelineUploadSuccess(t *testing.T) {
 	require.Len(t, e.embed.batches, 1, "批量向量化调用")
 }
 
+// 全量重建/重试以本次完整清单为准：旧的消失文件应删除；本次仍存在的排除标记保留。
+func TestPipelineFullReplaceRemovesDisappearedFiles(t *testing.T) {
+	e := newPipeEnv(t)
+	ctx := context.Background()
+	d := e.docs.SeedDoc(10, model.DocTypeUpload, model.DocStatusReady)
+	dir := filepath.Join(e.upload, "10", fmt.Sprint(d.ID))
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "current.md"), []byte("# 当前文件"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("SECRET=1"), 0o600))
+
+	for _, old := range []string{"disappeared.md", "old.go"} {
+		require.NoError(t, e.docs.UpsertFile(ctx, &model.DocumentFile{
+			DocumentID: d.ID, Path: old, Status: model.FileStatusIndexed,
+		}))
+	}
+
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+	require.NoError(t, e.pipeline.Process(ctx, task.ID))
+
+	files, err := e.docs.ListFiles(ctx, d.ID)
+	require.NoError(t, err)
+	paths := make(map[string]int16, len(files))
+	for _, f := range files {
+		paths[f.Path] = f.Status
+	}
+	assert.Contains(t, paths, "current.md")
+	assert.Equal(t, model.FileStatusExcluded, paths[".env"], "排除标记属于完整保留集合")
+	assert.NotContains(t, paths, "disappeared.md")
+	assert.NotContains(t, paths, "old.go")
+}
+
+func TestPipelineClaimQueuedOnlyOneDuplicateDeliveryRuns(t *testing.T) {
+	e := newPipeEnv(t)
+	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)
+	src := "http://127.0.0.1:1" // 确定性失败；本测试只验证重复领取，不关心抓取结果
+	d.SourceURL = &src
+	require.NoError(t, e.docs.SaveDocument(context.Background(), d))
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+
+	// 两个执行者都已读到 queued，并在条件更新前汇合，确保不是靠先后顺序偶然跳过。
+	arrived := make(chan struct{}, 2)
+	release := make(chan struct{})
+	e.docs.ClaimHook = func(int64) {
+		arrived <- struct{}{}
+		<-release
+	}
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() { results <- e.pipeline.Process(context.Background(), task.ID) }()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-arrived:
+		case <-time.After(5 * time.Second):
+			t.Fatal("两个执行者未同时到达领取点")
+		}
+	}
+	close(release)
+	for i := 0; i < 2; i++ {
+		require.NoError(t, <-results)
+	}
+	// 不可达 URL 会进入第一次重试排队；若两个执行者都抓取，会产生两次重试/状态推进。
+	assert.Equal(t, model.TaskStatusQueued, e.docs.TaskByID(task.ID).Status)
+	assert.Equal(t, 1, e.docs.TaskByID(task.ID).Retries)
+	assert.Len(t, e.queue.tasks, 1, "只有领取成功的执行者应安排一次重试")
+}
+
 func TestPipelineDocDeleted(t *testing.T) {
 	e := newPipeEnv(t)
 	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)
@@ -148,7 +227,7 @@ func TestPipelineRetryThenFinalFail(t *testing.T) {
 	require.NoError(t, e.docs.SaveDocument(ctx, d))
 	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
 
-	// 三次失败 → 三次重排（R3）
+	// 三次失败 → 三次重排
 	require.NoError(t, e.pipeline.Process(ctx, task.ID))
 	require.NoError(t, e.pipeline.Process(ctx, task.ID))
 	require.NoError(t, e.pipeline.Process(ctx, task.ID))
@@ -166,6 +245,66 @@ func TestPipelineRetryThenFinalFail(t *testing.T) {
 	assert.Contains(t, *doc.Error, "DOC_003")
 	tk = e.docs.TaskByID(task.ID)
 	assert.Equal(t, model.TaskStatusFailed, tk.Status)
+}
+
+// TestPipelineURLBlocked 默认出站策略下回环地址被拒绝：不重试直接置失败，错误摘要说明放行方式。
+func TestPipelineURLBlocked(t *testing.T) {
+	e := newPipeEnv(t)
+	ctx := context.Background()
+	e.pipeline.SetFetchPolicy(nil) // nil = 默认策略（仅公网地址）
+
+	var hits atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("<html><body>内网页面</body></html>"))
+	}))
+	defer ts.Close()
+
+	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)
+	src := ts.URL
+	d.SourceURL = &src
+	require.NoError(t, e.docs.SaveDocument(ctx, d))
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+
+	require.NoError(t, e.pipeline.Process(ctx, task.ID))
+	doc := e.docs.DocByID(d.ID)
+	assert.Equal(t, model.DocStatusFailed, doc.Status, "被策略拒绝是确定性失败，不进入重试")
+	require.NotNil(t, doc.Error)
+	assert.Contains(t, *doc.Error, "地址不允许访问")
+	assert.Contains(t, *doc.Error, "FETCH_ALLOW_CIDRS")
+	tk := e.docs.TaskByID(task.ID)
+	assert.Equal(t, model.TaskStatusFailed, tk.Status)
+	assert.Zero(t, tk.Retries)
+	assert.Empty(t, e.queue.tasks, "不重排")
+	assert.Zero(t, hits.Load(), "请求不应到达被拒绝的地址")
+}
+
+// TestPipelineGitAuthFailureNoRetry 凭证错误是确定性失败：不得再排 3 次延迟重试、重复请求 Git 服务。
+func TestPipelineGitAuthFailureNoRetry(t *testing.T) {
+	e := newPipeEnv(t)
+	ctx := context.Background()
+	var hits atomic.Int64
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+
+	d := e.docs.SeedDoc(10, model.DocTypeGit, model.DocStatusPending)
+	repoURL := ts.URL + "/private/repo.git"
+	d.RepoURL = &repoURL
+	require.NoError(t, e.docs.SaveDocument(ctx, d))
+	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
+
+	require.NoError(t, e.pipeline.Process(ctx, task.ID))
+	doc := e.docs.DocByID(d.ID)
+	assert.Equal(t, model.DocStatusFailed, doc.Status)
+	tk := e.docs.TaskByID(task.ID)
+	assert.Equal(t, model.TaskStatusFailed, tk.Status)
+	assert.Zero(t, tk.Retries)
+	assert.Empty(t, e.queue.tasks, "认证失败不应进入延迟重试")
+	assert.EqualValues(t, 1, hits.Load())
 }
 
 func TestPipelineEmbedNoDefaultModel(t *testing.T) {
@@ -213,7 +352,7 @@ func TestPipelineRecoverStartup(t *testing.T) {
 	queued := e.docs.SeedTask(proc.ID, model.TaskTypeFull)
 	queued.Status = model.TaskStatusRunning
 	require.NoError(t, e.docs.SaveTask(ctx, queued))
-	// 崩溃发生在 1 小时前：心跳/开始时间远早于僵尸阈值（验收回归 8-1 的时间兜底依据）
+	// 崩溃发生在 1 小时前：心跳/开始时间远早于僵尸阈值（时间兜底依据）
 	e.docs.BackdateTask(queued.ID, time.Hour)
 
 	e.pipeline.RecoverStartup(ctx, e.docs)
@@ -221,10 +360,10 @@ func TestPipelineRecoverStartup(t *testing.T) {
 	assert.Equal(t, model.TaskStatusFailed, e.docs.TaskByID(queued.ID).Status, "遗留任务置失败")
 }
 
-// ---- 增量同步三态（P0-1 回归，替身已改为真实内存实现）----
+// ---- 增量同步三态（回归，替身已改为真实内存实现）----
 //
 // 这三条用例在 FakeDocRepo.ReplaceDocumentChunks / DeleteChunksByFile 为「空实现」时
-// 原理上测不出缺陷（审计 §3.4 第 1 条），因此与替身改造同批提交。
+// 原理上测不出缺陷（第 1 条），因此与替身改造同批提交。
 
 // seedSyncDoc 落地 files 到上传目录并建一个上传文档（不进数据库，走 FakeDocRepo）。
 func (e *pipeEnv) seedSyncDoc(t *testing.T, files map[string]string) *model.Document {

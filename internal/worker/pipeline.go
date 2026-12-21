@@ -1,5 +1,5 @@
-// Package worker asynq 摄取任务：拉取（R1/R1b/R2）→ 切块 → 批量向量化 → 写 chunks。
-// 重试由本包自管理（R3：≤3 次间隔递增），asynq 层关闭自动重试。
+// Package worker asynq 摄取任务：拉取→ 切块 → 批量向量化 → 写 chunks。
+// 重试由本包自管理（≤3 次间隔递增），asynq 层关闭自动重试。
 package worker
 
 import (
@@ -18,6 +18,7 @@ import (
 	"woodpecker/internal/config"
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/rag"
 	"woodpecker/internal/repo"
 )
@@ -58,38 +59,42 @@ type CredentialCipher interface {
 // DocStore 摄取所需的文档存储（repo.DocumentRepo 满足）。
 type DocStore interface {
 	GetTaskByID(ctx context.Context, id int64) (*model.IngestTask, error)
-	SaveTask(ctx context.Context, t *model.IngestTask) error
+	// ClaimQueuedTask 原子领取 queued 任务：仅一个重复投递执行者能返回 true。
+	ClaimQueuedTask(ctx context.Context, taskID int64, workerID string, startedAt time.Time) (bool, error)
 	GetDocumentByID(ctx context.Context, id int64) (*model.Document, error)
 	ListFiles(ctx context.Context, documentID int64) ([]model.DocumentFile, error)
-	// 带 fencing 的写入（审查 #1/#5 补强）：事务内校验任务仍 running 才写，
+	// 带 fencing 的写入：事务内校验任务仍 running 才写，
 	// 任务被 sweeper 回收后拒绝落库，避免与新任务并发写同一文档。
 	IsTaskRunning(ctx context.Context, taskID int64) (bool, error)
 	ReplaceFileChunksIfTaskRunning(ctx context.Context, taskID, documentID int64, filePath string, file *model.DocumentFile, chunks []model.Chunk) (bool, error)
-	ReplaceDocumentChunksIfTaskRunning(ctx context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk) (bool, error)
+	ReplaceDocumentChunksIfTaskRunning(ctx context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk, keepPaths []string) (bool, error)
 	// MaintainFilesIfTaskRunning 带 fencing 的清单维护：删除远端已删文件及其分块、写入排除/超大标记。
 	MaintainFilesIfTaskRunning(ctx context.Context, taskID, documentID int64, removePaths []string, files []*model.DocumentFile) (bool, error)
 	// UpdateDocumentIfTaskRunning 带 fencing 的文档状态写入（阶段推进）。
 	UpdateDocumentIfTaskRunning(ctx context.Context, taskID, documentID int64, updates map[string]any) (bool, error)
 	// FinishTaskIfRunning 原子收尾任务终态与文档终态。
 	FinishTaskIfRunning(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error)
-	// HeartbeatTask 刷新运行中任务的心跳时刻（验收回归 8-1：跨实例僵尸任务的时间兜底依据）。
+	// HeartbeatTask 刷新运行中任务的心跳时刻（跨实例僵尸任务的时间兜底依据）。
 	HeartbeatTask(ctx context.Context, taskID int64) error
 	// TransitionTaskIfRunning 带守卫的状态流转：仅当任务仍为 running 时应用 updates
-	// （审查 #1：任务被 sweeper 回收后，原 worker 的收尾不得覆写其失败判定）。
+	// （任务被 sweeper 回收后，原 worker 的收尾不得覆写其失败判定）。
 	TransitionTaskIfRunning(ctx context.Context, taskID int64, updates map[string]any) (bool, error)
 	// FailStaleTasks 周期性僵尸回收：只按心跳时间判定，**不带归属条件**（否则会杀掉本实例
 	// 正在处理的任务）。返回任务数与被波及文档 ID。
 	FailStaleTasks(ctx context.Context, timeoutMinutes int) (int64, []int64, error)
+	// FailStaleQueuedTasks 回收长时间未开始的 queued 任务（队列消息丢失/入队补偿失败等）。
+	// 返回任务数与被波及文档 ID。
+	FailStaleQueuedTasks(ctx context.Context, timeoutMinutes int) (int64, []int64, error)
 	// FailProcessingDocs 只把给定文档中仍是处理中的置失败。
 	FailProcessingDocs(ctx context.Context, docIDs []int64) (int64, error)
 }
 
 // FailZombieStore 启动恢复所需操作（repo.DocumentRepo 满足）。
-// 两个方法都按 worker 限定范围：多实例部署下不得全库 UPDATE（审计 P1-8）。
+// 两个方法都按 worker 限定范围：多实例部署下不得全库 UPDATE。
 type FailZombieStore interface {
 	// FailZombieTasks 置失败本实例遗留的运行中任务，以及心跳超过 timeoutMinutes 未更新的运行中任务；
 	// 排队任务（status=1）无论归属如何都不动（asynq 会重投）。返回任务数与被波及文档 ID。
-	// timeoutMinutes 为心跳超时阈值（验收回归 8-1：WORKER_ID 跨重启变化时按归属匹配不到，靠时间兜底）。
+	// timeoutMinutes 为心跳超时阈值（WORKER_ID 跨重启变化时按归属匹配不到，靠时间兜底）。
 	FailZombieTasks(ctx context.Context, workerID string, timeoutMinutes int) (int64, []int64, error)
 	// FailProcessingDocs 只把给定文档（本实例刚失败任务对应的）置失败。
 	FailProcessingDocs(ctx context.Context, docIDs []int64) (int64, error)
@@ -112,10 +117,17 @@ type Pipeline struct {
 	notifier Notifier
 	// zombieTimeoutMinutes 僵尸任务心跳超时阈值（分钟，验收回归 8-1），来自配置。
 	zombieTimeoutMinutes int
+	// queuedTimeoutMinutes queued 任务排队超时阈值；<=0 关闭清扫。
+	queuedTimeoutMinutes int
 	// sweepInterval 周期性僵尸回收间隔（验收回归 8-1 补强）；<=0 表示不启动 sweeper。
 	sweepInterval time.Duration
-	now           func() time.Time
+	// fetchPolicy 网页/Git 拉取的出站策略（防 SSRF）；nil 时 rag 层使用默认策略。
+	fetchPolicy *netguard.Policy
+	now         func() time.Time
 }
+
+// SetFetchPolicy 注入网页/Git 拉取的出站策略（FETCH_ALLOW_CIDRS）；nil = 默认策略（仅公网地址）。
+func (p *Pipeline) SetFetchPolicy(policy *netguard.Policy) { p.fetchPolicy = policy }
 
 // SettingGetter R1b 排除清单读取（repo.SettingRepo 满足）。
 type SettingGetter interface {
@@ -143,11 +155,12 @@ func NewPipeline(docs DocStore, settings SettingGetter, cipher CredentialCipher,
 		embedder: embedder, queue: queue, uploadDir: "data/uploads",
 		workerID: config.DefaultWorkerID(), now: time.Now,
 		zombieTimeoutMinutes: config.DefaultWorkerZombieTimeoutMinutes,
+		queuedTimeoutMinutes: config.DefaultWorkerQueuedTimeoutMinutes,
 		sweepInterval:        sweeperIntervalDefault,
 	}
 }
 
-// SetZombieTimeoutMinutes 设置僵尸任务心跳超时阈值（分钟，验收回归 8-1）。
+// SetZombieTimeoutMinutes 设置僵尸任务心跳超时阈值（分钟）。
 // <=0 忽略，保持缺省值——阈值配成 0 会让「任何心跳都算超时」，把活任务当僵尸杀掉。
 func (p *Pipeline) SetZombieTimeoutMinutes(minutes int) {
 	if minutes > 0 {
@@ -155,7 +168,7 @@ func (p *Pipeline) SetZombieTimeoutMinutes(minutes int) {
 	}
 }
 
-// SetZombieSweepMinutes 设置周期性僵尸回收间隔（分钟，验收回归 8-1 补强）。
+// SetZombieSweepMinutes 设置周期性僵尸回收间隔（分钟）。
 // 缺省 2 分钟；<=0 关闭 sweeper（RunSweeper 立即返回），此时心跳超时的僵尸任务只能靠
 // worker 重启时的 RecoverStartup 回收——Pod 秒级重建 + 长期不重启的场景会再次卡死，慎用。
 func (p *Pipeline) SetZombieSweepMinutes(minutes int) {
@@ -167,6 +180,9 @@ func (p *Pipeline) SetZombieSweepMinutes(minutes int) {
 // SetZombieSweepInterval 直接设置回收间隔（测试注入用；生产走 SetZombieSweepMinutes）。
 func (p *Pipeline) SetZombieSweepInterval(d time.Duration) { p.sweepInterval = d }
 
+// SetQueuedTimeoutMinutes 设置排队超时阈值；<=0 关闭 queued 清扫。
+func (p *Pipeline) SetQueuedTimeoutMinutes(minutes int) { p.queuedTimeoutMinutes = minutes }
+
 // SetUploadDir 修改上传目录（与 service.CreateUpload 的落地规则一致）：
 // 同时置 blobs 为该目录的 LocalStore（fetch 走 EnsureLocal，本地实现返回同一目录）。
 func (p *Pipeline) SetUploadDir(dir string) {
@@ -177,7 +193,7 @@ func (p *Pipeline) SetUploadDir(dir string) {
 // SetBlobStore 替换上传暂存存储（阶段三-8：Local/S3 等后端注入；nil 恢复直读 uploadDir）。
 func (p *Pipeline) SetBlobStore(b blobstore.Store) { p.blobs = b }
 
-// SetWorkerID 设置本实例标识（配置 WORKER_ID，缺省主机名；审计 P1-8）。
+// SetWorkerID 设置本实例标识（配置 WORKER_ID，缺省主机名）。
 // 空值忽略，保持缺省值——留空会让重启恢复退化为清理 worker_id IS NULL 的分支，误杀刚入队的任务。
 func (p *Pipeline) SetWorkerID(id string) {
 	if id = strings.TrimSpace(id); id != "" {
@@ -189,7 +205,9 @@ func (p *Pipeline) SetWorkerID(id string) {
 func (p *Pipeline) WorkerID() string { return p.workerID }
 
 // Process 处理一次摄取任务。
-// 返回 nil：任务终结（成功/最终失败/已排重试）；返回 error：临时故障（asynq 保留任务，下次重投）。
+// 返回 nil：任务终结（成功/最终失败/已排重试/已被其他执行方处理）；
+// 返回 error：置 running 前后的 DB 等临时故障。asynq 入队为 MaxRetry(0)，不会自动重投；
+// running 由心跳僵尸清扫兜底，仍为 queued 的由排队超时清扫兜底。
 func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 	t, err := p.docs.GetTaskByID(ctx, taskID)
 	if err != nil {
@@ -203,19 +221,25 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		return nil // 已被处理或已取消
 	}
 	now := p.now()
+	// 原子领取（D19）：先读到 queued 的重复投递可能有多个，只有条件更新成功者继续。
+	// worker_id 与 running 同一条 UPDATE 落库，避免「running 但无归属」的中间态。
+	claimed, err := p.docs.ClaimQueuedTask(ctx, t.ID, p.workerID, now)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		slog.Info("任务已被其他执行者领取或终结，跳过重复投递", "task", t.ID, "worker_id", p.workerID)
+		return nil
+	}
 	t.Status = model.TaskStatusRunning
 	t.StartedAt = &now
-	// 归属标记（审计 P1-8）：重启恢复据此只清理本实例的残留，不再全库 UPDATE。
-	// 与状态同一次 SaveTask 落库，避免「running 但无归属」的中间态被其它实例当成历史数据清掉。
+	t.HeartbeatAt = nil
 	if p.workerID != "" {
 		workerID := p.workerID
 		t.WorkerID = &workerID
 	}
-	if err := p.docs.SaveTask(ctx, t); err != nil {
-		return err
-	}
 
-	// 心跳（验收回归 8-1）：任务进入 running 后周期性刷新 heartbeat_at，供其它实例按「时间兜底」
+	// 心跳：任务进入 running 后周期性刷新 heartbeat_at，供其它实例按「时间兜底」
 	// 判定本任务是否还活着——WORKER_ID 跨重启变化（k8s 重建 Pod → 主机名必变）时按归属匹配不到，
 	// 只能靠心跳时间识别僵尸。WithoutCancel：请求 ctx 被取消也要能落心跳；defer + WaitGroup
 	// 保证 Process 返回前心跳 goroutine 已退出，不留泄漏。
@@ -253,7 +277,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		return err
 	}
 	isSync := t.Type == model.TaskTypeSync
-	groups, fileCount, totalSize, err := p.buildChunks(ctx, t.ID, d, res, isSync)
+	groups, fileCount, totalSize, keepPaths, err := p.buildChunks(ctx, t.ID, d, res, isSync)
 	if err != nil {
 		if errors.Is(err, ErrTaskFenced) {
 			return p.abandonFenced(t, d)
@@ -265,14 +289,19 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 	if err := p.markStage(ctx, t, d, model.DocStageEmbed); err != nil {
 		return err
 	}
-	if err := p.embedAndStore(ctx, t.ID, d, groups, isSync); err != nil {
+	// 同步只处理新增/变更分组，未变更文件不在待处理集合中；
+	// 只有全量替换才能用完整清单清理消失文件，避免误删未变更文件记录。
+	if isSync {
+		keepPaths = nil
+	}
+	if err := p.embedAndStore(ctx, t.ID, d, groups, isSync, keepPaths); err != nil {
 		if errors.Is(err, ErrTaskFenced) {
 			return p.abandonFenced(t, d)
 		}
 		return p.fail(ctx, t, d, err)
 	}
 
-	// ---- 完成（审查 #5：任务终态与文档终态同事务，防止僵尸回收后互相覆盖）----
+	// ---- 完成（任务终态与文档终态同事务，防止僵尸回收后互相覆盖）----
 	docUpdates := map[string]any{
 		"status":     model.DocStatusReady,
 		"stage":      nil,
@@ -304,15 +333,18 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 var retryDelays = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 
 // fail 单次失败：重试未达上限 → 复位任务状态并按递增间隔重排；达到上限 → 文档与任务置失败（R3）。
+// 确定性失败不重试：出站策略拒绝（改配置才有变化）、仓库超限、地址不可达/凭证无效、
+// 非 HTML 页面。后者在 Git 场景多为仓库不存在或凭证错误，重试只会重复克隆并放大限流。
 func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Document, cause error) error {
 	msg := classifyFail(cause)
-	if t.Retries < len(retryDelays) && p.queue != nil {
+	noRetry := isNonRetryable(cause)
+	if !noRetry && t.Retries < len(retryDelays) && p.queue != nil {
 		t.Retries++
 		t.Status = model.TaskStatusQueued // 重排后等待下一次投递重新进入 running
-		// 审查 #1：与 finishTask 同一守卫——任务已被 sweeper 回收（failed）时不得把它写回
+		// 与 finishTask 同一守卫——任务已被 sweeper 回收（failed）时不得把它写回
 		// queued（否则僵尸任务重新占用唯一索引、与回收判定打架）。
 		requeued, err := p.docs.TransitionTaskIfRunning(ctx, t.ID, map[string]any{
-			"status": model.TaskStatusQueued, "retries": t.Retries,
+			"status": model.TaskStatusQueued, "retries": t.Retries, "queued_at": p.now(),
 		})
 		if err != nil {
 			return err
@@ -330,7 +362,7 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 			return nil
 		}
 	}
-	// 审查 #5：文档失败态与任务失败态同事务落库。任务已被 sweeper 回收时两者都不写——
+	// 文档失败态与任务失败态同事务落库。任务已被 sweeper 回收时两者都不写——
 	// 否则旧 worker 会把接管方（新任务）刚写入的文档状态覆盖回 failed。
 	applied, err := p.docs.FinishTaskIfRunning(ctx, t.ID, d.ID,
 		map[string]any{"status": model.TaskStatusFailed, "finished_at": p.now(), "error": msg},
@@ -351,7 +383,7 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 	return nil
 }
 
-// finishTask 收尾任务状态（审查 #1：CAS 守卫）。
+// finishTask 收尾任务状态（CAS 守卫）。
 // 仅当任务仍为 running 时写终态——任务已被 sweeper 回收（僵尸判定）或随文档级联删除时，
 // 放弃覆写并视为终结，不返回临时错误：交给 asynq 重投只会重复失败，覆写失败态会与
 // 回收判定打架并给 retry 让出双跑窗口。
@@ -380,6 +412,30 @@ func (p *Pipeline) abandonFenced(t *model.IngestTask, d *model.Document) error {
 	return nil
 }
 
+// isNonRetryable 判断是否为重试也不会改变结果的确定性失败。
+// ErrRepoUnreachable 也可能由临时网络故障包装而来，因此只对明确的认证/仓库不存在
+// 错误文本免重试；DNS、连接超时等仍走最多 3 次递增重试。
+func isNonRetryable(err error) bool {
+	switch {
+	case errors.Is(err, rag.ErrRepoBlocked), errors.Is(err, rag.ErrURLBlocked),
+		errors.Is(err, rag.ErrRepoTooLarge), errors.Is(err, rag.ErrURLNotHTML):
+		return true
+	}
+	if errors.Is(err, rag.ErrRepoUnreachable) {
+		msg := strings.ToLower(err.Error())
+		for _, marker := range []string{
+			"authentication required", "invalid or unknown remote ssh hostkey",
+			"repository not found", "could not be found", "not found", "unauthorized",
+			"access denied", "could not read username",
+		} {
+			if strings.Contains(msg, marker) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // classifyFail 归类错误为对外可见的失败摘要。
 func classifyFail(err error) string {
 	switch {
@@ -391,6 +447,8 @@ func classifyFail(err error) string {
 		return "URL 无法访问（DOC_003）"
 	case errors.Is(err, rag.ErrURLNotHTML):
 		return "URL 内容不是 HTML 页面（DOC_002）"
+	case errors.Is(err, rag.ErrRepoBlocked), errors.Is(err, rag.ErrURLBlocked):
+		return "地址不允许访问：回环、内网与云元数据地址默认拒绝，需要时请管理员配置 FETCH_ALLOW_CIDRS 放行（DOC_003）"
 	default:
 		return strings.TrimSpace(err.Error())
 	}

@@ -9,7 +9,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// APITokenRepo 个人 API Token 存储（M15 / FR-20）：库中仅存 SHA-256 哈希。
+// APITokenRepo 个人 API Token 存储：库中仅存 SHA-256 哈希。
 type APITokenRepo struct{ db *gorm.DB }
 
 func NewAPITokenRepo(db *gorm.DB) *APITokenRepo { return &APITokenRepo{db: db} }

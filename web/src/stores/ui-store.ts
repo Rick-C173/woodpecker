@@ -1,5 +1,5 @@
 /**
- * uiStore：纯 UI 态（架构 §1.7）。任何服务端数据不进此 store。
+ * uiStore：纯 UI 态。任何服务端数据不进此 store。
  * 主题偏好不在此处（由 ThemeProvider/PaletteProvider 以 wp-theme/wp-palette 键持久化）。
  */
 

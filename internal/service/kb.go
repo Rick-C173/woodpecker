@@ -3,15 +3,17 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"woodpecker/internal/blobstore"
 	"woodpecker/internal/model"
 	"woodpecker/internal/repo"
 )
 
-// 知识库字段上限（PRD FR-02）。
+// 知识库字段上限。
 const (
 	maxKBNameLen = 50
 	maxKBDescLen = 500
@@ -32,7 +34,7 @@ type KBRepo interface {
 	ListForUser(ctx context.Context, userID int64) ([]repo.KBRow, error)
 	ListAll(ctx context.Context) ([]repo.KBRow, error)
 	GetMemberRole(ctx context.Context, kbID, userID int64) (int16, error)
-	// GetEffectiveRole 有效角色（FR-18）：直接授权与组授权取最高；成员资格判定用
+	// GetEffectiveRole 有效角色：直接授权与组授权取最高；成员资格判定用
 	GetEffectiveRole(ctx context.Context, kbID, userID int64) (int16, error)
 	ListMembers(ctx context.Context, kbID int64) ([]repo.KBMemberRow, error)
 	UpsertMember(ctx context.Context, m *model.KBMember) error
@@ -64,16 +66,24 @@ type KBMemberItem struct {
 	CreatedAt   string `json:"created_at"`   // 加入时间 RFC3339 UTC
 }
 
-// KBService 知识库与成员权限（PRD FR-02 / R6）。
+// KBService 知识库与成员权限。
 // 库管理操作（建/改/删、成员授权）仅管理员；库内读写权限由中间件按角色把关。
 type KBService struct {
 	kbs   KBRepo
 	audit *AuditService
 	now   func() time.Time
+	docs  DocRepo
+	blobs blobstore.Store
 }
 
 func NewKBService(kbs KBRepo, audit *AuditService) *KBService {
 	return &KBService{kbs: kbs, audit: audit, now: time.Now}
+}
+
+// SetDocumentCleanup 注入文档仓储与上传暂存存储，删库后清理各文档的 Blob 前缀。
+// nil 时保持最小测试装配行为；生产组合根必须注入。
+func (s *KBService) SetDocumentCleanup(docs DocRepo, blobs blobstore.Store) {
+	s.docs, s.blobs = docs, blobs
 }
 
 // SetClock 注入时钟（测试用）。
@@ -102,7 +112,7 @@ func (s *KBService) toItem(row repo.KBRow, role string) KBItem {
 	return item
 }
 
-// myRoleName 列表行 → 对外角色名（FR-17）：0=无成员行（org 访客或管理员）。
+// myRoleName 列表行 → 对外角色名：0=无成员行（org 访客或管理员）。
 func myRoleName(role int16, isAdmin bool) string {
 	if isAdmin {
 		return "admin"
@@ -145,7 +155,7 @@ func (s *KBService) Get(ctx context.Context, kbID, userID int64, isAdmin bool) (
 	}
 	role := "admin"
 	if !isAdmin {
-		// FR-18：成员资格按有效角色（直接 ∪ 组）判定；org 访客 fallback 同前
+		// 成员资格按有效角色（直接 ∪ 组）判定；org 访客 fallback 同前
 		r, err := s.kbs.GetEffectiveRole(ctx, kbID, userID)
 		if err != nil {
 			if errors.Is(err, repo.ErrNotFound) {
@@ -186,7 +196,7 @@ func (s *KBService) Get(ctx context.Context, kbID, userID int64, isAdmin bool) (
 	return &item, nil
 }
 
-// ParseKBVisibility 校验可见性取值（FR-17）：1=私有 2=全员可见；0/缺省 → 私有。
+// ParseKBVisibility 校验可见性取值：1=私有 2=全员可见；0/缺省 → 私有。
 func ParseKBVisibility(v int16) (int16, bool) {
 	switch v {
 	case 0, model.KBVisibilityPrivate:
@@ -198,7 +208,7 @@ func ParseKBVisibility(v int16) (int16, bool) {
 	}
 }
 
-// Create 建库（仅管理员，FR-02）：名称必填且 ≤50 字符，重名 → KB_001。
+// Create 建库（仅管理员）：名称必填且 ≤50 字符，重名 → KB_001。
 func (s *KBService) Create(ctx context.Context, actorID int64, name, description string, visibility int16, ip string) (*KBItem, error) {
 	vis, ok := ParseKBVisibility(visibility)
 	if !ok {
@@ -245,7 +255,7 @@ func (s *KBService) Create(ctx context.Context, actorID int64, name, description
 	return &item, nil
 }
 
-// Update 改名/描述/可见性（仅管理员，FR-17）：指针字段为 nil 表示不修改。
+// Update 改名/描述/可见性（仅管理员）：指针字段为 nil 表示不修改。
 func (s *KBService) Update(ctx context.Context, actorID, kbID int64, name, description *string, visibility *int16, ip string) (*KBItem, error) {
 	kb, err := s.kbs.GetByID(ctx, kbID)
 	if err != nil {
@@ -316,7 +326,7 @@ func (s *KBService) Update(ctx context.Context, actorID, kbID int64, name, descr
 	return &item, nil
 }
 
-// Delete 删库（仅管理员）：数据库级联删除文档/分块/会话（R4）。
+// Delete 删库（仅管理员）：数据库级联删除文档/分块/会话。
 func (s *KBService) Delete(ctx context.Context, actorID, kbID int64, ip string) error {
 	kb, err := s.kbs.GetByID(ctx, kbID)
 	if err != nil {
@@ -325,8 +335,27 @@ func (s *KBService) Delete(ctx context.Context, actorID, kbID int64, ip string) 
 		}
 		return err
 	}
+	// 先列出文档 ID：数据库级联删除后无法再枚举。Blob 清理是尽力而为的副作用，
+	// 不能让存储故障把已提交的删库伪装成失败；残留可由运维按 kbID 前缀清理。
+	var docIDs []int64
+	if s.docs != nil {
+		ids, lerr := s.docs.ListDocumentIDsByKB(ctx, kbID)
+		if lerr != nil {
+			slog.Warn("删库前枚举文档失败，跳过上传文件清理", "kb_id", kbID, "err", lerr)
+		} else {
+			docIDs = ids
+		}
+	}
 	if err := s.kbs.Delete(ctx, kbID); err != nil {
 		return err
+	}
+	if s.blobs != nil {
+		cleanupCtx := context.WithoutCancel(ctx)
+		for _, docID := range docIDs {
+			if derr := s.blobs.DeleteDoc(cleanupCtx, kbID, docID); derr != nil {
+				slog.Warn("删库后清理上传暂存失败", "kb_id", kbID, "doc_id", docID, "err", derr)
+			}
+		}
 	}
 	s.audit.Record(ctx, &actorID, "kb.delete", "kb", &kbID,
 		map[string]any{"name": kb.Name}, ip)
@@ -415,7 +444,7 @@ func (s *KBService) UpdateMemberRole(ctx context.Context, actorID, kbID, userID 
 	return nil
 }
 
-// RemoveMember 移除成员（仅管理员）：历史会话随库保留，成员立即失访（R6）。
+// RemoveMember 移除成员（仅管理员）：历史会话随库保留，成员立即失访。
 func (s *KBService) RemoveMember(ctx context.Context, actorID, kbID, userID int64, ip string) error {
 	if _, err := s.kbs.GetByID(ctx, kbID); err != nil {
 		if errors.Is(err, repo.ErrNotFound) {

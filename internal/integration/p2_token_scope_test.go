@@ -14,11 +14,9 @@ import (
 func TestP2TokenScopeIT(t *testing.T) {
 	e := setup(t)
 
-	// 首管理员（JWT）
-	sc, sb := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, http.StatusCreated, sc, sb)
-	rootJWT, _ := sb["token"].(string)
-	require.NotEmpty(t, rootJWT)
+	// 平台管理员（JWT）
+	rootJWT := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	sc, sb := 0, map[string]any{}
 
 	// 创建只读 token
 	sc, sb = e.call(t, "POST", "/api/v1/tokens", rootJWT, map[string]any{"name": "ro-ci", "scope": "read"})

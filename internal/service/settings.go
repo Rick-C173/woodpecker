@@ -8,10 +8,10 @@ import (
 	"woodpecker/internal/repo"
 )
 
-// 系统设置键（数据库设计 §3.6）。
+// 系统设置键（数据库设计）。
 const (
-	SettingExclusionRules = "exclusion_rules"       // {"patterns":[...]}，R1b 敏感文件排除
-	SettingSelfRegister   = "self_register_enabled" // 自助注册开关（FR-01）
+	SettingExclusionRules = "exclusion_rules"       // {"patterns":[...]}，敏感文件排除
+	SettingSelfRegister   = "self_register_enabled" // 自助注册开关
 )
 
 // SettingStore 设置存储（repo.SettingRepo 满足）。
@@ -25,30 +25,46 @@ type SettingStore interface {
 type SettingsView struct {
 	// 自定义排除规则（glob 数组）；null=未自定义，用内置默认清单
 	ExclusionRules []string `json:"exclusion_rules"` // null=未自定义（用默认清单）
-	// 自助注册开关（POST /auth/register 是否可用，默认关闭，FR-01）
+	// 自助注册开关（POST /auth/register 是否可用，默认关闭）
 	SelfRegister bool `json:"self_register"` // 自助注册开关（默认关闭）
 	// 排除规则是否已自定义
 	ExclusionCustom bool `json:"exclusion_rules_customized"` // 是否已自定义
 }
 
-// SettingsService 系统设置管理（FR-13 / FR-01 / R1b）。
+// SettingsService 系统设置管理。
 type SettingsService struct {
 	settings SettingStore
 	audit    *AuditService
+	// features 可选：自助注册的唯一事实源；nil 时该字段按关闭处理（旧测试/最小装配）。
+	features FeatureFlagStore
 }
 
 func NewSettingsService(settings SettingStore, audit *AuditService) *SettingsService {
 	return &SettingsService{settings: settings, audit: audit}
 }
 
+// SetFeatureFlagStore 注入功能开关存储，使旧 /admin/settings 的 self_register 与新开关页同源。
+func (s *SettingsService) SetFeatureFlagStore(store FeatureFlagStore) { s.features = store }
+
+func (s *SettingsService) selfRegisterEnabled(ctx context.Context) bool {
+	if s.features == nil {
+		return false
+	}
+	rows, err := s.features.List(ctx)
+	if err != nil {
+		return false
+	}
+	for _, r := range rows {
+		if r.Key == FeatureSelfRegister {
+			return r.Enabled
+		}
+	}
+	return false
+}
+
 // Get 设置当前值（缺省值直接展示，前端一次拉全）。
 func (s *SettingsService) Get(ctx context.Context) (*SettingsView, error) {
-	v := &SettingsView{SelfRegister: false}
-	enabled, err := s.settings.GetBool(ctx, SettingSelfRegister, false)
-	if err != nil {
-		return nil, err
-	}
-	v.SelfRegister = enabled
+	v := &SettingsView{SelfRegister: s.selfRegisterEnabled(ctx)}
 	raw, err := s.settings.GetString(ctx, SettingExclusionRules, "")
 	if err != nil {
 		return nil, err
@@ -111,15 +127,14 @@ func (s *SettingsService) Update(ctx context.Context, actorID int64, req UpdateR
 		}
 	}
 	if req.SelfRegister != nil {
-		v, err := json.Marshal(*req.SelfRegister)
-		if err != nil {
+		if s.features == nil {
+			return NewServiceError(CodeValidation, "功能开关存储未配置，无法更新自助注册")
+		}
+		if err := s.features.Upsert(ctx, FeatureSelfRegister, *req.SelfRegister, actorID); err != nil {
 			return err
 		}
-		if err := s.settings.Set(ctx, SettingSelfRegister, v, actorID); err != nil {
-			return err
-		}
-		s.audit.Record(ctx, &actorID, "setting.update", "setting", nil,
-			map[string]any{"key": SettingSelfRegister, "value": *req.SelfRegister}, ip)
+		s.audit.Record(ctx, &actorID, "feature_flag.update", "feature_flag", nil,
+			map[string]any{"key": FeatureSelfRegister, "enabled": *req.SelfRegister}, ip)
 	}
 	return nil
 }
@@ -152,7 +167,7 @@ func (s *SettingsService) setExclusionRules(ctx context.Context, actorID int64, 
 	return nil
 }
 
-// DefaultExclusionPatterns R1b 默认排除清单（与 rag 包默认一致，便于展示）。
+// DefaultExclusionPatterns 默认排除清单（与 rag 包默认一致，便于展示）。
 func DefaultExclusionPatterns() []string {
 	return []string{".env*", "*.pem", "*.key", "id_rsa*", "credentials*", "*secret*", "*.p12", "secrets/"}
 }
@@ -165,7 +180,7 @@ type AdminAuditQuery = repo.AuditQuery
 // AdminFeedbackQuery 反馈查询参数。
 type AdminFeedbackQuery = repo.FeedbackQuery
 
-// AdminQueryService 管理端查询（FR-15 / FR-14 查询侧）。
+// AdminQueryService 管理端查询（查询侧）。
 type AdminQueryService struct {
 	audit    AuditRepoAlias
 	feedback FeedbackLookup

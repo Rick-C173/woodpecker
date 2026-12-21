@@ -16,8 +16,8 @@ import (
 const (
 	chatMaxContentLen = 4000 // 提问长度上限（rune）
 	chatHistoryTurns  = 8    // 多轮上下文携带的最近消息数
-	chatTopN          = 5    // 引用上限（PRD R5）
-	titleMaxRunes     = 50   // 会话标题截断（FR-09 首条提问摘要）
+	chatTopN          = 5    // 引用上限
+	titleMaxRunes     = 50   // 会话标题截断（首条提问摘要）
 	chatMaxAttempts   = 2    // 回答生成次数上限（引用编号越界时重试一次）
 
 	recentConvDefaultLimit = 10 // 最近会话默认条数
@@ -26,7 +26,7 @@ const (
 
 // ChatEvent SSE 事件（handler 序列化为 event/data 帧）。
 type ChatEvent struct {
-	Type             string         `json:"type"` // delta | citations | done | error
+	Type             string         `json:"type"` // delta | reset | citations | done | error
 	Content          string         `json:"content,omitempty"`
 	Items            []CitationItem `json:"items,omitempty"`
 	MessageID        int64          `json:"message_id,omitempty"`
@@ -115,8 +115,10 @@ type ConvStore interface {
 	CreateMessage(ctx context.Context, m *model.Message) error
 	SaveMessage(ctx context.Context, m *model.Message) error
 	GetMessageByID(ctx context.Context, id int64) (*model.Message, error)
-	ClaimMessageForContinuation(ctx context.Context, messageID int64) (bool, error)
+	ClaimMessageForContinuation(ctx context.Context, messageID int64, timeoutMinutes int) (bool, error)
+	HeartbeatContinuation(ctx context.Context, messageID int64) error
 	ReleaseContinuation(ctx context.Context, messageID int64) error
+	ReleaseStaleContinuations(ctx context.Context, timeoutMinutes int) (int64, error)
 	ListMessages(ctx context.Context, conversationID int64) ([]repo.MessageRow, error)
 	LastMessages(ctx context.Context, conversationID int64, n int) ([]model.Message, error)
 	ReplaceCitations(ctx context.Context, messageID int64, cs []model.MessageCitation) error
@@ -125,9 +127,11 @@ type ConvStore interface {
 	GetFeedbackByUser(ctx context.Context, messageID, userID int64) (*repo.FeedbackRow, error)
 }
 
-// ChatMemberChecker 会话所属库的成员资格查询（repo.KBRepo 满足；R6 非成员 404）。
+// ChatMemberChecker 会话所属库的访问资格查询（repo.KBRepo 满足）：
+// 有效角色合并直接成员与用户组；GetVisibility 用于全员可见库的只读访客（FR-17/18）。
 type ChatMemberChecker interface {
-	GetMemberRole(ctx context.Context, kbID, userID int64) (int16, error)
+	GetEffectiveRole(ctx context.Context, kbID, userID int64) (int16, error)
+	GetVisibility(ctx context.Context, kbID int64) (int16, error)
 }
 
 // ChatStreamer 流式对话（llm.Provider 满足）。
@@ -145,6 +149,12 @@ type ChatSearcher interface {
 	SearchTopN(ctx context.Context, kbID int64, q string, n int) ([]SearchItem, error)
 }
 
+// ChatContextSearcher 可选能力：检索时带上最近几轮问答，追问先改写成独立问题
+// （*SearchService 满足）。
+type ChatContextSearcher interface {
+	SearchTopNWithHistory(ctx context.Context, kbID int64, q string, history []ChatTurn, n int) ([]SearchItem, error)
+}
+
 // ChatService 会话与问答（FR-07/08/09/14）。
 type ChatService struct {
 	store    ConvStore
@@ -153,10 +163,36 @@ type ChatService struct {
 	streamer ChatStreamer
 	search   ChatSearcher
 	now      func() time.Time
+	// continuingTimeoutMinutes 续写占位超时；<=0 关闭抢占与周期清扫。
+	continuingTimeoutMinutes int
+	// modelSelectionEnabled 运行时判断 model_selection 开关；nil=保持测试/旧装配的启用语义。
+	modelSelectionEnabled func(ctx context.Context) bool
 }
 
 func NewChatService(store ConvStore, members ChatMemberChecker, resolver ChatConfigResolver, streamer ChatStreamer, search ChatSearcher) *ChatService {
-	return &ChatService{store: store, members: members, resolver: resolver, streamer: streamer, search: search, now: time.Now}
+	return &ChatService{store: store, members: members, resolver: resolver, streamer: streamer, search: search,
+		now: time.Now, continuingTimeoutMinutes: 30}
+}
+
+// SetContinuingTimeoutMinutes 设置续写占位超时（分钟）；<=0 关闭超时抢占/清扫。
+func (s *ChatService) SetContinuingTimeoutMinutes(minutes int) {
+	s.continuingTimeoutMinutes = minutes
+}
+
+// ReleaseStaleContinuations 清扫超时续写占位（API 多实例均可周期调用）。
+func (s *ChatService) ReleaseStaleContinuations(ctx context.Context) (int64, error) {
+	return s.store.ReleaseStaleContinuations(ctx, s.continuingTimeoutMinutes)
+}
+
+// SetModelSelectionGate 注入 model_selection 开关判断（仅影响显式/历史模型选择，不影响系统默认问答）。
+func (s *ChatService) SetModelSelectionGate(enabled func(ctx context.Context, key string) bool) {
+	if enabled == nil {
+		s.modelSelectionEnabled = nil
+		return
+	}
+	s.modelSelectionEnabled = func(ctx context.Context) bool {
+		return enabled(ctx, FeatureModelSelect)
+	}
 }
 
 // chatEntryResolver 可选能力：按条目解析用户可用的对话模型（对话模型选择一期）。
@@ -169,6 +205,10 @@ type chatEntryResolver interface {
 func (s *ChatService) resolveChatConfig(
 	ctx context.Context, userID int64, explicit, recorded *int64,
 ) (llm.ResolvedConfig, error) {
+	selectionEnabled := s.modelSelectionEnabled == nil || s.modelSelectionEnabled(ctx)
+	if !selectionEnabled {
+		return s.resolver.GetDefault(ctx, model.ModelPurposeChat)
+	}
 	if explicit != nil && *explicit > 0 {
 		r, ok := s.resolver.(chatEntryResolver)
 		if !ok {
@@ -186,7 +226,7 @@ func (s *ChatService) resolveChatConfig(
 	return s.resolver.GetDefault(ctx, model.ModelPurposeChat)
 }
 
-// canAccess 会话访问规则（API设计.md §3.7）：非成员 404（不泄露库名）→ 他人会话 404 → 管理员放行。
+// canAccess 会话访问规则（md/API设计.md）：非成员 404（不泄露库名）→ 他人会话 404 → 管理员放行。
 func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdmin bool) (*model.Conversation, error) {
 	c, err := s.store.GetConversationByID(ctx, convID)
 	if err != nil {
@@ -196,14 +236,22 @@ func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdm
 		return nil, err
 	}
 	if !isAdmin {
-		role, err := s.members.GetMemberRole(ctx, c.KBID, userID)
-		if err != nil {
-			if errors.Is(err, repo.ErrNotFound) {
+		// 直接成员 ∪ 组授权；全员可见库的非成员按只读访客放行（可使用问答）。
+		if _, err := s.members.GetEffectiveRole(ctx, c.KBID, userID); err != nil {
+			if !errors.Is(err, repo.ErrNotFound) {
+				return nil, err
+			}
+			vis, verr := s.members.GetVisibility(ctx, c.KBID)
+			if verr != nil {
+				if errors.Is(verr, repo.ErrNotFound) {
+					return nil, NewServiceError(CodeNotFound, "会话不存在")
+				}
+				return nil, verr
+			}
+			if vis != model.KBVisibilityOrg {
 				return nil, NewServiceError(CodeNotFound, "会话不存在")
 			}
-			return nil, err
 		}
-		_ = role
 	}
 	if !isAdmin && c.UserID != userID {
 		return nil, NewServiceError(CodeNotFound, "会话不存在")
@@ -211,7 +259,7 @@ func (s *ChatService) canAccess(ctx context.Context, convID, userID int64, isAdm
 	return c, nil
 }
 
-// CreateConversation 新建会话（FR-09）。
+// CreateConversation 新建会话。
 func (s *ChatService) CreateConversation(ctx context.Context, kbID, userID int64) (*ConversationItem, error) {
 	c := &model.Conversation{KBID: kbID, UserID: userID, CreatedAt: s.now(), UpdatedAt: s.now()}
 	if err := s.store.CreateConversation(ctx, c); err != nil {
@@ -220,7 +268,7 @@ func (s *ChatService) CreateConversation(ctx context.Context, kbID, userID int64
 	return &ConversationItem{ID: c.ID, KBID: kbID, Title: "", UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339)}, nil
 }
 
-// ListMine 我的会话列表（FR-09）。
+// ListMine 我的会话列表。
 func (s *ChatService) ListMine(ctx context.Context, kbID, userID int64) ([]ConversationItem, error) {
 	rows, err := s.store.ListMine(ctx, kbID, userID)
 	if err != nil {
@@ -319,7 +367,7 @@ func (s *ChatService) Rename(ctx context.Context, convID, userID int64, isAdmin 
 	return s.store.SaveConversation(ctx, c)
 }
 
-// Delete 删除会话（所属用户或管理员；反馈级联删）。
+// Delete 删除会话：仅所属用户；管理员可读取他人会话，但同样不能删除（反馈级联删）。
 func (s *ChatService) Delete(ctx context.Context, convID, userID int64, isAdmin bool) error {
 	c, err := s.canAccess(ctx, convID, userID, isAdmin)
 	if err != nil {

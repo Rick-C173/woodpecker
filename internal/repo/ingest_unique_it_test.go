@@ -1,6 +1,6 @@
 //go:build integration
 
-// 「同文档运行中任务唯一」真库集成测试（审计 P1-10，迁移 000006 的部分唯一索引）。
+// 「同文档运行中任务唯一」真库集成测试（迁移 000006 的部分唯一索引）。
 package repo
 
 import (
@@ -16,7 +16,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// TestIngestTaskRunningUniqueIT P1-10：同一文档最多一条排队/运行中任务。
+// TestIngestTaskRunningUniqueIT：同一文档最多一条排队/运行中任务。
 // 串行与并发两条路径都只有一个成功，另一个得到 ErrTaskRunning（→ DOC_TASK_RUNNING）。
 func TestIngestTaskRunningUniqueIT(t *testing.T) {
 	itTruncate(t)

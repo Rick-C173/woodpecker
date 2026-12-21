@@ -5,7 +5,11 @@ web/dist
 data
 bin
 logs
-docs
+# docs 是 Go 包（swag 生成的 docs.go），server 编译需要；仅排除其中非契约文件。
+docs/*
+!docs/docs.go
+!docs/swagger.json
+!docs/swagger.yaml
 md
 .git
 .env

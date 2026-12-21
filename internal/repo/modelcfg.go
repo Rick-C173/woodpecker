@@ -105,7 +105,7 @@ func (r *ModelCfgRepo) CountEntriesByService(ctx context.Context, serviceID int6
 	return n, err
 }
 
-// CountDefaultEntries 指定服务下被标记为「某用途默认」的条目数（审计 P1-6）。
+// CountDefaultEntries 指定服务下被标记为「某用途默认」的条目数。
 // 停用服务前必须为 0：GetDefaultEntry 带 `AND s.enabled = TRUE`，
 // 停用持有默认条目的服务会让该用途整体失去默认配置（问答/检索/摄取同时失效）。
 func (r *ModelCfgRepo) CountDefaultEntries(ctx context.Context, serviceID int64) (int64, error) {

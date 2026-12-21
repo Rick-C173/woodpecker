@@ -2,14 +2,14 @@ package model
 
 import "time"
 
-// 库内角色（PRD R6）：层级 管理者 > 编辑者 > 成员，数值越小权限越高。
+// 库内角色：层级 管理者 > 编辑者 > 成员，数值越小权限越高。
 const (
 	KBRoleOwner  int16 = 1
 	KBRoleEditor int16 = 2
 	KBRoleMember int16 = 3
 )
 
-// 知识库可见性（PRD FR-17）：1=私有（默认，仅成员可见）；2=全员可见（登录用户只读）。
+// 知识库可见性：1=私有（默认，仅成员可见）；2=全员可见（登录用户只读）。
 const (
 	KBVisibilityPrivate int16 = 1
 	KBVisibilityOrg     int16 = 2

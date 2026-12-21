@@ -27,6 +27,33 @@ func (h *FeatureFlagHandler) Enabled(ctx context.Context, key string) bool {
 	return h.svc.Enabled(ctx, key)
 }
 
+// Effective GET /api/v1/features
+//
+//	@Summary	当前登录用户可用的功能开关
+//	@Description	返回全部已知开关的有效布尔值（DB 覆盖 + 内置默认），用于前端隐藏入口；写操作仍由后端独立强制校验。
+//	@Tags		feature-flags
+//	@Produce	json
+//	@Success	200	{object}	object{flags=map[string]bool}
+//	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效"
+//	@Router		/api/v1/features [get]
+//	@Security	BearerAuth
+func (h *FeatureFlagHandler) Effective(c *gin.Context) {
+	httpx.OK(c, gin.H{"flags": h.svc.EnabledMap(c.Request.Context())})
+}
+
+// PublicEffective GET /api/v1/auth/features
+//
+//	@Summary	公开功能开关（登录/注册页）
+//	@Description	目前仅返回 self_register，用于登录页与注册页；不暴露其他内部能力配置。
+//	@Tags		feature-flags
+//	@Produce	json
+//	@Success	200	{object}	object{self_register=bool}
+//	@Router		/api/v1/auth/features [get]
+func (h *FeatureFlagHandler) PublicEffective(c *gin.Context) {
+	flags := h.svc.EnabledMap(c.Request.Context())
+	httpx.OK(c, gin.H{"self_register": flags[service.FeatureSelfRegister]})
+}
+
 // List GET /api/v1/admin/system/feature-flags
 //
 //	@Summary	功能开关列表

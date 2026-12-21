@@ -1,5 +1,5 @@
 /**
- * 用户组域 queries/mutations（FR-18）：组管理（管理员）+ 库组授权（管理员/owner）。
+ * 用户组域 queries/mutations：组管理（管理员）+ 库组授权（管理员/owner）。
  * 写操作成功后按前缀 invalidate（组列表/组员/库授权/库详情联动刷新）。
  */
 

@@ -14,7 +14,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// M15 / FR-20：API Token 双凭证分流测试。
+// /：API Token 双凭证分流测试。
 func TestAuthTokenPathRouting(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	issuer := jwt.NewIssuer("test-secret", time.Hour)

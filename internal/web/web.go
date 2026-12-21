@@ -23,10 +23,10 @@ var distFS embed.FS
 var appFS, _ = fs.Sub(distFS, "dist")
 
 // Handler SPA 静态资源处理器（NoRoute）：
-//   - 真实存在的文件按 FileServer 直出（vite 产物带内容哈希 → 长缓存 immutable）；
-//   - index.html 不缓存（发版即刻生效）；
-//   - 其余路径（/login、/kbs/1 等前端路由）回退 index.html，由前端路由接管；
-//   - /api/* 不会到达此处（已注册具体路由；未匹配的 /api 路径 404 由 gin 默认处理）。
+// - 真实存在的文件按 FileServer 直出（vite 产物带内容哈希 → 长缓存 immutable）；
+// - index.html 不缓存（发版即刻生效）；
+// - 其余路径（/login、kbs/1 等前端路由）回退 index.html，由前端路由接管；
+// - /api/* 不会到达此处（已注册具体路由；未匹配的 /api 路径 404 由 gin 默认处理）。
 func Handler() gin.HandlerFunc {
 	fileServer := http.FileServer(http.FS(appFS))
 	return func(c *gin.Context) {

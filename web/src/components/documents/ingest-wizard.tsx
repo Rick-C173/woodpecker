@@ -2,11 +2,11 @@
  * IngestWizard：接入向导（Git / 上传 / 网页 三种知识源，dialog 内 Tab 切换）。
  * - Git：repo_url 必填 + 凭证可选（kind=token secret / kind=ssh PEM textarea）+ ignore_rules
  *   （逗号/换行分隔 glob，可选）；DOC_001/003 错误展示
- * - 上传：拖拽区 + 多选；前端预校验 ≤50 个、单文件 ≤5MB、扩展名白名单（R1/R2）；
+ * - 上传：拖拽区 + 多选；前端预校验 ≤50 个、单文件 ≤5MB、扩展名白名单；
  *   DOC_002 逐个报错展示（服务端 rejected + 前端预校验合并展示）
  * - URL：url 必填
  * 提交成功 → 父组件 invalidate 文档列表（新文档进入轮询）。
- * 按钮可见性由调用方按 R6 控制（编辑者+）。
+ * 按钮可见性由调用方按权限控制（编辑者+）。
  */
 
 import { useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';

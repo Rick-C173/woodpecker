@@ -1,6 +1,6 @@
 //go:build integration
 
-// 分块写入 fencing 真库集成测试（审查 #1 补强）。
+// 分块写入 fencing 真库集成测试。
 package repo
 
 import (
@@ -19,6 +19,29 @@ import (
 //
 // 为什么必须有这条：只守「任务状态收尾」不够——若 content_hash 先落库而 chunks 没写，
 // 新任务会因 hash 相同跳过该文件，文档永久缺块。本用例断言被 fencing 时两者都未落库。
+func TestClaimQueuedTaskAtomicIT(t *testing.T) {
+	itTruncate(t)
+	ctx := context.Background()
+	r, _, docs := itSeedDocKB(t, "a.md")
+	task := &model.IngestTask{DocumentID: docs[0].ID, Type: model.TaskTypeFull, Status: model.TaskStatusQueued}
+	require.NoError(t, r.CreateTask(ctx, task))
+
+	now := time.Now()
+	ok, err := r.ClaimQueuedTask(ctx, task.ID, "worker-a", now)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	ok, err = r.ClaimQueuedTask(ctx, task.ID, "worker-b", now)
+	require.NoError(t, err)
+	assert.False(t, ok, "同一任务不能被第二个执行者重复领取")
+
+	var got model.IngestTask
+	require.NoError(t, itDB.First(&got, task.ID).Error)
+	assert.Equal(t, model.TaskStatusRunning, got.Status)
+	require.NotNil(t, got.WorkerID)
+	assert.Equal(t, "worker-a", *got.WorkerID)
+	assert.Nil(t, got.HeartbeatAt)
+}
+
 func TestReplaceFileChunksFencedByTaskStatusIT(t *testing.T) {
 	itTruncate(t)
 	ctx := context.Background()
@@ -94,7 +117,7 @@ func TestReplaceDocumentChunksFencedByTaskStatusIT(t *testing.T) {
 		{DocumentID: doc.ID, KBID: kb.ID, Content: "块一", ChunkIndex: 0, FilePath: itStr("a.md"), Embedding: itVec(0.3)},
 		{DocumentID: doc.ID, KBID: kb.ID, Content: "块二", ChunkIndex: 1, FilePath: itStr("a.md"), Embedding: itVec(0.4)},
 	}
-	applied, err := r.ReplaceDocumentChunksIfTaskRunning(ctx, task.ID, doc.ID, files, chunks)
+	applied, err := r.ReplaceDocumentChunksIfTaskRunning(ctx, task.ID, doc.ID, files, chunks, []string{"a.md"})
 	require.NoError(t, err)
 	require.True(t, applied)
 
@@ -113,7 +136,7 @@ func TestReplaceDocumentChunksFencedByTaskStatusIT(t *testing.T) {
 	chunks2 := []model.Chunk{
 		{DocumentID: doc.ID, KBID: kb.ID, Content: "被拒的新块", ChunkIndex: 0, FilePath: itStr("a.md"), Embedding: itVec(0.8)},
 	}
-	applied, err = r.ReplaceDocumentChunksIfTaskRunning(ctx, task.ID, doc.ID, files2, chunks2)
+	applied, err = r.ReplaceDocumentChunksIfTaskRunning(ctx, task.ID, doc.ID, files2, chunks2, []string{"a.md"})
 	require.NoError(t, err)
 	assert.False(t, applied, "整篇替换同样必须被 fencing 拒绝")
 
@@ -127,7 +150,7 @@ func TestReplaceDocumentChunksFencedByTaskStatusIT(t *testing.T) {
 }
 
 // TestUpdateDocumentFencedByTaskStatusIT 任务被回收后，僵尸 worker 不得把文档改回 processing
-// （审查 #5：否则文档永久卡死，Retry 只接受 failed、Sync 拒绝 processing）。
+// （否则文档永久卡死，Retry 只接受 failed、Sync 拒绝 processing）。
 func TestUpdateDocumentFencedByTaskStatusIT(t *testing.T) {
 	itTruncate(t)
 	ctx := context.Background()

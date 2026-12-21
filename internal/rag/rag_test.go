@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// ---- R1 支持格式 ----
+// ---- 支持格式 ----
 
 func TestIsSupportedExt(t *testing.T) {
 	assert.True(t, IsSupportedExt("README.md"))
@@ -20,7 +20,7 @@ func TestIsSupportedExt(t *testing.T) {
 	assert.False(t, IsSupportedExt("noext"))
 }
 
-// ---- R1b 敏感排除 ----
+// ---- 敏感排除 ----
 
 func TestIsExcludedDefaults(t *testing.T) {
 	excl := ParseExclusionRules("")
@@ -56,12 +56,14 @@ func TestIsExcludedUserRules(t *testing.T) {
 	assert.False(t, IsExcluded("src/main.go", []string{"assets/"}, excl))
 }
 
-func TestParseExclusionRulesOverride(t *testing.T) {
+func TestParseExclusionRulesKeepsSensitiveDefaults(t *testing.T) {
 	excl := ParseExclusionRules(`{"patterns":["*.bak"]}`)
 	assert.True(t, IsExcluded("a.bak", nil, excl))
-	assert.False(t, IsExcluded(".env", nil, excl), "覆盖后默认清单失效")
+	assert.True(t, IsExcluded(".env", nil, excl), "自定义规则不能关闭内置敏感文件保护")
+	assert.True(t, IsExcluded("server.pem", nil, excl))
+	assert.True(t, IsExcluded("my-secret.yaml", nil, excl))
 	excl2 := ParseExclusionRules("not-json")
-	assert.True(t, IsExcluded(".env", nil, excl2), "解析失败回退默认")
+	assert.True(t, IsExcluded(".env", nil, excl2), "解析失败回退内置规则")
 }
 
 // ---- 切块 ----

@@ -1,9 +1,9 @@
 /**
- * chatStore：当前流式回答的瞬态（架构 §1.7 / §4.2）。
+ * chatStore：当前流式回答的瞬态。
  * SSE 状态机 idle → streaming → done | interrupted | error。
  * 明确不放入：历史消息（Query cache）、会话列表（Query cache）、流式内容入缓存。
  *
- * 状态语义（§4.2 状态机）：
+ * 状态语义（状态机）：
  * - streaming：delta 追加 buffer；UI 禁输入、流式光标；question 为本次提问内容
  *   （提问期间消息未落库，须本地展示）；regenerateMessageId 非空 = 重演模式，
  *   该条 assistant 消息以 buffer 替换服务端内容。
@@ -49,11 +49,11 @@ export interface StartStreamOptions {
 
 interface ChatState {
   status: ChatStatus;
-  /** 流式回答增量缓冲（150ms 节流渲染，见架构 §1.5） */
+  /** 流式回答增量缓冲（150ms 节流渲染，见） */
   buffer: string;
   /** 引用列表（citations 帧 / done 落库后由 Query 层接管） */
   citations: Citation[];
-  /** error 状态的错误体（错误码文案映射 §4.3） */
+  /** error 状态的错误体（错误码文案映射） */
   error: ChatErrorBody | null;
   /** 当前流式请求持有的 AbortController（点停止 → abort → interrupted） */
   controller: AbortController | null;
@@ -70,12 +70,14 @@ interface ChatState {
   startStream: (controller: AbortController, options?: StartStreamOptions) => void;
   /** delta 帧：追加增量 */
   appendDelta: (text: string) => void;
+  /** reset 帧：清空已展示的增量（后端重新生成时先发，避免两份答案拼接） */
+  resetBuffer: () => void;
   /** citations 帧：一次性设置 */
   setCitations: (items: Citation[]) => void;
   /** done 帧：记录 message_id 并转 done */
   markDone: (messageId: number | null) => void;
-  /** 用户点停止 / 断连 → interrupted（不展示任何失败错误） */
-  markInterrupted: () => void;
+  /** 用户点停止 / 断连 / 上游中断但已落库 → interrupted（不展示错误卡） */
+  markInterrupted: (messageId?: number | null) => void;
   /** error 帧 / 非 200 / 超时 → error */
   markError: (error: ChatErrorBody) => void;
   /** 回 idle（清空缓冲与引用） */
@@ -110,11 +112,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   appendDelta: (text) => set((s) => ({ buffer: s.buffer + text })),
 
+  resetBuffer: () => set({ buffer: '', citations: [] }),
+
   setCitations: (items) => set({ citations: items }),
 
   markDone: (messageId) => set({ status: 'done', messageId, controller: null }),
 
-  markInterrupted: () => set({ status: 'interrupted', controller: null }),
+  markInterrupted: (messageId) =>
+    set((s) => ({
+      status: 'interrupted',
+      controller: null,
+      messageId: messageId !== undefined && messageId !== null ? messageId : s.messageId,
+    })),
 
   markError: (error) => set({ status: 'error', error, controller: null }),
 
@@ -137,7 +146,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 }));
 
-/* ---------------- 150ms 节流视图 hook（架构 §1.5 增量渲染） ---------------- */
+/* ---------------- 150ms 节流视图 hook（增量渲染） ---------------- */
 
 export interface ChatStreamView {
   status: ChatStatus;

@@ -14,7 +14,7 @@ import (
 //	@Description	混合检索耗时（search_hybrid）、检索降级计数、对话首 token 时延（TTFT）、
 //	@Description	asynq 队列深度（worker/all 模式周期采集）。
 //	@Description
-//	@Description	无需鉴权：仅含聚合统计，不含业务数据；公网暴露时可在反代层拦截该路径。
+//	@Description	无需业务鉴权：仅含聚合统计，不含业务数据。来源由 METRICS_ALLOW_CIDRS 控制；生产默认仅允许本机（127.0.0.1/::1），跨容器抓取需显式配置网段。
 //	@Tags		health
 //	@Produce	plain
 //	@Success	200	{string}	string	"Prometheus 文本格式指标"

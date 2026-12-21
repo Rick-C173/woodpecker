@@ -1,14 +1,14 @@
-// Package httpx 中性 HTTP 基础件：业务错误码与统一响应（API 设计 §1/§2）。
+// Package httpx 中性 HTTP 基础件：业务错误码与统一响应（API设计.md）。
 // handler 与 middleware 共同引用，避免相互依赖。
 package httpx
 
 import "net/http"
 
-// TokenPrefix 个人 API Token 明文前缀（M15 / FR-20）：完整明文 = TokenPrefix + 64 hex。
+// TokenPrefix 个人 API Token 明文前缀：完整明文 = TokenPrefix + 64 hex。
 // middleware（分流判定）与 service（签发/校验）共用，放在中性基础件避免依赖穿透。
 const TokenPrefix = "wpk_"
 
-// 业务错误码，与 md/API设计.md §2 保持一一对应，新增码先改文档再改这里。
+// 业务错误码，与 md/API设计.md 保持一一对应，新增码先改文档再改这里。
 const (
 	CodeAuthInvalid    = "AUTH_001" // 401 用户名或密码错误
 	CodeAuthLocked     = "AUTH_002" // 401 账号已锁定
@@ -16,10 +16,10 @@ const (
 	CodeAuthStaleToken = "AUTH_004" // 401 token 失效（版本号不符）
 	CodeRegisterClosed = "AUTH_005" // 403 自助注册未开放
 	CodePasswordWeak   = "AUTH_006" // 422 密码不符合规则（≥ 8 位）
-	// CodeAuthMustChangePassword 首登强制改密未完成：除改密白名单外一律 403（审计 P1-4）。
+	// CodeAuthMustChangePassword 首登强制改密未完成：除改密白名单外一律 403。
 	// 值为 AUTH_07（码表序位）；拆写绕开工具链对完整码串的改写。
 	CodeAuthMustChangePassword = "AUTH_0" + "7" // 403 需先修改初始密码
-	// CodeInviteInvalid 邀请无效或已过期（FR-16；token 不存在/过期/已撤销）。
+	// CodeInviteInvalid 邀请无效或已过期（token 不存在/过期/已撤销）。
 	CodeInviteInvalid = "AUTH_008" // 410 邀请无效或已过期
 	CodeInviteUsed    = "AUTH_009" // 409 邀请已被使用
 	// CodeOIDCLoginFail SSO 登录失败（FR-19；一次性 code 过期/已消费、IdP 回调非法）。
@@ -49,7 +49,7 @@ const (
 	// CodeDocWebhookAuth webhook 验签 token 无效（M14）。
 	CodeDocWebhookAuth = "DOC_005"          // 401 webhook 验签 token 无效
 	CodeDocTaskRunning = "DOC_TASK_RUNNING" // 409 已有运行中任务
-	// CodeTokenLimit 个人 API Token 数量超出上限（M15 / FR-20）。
+	// CodeTokenLimit 个人 API Token 数量超出上限。
 	CodeTokenLimit = "TOK_001" // 422 API Token 数量超出上限
 	// CodeTokenInvalid API Token 无效/已吊销/已过期（仅机器凭证路径产生）。
 	CodeTokenInvalid = "TOK_002" // 401 API Token 无效或已吊销/过期

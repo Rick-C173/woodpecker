@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +16,10 @@ func clearEnv(t *testing.T) {
 		"QUERY_REWRITE_ENABLED", "QUERY_REWRITE_TIMEOUT_MS", "QUERY_REWRITE_MIN_RUNES", "QUERY_REWRITE_CACHE_TTL_MINUTES",
 		"PASSWORD_MIN_LEN", "PASSWORD_LOCK_THRESHOLD", "PASSWORD_LOCK_MINUTES", "INITIAL_PASSWORD_LEN",
 		"DB_MAX_OPEN_CONNS", "DB_MAX_IDLE_CONNS", "DB_CONN_MAX_LIFETIME_MINUTES",
-		"BANNER_ENABLED", "LOG_TO_FILE", "LOG_FILE_PATH", "UPLOAD_DIR"} {
+		"BANNER_ENABLED", "LOG_TO_FILE", "LOG_FILE_PATH", "UPLOAD_DIR",
+		"FETCH_ALLOW_CIDRS", "TRUSTED_PROXIES", "MIGRATIONS_TRUST_UNCHECKSUMMED",
+		"BOOTSTRAP_MODE", "BOOTSTRAP_TOKEN", "BLOB_BACKEND",
+		"WORKER_QUEUED_TIMEOUT_MINUTES", "WORKER_ZOMBIE_TIMEOUT_MINUTES", "WORKER_ZOMBIE_SWEEP_MINUTES"} {
 		t.Setenv(k, "")
 		osUnset(k)
 	}
@@ -36,7 +41,7 @@ func TestLoadDefaults(t *testing.T) {
 	// 限流 / 密码策略 / 连接池默认值
 	assert.Equal(t, 100, cfg.RateLimitPerMin)
 	assert.Equal(t, 60, cfg.PublicRateLimitPerMin, "公开认证端点 IP 限流缺省 60/min")
-	assert.Empty(t, cfg.MetricsAllowCIDRs, "指标端点缺省不限制来源")
+	assert.Empty(t, cfg.MetricsAllowCIDRs, "开发环境指标端点缺省不限制来源")
 	assert.False(t, cfg.QueryRewriteEnabled, "查询改写缺省关闭")
 	assert.Equal(t, 800, cfg.QueryRewriteTimeoutMS)
 	assert.Equal(t, 10, cfg.QueryRewriteMinRunes)
@@ -48,11 +53,46 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 20, cfg.DBMaxOpenConns)
 	assert.Equal(t, 5, cfg.DBMaxIdleConns)
 	assert.Equal(t, 30, cfg.DBConnMaxLifetimeMinutes)
+	assert.Equal(t, DefaultWorkerQueuedTimeoutMinutes, cfg.WorkerQueuedTimeoutMinutes)
+	assert.Equal(t, 120, cfg.WorkerQueuedTimeoutMinutes)
 	// banner / 日志文件 / 上传目录默认值
 	assert.True(t, cfg.BannerEnabled, "banner 缺省开启")
 	assert.False(t, cfg.LogToFile, "日志写文件缺省关闭")
 	assert.Equal(t, "logs/app.log", cfg.LogFilePath)
 	assert.Equal(t, "data/uploads", cfg.UploadDir)
+}
+
+func TestLoadWorkerQueuedTimeoutFromEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("WORKER_QUEUED_TIMEOUT_MINUTES", "45")
+	assert.Equal(t, 45, Load().WorkerQueuedTimeoutMinutes)
+
+	t.Setenv("WORKER_QUEUED_TIMEOUT_MINUTES", "0")
+	assert.Equal(t, 0, Load().WorkerQueuedTimeoutMinutes, "<=0 关闭排队超时清扫")
+
+	t.Setenv("WORKER_QUEUED_TIMEOUT_MINUTES", "not-a-number")
+	assert.Equal(t, DefaultWorkerQueuedTimeoutMinutes, Load().WorkerQueuedTimeoutMinutes)
+}
+
+// TestLoadDefaults 之外的环境读取用例见各专项测试。
+func TestValidateListConfigs(t *testing.T) {
+	// 两份安全边界清单（拉取放行 / 可信代理）写错必须在启动期暴露，不能静默忽略或放开
+	clearEnv(t)
+	cfg := Load()
+	cfg.FetchAllowCIDRs = "10.0.0.0/8, 192.168.1.5"
+	cfg.TrustedProxies = "127.0.0.0/8,::1, 10.0.0.0/8"
+	require.NoError(t, cfg.Validate(), "合法清单（含裸 IP、空白）通过；开发环境同样校验")
+
+	cfg.FetchAllowCIDRs = "10.0.0.0/999"
+	err := cfg.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "FETCH_ALLOW_CIDRS")
+
+	cfg.FetchAllowCIDRs = ""
+	cfg.TrustedProxies = "not-an-ip"
+	err = cfg.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "TRUSTED_PROXIES")
 }
 
 func TestLoadPolicyFromEnv(t *testing.T) {
@@ -139,6 +179,45 @@ func TestLoadEnvFileOverride(t *testing.T) {
 	assert.Contains(t, cfg.DatabaseURL, "explicit")
 }
 
+func TestLoadEnvFilePrecedence(t *testing.T) {
+	clearEnv(t)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte(
+		"APP_ENV=development\nAPP_PORT=1111\nDATABASE_URL=postgres://common\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.development"), []byte(
+		"APP_PORT=2222\nDATABASE_URL=postgres://dev\n"), 0o600))
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+
+	cfg := Load()
+	assert.Equal(t, 2222, cfg.Port, "环境专属文件覆盖公共 .env")
+	assert.Contains(t, cfg.DatabaseURL, "dev")
+
+	clearEnv(t)
+	t.Setenv("APP_PORT", "3333")
+	cfg = Load()
+	assert.Equal(t, 3333, cfg.Port, "进程环境变量优先于环境专属文件")
+	assert.Contains(t, cfg.DatabaseURL, "dev", "未显式注入的变量仍来自文件")
+}
+
+func TestLoadEnvFileBackfillsSelectedAppEnv(t *testing.T) {
+	clearEnv(t)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_ENV=development\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env.development"), []byte("APP_ENV=production\n"), 0o600))
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+
+	cfg := Load()
+	assert.Equal(t, EnvDevelopment, cfg.Env)
+	assert.Equal(t, EnvDevelopment, os.Getenv("APP_ENV"),
+		"cfg.Env 必须与本次实际选择的环境文件一致；专属文件中的 APP_ENV 不得造成二次切换")
+}
+
 func TestLoadBannerAndLogSwitches(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("BANNER_ENABLED", "false")
@@ -158,7 +237,7 @@ func TestLoadBannerAndLogSwitches(t *testing.T) {
 	assert.False(t, cfg.LogToFile, "非法布尔应回退默认（关）")
 }
 
-// TestEnvDefaultsAndIsProduction 运行环境读取与判定（审计 P1-5）。
+// TestEnvDefaultsAndIsProduction 运行环境读取与判定。
 func TestEnvDefaultsAndIsProduction(t *testing.T) {
 	clearEnv(t)
 	cfg := Load()
@@ -171,6 +250,8 @@ func TestEnvDefaultsAndIsProduction(t *testing.T) {
 		t.Setenv("APP_ENV", env)
 		cfg = Load()
 		assert.True(t, cfg.IsProduction(), "APP_ENV=%q 应判定为生产", env)
+		assert.Empty(t, cfg.CORSOrigins, "生产默认不开放跨域")
+		assert.Equal(t, "127.0.0.1/32,::1/128", cfg.MetricsAllowCIDRs, "生产指标默认仅本机")
 	}
 
 	clearEnv(t)
@@ -190,6 +271,7 @@ func TestValidateProductionRequiresSecrets(t *testing.T) {
 		{name: "缺加密密钥", jwt: "a-strong-jwt-secret-value-32bytes!", enc: "", want: "ENCRYPTION_KEY"},
 		{name: "缺签名密钥", jwt: "", enc: "0123456789abcdef0123456789abcdef", want: "JWT_SECRET"},
 		{name: "加密密钥过弱", jwt: "a-strong-jwt-secret-value-32bytes!", enc: "short-key", want: "不得短于"},
+		{name: "签名密钥过弱", jwt: "short-jwt", enc: "0123456789abcdef0123456789abcdef", want: "JWT_SECRET"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -214,6 +296,45 @@ func TestValidateProductionRequiresSecrets(t *testing.T) {
 	cfg := Load()
 	cfg.JWTSecret = "a-strong-jwt-secret-value-32bytes!"
 	cfg.EncryptionKey = "0123456789abcdef0123456789abcdef"
+	require.NoError(t, cfg.Validate())
+}
+
+// TestValidateProductionRejectsPlaceholders 生产模板的 CHANGE_ME 占位值必须替换：它们的长度足以通过
+// 非空与长度校验，修复前会带着仓库里人人可见的"密钥"启动。
+func TestValidateProductionRejectsPlaceholders(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(c *Config)
+		key    string
+	}{
+		{"签名密钥", func(c *Config) { c.JWTSecret = "CHANGE_ME_openssl_rand_base64_48" }, "JWT_SECRET"},
+		{"加密密钥", func(c *Config) { c.EncryptionKey = "CHANGE_ME_openssl_rand_base64_32" }, "ENCRYPTION_KEY"},
+		{"web 引导口令", func(c *Config) { c.BootstrapMode = "web"; c.BootstrapToken = "CHANGE_ME_at_least_16_chars" }, "BOOTSTRAP_TOKEN"},
+		{"后台管理员密码", func(c *Config) { c.BootstrapSysAdminPassword = "CHANGE_ME_strong_sysadmin_password" }, "BOOTSTRAP_SYSADMIN_PASSWORD"},
+		{"平台管理员密码", func(c *Config) { c.BootstrapTenantAdminPassword = "CHANGE_ME_strong_tenant_password" }, "BOOTSTRAP_TENANT_ADMIN_PASSWORD"},
+		{"占位标记不区分大小写", func(c *Config) { c.JWTSecret = "change_me_please_make_it_long" }, "JWT_SECRET"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("APP_ENV", "production")
+			cfg := Load()
+			cfg.JWTSecret = "a-strong-jwt-secret-value-32bytes!"
+			cfg.EncryptionKey = "0123456789abcdef0123456789abcdef"
+			tc.mutate(cfg)
+			err := cfg.Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.key, "报错指出是哪个变量")
+			assert.Contains(t, err.Error(), "CHANGE_ME")
+		})
+	}
+
+	// 开发环境不做限制：模板原样拷到本地也能起服务调试
+	clearEnv(t)
+	t.Setenv("APP_ENV", "development")
+	cfg := Load()
+	cfg.JWTSecret = "CHANGE_ME_openssl_rand_base64_48"
+	cfg.EncryptionKey = "CHANGE_ME_openssl_rand_base64_32"
 	require.NoError(t, cfg.Validate())
 }
 

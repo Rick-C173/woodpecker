@@ -1,6 +1,6 @@
 //go:build integration
 
-// DocumentRepo / SearchRepo / ConversationRepo 真库集成测试（M4-M6 仓储方法分支）。
+// DocumentRepo / SearchRepo / ConversationRepo 真库集成测试（仓储方法分支）。
 package repo
 
 import (
@@ -96,7 +96,7 @@ func TestDocumentRepoIT(t *testing.T) {
 	stale := time.Now().Add(-10 * time.Minute)
 	z1 := &model.IngestTask{DocumentID: doc.ID, Type: model.TaskTypeFull, Status: model.TaskStatusRunning, StartedAt: &stale}
 	require.NoError(t, r.CreateTask(ctx, z1))
-	// P1-8：重启恢复按 worker_id 限定范围（z1 无归属 = 迁移前历史数据，任何 worker 都可清理）
+	// 重启恢复按 worker_id 限定范围（z1 无归属 = 迁移前历史数据，任何 worker 都可清理）
 	n, zombieDocIDs, err := r.FailZombieTasks(ctx, "worker-it", 5)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
@@ -112,7 +112,7 @@ func TestDocumentRepoIT(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
-// TestSearchRepoIT 混合检索 SQL（M5）：向量近似 + trigram 关键词融合与库隔离。
+// TestSearchRepoIT 混合检索 SQL：向量近似 + trigram 关键词融合与库隔离。
 func TestSearchRepoIT(t *testing.T) {
 	itTruncate(t)
 	ctx := context.Background()
@@ -154,7 +154,7 @@ func TestSearchRepoIT(t *testing.T) {
 	qvec := make([]float32, 1024)
 	qvec[0] = 0.9
 	qvec[1] = 0.1
-	hits, err := sr.HybridSearch(ctx, kb.ID, qvec, "限流", 50, 0)
+	hits, err := sr.HybridSearch(ctx, kb.ID, qvec, "限流", 50, 0, SearchThresholds{})
 	require.NoError(t, err)
 	require.NotEmpty(t, hits)
 	assert.Equal(t, "internal/middleware/ratelimit.go", *hits[0].FilePath, "向量+关键词双命中排第一")
@@ -165,7 +165,7 @@ func TestSearchRepoIT(t *testing.T) {
 	// 空态
 	far := make([]float32, 1024)
 	far[600] = 1
-	hits, err = sr.HybridSearch(ctx, kb.ID, far, "不存在关键词xyz", 50, 0)
+	hits, err = sr.HybridSearch(ctx, kb.ID, far, "不存在关键词xyz", 50, 0, SearchThresholds{})
 	require.NoError(t, err)
 	assert.Empty(t, hits)
 

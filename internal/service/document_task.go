@@ -23,7 +23,7 @@ func (s *DocumentService) newDocAndTask(ctx context.Context, d *model.Document, 
 	now := s.now()
 	d.CreatedAt, d.UpdatedAt = now, now
 	d.Status = model.DocStatusPending
-	t := &model.IngestTask{Type: taskType, Status: model.TaskStatusQueued, CreatedAt: now}
+	t := &model.IngestTask{Type: taskType, Status: model.TaskStatusQueued, CreatedAt: now, QueuedAt: &now}
 	if err := s.docs.CreateDocumentWithTask(ctx, d, t); err != nil {
 		return 0, err
 	}
@@ -121,9 +121,9 @@ func (s *DocumentService) SetAutoSync(ctx context.Context, actorID, kbID, docID 
 	if d.AutoSync == enabled {
 		return nil // 幂等
 	}
-	d.AutoSync = enabled
-	d.UpdatedAt = s.now()
-	if err := s.docs.SaveDocument(ctx, d); err != nil {
+	if err := s.docs.UpdateDocumentColumns(ctx, d.ID, map[string]any{
+		"auto_sync": enabled, "updated_at": s.now(),
+	}); err != nil {
 		return err
 	}
 	s.audit.Record(ctx, &actorID, "document.auto_sync_update", "document", &d.ID,
@@ -141,9 +141,9 @@ func (s *DocumentService) SetPinned(ctx context.Context, actorID, kbID, docID in
 	if d.Pinned == pinned {
 		return nil // 幂等
 	}
-	d.Pinned = pinned
-	d.UpdatedAt = s.now()
-	if err := s.docs.SaveDocument(ctx, d); err != nil {
+	if err := s.docs.UpdateDocumentColumns(ctx, d.ID, map[string]any{
+		"pinned": pinned, "updated_at": s.now(),
+	}); err != nil {
 		return err
 	}
 	s.audit.Record(ctx, &actorID, "document.pin", "document", &d.ID,
@@ -164,7 +164,7 @@ func (s *DocumentService) enqueueNewTask(ctx context.Context, actorID *int64, d 
 	}
 	statusBefore := d.Status
 	now := s.now()
-	t := &model.IngestTask{DocumentID: d.ID, Type: taskType, Status: model.TaskStatusQueued, CreatedAt: now}
+	t := &model.IngestTask{DocumentID: d.ID, Type: taskType, Status: model.TaskStatusQueued, CreatedAt: now, QueuedAt: &now}
 	// 幂等：并发窗口内可能已由另一请求建了任务，唯一索引拒绝时按既有 409 语义返回
 	if err := s.docs.CreateTask(ctx, t); err != nil {
 		if errors.Is(err, repo.ErrTaskRunning) {
@@ -175,11 +175,19 @@ func (s *DocumentService) enqueueNewTask(ctx context.Context, actorID *int64, d 
 	// 文档回到待处理态并清除上次错误
 	d.Status = model.DocStatusPending
 	d.Error = nil
+	d.Stage = nil
 	d.UpdatedAt = now
 	if err := s.docs.SaveDocument(ctx, d); err != nil {
 		return err
 	}
 	if err := s.queue.EnqueueIngest(ctx, t.ID); err != nil {
+		// 补偿：否则 queued 任务会一直占用唯一索引，用户重试/同步全部 409。
+		// 任务与文档在同一事务内回到失败态；补偿失败也保留原始入队错误，
+		// 由 queued 超时清扫（WORKER_QUEUED_TIMEOUT_MINUTES）兜底。
+		reason := "任务入队失败：" + err.Error()
+		_, _ = s.docs.FinishTaskIfQueued(context.WithoutCancel(ctx), t.ID, d.ID,
+			map[string]any{"status": model.TaskStatusFailed, "error": reason, "finished_at": s.now()},
+			map[string]any{"status": model.DocStatusFailed, "stage": nil, "error": reason, "updated_at": s.now()})
 		return fmt.Errorf("任务入队: %w", err)
 	}
 	action := "document.retry"

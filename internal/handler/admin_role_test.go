@@ -76,6 +76,16 @@ func TestAdminScopeRouteGuards(t *testing.T) {
 	assert.Equal(t, 403, sc)
 	sc, _ = get(t, h.ts, "/api/v1/admin/platform/users", opsToken)
 	assert.Equal(t, 403, sc)
-	sc, _ = get(t, h.ts, "/api/v1/admin/users", opsToken)
-	assert.Equal(t, 403, sc, "旧管理接口不向运维员工开放")
+
+	// 旧 /admin/* 兼容层已删除：未迁移的扁平路径不存在，不再承接任何管理操作。
+	for _, oldPath := range []string{
+		"/api/v1/admin/users",
+		"/api/v1/admin/model-services",
+		"/api/v1/admin/feedbacks",
+		"/api/v1/admin/audit-logs",
+		"/api/v1/admin/settings",
+	} {
+		sc, _ = get(t, h.ts, oldPath, tenantToken)
+		assert.Equal(t, 404, sc, "旧路径 %s 应已下线", oldPath)
+	}
 }

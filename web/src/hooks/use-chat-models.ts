@@ -10,15 +10,18 @@ import { api } from '@/api/client';
 import { qk } from '@/lib/queryKeys';
 import { getSelectedChatModelId, setSelectedChatModelId } from '@/lib/chat-model';
 import type { components } from '@/api/schema';
+import { useFeatureFlag } from '@/hooks/use-feature-flags';
 
 export type ChatModelItem = components['schemas']['service.ChatModelItem'];
 export type ChatModelCatalog = components['schemas']['service.ChatModelCatalog'];
 export type UserChatModelItem = components['schemas']['service.UserChatModelItem'];
 
 /** 对话模型目录（系统 + 我的）。 */
-export function useChatModels() {
+export function useChatModels(enabled = true) {
+  const selectionEnabled = useFeatureFlag('model_selection');
   return useQuery({
     queryKey: qk.chatModels.catalog,
+    enabled: enabled && selectionEnabled,
     queryFn: async (): Promise<ChatModelCatalog> => {
       const { data } = await api.GET('/api/v1/chat-models');
       return { system: data?.system ?? [], mine: data?.mine ?? [] };
@@ -32,7 +35,8 @@ export function useChatModels() {
  * preferredId 用于首页带模型进入聊天页时的一次性覆盖。
  */
 export function useChatModelSelection(preferredId?: number | null) {
-  const catalog = useChatModels();
+  const selectionEnabled = useFeatureFlag('model_selection');
+  const catalog = useChatModels(selectionEnabled);
   // 只持久化「显式选择」；未选择时动态跟随系统默认（管理员改默认后自动生效）
   const [explicitId, setExplicitId] = useState<number | null>(
     () => preferredId ?? getSelectedChatModelId(),
@@ -72,13 +76,15 @@ export function useChatModelSelection(preferredId?: number | null) {
     setSelectedChatModelId(id);
   };
 
-  return { catalog, selectedId, selected, select };
+  return { catalog, selectedId: selectionEnabled ? selectedId : null, selected: selectionEnabled ? selected : null, select, selectionEnabled };
 }
 
 /** 我的模型管理列表（含 Base URL / 参数 / 时间）。 */
 export function useMyChatModels() {
+  const enabled = useFeatureFlag('model_selection');
   return useQuery({
     queryKey: qk.chatModels.mine,
+    enabled,
     queryFn: async (): Promise<UserChatModelItem[]> => {
       const { data } = await api.GET('/api/v1/me/chat-models');
       return data?.items ?? [];

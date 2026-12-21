@@ -16,7 +16,7 @@ type FakeDocRepo struct {
 	mu         sync.Mutex
 	docs       map[int64]*model.Document
 	files      map[int64][]model.DocumentFile // docID → files
-	chunks     map[int64][]model.Chunk        // docID → chunks（真实内存实现，见 P0-1 盲区）
+	chunks     map[int64][]model.Chunk        // docID → chunks（真实内存实现，见 盲区）
 	tasks      map[int64]*model.IngestTask
 	nextDoc    int64
 	nextFile   int64
@@ -36,6 +36,8 @@ type FakeDocRepo struct {
 	ErrOnHistory    error
 	ErrOnReplace    error
 	ErrOnInsert     error
+	// ClaimHook 在 queued→running 条件更新前调用，用于制造重复投递的竞态起点。
+	ClaimHook func(taskID int64)
 }
 
 func NewFakeDocs() *FakeDocRepo {
@@ -89,6 +91,35 @@ func (f *FakeDocRepo) SaveDocument(_ context.Context, d *model.Document) error {
 	}
 	cp := *d
 	f.docs[d.ID] = &cp
+	return nil
+}
+
+// UpdateDocumentColumns 测试替身：仅更新允许的元数据列，保留 worker 写入的其他字段。
+func (f *FakeDocRepo) UpdateDocumentColumns(_ context.Context, id int64, updates map[string]any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.docs[id]
+	if !ok {
+		return repo.ErrNotFound
+	}
+	for column, value := range updates {
+		switch column {
+		case "auto_sync":
+			d.AutoSync, _ = value.(bool)
+		case "pinned":
+			d.Pinned, _ = value.(bool)
+		case "webhook_secret":
+			if b, ok := value.([]byte); ok {
+				d.WebhookSecret = b
+			}
+		case "updated_at":
+			if t, ok := value.(time.Time); ok {
+				d.UpdatedAt = t
+			}
+		default:
+			return fmt.Errorf("FakeDocRepo: 不支持的局部更新列 %s", column)
+		}
+	}
 	return nil
 }
 
@@ -159,6 +190,20 @@ func (f *FakeDocRepo) ListDocuments(_ context.Context, q repo.DocumentListQuery)
 		})
 	}
 	return rows, int64(len(rows)), nil
+}
+
+// ListDocumentIDsByKB 库内全部文档 ID（删库前清理上传 Blob）。
+func (f *FakeDocRepo) ListDocumentIDsByKB(_ context.Context, kbID int64) ([]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ids := make([]int64, 0)
+	for _, d := range f.docs {
+		if d.KBID == kbID {
+			ids = append(ids, d.ID)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, nil
 }
 
 // DeleteDocument 删除文档，并级联删除文件清单、分块与任务。
@@ -288,7 +333,7 @@ func (f *FakeDocRepo) ReplaceDocumentChunks(_ context.Context, documentID int64,
 }
 
 // InsertChunks 追加分块，并按 UNIQUE(document_id, file_path, chunk_index) 校验冲突。
-// 与真库同口径：增量同步若仍用「全篇序号」会立刻暴露冲突（P0-1 的坑）。
+// 与真库同口径：增量同步若仍用「全篇序号」会立刻暴露冲突（坑）。
 func (f *FakeDocRepo) InsertChunks(_ context.Context, documentID int64, chunks []model.Chunk) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -349,7 +394,7 @@ func (f *FakeDocRepo) IsTaskRunning(_ context.Context, taskID int64) (bool, erro
 	return ok && t.Status == model.TaskStatusRunning, nil
 }
 
-// ReplaceFileChunksIfTaskRunning 与 repo 同口径（审查 #1 补强）：
+// ReplaceFileChunksIfTaskRunning 与 repo 同口径：
 // 任务不在 running 时返回 (false, nil) 且**不产生任何写入**——元数据与分块要么一起生效、要么都不生效。
 func (f *FakeDocRepo) ReplaceFileChunksIfTaskRunning(_ context.Context, taskID, documentID int64, filePath string, file *model.DocumentFile, chunks []model.Chunk) (bool, error) {
 	f.mu.Lock()
@@ -379,7 +424,7 @@ func (f *FakeDocRepo) ReplaceFileChunksIfTaskRunning(_ context.Context, taskID, 
 }
 
 // ReplaceDocumentChunksIfTaskRunning 与 repo 同口径（整篇替换带 fencing）。
-func (f *FakeDocRepo) ReplaceDocumentChunksIfTaskRunning(_ context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk) (bool, error) {
+func (f *FakeDocRepo) ReplaceDocumentChunksIfTaskRunning(_ context.Context, taskID, documentID int64, files []*model.DocumentFile, chunks []model.Chunk, keepPaths []string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if t, ok := f.tasks[taskID]; !ok || t.Status != model.TaskStatusRunning {
@@ -387,6 +432,19 @@ func (f *FakeDocRepo) ReplaceDocumentChunksIfTaskRunning(_ context.Context, task
 	}
 	if f.ErrOnReplace != nil {
 		return false, f.ErrOnReplace
+	}
+	if keepPaths != nil {
+		keep := make(map[string]bool, len(keepPaths))
+		for _, p := range keepPaths {
+			keep[p] = true
+		}
+		kept := f.files[documentID][:0]
+		for _, file := range f.files[documentID] {
+			if keep[file.Path] {
+				kept = append(kept, file)
+			}
+		}
+		f.files[documentID] = kept
 	}
 	idByPath := make(map[string]int64, len(files))
 	for _, file := range files {
@@ -414,7 +472,7 @@ func (f *FakeDocRepo) ReplaceDocumentChunksIfTaskRunning(_ context.Context, task
 	return true, nil
 }
 
-// MaintainFilesIfTaskRunning 与 repo 同口径（审查 #5）：任务非 running 时零写入。
+// MaintainFilesIfTaskRunning 与 repo 同口径：任务非 running 时零写入。
 func (f *FakeDocRepo) MaintainFilesIfTaskRunning(_ context.Context, taskID, documentID int64, removePaths []string, files []*model.DocumentFile) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -445,7 +503,7 @@ func (f *FakeDocRepo) MaintainFilesIfTaskRunning(_ context.Context, taskID, docu
 	return true, nil
 }
 
-// UpdateDocumentIfTaskRunning 与 repo 同口径（审查 #5）：任务非 running 时不写文档，
+// UpdateDocumentIfTaskRunning 与 repo 同口径：任务非 running 时不写文档，
 // 否则僵尸 worker 会把 sweeper 已置 failed 的文档覆盖回 processing。
 func (f *FakeDocRepo) UpdateDocumentIfTaskRunning(_ context.Context, taskID, documentID int64, updates map[string]any) (bool, error) {
 	f.mu.Lock()
@@ -461,7 +519,7 @@ func (f *FakeDocRepo) UpdateDocumentIfTaskRunning(_ context.Context, taskID, doc
 	return true, nil
 }
 
-// FinishTaskIfRunning 与 repo 同口径（审查 #5）：任务终态与文档终态原子生效；
+// FinishTaskIfRunning 与 repo 同口径：任务终态与文档终态原子生效；
 // 任务已被回收时两者都不写。
 func (f *FakeDocRepo) FinishTaskIfRunning(_ context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error) {
 	f.mu.Lock()
@@ -598,7 +656,7 @@ func (f *FakeDocRepo) CreateTask(_ context.Context, t *model.IngestTask) error {
 		return f.ErrOnCreateTask
 	}
 	// 与真库同口径（迁移 000006 部分唯一索引 uq_ingest_tasks_running）：
-	// 同一文档最多一个排队/运行中任务，否则并发「重试/同步/重建」的缺陷在单测里测不出来（P1-10）。
+	// 同一文档最多一个排队/运行中任务，否则并发「重试/同步/重建」的缺陷在单测里测不出来。
 	for _, ex := range f.tasks {
 		if ex.DocumentID == t.DocumentID &&
 			(ex.Status == model.TaskStatusQueued || ex.Status == model.TaskStatusRunning) {
@@ -611,6 +669,43 @@ func (f *FakeDocRepo) CreateTask(_ context.Context, t *model.IngestTask) error {
 	cp := *t
 	f.tasks[t.ID] = &cp
 	return nil
+}
+
+// FinishTaskIfQueued 模拟入队失败补偿：仅 queued 任务可终结，并同步文档状态。
+func (f *FakeDocRepo) FinishTaskIfQueued(_ context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.tasks[taskID]
+	if !ok || t.Status != model.TaskStatusQueued {
+		return false, nil
+	}
+	applyTaskUpdates(t, taskUpdates)
+	if d, ok := f.docs[documentID]; ok {
+		applyDocUpdates(d, docUpdates)
+	}
+	return true, nil
+}
+
+// ClaimQueuedTask 与真库一致：只允许 queued → running，且只让一个执行者成功。
+func (f *FakeDocRepo) ClaimQueuedTask(_ context.Context, taskID int64, workerID string, startedAt time.Time) (bool, error) {
+	if f.ClaimHook != nil {
+		f.ClaimHook(taskID)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.tasks[taskID]
+	if !ok || t.Status != model.TaskStatusQueued {
+		return false, nil
+	}
+	t.Status = model.TaskStatusRunning
+	t.StartedAt = &startedAt
+	t.HeartbeatAt = nil
+	t.FinishedAt = nil
+	t.Error = nil
+	if workerID != "" {
+		t.WorkerID = &workerID
+	}
+	return true, nil
 }
 
 func (f *FakeDocRepo) SaveTask(_ context.Context, t *model.IngestTask) error {
@@ -642,7 +737,7 @@ func (f *FakeDocRepo) GetTaskByID(_ context.Context, id int64) (*model.IngestTas
 	return &cp, nil
 }
 
-// TransitionTaskIfRunning 与 repo 同口径（审查 #1）：仅当任务仍为 running 时应用 updates；
+// TransitionTaskIfRunning 与 repo 同口径：仅当任务仍为 running 时应用 updates；
 // 任务不存在或已终结返回 (false, nil)，不视为错误。
 func (f *FakeDocRepo) TransitionTaskIfRunning(_ context.Context, taskID int64, updates map[string]any) (bool, error) {
 	f.mu.Lock()
@@ -669,7 +764,7 @@ func (f *FakeDocRepo) HasRunningTask(_ context.Context, documentID int64) (bool,
 	return false, nil
 }
 
-// ListAutoSyncDocs 返回 auto_sync 且非 processing 的 git 文档（M14）。
+// ListAutoSyncDocs 返回 auto_sync 且非 processing 的 git 文档。
 func (f *FakeDocRepo) ListAutoSyncDocs(_ context.Context) ([]model.Document, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -703,10 +798,10 @@ func (f *FakeDocRepo) ListTaskHistory(_ context.Context, documentID int64, limit
 	return rows, nil
 }
 
-// FailZombieTasks 与 repo 实现同口径（P1-8 + 验收回归 8-1）：
-//   - worker_id = workerID 的运行中任务：本实例上次运行留下的残留，立即回收；
-//   - 心跳（缺失时回落 started_at / created_at）超过 timeoutMinutes 的运行中任务：跨实例僵尸；
-//   - 排队中（status=1）的任务**无论归属如何**都不动——交给 asynq 重投，否则会造成库/队列不一致。
+// FailZombieTasks 与 repo 实现同口径：
+// - worker_id = workerID 的运行中任务：本实例上次运行留下的残留，立即回收；
+// - 心跳（缺失时回落 started_at / created_at）超过 timeoutMinutes 的运行中任务：跨实例僵尸；
+// - 排队中（status=1）的任务**无论归属如何**都不动——交给 asynq 重投，否则会造成库/队列不一致。
 //
 // 返回任务数与被波及文档 ID。
 func (f *FakeDocRepo) FailZombieTasks(_ context.Context, workerID string, timeoutMinutes int) (int64, []int64, error) {
@@ -730,7 +825,7 @@ func (f *FakeDocRepo) FailZombieTasks(_ context.Context, workerID string, timeou
 		own := t.WorkerID != nil && *t.WorkerID == workerID
 		stale := taskLeaseTime(t).Before(cutoff)
 		if !own && !stale {
-			continue // 其它实例有心跳的活任务：不得清理（P1-8 的核心断言）
+			continue // 其它实例有心跳的活任务：不得清理（核心断言）
 		}
 		t.Status = model.TaskStatusFailed
 		t.Error = &msg
@@ -778,6 +873,54 @@ func (f *FakeDocRepo) FailStaleTasks(_ context.Context, timeoutMinutes int) (int
 	return n, docIDs, nil
 }
 
+// FailStaleQueuedTasks 与 repo 同口径：queued_at/created_at 早于 cutoff 的任务置失败，
+// 并把对应 pending/processing 文档同步置失败。
+func (f *FakeDocRepo) FailStaleQueuedTasks(_ context.Context, timeoutMinutes int) (int64, []int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if timeoutMinutes <= 0 {
+		return 0, nil, nil
+	}
+	cutoff := time.Now().Add(-time.Duration(timeoutMinutes) * time.Minute)
+	now := time.Now()
+	reason := fmt.Sprintf("排队超时（超过 %d 分钟未开始），请手动重试", timeoutMinutes)
+	var docIDs []int64
+	n := int64(0)
+	for _, t := range f.tasks {
+		if t.Status != model.TaskStatusQueued {
+			continue
+		}
+		queuedAt := t.CreatedAt
+		if t.QueuedAt != nil {
+			queuedAt = *t.QueuedAt
+		}
+		if !queuedAt.Before(cutoff) {
+			continue
+		}
+		t.Status = model.TaskStatusFailed
+		t.Error = &reason
+		t.FinishedAt = &now
+		n++
+		docIDs = append(docIDs, t.DocumentID)
+		// 与 repo 一致：同一文档若已有运行中任务（可能是并发取走的新任务），不得误杀文档。
+		hasRunning := false
+		for _, other := range f.tasks {
+			if other.ID != t.ID && other.DocumentID == t.DocumentID && other.Status == model.TaskStatusRunning {
+				hasRunning = true
+				break
+			}
+		}
+		if d, ok := f.docs[t.DocumentID]; ok && !hasRunning &&
+			(d.Status == model.DocStatusPending || d.Status == model.DocStatusProcessing) {
+			d.Status = model.DocStatusFailed
+			d.Error = &reason
+			d.Stage = nil
+			d.UpdatedAt = now
+		}
+	}
+	return n, docIDs, nil
+}
+
 // HeartbeatTask 刷新运行中任务的心跳（真内存写时间），与 repo 实现同口径：
 // 只对 status=2 生效；任务行不存在（已随文档级联删除）时返回 nil，与真库「更新 0 行」一致。
 func (f *FakeDocRepo) HeartbeatTask(_ context.Context, taskID int64) error {
@@ -814,6 +957,9 @@ func (f *FakeDocRepo) BackdateTask(taskID int64, ago time.Duration) {
 	}
 	at := time.Now().Add(-ago)
 	t.CreatedAt = at
+	if t.QueuedAt != nil {
+		t.QueuedAt = &at
+	}
 	if t.StartedAt != nil {
 		t.StartedAt = &at
 	}
@@ -872,7 +1018,7 @@ func (f *FakeDocRepo) SeedTask(docID int64, typ int16) *model.IngestTask {
 	return t
 }
 
-// SeedTaskWithWorker 写入指定归属与状态的任务（P1-8 多实例场景构造用；
+// SeedTaskWithWorker 写入指定归属与状态的任务（多实例场景构造用；
 // 绕过 CreateTask 的唯一约束检查，便于造出「两个 worker 各跑一个」的合法前置状态）。
 // workerID 传空串表示迁移前的历史数据（worker_id IS NULL）。
 // 运行中任务同步写 started_at（真库 Process 进入 running 时必然写，供心跳缺失时的时间兜底判定）。
@@ -895,21 +1041,21 @@ func (f *FakeDocRepo) SeedTaskWithWorker(docID int64, typ int16, status int16, w
 	return t
 }
 
-// DocCount 文档总数（P1-9 回滚断言用）。
+// DocCount 文档总数（回滚断言用）。
 func (f *FakeDocRepo) DocCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.docs)
 }
 
-// TaskCount 任务总数（P1-9 回滚断言用）。
+// TaskCount 任务总数（回滚断言用）。
 func (f *FakeDocRepo) TaskCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.tasks)
 }
 
-// RunningTaskCount 指定文档的排队/运行中任务数（P1-10 唯一性断言用）。
+// RunningTaskCount 指定文档的排队/运行中任务数（唯一性断言用）。
 func (f *FakeDocRepo) RunningTaskCount(docID int64) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

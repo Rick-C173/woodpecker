@@ -1,4 +1,4 @@
-/** role.ts 单测：R6 权限判定与角色文案（含 FR-17 org 只读访客）。 */
+/** role.ts 单测： 权限判定与角色文案（含 org 只读访客）。 */
 
 import { describe, expect, it } from 'vitest';
 import { canIngest, canManageContent, canManageMembers, normalizeRole, roleLabel } from './role';

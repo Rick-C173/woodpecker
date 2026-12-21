@@ -106,51 +106,51 @@
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | /api/v1/admin/users | 管理员 | 用户列表（`?q=&status=&page=`）：`q` 匹配登录名/昵称/邮箱/手机号；项含 `display_name`、`email`、`phone` |
-| POST | /api/v1/admin/users | 管理员 | 创建用户，响应含一次性初始密码 |
-| PATCH | /api/v1/admin/users/{id} | 管理员 | 禁用/启用、设/撤管理员（触发 USER_002/003 校验） |
-| POST | /api/v1/admin/users/{id}/reset-password | 管理员 | 重置密码，响应含一次性初始密码 |
+| GET | /api/v1/admin/platform/users | 管理员 | 用户列表（`?q=&status=&page=`）：`q` 匹配登录名/昵称/邮箱/手机号；项含 `display_name`、`email`、`phone` |
+| POST | /api/v1/admin/platform/users | 管理员 | 创建用户，响应含一次性初始密码 |
+| PATCH | /api/v1/admin/platform/users/{id} | 管理员 | 禁用/启用、设/撤管理员（触发 USER_002/003 校验） |
+| POST | /api/v1/admin/platform/users/{id}/reset-password | 管理员 | 重置密码，响应含一次性初始密码 |
 
 ### 3.3 模型服务配置（管理员，FR-12）
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | /api/v1/admin/model-services | 管理员 | 服务列表（API Key 不回显，仅返回 `has_key: true`） |
-| POST | /api/v1/admin/model-services | 管理员 | 创建服务 |
-| PATCH | /api/v1/admin/model-services/{id} | 管理员 | 更新/启停（key 字段缺省=不修改；`enabled:false` 且服务持有默认条目 → 422 MODEL_004） |
-| DELETE | /api/v1/admin/model-services/{id} | 管理员 | 删除（存在条目时 409） |
-| POST | /api/v1/admin/model-services/{id}/test | 管理员 | 测试连接，响应 `{chat: ok/err, embedding: ok/err, rerank: ok/err}` |
-| GET | /api/v1/admin/model-entries | 管理员 | 条目列表（`?service_id=&purpose=`） |
-| POST | /api/v1/admin/model-entries | 管理员 | 创建条目 |
-| PATCH | /api/v1/admin/model-entries/{id} | 管理员 | 更新 / `is_default: true` 设默认（每用途唯一默认） |
-| DELETE | /api/v1/admin/model-entries/{id} | 管理员 | 删除（默认条目 → MODEL_002） |
+| GET | /api/v1/admin/platform/model-services | 管理员 | 服务列表（API Key 不回显，仅返回 `has_key: true`） |
+| POST | /api/v1/admin/platform/model-services | 管理员 | 创建服务 |
+| PATCH | /api/v1/admin/platform/model-services/{id} | 管理员 | 更新/启停（key 字段缺省=不修改；`enabled:false` 且服务持有默认条目 → 422 MODEL_004） |
+| DELETE | /api/v1/admin/platform/model-services/{id} | 管理员 | 删除（存在条目时 409） |
+| POST | /api/v1/admin/platform/model-services/{id}/test | 管理员 | 测试连接，响应 `{chat: ok/err, embedding: ok/err, rerank: ok/err}` |
+| GET | /api/v1/admin/platform/model-entries | 管理员 | 条目列表（`?service_id=&purpose=`） |
+| POST | /api/v1/admin/platform/model-entries | 管理员 | 创建条目 |
+| PATCH | /api/v1/admin/platform/model-entries/{id} | 管理员 | 更新 / `is_default: true` 设默认（每用途唯一默认） |
+| DELETE | /api/v1/admin/platform/model-entries/{id} | 管理员 | 删除（默认条目 → MODEL_002） |
 
 ### 3.4 系统设置与审计（管理员）
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | /api/v1/admin/settings | 管理员 | 排除规则、自助注册开关等 |
-| PATCH | /api/v1/admin/settings | 管理员 | 更新设置（记审计） |
-| GET | /api/v1/admin/email-settings | 管理员 | SMTP 发件配置（FR-16，密码不回显；`configured` 标识是否可用） |
-| PATCH | /api/v1/admin/email-settings | 管理员 | 保存 SMTP 配置（`password` 空=不修改；加密落库，记审计） |
-| POST | /api/v1/admin/email-settings/test | 管理员 | 测试邮件发送（向指定邮箱发一封测试邮件，验证 SMTP 连通性） |
-| GET | /api/v1/admin/oidc-settings | 管理员 | OIDC 配置（FR-19，secret 不回显；`enabled` 标识是否启用） |
-| PATCH | /api/v1/admin/oidc-settings | 管理员 | 保存 OIDC 配置（client_secret 空=不修改，加密落库；记审计） |
-| POST | /api/v1/admin/oidc-settings/test | 管理员 | 连接测试：拉取 IdP 发现文档（.well-known/openid-configuration）并报告可达性与关键端点 |
-| GET | /api/v1/admin/audit-logs | 管理员 | `?user_id=&action=&object_type=&from=&to=&page=` |
-| GET | /api/v1/admin/feedbacks | 管理员 | 反馈列表（FR-14）：`?kb_id=&reason=&from=&to=&page=` |
-| GET | /api/v1/admin/feedbacks/stats | 管理员 | 反馈统计（G5）：`{total, last_7_days, last_30_days, by_reason[4], by_kb[top10]}` |
-| POST | /api/v1/admin/invitations | 管理员 | 发起邀请（FR-16）：`{emails: [...]}` 单个或批量（去重/小写化/已注册拒绝）；响应 `results[]` 逐条含 `ok/sent/link`，SMTP 未配置或发送失败时邀请仍创建且 `link` 为可复制的邀请链接（EMAIL_001） |
-| GET | /api/v1/admin/invitations | 管理员 | 邀请列表：`?status=pending\|accepted\|revoked&page=&page_size=` |
-| POST | /api/v1/admin/invitations/{id}/resend | 管理员 | 重发：覆盖 token、重置 7 天有效期、重置发送状态（响应含 `link`） |
-| DELETE | /api/v1/admin/invitations/{id} | 管理员 | 撤销未接受邀请（已接受 409 AUTH_009） |
-| GET | /api/v1/admin/groups | 管理员 | 用户组列表（FR-18，含 member_count/kb_count） |
-| POST | /api/v1/admin/groups | 管理员 | 建组 `{name, description?}`（name 全局唯一 ≤50，重名 409 GROUP_001） |
-| PATCH | /api/v1/admin/groups/{id} | 管理员 | 改名/描述 |
-| DELETE | /api/v1/admin/groups/{id} | 管理员 | 删组（级联解除组员与授权，审计 group.delete） |
-| GET | /api/v1/admin/groups/{id}/members | 管理员 | 组成员列表（user_id/username/加入时间） |
-| POST | /api/v1/admin/groups/{id}/members | 管理员 | 加人 `{user_id}`（409 已在组内） |
-| DELETE | /api/v1/admin/groups/{id}/members/{user} | 管理员 | 移出组（即时失访其组授库） |
+| GET | /api/v1/admin/system/settings | 管理员 | 排除规则、自助注册开关等 |
+| PATCH | /api/v1/admin/system/settings | 管理员 | 更新设置（记审计） |
+| GET | /api/v1/admin/platform/email-settings | 管理员 | SMTP 发件配置（FR-16，密码不回显；`configured` 标识是否可用） |
+| PATCH | /api/v1/admin/platform/email-settings | 管理员 | 保存 SMTP 配置（`password` 空=不修改；加密落库，记审计） |
+| POST | /api/v1/admin/platform/email-settings/test | 管理员 | 测试邮件发送（向指定邮箱发一封测试邮件，验证 SMTP 连通性） |
+| GET | /api/v1/admin/system/oidc-settings | 管理员 | OIDC 配置（FR-19，secret 不回显；`enabled` 标识是否启用） |
+| PATCH | /api/v1/admin/system/oidc-settings | 管理员 | 保存 OIDC 配置（client_secret 空=不修改，加密落库；记审计） |
+| POST | /api/v1/admin/system/oidc-settings/test | 管理员 | 连接测试：拉取 IdP 发现文档（.well-known/openid-configuration）并报告可达性与关键端点 |
+| GET | /api/v1/admin/system/audit-logs | 管理员 | `?user_id=&action=&object_type=&from=&to=&page=` |
+| GET | /api/v1/admin/platform/feedbacks | 管理员 | 反馈列表（FR-14）：`?kb_id=&reason=&from=&to=&page=` |
+| GET | /api/v1/admin/platform/feedbacks/stats | 管理员 | 反馈统计（G5）：`{total, last_7_days, last_30_days, by_reason[4], by_kb[top10]}` |
+| POST | /api/v1/admin/platform/invitations | 管理员 | 发起邀请（FR-16）：`{emails: [...]}` 单个或批量（去重/小写化/已注册拒绝）；响应 `results[]` 逐条含 `ok/sent/link`，SMTP 未配置或发送失败时邀请仍创建且 `link` 为可复制的邀请链接（EMAIL_001） |
+| GET | /api/v1/admin/platform/invitations | 管理员 | 邀请列表：`?status=pending\|accepted\|revoked&page=&page_size=` |
+| POST | /api/v1/admin/platform/invitations/{id}/resend | 管理员 | 重发：覆盖 token、重置 7 天有效期、重置发送状态（响应含 `link`） |
+| DELETE | /api/v1/admin/platform/invitations/{id} | 管理员 | 撤销未接受邀请（已接受 409 AUTH_009） |
+| GET | /api/v1/admin/platform/groups | 管理员 | 用户组列表（FR-18，含 member_count/kb_count） |
+| POST | /api/v1/admin/platform/groups | 管理员 | 建组 `{name, description?}`（name 全局唯一 ≤50，重名 409 GROUP_001） |
+| PATCH | /api/v1/admin/platform/groups/{id} | 管理员 | 改名/描述 |
+| DELETE | /api/v1/admin/platform/groups/{id} | 管理员 | 删组（级联解除组员与授权，审计 group.delete） |
+| GET | /api/v1/admin/platform/groups/{id}/members | 管理员 | 组成员列表（user_id/username/加入时间） |
+| POST | /api/v1/admin/platform/groups/{id}/members | 管理员 | 加人 `{user_id}`（409 已在组内） |
+| DELETE | /api/v1/admin/platform/groups/{id}/members/{user} | 管理员 | 移出组（即时失访其组授库） |
 
 ### 3.5 知识库（FR-02 / FR-17 可见性）
 

@@ -1,4 +1,4 @@
-/** poll.ts 单测：函数式 refetchInterval 的启停判定（架构 §4.4 验收）。 */
+/** poll.ts 单测：函数式 refetchInterval 的启停判定（验收）。 */
 
 import { describe, expect, it } from 'vitest';
 import {

@@ -17,7 +17,7 @@ import (
 	"woodpecker/internal/testutil"
 )
 
-// ---- 审计 P1-9：上传「先落盘 → 后入库 → 再入队」，失败整条回滚 ----
+// ----：上传「先落盘 → 后入库 → 再入队」，失败整条回滚 ----
 
 // stagingPrefix 上传暂存目录前缀（{uploadDir}/{kbID}/.staging-XXXX，见 createOneUpload）。
 const stagingPrefix = ".staging-"
@@ -118,7 +118,7 @@ func TestDocUploadWriteFailureLeavesNoDocument(t *testing.T) {
 }
 
 // TestDocUploadFileReadyBeforeEnqueue 文件必须在**入队前**位于 {uploadDir}/{kbID}/{docID}，
-// 否则 worker（并发 4）取到任务时拉不到文件（P1-9 的核心不变量）。
+// 否则 worker（并发 4）取到任务时拉不到文件（核心不变量）。
 func TestDocUploadFileReadyBeforeEnqueue(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
 	docs := testutil.NewFakeDocs()

@@ -1,4 +1,4 @@
-// Package model GORM 数据模型，与 md/数据库设计.md §3 一一对应。
+// Package model GORM 数据模型，与 md/数据库设计.md 一一对应。
 package model
 
 import "time"
@@ -77,7 +77,7 @@ func (u *User) IsManagementAdmin() bool {
 	return IsManagementAdmin(u.EffectiveAdminRole())
 }
 
-// 账号来源（FR-19）。
+// 账号来源。
 const (
 	AuthSourceLocal int16 = 1
 	AuthSourceOIDC  int16 = 2
@@ -119,7 +119,7 @@ type Invite struct {
 
 func (Invite) TableName() string { return "invites" }
 
-// 邀请状态与发送状态（FR-16）。
+// 邀请状态与发送状态。
 const (
 	InviteStatusPending  int16 = 1
 	InviteStatusAccepted int16 = 2

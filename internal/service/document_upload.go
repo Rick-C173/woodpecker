@@ -88,5 +88,5 @@ func (s *DocumentService) createOneUpload(ctx context.Context, actorID, kbID int
 		}
 		return nil, err
 	}
-	return s.itemOf(d, id), nil
+	return s.itemOf(d, id, model.KBRoleEditor), nil
 }

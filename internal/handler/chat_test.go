@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// ---- M6 会话问答 handler 测试替身 ----
+// ---- 会话问答 handler 测试替身 ----
 
 type fakeChatStore struct {
 	mu        sync.Mutex
@@ -157,7 +158,7 @@ func (f *fakeChatStore) GetMessageByID(_ context.Context, id int64) (*model.Mess
 	return &cp, nil
 }
 
-func (f *fakeChatStore) ClaimMessageForContinuation(_ context.Context, messageID int64) (bool, error) {
+func (f *fakeChatStore) ClaimMessageForContinuation(_ context.Context, messageID int64, _ int) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	m, ok := f.msgs[messageID]
@@ -165,7 +166,19 @@ func (f *fakeChatStore) ClaimMessageForContinuation(_ context.Context, messageID
 		return false, nil
 	}
 	m.Continuing = true
+	now := time.Now()
+	m.ContinuingAt = &now
 	return true, nil
+}
+
+func (f *fakeChatStore) HeartbeatContinuation(_ context.Context, messageID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.msgs[messageID]; ok && m.Continuing {
+		now := time.Now()
+		m.ContinuingAt = &now
+	}
+	return nil
 }
 
 func (f *fakeChatStore) ReleaseContinuation(_ context.Context, messageID int64) error {
@@ -173,8 +186,13 @@ func (f *fakeChatStore) ReleaseContinuation(_ context.Context, messageID int64) 
 	defer f.mu.Unlock()
 	if m, ok := f.msgs[messageID]; ok {
 		m.Continuing = false
+		m.ContinuingAt = nil
 	}
 	return nil
+}
+
+func (f *fakeChatStore) ReleaseStaleContinuations(_ context.Context, _ int) (int64, error) {
+	return 0, nil
 }
 
 func (f *fakeChatStore) ListMessages(_ context.Context, conversationID int64) ([]repo.MessageRow, error) {
@@ -295,7 +313,7 @@ func strPtrChat(v string) *string { return &v }
 func newChatEnv(t *testing.T) (*hEnv, string, int64) {
 	t.Helper()
 	h := setup(t)
-	_, body := post(t, h.ts, "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
+	body := registerTenantAdminForTest(t, h)
 	token, _ := body["token"].(string)
 	require.NotEmpty(t, token)
 	sc, kb := post(t, h.ts, "/api/v1/kbs", token, map[string]any{"name": "问答库"})
@@ -471,7 +489,7 @@ func TestChatAccessRulesAPI(t *testing.T) {
 	convID := int64(body["id"].(float64))
 
 	// 他人（非成员）访问 → 404（不泄露）
-	_, _ = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "guest", "password": "guest-pass-1"})
+	_, _ = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "guest", "password": "guest-pass-1"})
 	guestToken := loginReadyToken(t, h.ts, "guest", "guest-pass-1", "guest-pass-2")
 	sc, body = get(t, h.ts, "/api/v1/conversations/"+i64(convID), guestToken)
 	assert.Equal(t, 404, sc)
@@ -480,7 +498,7 @@ func TestChatAccessRulesAPI(t *testing.T) {
 	assert.Equal(t, 404, sc)
 
 	// 管理员读他人会话 → 200；改删 → 404
-	_, _ = post(t, h.ts, "/api/v1/admin/users", rootToken, map[string]any{"username": "boss", "password": "boss-pass-12", "is_admin": true})
+	_, _ = post(t, h.ts, "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "boss", "password": "boss-pass-12", "is_admin": true})
 	bossToken := loginReadyToken(t, h.ts, "boss", "boss-pass-12", "boss-pass-13")
 	sc, _ = get(t, h.ts, "/api/v1/conversations/"+i64(convID), bossToken)
 	assert.Equal(t, 200, sc)

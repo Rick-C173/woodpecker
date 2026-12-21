@@ -1,6 +1,6 @@
 /**
- * use-role：从登录态（is_admin）+ 库详情（my_role）派生 R6 权限集。
- * UI 按钮显隐的唯一依据（PRD R6 权限矩阵）。
+ * use-role：从登录态（is_admin）+ 库详情（my_role）派生  权限集。
+ * UI 按钮显隐的唯一依据（权限矩阵）。
  */
 
 import { useAuth } from '@/hooks/use-auth';
@@ -13,7 +13,7 @@ export interface RolePermissions {
   mayIngest: boolean;
   /** 内容管理权限（管理者+）：删除文档/重建索引按钮 */
   mayManageContent: boolean;
-  /** 成员管理 Tab 可见性（R6 扩展：管理员或库内管理者） */
+  /** 成员管理 Tab 可见性（扩展：管理员或库内管理者） */
   mayManageMembers: boolean;
 }
 

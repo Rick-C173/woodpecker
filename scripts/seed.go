@@ -1,14 +1,16 @@
 //go:build ignore
 
-// seed 向指定环境的数据库注入初始种子数据（初始账号），日常开发/部署用 Makefile 调用：
+// seed 向开发库注入演示种子数据（各角色演示账号），日常开发用 Makefile 调用：
 //
 //	go run scripts/seed.go dev   # 开发库（.env.development 的 DATABASE_URL）
-//	go run scripts/seed.go prod  # 正式库（.env.production 的 DATABASE_URL）
 //
-// 流程：加载环境配置 → 执行 migrations/schema.up.sql（幂等建表）→
-// 单事务执行 migrations/seed/seed_<env>.sql。种子 SQL 本身幂等
-// （唯一键冲突跳过），重复执行安全。测试库（woodpecker_test）不使用本脚本：
-// 集成/探针测试自带数据准备并 TRUNCATE 全表，预置数据会被清掉。
+// 生产库没有对应的种子脚本：固定的 root/root 生产种子已删除，首次初始化走
+// BOOTSTRAP_MODE=env / web，兜底用 cmd/adminctl bootstrap。
+//
+// 流程：加载环境配置 → 执行迁移（与服务启动同一 runner）→ 单事务执行
+// migrations/seed/seed_dev.sql。种子 SQL 本身幂等（唯一键冲突跳过），重复执行安全。
+// 测试库（woodpecker_test）不使用本脚本：集成/探针测试自带数据准备并 TRUNCATE 全表，
+// 预置数据会被清掉。
 package main
 
 import (
@@ -24,21 +26,14 @@ import (
 )
 
 func main() {
-	env := "dev"
-	if len(os.Args) > 1 {
-		env = os.Args[1]
-	}
-	switch env {
-	case "dev":
-		os.Setenv("APP_ENV", "development")
-	case "prod":
-		os.Setenv("APP_ENV", "production")
-	default:
-		fmt.Fprintf(os.Stderr, "用法: go run scripts/seed.go [dev|prod]\n")
+	// 兼容旧用法 `go run scripts/seed.go dev`；不带参数默认也是 dev
+	if len(os.Args) > 1 && os.Args[1] != "dev" {
+		fmt.Fprintln(os.Stderr, "用法: go run scripts/seed.go [dev]（生产库不提供种子脚本，请用 BOOTSTRAP_MODE=env/web 或 adminctl bootstrap）")
 		os.Exit(1)
 	}
+	os.Setenv("APP_ENV", "development")
 
-	seedFile := fmt.Sprintf("migrations/seed/seed_%s.sql", env)
+	const seedFile = "migrations/seed/seed_dev.sql"
 	content, err := os.ReadFile(seedFile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "读取种子文件失败（须在仓库根目录执行）: %v\n", err)
@@ -49,7 +44,9 @@ func main() {
 	dsn := cfg.DatabaseURL
 	fmt.Printf("目标库: %s\n", maskDSN(dsn))
 
-	if err := database.Migrate(dsn); err != nil {
+	if err := database.MigrateWithOptions(dsn, database.Options{
+		TrustUncheckedsummed: cfg.MigrationsTrustUncheckedsummed,
+	}); err != nil {
 		fmt.Fprintf(os.Stderr, "迁移失败: %v\n", err)
 		os.Exit(1)
 	}

@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 
 	"woodpecker/internal/blobstore"
 	"woodpecker/internal/model"
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/rag"
 	"woodpecker/internal/repo"
 )
@@ -25,11 +27,11 @@ const (
 	maxSSHKeyLen       = 16384 // SSH 私钥（PEM）长度上限
 )
 
-// 导出给 handler 做上传前置限制复用（避免两处魔数漂移，审计 P2-28）。
+// 导出给 handler 做上传前置限制复用（避免两处魔数漂移）。
 const (
-	// MaxUploadFiles 单次上传文件数上限（R2）。
+	// MaxUploadFiles 单次上传文件数上限。
 	MaxUploadFiles = maxUploadFiles
-	// MaxUploadFileBytes 单文件字节上限（R2：5MB）。
+	// MaxUploadFileBytes 单文件字节上限（5MB）。
 	MaxUploadFileBytes = maxUploadFileBytes
 )
 
@@ -48,11 +50,15 @@ type DocRepo interface {
 	CreateDocument(ctx context.Context, d *model.Document) error
 	CreateDocumentWithTask(ctx context.Context, d *model.Document, t *model.IngestTask) error
 	SaveDocument(ctx context.Context, d *model.Document) error
+	// UpdateDocumentColumns 只更新指定列，避免元数据开关的整行 Save 覆盖 worker 写入的状态/提交号。
+	UpdateDocumentColumns(ctx context.Context, id int64, updates map[string]any) error
 	GetDocumentByID(ctx context.Context, id int64) (*model.Document, error)
 	CountByKB(ctx context.Context, kbID int64) (int64, error)
 	ListDocuments(ctx context.Context, q repo.DocumentListQuery) ([]repo.DocumentRow, int64, error)
 	// ListReadyIDsByKB 库内已就绪文档 ID（三期：切换向量模型后全库重建索引）。
 	ListReadyIDsByKB(ctx context.Context, kbID int64) ([]int64, error)
+	// ListDocumentIDsByKB 删库级联前枚举文档，用于清理上传 Blob。
+	ListDocumentIDsByKB(ctx context.Context, kbID int64) ([]int64, error)
 	DeleteDocument(ctx context.Context, id int64) error
 	UpsertFile(ctx context.Context, f *model.DocumentFile) error
 	ListFiles(ctx context.Context, documentID int64) ([]model.DocumentFile, error)
@@ -62,11 +68,13 @@ type DocRepo interface {
 	ListChunksByFile(ctx context.Context, documentID, fileID int64) ([]model.Chunk, error)
 	DeleteFilesByPath(ctx context.Context, documentID int64, paths []string) error
 	CreateTask(ctx context.Context, t *model.IngestTask) error
+	// FinishTaskIfQueued 入队失败补偿：仅当任务仍为 queued 时将任务与文档同事务置失败。
+	FinishTaskIfQueued(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error)
 	SaveTask(ctx context.Context, t *model.IngestTask) error
 	GetTaskByID(ctx context.Context, id int64) (*model.IngestTask, error)
 	HasRunningTask(ctx context.Context, documentID int64) (bool, error)
 	ListTaskHistory(ctx context.Context, documentID int64, limit int) ([]repo.TaskRow, error)
-	// ListAutoSyncDocs 待定时同步的 Git 文档（M14：auto_sync=true 且非 processing）
+	// ListAutoSyncDocs 待定时同步的 Git 文档（auto_sync=true 且非 processing）
 	ListAutoSyncDocs(ctx context.Context) ([]model.Document, error)
 }
 
@@ -102,9 +110,9 @@ type DocumentItem struct {
 	CanReindex bool `json:"can_reindex"` // 管理者以上
 	// 当前用户可否重试（失败态且编辑者+）
 	CanRetry bool `json:"can_retry"` // 失败态
-	// 定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync
+	// 定时同步开关（仅 git 类型）：true=worker 周期扫描并入队增量 sync
 	AutoSync bool `json:"auto_sync"`
-	// 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显）
+	// 是否已配置 webhook 验签 token（仅 git 类型；secret 本体永不回显）
 	HasWebhook bool `json:"has_webhook"`
 	// G1 入门清单：置顶「必读」文档（管理者+ 切换，列表 pinned 优先）
 	Pinned bool `json:"pinned"`
@@ -194,35 +202,80 @@ type DocumentTaskItem struct {
 	FinishedAt string `json:"finished_at,omitempty"`
 }
 
+// FetchChecker 拉取目标的出站校验（*netguard.Policy 满足）。做成接口是为了让测试注入
+// "全部放行"的实现：用例里的仓库与网页地址是占位值，不应触发真实的 DNS 解析。
+type FetchChecker interface {
+	CheckHost(ctx context.Context, host string) error
+}
+
 // DocumentService 文档接入与摄取编排（FR-03/04/05/06/11、R1/R1b/R2/R3）。
 type DocumentService struct {
 	docs     DocRepo
 	settings SettingGetter
-	cipher   ModelCipher
-	queue    Enqueuer
-	audit    *AuditService
-	now      func() time.Time
-	blobs    blobstore.Store
+	// autoSyncEnabled 可选：worker 周期扫描前检查 auto_sync 功能开关；nil=放行（兼容最小装配）。
+	autoSyncEnabled func(ctx context.Context) bool
+	cipher          ModelCipher
+	queue           Enqueuer
+	audit           *AuditService
+	now             func() time.Time
+	blobs           blobstore.Store
+	// fetchPolicy 网页 / Git 拉取的出站策略（防 SSRF）：创建任务前校验目标地址，
+	// 默认只允许公网地址；连接时的校验与 IP 固定在 rag 层兜底。
+	fetchPolicy FetchChecker
 }
 
 func NewDocumentService(docs DocRepo, settings SettingGetter, cipher ModelCipher, queue Enqueuer, audit *AuditService) *DocumentService {
 	return &DocumentService{
 		docs: docs, settings: settings, cipher: cipher, queue: queue, audit: audit,
 		now: time.Now, blobs: blobstore.NewLocalStore("data/uploads"),
+		fetchPolicy: netguard.DefaultPolicy(),
 	}
 }
 
 // SetUploadDir 修改上传目录（配置注入/测试用）：即替换 blobs 为该目录的 LocalStore，
-// 语义与上传落地规则一致（{dir}/{kbID}/{docID}）。
+// 语义与上传落地规则一致（{dir}/{kbID}/{docId}）。
 func (s *DocumentService) SetUploadDir(dir string) { s.blobs = blobstore.NewLocalStore(dir) }
 
 // SetBlobStore 替换上传暂存存储（BlobStore 注入用）。
 func (s *DocumentService) SetBlobStore(b blobstore.Store) { s.blobs = b }
 
+// SetAutoSyncGate 注入 auto_sync 功能开关；关闭时 worker 不再周期入队同步任务。
+func (s *DocumentService) SetAutoSyncGate(enabled func(ctx context.Context, key string) bool) {
+	if enabled == nil {
+		s.autoSyncEnabled = nil
+		return
+	}
+	s.autoSyncEnabled = func(ctx context.Context) bool { return enabled(ctx, FeatureAutoSync) }
+}
+
+// SetFetchPolicy 注入网页 / Git 拉取的出站策略（配置 FETCH_ALLOW_CIDRS）。
+func (s *DocumentService) SetFetchPolicy(p *netguard.Policy) {
+	if p != nil {
+		s.fetchPolicy = p
+	}
+}
+
+// SetFetchChecker 替换拉取目标的出站校验（测试注入）。
+func (s *DocumentService) SetFetchChecker(c FetchChecker) {
+	if c != nil {
+		s.fetchPolicy = c
+	}
+}
+
+// checkFetchTarget 创建任务前校验拉取目标：被出站策略拒绝的地址直接返回业务错误，
+// 不等到 worker 异步失败。错误文案同时说明放行方式。
+func (s *DocumentService) checkFetchTarget(ctx context.Context, host string) error {
+	if err := s.fetchPolicy.CheckHost(ctx, host); err != nil {
+		return NewServiceError(CodeValidation,
+			"地址不允许访问："+err.Error()+"。回环、内网与云元数据地址默认拒绝，需要时请管理员配置 FETCH_ALLOW_CIDRS 放行")
+	}
+	return nil
+}
+
 // SetClock 注入时钟（测试用）。
 func (s *DocumentService) SetClock(now func() time.Time) { s.now = now }
 
-// ExclusionRules 读取 R1b 排除清单（settings 可覆盖）。
+// ExclusionRules 读取 排除清单（settings 可覆盖）。
 func (s *DocumentService) ExclusionRules(ctx context.Context) rag.ExclusionRules {
 	raw, err := s.settings.GetString(ctx, "exclusion_rules", "")
 	if err != nil {
@@ -231,7 +284,7 @@ func (s *DocumentService) ExclusionRules(ctx context.Context) rag.ExclusionRules
 	return rag.ParseExclusionRules(raw)
 }
 
-// checkKBCapacity R2：每库文档数 ≤ 1000。
+// checkKBCapacity：每库文档数 ≤ 1000。
 func (s *DocumentService) checkKBCapacity(ctx context.Context, kbID int64) error {
 	n, err := s.docs.CountByKB(ctx, kbID)
 	if err != nil {
@@ -252,6 +305,13 @@ func (s *DocumentService) CreateURL(ctx context.Context, actorID, kbID int64, ra
 	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
 		return nil, NewServiceError(CodeValidation, "url 必须以 http:// 或 https:// 开头")
 	}
+	if u, err := url.Parse(rawURL); err != nil || u.Hostname() == "" {
+		return nil, NewServiceError(CodeValidation, "url 格式不正确")
+	} else if u.User != nil {
+		return nil, NewServiceError(CodeValidation, "url 不能包含用户名或密码")
+	} else if err := s.checkFetchTarget(ctx, u.Hostname()); err != nil {
+		return nil, err
+	}
 	if err := s.checkKBCapacity(ctx, kbID); err != nil {
 		return nil, err
 	}
@@ -260,18 +320,18 @@ func (s *DocumentService) CreateURL(ctx context.Context, actorID, kbID int64, ra
 	if err != nil {
 		return nil, err
 	}
-	return s.itemOf(d, id), nil
+	return s.itemOf(d, id, model.KBRoleEditor), nil
 }
 
 // List 文档列表（成员，API设计.md §3.6）。
-func (s *DocumentService) List(ctx context.Context, kbID int64, typ, status int16, page, perPage int) ([]DocumentItem, int64, error) {
+func (s *DocumentService) List(ctx context.Context, kbID int64, role, typ, status int16, page, perPage int) ([]DocumentItem, int64, error) {
 	rows, total, err := s.docs.ListDocuments(ctx, repo.DocumentListQuery{KBID: kbID, Type: typ, Status: status, Page: page, PerPage: perPage})
 	if err != nil {
 		return nil, 0, err
 	}
 	items := make([]DocumentItem, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, s.rowToItem(r))
+		items = append(items, s.rowToItem(r, role))
 	}
 	return items, total, nil
 }
@@ -284,12 +344,12 @@ const fileListLazyThreshold = 2000
 const filesPageMax = 200
 
 // Get 文档详情（成员）：状态、错误、文件清单（含已排除）、任务历史。
-func (s *DocumentService) Get(ctx context.Context, kbID, docID int64) (*DocumentDetail, error) {
+func (s *DocumentService) Get(ctx context.Context, kbID, docID int64, role int16) (*DocumentDetail, error) {
 	d, err := s.getOwned(ctx, kbID, docID)
 	if err != nil {
 		return nil, err
 	}
-	detail := &DocumentDetail{DocumentItem: *s.itemOf(d, d.ID)}
+	detail := &DocumentDetail{DocumentItem: *s.itemOf(d, d.ID, role)}
 	files, err := s.docs.ListFiles(ctx, docID)
 	if err != nil {
 		return nil, err
@@ -446,7 +506,7 @@ func (s *DocumentService) Delete(ctx context.Context, actorID, kbID, docID int64
 }
 
 // itemOf 从已落库的文档构造列表条目（id 为库中主键）。
-func (s *DocumentService) itemOf(d *model.Document, id int64) *DocumentItem {
+func (s *DocumentService) itemOf(d *model.Document, id int64, role int16) *DocumentItem {
 	var fc int
 	var ts int64
 	if d.FileCount != nil {
@@ -461,14 +521,14 @@ func (s *DocumentService) itemOf(d *model.Document, id int64) *DocumentItem {
 		AutoSync: d.AutoSync, HasWebhook: len(d.WebhookSecret) > 0, Pinned: d.Pinned,
 		FileCount: &fc, TotalSize: &ts, LastSyncedAt: d.LastSyncedAt,
 		CreatedBy: d.CreatedBy, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
-	})
+	}, role)
 	// FileCount/TotalSize 指针指向临时变量：立即拷贝值，避免悬挂语义
 	item.FileCount = fc
 	item.TotalSize = ts
 	return &item
 }
 
-func (s *DocumentService) rowToItem(r repo.DocumentRow) DocumentItem {
+func (s *DocumentService) rowToItem(r repo.DocumentRow, role int16) DocumentItem {
 	item := DocumentItem{
 		ID: r.ID, Type: docTypeName(r.Type), Name: r.Name,
 		Status: docStatusName(r.Status), Stage: stageName(r.Stage),
@@ -490,9 +550,12 @@ func (s *DocumentService) rowToItem(r repo.DocumentRow) DocumentItem {
 	if r.SourceURL != nil {
 		item.SourceURL = *r.SourceURL
 	}
-	item.CanSync = r.Type == model.DocTypeGit && (r.Status == model.DocStatusReady || r.Status == model.DocStatusFailed)
-	item.CanReindex = r.Status == model.DocStatusReady
-	item.CanRetry = r.Status == model.DocStatusFailed
+	// 操作字段同时按请求者角色与文档状态收敛：0=管理员；owner=1；editor=2。
+	canEdit := role == 0 || role <= model.KBRoleEditor
+	canOwn := role == 0 || role <= model.KBRoleOwner
+	item.CanSync = canEdit && r.Type == model.DocTypeGit && (r.Status == model.DocStatusReady || r.Status == model.DocStatusFailed)
+	item.CanReindex = canOwn && r.Status == model.DocStatusReady
+	item.CanRetry = canEdit && r.Status == model.DocStatusFailed
 	item.AutoSync = r.AutoSync
 	item.HasWebhook = r.HasWebhook
 	item.Pinned = r.Pinned

@@ -109,7 +109,8 @@ type ProfileRepo interface {
 	CountByEmail(ctx context.Context, email string) (int64, error)
 	UpdateFields(ctx context.Context, userID int64, cols map[string]any) error
 	SetPhone(ctx context.Context, userID int64, phone *string) error
-	StartEmailChange(ctx context.Context, userID int64, email, codeHash string, expiresAt, sentAt time.Time) error
+	StartEmailChange(ctx context.Context, userID int64, email, codeHash string, expiresAt, sentAt, cooldownBefore time.Time) (bool, error)
+	RestoreEmailChangeOnSendFailure(ctx context.Context, userID int64, codeHash string, previous *model.User) error
 	BumpEmailCodeAttempts(ctx context.Context, userID int64) (int, error)
 	ConfirmEmailChange(ctx context.Context, userID int64, codeHash string, now time.Time) (bool, error)
 	ClearEmailChange(ctx context.Context, userID int64) error
@@ -154,11 +155,14 @@ func NewProfileService(users ProfileRepo, avatars AvatarRepo, mailer mail.Sender
 // SetClock 注入时钟（测试用）。
 func (s *ProfileService) SetClock(now func() time.Time) { s.now = now }
 
-// profileUniqueError 唯一冲突 → 业务码。
-func profileUniqueError(err error) error {
+// userUniqueError 用户唯一约束冲突 → 与预检查一致的业务码（D20）。
+// 未知约束返回原错误，由 handler 按非业务错误记录并返回 INTERNAL。
+func userUniqueError(err error) error {
 	var uc *repo.UniqueConflictError
 	if errors.As(err, &uc) {
 		switch uc.Constraint {
+		case repo.UniqueUsername:
+			return NewServiceError(CodeUserExists, "用户名已存在")
 		case repo.UniquePhone:
 			return NewServiceError(CodeUserPhoneExists, "该手机号已被其他账号使用")
 		case repo.UniqueEmail:
@@ -167,6 +171,9 @@ func profileUniqueError(err error) error {
 	}
 	return err
 }
+
+// profileUniqueError 保留资料域调用名。
+func profileUniqueError(err error) error { return userUniqueError(err) }
 
 // Get 当前用户资料。
 func (s *ProfileService) Get(ctx context.Context, userID int64) (*ProfileItem, error) {
@@ -273,10 +280,10 @@ func (s *ProfileService) RequestEmailChange(ctx context.Context, userID int64, r
 	if u.Email != nil && *u.Email == email {
 		return nil, NewServiceError(CodeValidation, "新邮箱与当前邮箱相同")
 	}
-	// 冷却：60 秒内不重复发送
-	if u.EmailCodeSentAt != nil && s.now().Sub(*u.EmailCodeSentAt) < EmailCodeResendGap {
-		remain := int(EmailCodeResendGap.Seconds()-s.now().Sub(*u.EmailCodeSentAt).Seconds()) + 1
-		return nil, NewServiceError(CodeRateLimited, fmt.Sprintf("发送过于频繁，请 %d 秒后再试", remain))
+	now := s.now()
+	// 冷却：先做一次快速失败；最终以 StartEmailChange 的条件 UPDATE 为准（D21）。
+	if u.EmailCodeSentAt != nil && now.Sub(*u.EmailCodeSentAt) < EmailCodeResendGap {
+		return nil, emailResendLimited(now, *u.EmailCodeSentAt)
 	}
 	if s.mailer == nil || !s.mailer.Configured() {
 		return nil, NewServiceError(CodeEmailSendFail, "邮件服务未配置，请联系管理员")
@@ -297,20 +304,47 @@ func (s *ProfileService) RequestEmailChange(ctx context.Context, userID int64, r
 	if err != nil {
 		return nil, err
 	}
-	now := s.now()
+	codeHash := mail.HashToken(code)
+	// 先持久化新码与发送时间，再发信：即使进程在 SMTP 期间崩溃，已经发出的验证码也有记录。
+	started, err := s.users.StartEmailChange(ctx, userID, email, codeHash,
+		now.Add(EmailCodeTTL), now, now.Add(-EmailCodeResendGap))
+	if err != nil {
+		return nil, err
+	}
+	if !started {
+		latest, gerr := s.users.GetByID(ctx, userID)
+		if gerr == nil && latest.EmailCodeSentAt != nil {
+			return nil, emailResendLimited(s.now(), *latest.EmailCodeSentAt)
+		}
+		return nil, NewServiceError(CodeRateLimited, "发送过于频繁，请稍后再试")
+	}
 	if err := s.mailer.Send(ctx, email, "Woodpecker 邮箱验证码",
 		fmt.Sprintf("您正在修改 Woodpecker 账号的登录邮箱。\n\n验证码：%s\n\n验证码 %d 分钟内有效，请勿转发给他人。如非本人操作，请忽略此邮件。",
 			code, int(EmailCodeTTL.Minutes()))); err != nil {
+		// 发送失败恢复发送前状态（含旧冷却），保持原有“失败不替换旧验证码”语义。
+		// 若恢复失败则保留新记录，至少不会出现“邮件可能已发出但系统无记录”。
+		restoreCtx, cancelRestore := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		rerr := s.users.RestoreEmailChangeOnSendFailure(restoreCtx, userID, codeHash, u)
+		cancelRestore()
+		if rerr != nil {
+			s.audit.Record(ctx, &userID, "user.email_change_restore_failed", "user", &userID,
+				map[string]any{"email": email, "reason": rerr.Error()}, ip)
+		}
 		s.audit.Record(ctx, &userID, "user.email_change_send_failed", "user", &userID,
 			map[string]any{"email": email, "reason": "send_failed"}, ip)
 		return nil, NewServiceError(CodeEmailSendFail, "验证码邮件发送失败，请稍后重试")
 	}
-	if err := s.users.StartEmailChange(ctx, userID, email, mail.HashToken(code), now.Add(EmailCodeTTL), now); err != nil {
-		return nil, err
-	}
 	s.audit.Record(ctx, &userID, "user.email_change_requested", "user", &userID,
 		map[string]any{"email": email}, ip)
 	return s.Get(ctx, userID)
+}
+
+func emailResendLimited(now, sentAt time.Time) error {
+	remain := int(EmailCodeResendGap.Seconds()-now.Sub(sentAt).Seconds()) + 1
+	if remain < 1 {
+		remain = 1
+	}
+	return NewServiceError(CodeRateLimited, fmt.Sprintf("发送过于频繁，请 %d 秒后再试", remain))
 }
 
 // ConfirmEmailChange 校验验证码并使新邮箱生效。

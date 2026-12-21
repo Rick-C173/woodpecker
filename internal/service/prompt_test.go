@@ -98,13 +98,31 @@ func TestPromptBudgetQuestionOverBudget(t *testing.T) {
 
 // ---- 模板版本 ----
 
-// TestPromptVersionSemantics 版本常量随模板演进必须递增；v2 = 预算裁剪引入。
+// TestPromptVersionSemantics 版本常量随模板演进必须递增；v3 = 历史末尾当前提问去重。
 func TestPromptVersionSemantics(t *testing.T) {
-	assert.Equal(t, "v2", chatPromptVersion)
+	assert.Equal(t, "v3", chatPromptVersion)
 	// 资料块编号与【资料】结构（引用契约 [n] 语义锚点）
 	sys := buildChatSystem([]SearchItem{{Content: "资料内容", FilePath: strPtr("a.go")}})
 	assert.Contains(t, sys, "[1] (a.go)")
 	assert.Contains(t, sys, "【资料】")
+}
+
+// 当前提问已作为 user 消息落库，历史末尾就是它：prompt 里不能出现两次。
+func TestPromptDropsDuplicatedQuestion(t *testing.T) {
+	history := []string{"用户: 第一问", "助手: 第一答", "用户: 第二问"}
+	prompt, _ := buildChatPromptBudgeted(history, "第二问")
+	assert.Equal(t, 1, strings.Count(prompt, "第二问"), "当前提问只出现一次：\n%s", prompt)
+	assert.Contains(t, prompt, "第一问", "更早的历史保留")
+
+	// 重新生成：被替换的旧回答已排除，末尾是同一条提问 → 同样去重
+	history = []string{"用户: 第一问", "助手: 第一答", "用户: 第二问"}
+	prompt, _ = buildChatPromptBudgeted(history, "第二问")
+	assert.Equal(t, 1, strings.Count(prompt, "第二问"))
+
+	// 末尾不是当前提问（例如历史被裁剪到只剩更早的行）：原样保留
+	prompt, _ = buildChatPromptBudgeted([]string{"用户: 别的提问"}, "当前提问")
+	assert.Contains(t, prompt, "别的提问")
+	assert.Equal(t, 1, strings.Count(prompt, "当前提问"))
 }
 
 func strPtr(s string) *string { return &s }

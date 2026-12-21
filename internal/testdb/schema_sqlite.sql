@@ -199,7 +199,8 @@ CREATE TABLE chunks (
     line_start         INTEGER,
     line_end           INTEGER,
     heading_path       TEXT,
-    embedding          BLOB    NOT NULL,
+    embedding          BLOB    NOT NULL, -- 不限制维度；同一 embedding_entry_id 内应一致
+    embedding_dim      INTEGER,           -- 向量维度快照；生产由触发器自动填充
     embedding_entry_id INTEGER REFERENCES model_entries(id) ON DELETE SET NULL,
     created_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -226,6 +227,7 @@ CREATE TABLE messages (
     content           TEXT    NOT NULL,
     interrupted       INTEGER NOT NULL DEFAULT 0,
     continuing        INTEGER NOT NULL DEFAULT 0,
+    continuing_at     DATETIME,
     prompt_tokens     INTEGER,
     completion_tokens INTEGER,
     model_entry_id    INTEGER REFERENCES model_entries(id) ON DELETE SET NULL,
@@ -271,6 +273,7 @@ CREATE TABLE ingest_tasks (
     worker_id    TEXT,
     heartbeat_at DATETIME,
     created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    queued_at    DATETIME,
     started_at   DATETIME,
     finished_at  DATETIME
 );

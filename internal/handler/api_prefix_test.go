@@ -91,7 +91,7 @@ func TestAllRoutesUnderAPIPrefix(t *testing.T) {
 		"GET /api/v1/healthz", "GET /api/v1/readyz",
 		"POST /api/v1/mcp",
 		"POST /api/v1/auth/register/invited", // Invite
-		"GET /api/v1/admin/groups",           // Groups
+		"GET /api/v1/admin/platform/groups",  // Groups
 		"GET /api/v1/auth/oidc/status",       // OIDC
 		"GET /api/v1/tokens",                 // Tokens
 	} {

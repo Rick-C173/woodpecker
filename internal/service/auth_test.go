@@ -23,7 +23,7 @@ func svcErr(t *testing.T, err error) *service.ServiceError {
 	return se
 }
 
-// ---- 注册（FR-01）----
+// ---- 注册----
 
 func TestRegisterBootstrapFirstAdmin(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil) // 开关默认关闭
@@ -39,7 +39,8 @@ func TestRegisterBootstrapFirstAdmin(t *testing.T) {
 	assert.Equal(t, service.CodeRegisterClosed, svcErr(t, err).Code)
 
 	// 开关打开 → 放行（先种 bootstrap 用户，再注册的应为普通用户）
-	env2 := testutil.NewTestEnv(t, map[string]bool{"self_register_enabled": true})
+	env2 := testutil.NewTestEnv(t, nil)
+	env2.AuthSvc.SetFeatureFlags(func(context.Context, string) bool { return true })
 	_, err = env2.AuthSvc.Register(context.Background(), "seed", "password8", "ip")
 	require.NoError(t, err)
 	res2, err := env2.AuthSvc.Register(context.Background(), "open-user", "password8", "ip")
@@ -49,7 +50,8 @@ func TestRegisterBootstrapFirstAdmin(t *testing.T) {
 }
 
 func TestRegisterDuplicateAndWeak(t *testing.T) {
-	env := testutil.NewTestEnv(t, map[string]bool{"self_register_enabled": true})
+	env := testutil.NewTestEnv(t, nil)
+	env.AuthSvc.SetFeatureFlags(func(context.Context, string) bool { return true })
 	_, err := env.AuthSvc.Register(context.Background(), "alice", "password8", "ip")
 	require.NoError(t, err)
 
@@ -57,21 +59,10 @@ func TestRegisterDuplicateAndWeak(t *testing.T) {
 	assert.Equal(t, service.CodeUserExists, svcErr(t, err).Code)
 
 	_, err = env.AuthSvc.Register(context.Background(), "bob", "short", "ip")
-	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code)
+	assert.Equal(t, service.CodePasswordWeak, svcErr(t, err).Code)
 
 	_, err = env.AuthSvc.Register(context.Background(), "", "password8", "ip")
 	assert.Equal(t, service.CodeValidation, svcErr(t, err).Code, "空用户名")
-}
-
-func TestRegisterSettingsError(t *testing.T) {
-	env := testutil.NewTestEnv(t, nil)
-	env.Settings.Err = errors.New("db down")
-	// 已有一个用户，走开关路径，GetBool 出错 → 透传
-	_, err := env.AuthSvc.Register(context.Background(), "seed", "password8", "ip")
-	require.NoError(t, err)
-	_, err = env.AuthSvc.Register(context.Background(), "other", "password8", "ip")
-	require.Error(t, err)
-	assert.Nil(t, svcErrNil(t, err), "非业务错误应透传")
 }
 
 func svcErrNil(t *testing.T, err error) *service.ServiceError {
@@ -81,7 +72,7 @@ func svcErrNil(t *testing.T, err error) *service.ServiceError {
 	return se
 }
 
-// ---- 登录与锁定（FR-01）----
+// ---- 登录与锁定----
 
 func TestLoginAndLockout(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
@@ -105,8 +96,15 @@ func TestLoginAndLockout(t *testing.T) {
 	_, err = env.AuthSvc.Login(context.Background(), "alice", "password8", "ip")
 	assert.Equal(t, service.CodeAuthLocked, svcErr(t, err).Code)
 
-	// 锁过期后可登录并复位计数
+	// 锁过期后第一次输错：上一轮计数已清零，不应立即再次锁定（D12）
 	expired := time.Now().Add(-time.Minute)
+	env.Users.Mutate("alice", func(u *model.User) { u.LockedUntil = &expired; u.FailedAttempts = 5 })
+	_, err = env.AuthSvc.Login(context.Background(), "alice", "wrong-pass", "ip")
+	assert.Equal(t, service.CodeAuthInvalid, svcErr(t, err).Code)
+	assert.Equal(t, 1, env.Users.Snapshot("alice").FailedAttempts)
+	assert.Nil(t, env.Users.Snapshot("alice").LockedUntil)
+
+	// 再次模拟锁过期后成功登录并复位计数
 	env.Users.Mutate("alice", func(u *model.User) { u.LockedUntil = &expired; u.FailedAttempts = 5 })
 	res, err := env.AuthSvc.Login(context.Background(), "alice", "password8", "ip")
 	require.NoError(t, err)
@@ -128,7 +126,18 @@ func TestLoginUnknownUserAndDisabled(t *testing.T) {
 	assert.Equal(t, service.CodeAuthDisabled, svcErr(t, err).Code)
 }
 
-// ---- 改密（FR-01：首登强制改密 + token_version 失效 + 审计）----
+// ---- 改密（首登强制改密 + token_version 失效 + 审计）----
+
+func TestPasswordLengthCountsUnicodeCharacters(t *testing.T) {
+	// 8 个中文字符 = 24 字节，按 rune 计数应满足最小长度（D13）。
+	env := testutil.NewTestEnv(t, nil)
+	_, err := env.AuthSvc.Register(context.Background(), "unicode", "密码长度足够八个字符", "ip")
+	require.NoError(t, err)
+
+	shortEnv := testutil.NewTestEnv(t, nil)
+	_, err = shortEnv.AuthSvc.Register(context.Background(), "short", "一二三四", "ip")
+	assert.Equal(t, service.CodePasswordWeak, svcErr(t, err).Code)
+}
 
 func TestChangePasswordInvalidatesOldToken(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
@@ -156,7 +165,7 @@ func TestChangePasswordInvalidatesOldToken(t *testing.T) {
 	assert.Equal(t, 1, env.Audit.CountAction("user.change_password"))
 }
 
-// ---- 审计失败不影响主流程（FR-15 例外）----
+// ---- 审计失败不影响主流程----
 
 func TestAuditFailureDoesNotBlockLogin(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
@@ -165,7 +174,7 @@ func TestAuditFailureDoesNotBlockLogin(t *testing.T) {
 	require.NoError(t, err, "审计写入失败不应阻塞注册")
 }
 
-// ---- 管理员用户管理（FR-13）----
+// ---- 管理员用户管理----
 
 func TestAdminCreateListResetDisable(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)
@@ -237,7 +246,7 @@ func TestAdminSetAdminLastAdminProtection(t *testing.T) {
 	assert.True(t, env.Users.Snapshot("root").IsAdmin)
 }
 
-// P0-3 回归：禁用一名管理员后，撤销另一名（唯一**可用**）管理员必须 USER_003。
+// 回归：禁用一名管理员后，撤销另一名（唯一**可用**）管理员必须 USER_003。
 // 旧实现 CountAdmins 不过滤 status，禁用保留 is_admin=true → 系统可用管理员会降到 0（后台永久锁死）。
 func TestAdminRevokeAfterDisableLastAdmin(t *testing.T) {
 	env := testutil.NewTestEnv(t, nil)

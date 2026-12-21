@@ -8,9 +8,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// 统一响应约定（md/API设计.md §1）：
-//   成功：直接返回数据对象，或分页 {items, total, page, page_size}
-//   失败：{"code", "message", "request_id"}，HTTP 状态码由错误码决定
+// 统一响应约定（md/API设计.md）：
+// 成功：直接返回数据对象，或分页 {items, total, page, page_size}
+// 失败：{"code", "message", "request_id"}，HTTP 状态码由错误码决定
 
 // OK 返回数据对象。
 func OK(c *gin.Context, data any) {

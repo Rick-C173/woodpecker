@@ -1,6 +1,6 @@
 //go:build integration
 
-// P1-7 真库回归：跑过问答的模型条目必须可删。
+// 真库回归：跑过问答的模型条目必须可删。
 //
 // 000001_init 的 messages.model_entry_id 外键未指定 ON DELETE（默认 NO ACTION），
 // 只要条目被任何 assistant 消息引用过，DELETE /admin/model-entries/{id} 就触发外键冲突，
@@ -19,23 +19,22 @@ import (
 func TestP1MessageModelEntryOnDeleteSetNull(t *testing.T) {
 	e := setup(t)
 
-	// 管理员引导 + 建库
-	sc, body := e.call(t, "POST", "/api/v1/auth/register", "", map[string]any{"username": "root", "password": "password8"})
-	require.Equal(t, http.StatusCreated, sc, body)
-	rootToken, _ := body["token"].(string)
-	rootID := int64(body["user_id"].(float64))
+	// 平台管理员 + 建库
+	rootToken := e.registerAdmin(t, "root", "password8", tenantAdminRole)
+	rootID := e.userID(t, "root")
+	sc, body := 0, map[string]any{}
 
 	sc, body = e.call(t, "POST", "/api/v1/kbs", rootToken, map[string]any{"name": "溯源库"})
 	require.Equal(t, http.StatusCreated, sc, body)
 	kbID := int64(body["id"].(float64))
 
 	// 模型服务 + 非默认条目（默认条目会被 MODEL_002 拦住，测不到外键行为）
-	sc, body = e.call(t, "POST", "/api/v1/admin/model-services", rootToken, map[string]any{
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/model-services", rootToken, map[string]any{
 		"name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "api_key": "sk-it",
 	})
 	require.Equal(t, http.StatusCreated, sc, body)
 	svcID := int64(body["id"].(float64))
-	sc, body = e.call(t, "POST", "/api/v1/admin/model-entries", rootToken, map[string]any{
+	sc, body = e.call(t, "POST", "/api/v1/admin/platform/model-entries", rootToken, map[string]any{
 		"service_id": svcID, "purpose": "chat", "model_name": "deepseek-chat",
 	})
 	require.Equal(t, http.StatusCreated, sc, body)
@@ -53,7 +52,7 @@ func TestP1MessageModelEntryOnDeleteSetNull(t *testing.T) {
 	require.NotZero(t, msgID)
 
 	// 删除条目：修复前此处为 500「服务内部错误」，修复后 200
-	sc, body = e.call(t, "DELETE", "/api/v1/admin/model-entries/"+i64(entryID), rootToken, nil)
+	sc, body = e.call(t, "DELETE", "/api/v1/admin/platform/model-entries/"+i64(entryID), rootToken, nil)
 	require.Equal(t, http.StatusOK, sc, body)
 
 	// 消息仍在，但溯源引用被置空（ON DELETE SET NULL）

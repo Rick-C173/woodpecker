@@ -1,6 +1,6 @@
 /**
  * 聊天域纯逻辑（F5）：SSE 事件帧 → chatStore 数据的归一化映射、
- * 点踩 payload 组装（PRD FR-14：四原因单选、其他必填说明）、
+ * 点踩 payload 组装（：四原因单选、其他必填说明）、
  * 回答正文 [n] 行内引用分段（引用徽标渲染用）。
  * 全部为纯函数，便于单测（chat-events.test.ts）。
  */
@@ -13,7 +13,7 @@ export type RawCitation = components['schemas']['service.CitationItem'];
 
 /* ---------------- 点踩（FR-14） ---------------- */
 
-/** 点踩原因 1-4（API设计.md §3.7：1 答案不相关 2 引用错误 3 内容过时 4 其他）。 */
+/** 点踩原因 1-4（md/API设计.md：1 答案不相关 2 引用错误 3 内容过时 4 其他）。 */
 export type FeedbackReason = 1 | 2 | 3 | 4;
 
 export const FEEDBACK_REASON_LABELS: Record<FeedbackReason, string> = {

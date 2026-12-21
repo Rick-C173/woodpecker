@@ -16,8 +16,15 @@ import (
 	"woodpecker/internal/service"
 )
 
-// BuildVersion 构建版本（可经 -ldflags "-X woodpecker/internal/handler.BuildVersion=x.y.z" 注入）。
-var BuildVersion = "dev"
+// 构建信息可经 -ldflags 注入：
+// -X woodpecker/internal/handler.BuildVersion=x.y.z
+// -X woodpecker/internal/handler.BuildCommit=<git-sha>
+// -X woodpecker/internal/handler.BuildTime=<RFC3339>
+var (
+	BuildVersion = "dev"
+	BuildCommit  = "unknown"
+	BuildTime    = "unknown"
+)
 
 // OpsCheck 单个依赖探针结果。
 type OpsCheck struct {
@@ -73,6 +80,8 @@ type OpsOverview struct {
 	Checks        OpsChecks  `json:"checks"`
 	Storage       OpsStorage `json:"storage"`
 	Version       string     `json:"version"`
+	Commit        string     `json:"commit"`
+	BuildTime     string     `json:"build_time"`
 	Env           string     `json:"env"`
 	StartedAt     string     `json:"started_at"`
 	UptimeSeconds int64      `json:"uptime_seconds"`
@@ -106,6 +115,8 @@ func (h *OpsHandler) Overview(c *gin.Context) {
 	ctx := c.Request.Context()
 	out := OpsOverview{
 		Version:       BuildVersion,
+		Commit:        BuildCommit,
+		BuildTime:     BuildTime,
 		Env:           h.cfg.Env,
 		StartedAt:     h.startedAt.UTC().Format(time.RFC3339),
 		UptimeSeconds: int64(time.Since(h.startedAt).Seconds()),

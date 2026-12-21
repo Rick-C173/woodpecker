@@ -9,7 +9,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// AuditQuery 审计日志筛选（FR-15）。
+// AuditQuery 审计日志筛选。
 type AuditQuery struct {
 	UserID     int64  // 0=不过滤
 	Action     string // 空=不过滤
@@ -32,7 +32,7 @@ type AuditRow struct {
 	UserID *int64 `json:"user_id"`
 	// 操作人用户名（已删除用户为 null）
 	Username *string `json:"username"`
-	// 动作（枚举见数据库设计 §5，如 user.create、kb.delete、document.git_add、setting.update、kb.access.denied_admin_bypass 等）
+	// 动作（枚举见数据库设计 ，如 user.create、kb.delete、document.git_add、setting.update、kb.access.denied_admin_bypass 等）
 	Action string `json:"action"`
 	// 对象类型
 	ObjectType string `json:"object_type"`
@@ -148,7 +148,7 @@ func (r *SettingRepo) Set(ctx context.Context, key string, value []byte, updated
 		key, string(value), now, updatedBy).Error
 }
 
-// FeedbackQuery 管理端反馈筛选（FR-14）。
+// FeedbackQuery 管理端反馈筛选。
 type FeedbackQuery struct {
 	KBID    int64 // 0=不过滤
 	Reason  int16 // 0=不过滤

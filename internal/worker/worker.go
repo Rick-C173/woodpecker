@@ -52,7 +52,7 @@ func NewServer(cfg *config.Config, pipeline *Pipeline) *Server {
 		asynq.Config{
 			Concurrency: 4,
 			Queues:      map[string]int{"default": 1},
-			// 重试由 Pipeline 自管理（R3），此处关闭自动重试
+			// 重试由 Pipeline 自管理，此处关闭自动重试
 		},
 	)
 	return &Server{srv: srv, pipeline: pipeline}
@@ -72,7 +72,9 @@ func (s *Server) Run(ctx context.Context) error {
 }
 
 // handleIngest asynq 处理入口：载荷只含 task_id，业务状态以库为准。
-// Pipeline.Process 返回 nil（任务终结/已重排）或 error（临时故障，asynq 原样保留任务）。
+// Pipeline.Process 返回 nil（任务终结/已重排）或 error（如置 running 前的 DB 故障）。
+// 注意：入队使用 asynq.MaxRetry(0)，返回 error 不会自动重试；DB 任务若仍为 queued，
+// 由 WORKER_QUEUED_TIMEOUT_MINUTES 的排队超时清扫置失败，避免永久占用文档唯一任务。
 func (s *Server) handleIngest(ctx context.Context, t *asynq.Task) error {
 	var payload IngestPayload
 	if err := json.Unmarshal(t.Payload(), &payload); err != nil {

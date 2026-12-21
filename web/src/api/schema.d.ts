@@ -192,8 +192,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 反馈列表（FR-14，筛选分页）
-         * @description 点踩反馈列表（FR-14，分页，新到旧）。联查被点踩回答与反馈人，message_text 为回答内容截断摘要。
+         * 反馈列表（筛选分页）
+         * @description 点踩反馈列表（分页，新到旧）。联查被点踩回答与反馈人，message_text 为回答内容截断摘要。
          *
          *     权限：管理员。
          */
@@ -604,7 +604,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description pending|accepted|revoked */
+                    /** @description pending|expired|accepted|revoked */
                     status?: string;
                     /** @description 页码（默认 1） */
                     page?: number;
@@ -841,7 +841,7 @@ export interface paths {
          * 新建模型条目（管理员）
          * @description 新建模型条目。purpose: chat|embedding|rerank；params 为模型参数 JSON（temperature/top_p/dimensions/top_n 等）；is_default=true 直接设为该用途默认。
          *
-         *     向量化条目的维度须与库内 vector(1024) 一致或显式声明 dimensions。
+         *     支持不同维度的 embedding 模型；建议在 params.dimensions 显式声明实际输出维度（1～16000），未声明时以首批返回向量长度为准并校验整批一致。
          *
          *     权限：管理员。
          */
@@ -1430,7 +1430,7 @@ export interface paths {
         head?: never;
         /**
          * 更新业务设置（平台管理员，记审计）
-         * @description 仅支持 exclusion_rules（glob 数组；空数组=恢复内置默认清单）。
+         * @description 仅支持 exclusion_rules（追加 glob 数组；空数组=清空自定义，内置敏感文件规则仍始终生效）。
          */
         patch: {
             parameters: {
@@ -1708,7 +1708,7 @@ export interface paths {
         };
         /**
          * 审计日志查询（筛选分页）
-         * @description 审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录（FR-15）；detail 为动作相关附加信息。
+         * @description 审计日志查询（分页，新到旧）。所有写操作与越权尝试均记录；detail 为动作相关附加信息。
          *
          *     权限：管理员。
          */
@@ -1972,6 +1972,7 @@ export interface paths {
                         "application/json": {
                             admin_claim?: string;
                             admin_claim_value?: string;
+                            allow_missing_email_verified?: boolean;
                             client_id?: string;
                             configured?: boolean;
                             enabled?: boolean;
@@ -2134,7 +2135,7 @@ export interface paths {
         };
         /**
          * 系统设置当前值
-         * @description 系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为 null 表示未自定义、使用内置默认清单（README/锁文件等）。
+         * @description 系统设置当前值（FR-13）：排除规则与自助注册开关。exclusion_rules 为管理员追加的自定义规则；.env、私钥、证书、secret 等内置敏感文件规则始终生效且不可覆盖。
          *
          *     权限：管理员。缺省值直接展示，前端一次拉全。
          */
@@ -2176,7 +2177,7 @@ export interface paths {
          * 更新系统设置（记审计）
          * @description 更新系统设置（记审计 action=setting.update）。字段缺省不修改；至少提供一项，否则 422。
          *
-         *     exclusion_rules 传 glob 数组覆盖自定义清单；传空数组=清空自定义（回到默认清单）。self_register 控制自助注册开关（默认关闭，FR-01）。
+         *     exclusion_rules 传 glob 数组保存追加规则；传空数组=清空自定义（仅保留内置敏感文件规则）。self_register 控制自助注册开关（默认关闭，FR-01）。
          *
          *     权限：管理员。
          */
@@ -2236,8 +2237,8 @@ export interface paths {
         };
         /**
          * 系统初始化状态
-         * @description 返回系统是否尚未初始化（零用户）。前端登录页据此展示「初始化管理员」表单：
-         *     首个注册用户自动成为管理员（POST /auth/register，FR-01 首管理员引导）。
+         * @description 返回系统是否零用户（旧版引导状态）。当前登录页使用 /setup/status 判断是否展示 Web 初始化入口；
+         *     正式部署的管理员由 BOOTSTRAP_MODE=env/web 创建，首个注册用户不再自动成为管理员。
          *
          *     权限：公开。
          */
@@ -2430,6 +2431,47 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 公开功能开关（登录/注册页）
+         * @description 目前仅返回 self_register，用于登录页与注册页；不暴露其他内部能力配置。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            self_register?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2942,7 +2984,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * SSO 登录兑换（公开，FR-19）
+         * SSO 登录兑换（公开）
          * @description `{code}` 一次性 60s；响应与密码登录同构 AuthResult。
          */
         post: {
@@ -3065,8 +3107,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 自助注册（首个用户自动成为管理员；默认关闭，见 FR-01）
-         * @description 自助注册（FR-01，默认关闭，系统设置 self_register 控制）。首个注册用户自动成为管理员。
+         * 自助注册（默认关闭；首个用户不再自动成为管理员）
+         * @description 自助注册（FR-01，默认关闭，功能开关 self_register 控制）。正式部署的首个管理员由 BOOTSTRAP_MODE=env/web 创建；零用户且未开放旧引导时返回 AUTH_005。
          *
          *     错误：403 AUTH_005 自助注册未开放；409 USER_001 用户名已存在；422 AUTH_006 密码不符合规则（至少 8 位）。
          *
@@ -3140,7 +3182,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 持邀注册（公开，FR-16）
+         * 持邀注册（公开）
          * @description token 一次性且 7 天有效；注册成功即作废邀请；一律普通用户（管理员由提升产生）。
          */
         post: {
@@ -3303,7 +3345,7 @@ export interface paths {
          * 消息历史（含引用与我的反馈）
          * @description 会话详情：基础信息 + 全部消息（含每条回答的 citations 引用与我（当前请求者）的 feedback 点踩）。
          *
-         *     访问规则：先校验会话所属知识库的成员资格（R6 非成员 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可访问任意会话。被移除的成员立即失去历史会话访问。
+         *     访问规则：先校验会话所属知识库的访问资格（直接/组授权成员；全员可见库的非成员按 org 访客放行；无资格 → 404，不泄露存在性），再校验会话所属用户（他人会话 → 404）；管理员可读取任意会话。授权撤销或库转私有后立即失去历史会话访问。
          *
          *     权限：会话所属用户或管理员。
          */
@@ -3354,7 +3396,7 @@ export interface paths {
          * 删除会话
          * @description 删除会话及其全部消息，反馈记录级联删除。
          *
-         *     权限：会话所属用户（管理员可删任意会话）。
+         *     权限：仅会话所属用户；管理员可读取任意会话，但不能删除或重命名他人会话。
          */
         delete: {
             parameters: {
@@ -3405,7 +3447,7 @@ export interface paths {
          * 重命名会话
          * @description 重命名会话。字段缺省不修改；title 必填。
          *
-         *     权限：会话所属用户（管理员也只能改自己的？——与实现一致：管理员可访问任意会话，但重命名/删除按所属用户语义处理）。
+         *     权限：仅会话所属用户；管理员可读取任意会话，但不能重命名他人会话。
          */
         patch: {
             parameters: {
@@ -3481,9 +3523,10 @@ export interface paths {
          *
          *     事件流顺序：delta*（回答增量，多次）→ citations?（引用列表，仅当回答中出现 [n] 标注且引用有效时发一次）→ done（结束）。异常时发 error 终止；每 15s 发 ping 心跳防代理断连。
          *
-         *     citations 规则（审计 P1-16）：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done（PRD FR-07）。
+         *     citations 规则：只包含回答正文里真正标注过的资料，seq 按「回答中首次出现顺序」从 1 重新编号；检索命中但回答未引用的一律不发、不落库。依据不足时正常输出说明文字，不发 citations 直接 done。
          *
          *     停止生成 = 客户端断开连接；已生成的部分照常落库（role=assistant，标记 interrupted）。
+         *     上游中途报错且已有非空文本时同样落库为 interrupted，随后 error 帧携带可选 message_id（前端据此刷新权威历史）；零文本不落库、不覆盖重新生成前的旧回答。
          *
          *     流式期间消息不落库，done 时才写库（含 tokens 与 citations）。
          *
@@ -3562,6 +3605,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前登录用户可用的功能开关
+         * @description 返回全部已知开关的有效布尔值（DB 覆盖 + 内置默认），用于前端隐藏入口；写操作仍由后端独立强制校验。
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            flags?: {
+                                [key: string]: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description 未登录 / token 失效 */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/healthz": {
         parameters: {
             query?: never;
@@ -3614,7 +3709,7 @@ export interface paths {
         };
         /**
          * 知识库列表（管理员=全部，成员=被授权库）
-         * @description 我可见的知识库列表（管理员=全部，普通用户=所在库），每条含 my_role（owner/editor/member）。返回 {items:[...]}，不分页。
+         * @description 我可见的知识库列表（管理员=全部；普通用户=直接成员 ∪ 组授权 ∪ 全员可见库），每条含 my_role（owner/editor/member/org；组授权与直授取最高）。返回 {items:[...]}，不分页。
          *
          *     权限：登录。
          */
@@ -3741,7 +3836,7 @@ export interface paths {
         };
         /**
          * 知识库详情（成员）
-         * @description 库详情。**R6 不可见原则：非成员按 404 返回（NOT_FOUND），不泄露库名存在性**；管理员以非成员身份访问会记审计（kb.access.denied_admin_bypass）。
+         * @description 库详情。** 不可见原则：非成员按 404 返回（NOT_FOUND），不泄露库名存在性**；管理员以非成员身份访问会记审计（kb.access.denied_admin_bypass）。
          *
          *     权限：库成员（或管理员）。
          */
@@ -3922,7 +4017,7 @@ export interface paths {
          * 我的会话列表
          * @description 我在该知识库下的会话列表（仅自己的，不含他人），按最近活跃排序。返回 {items:[...]}，不分页（会话数规模小）。
          *
-         *     权限：库成员。
+         *     权限：库成员（直接/组授权）或全员可见库的 org 访客；仅返回自己的会话。
          */
         get: {
             parameters: {
@@ -3963,7 +4058,7 @@ export interface paths {
          * 新建会话
          * @description 在该知识库下新建空会话，返回会话条目。标题默认为「新会话」，首条提问后自动改为提问摘要（≤50 字）。
          *
-         *     权限：库成员。
+         *     权限：库成员（直接/组授权）或全员可见库的 org 访客；新会话归当前用户所有。
          */
         post: {
             parameters: {
@@ -4014,7 +4109,7 @@ export interface paths {
          * 文档列表
          * @description 文档列表（分页，新到旧）。返回 {items,total,page,page_size}。
          *
-         *     权限：库成员（R6：非成员按 404 处理，不泄露库名；管理员越权访问会记审计）。
+         *     权限：库成员（非成员按 404 处理，不泄露库名；管理员越权访问会记审计）。
          *
          *     操作类字段 can_sync/can_reindex/can_retry 按请求者权限与文档状态动态返回，前端据此渲染按钮。
          */
@@ -4161,7 +4256,7 @@ export interface paths {
          * 上传文件（每文件一个文档）
          * @description multipart 上传，每个文件创建一个独立文档，摄取任务异步执行。
          *
-         *     限制（R2）：单次最多 50 个文件、单文件 5MB。请求体超过 50×5MB+1MB 直接 413（不读取文件内容）；文件数超过 50 返回 422。
+         *     限制：单次最多 50 个文件、单文件 5MB。请求体超过 50×5MB+1MB 直接 413（不读取文件内容）；文件数超过 50 返回 422。
          *
          *     格式不支持的文件逐个记入响应 rejected 数组（code=DOC_002），不影响其他文件继续入库。
          *
@@ -5114,7 +5209,7 @@ export interface paths {
          * 知识库向量模型配置（管理员）
          * @description 返回知识库当前 embedding 覆盖（null=跟随全局默认）、可选条目与待重建分块数。
          *
-         *     chunks.embedding 固定 1024 维；切换后需重建索引，旧向量不参与向量检索。
+         *     向量按模型条目与维度隔离，支持 768/1024/1536 等不同维度；切换后需重建索引，旧向量不参与新模型检索。
          *
          *     权限：管理员。
          */
@@ -5159,7 +5254,7 @@ export interface paths {
          * 设置知识库向量模型（管理员）
          * @description 设置/清空知识库级 embedding 覆盖：embedding_entry_id=null 表示跟随全局默认。
          *
-         *     仅允许启用中的系统 embedding 条目；显式 dimensions 必须为 1024。切换后需重建索引。
+         *     仅允许启用中的系统 embedding 条目；dimensions 可省略，显式配置时须为 1～16000。切换后需重建索引。
          *
          *     权限：管理员。
          */
@@ -5200,7 +5295,7 @@ export interface paths {
                         "application/json": components["schemas"]["httpx.ErrorBody"];
                     };
                 };
-                /** @description 用途非 embedding / 服务未启用 / 维度非 1024 */
+                /** @description 用途非 embedding / 服务未启用 / dimensions 非法 */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -5610,7 +5705,7 @@ export interface paths {
          * 成员列表（管理员/管理者）
          * @description 成员列表（user_id/username/role/加入时间）。
          *
-         *     角色定义（PRD R6）：owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）。
+         *     角色定义：owner=管理者（可删改内容、授权成员）editor=编辑者（可补充内容）member=成员（只读）。
          *
          *     权限：管理员或库内管理者。
          */
@@ -5668,7 +5763,7 @@ export interface paths {
          *
          *     错误：404 目标用户不存在；409 已是成员。
          *
-         *     权限：管理员或库内管理者（R6）。
+         *     权限：管理员或库内管理者。
          */
         post: {
             parameters: {
@@ -5756,7 +5851,7 @@ export interface paths {
          * 移除成员（管理员/管理者）
          * @description 移除成员，**其历史会话保留但立即失访**（后续访问会话 404）；管理者不能移除自己（403，需管理员处理）。
          *
-         *     权限：管理员或库内管理者（R6）。
+         *     权限：管理员或库内管理者。
          */
         delete: {
             parameters: {
@@ -5830,7 +5925,7 @@ export interface paths {
          * 修改成员角色（管理员/管理者）
          * @description 变更成员角色（owner|editor|member）；管理者不能变更自己的角色（403，需管理员处理）。
          *
-         *     权限：管理员或库内管理者（R6）。
+         *     权限：管理员或库内管理者。
          */
         patch: {
             parameters: {
@@ -6076,7 +6171,8 @@ export interface paths {
          * 混合检索（向量 HNSW + trigram，RRF 融合，rerank 精排）
          * @description 纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。
          *
-         *     score 为融合得分，越小越相关。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
+         *     score 为 RRF 融合得分（倒数排名之和，越大越相关），rerank 精排后与展示顺序无关，仅供排查。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
+         *     total 是 rerank/阈值过滤后的当前候选集条数（不是全库命中总数）；candidate_limit=50，truncated=true 表示原始检索候选达到上限、可能还有未进入精排的内容。分页仅在候选集内进行。
          *
          *     权限：库成员。
          */
@@ -6488,7 +6584,7 @@ export interface paths {
         put?: never;
         /**
          * 点踩反馈
-         * @description 对回答点踩（FR-14）。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。
+         * @description 对回答点踩。reason: 1=答案不相关 2=引用错误 3=内容过时 4=其他；comment 可选。重复提交覆盖上次反馈（一条回答一人一条反馈）。
          *
          *     权限：会话所属用户。
          */
@@ -6695,7 +6791,7 @@ export interface paths {
          *     混合检索耗时（search_hybrid）、检索降级计数、对话首 token 时延（TTFT）、
          *     asynq 队列深度（worker/all 模式周期采集）。
          *
-         *     无需鉴权：仅含聚合统计，不含业务数据；公网暴露时可在反代层拦截该路径。
+         *     无需业务鉴权：仅含聚合统计，不含业务数据。来源由 METRICS_ALLOW_CIDRS 控制；生产默认仅允许本机（127.0.0.1/::1），跨容器抓取需显式配置网段。
          */
         get: {
             parameters: {
@@ -6938,7 +7034,7 @@ export interface paths {
         };
         /**
          * 全局搜索（名称/标题）
-         * @description 按权限过滤：知识库=成员库 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；
+         * @description 按权限过滤：知识库=直接成员 ∪ 组授权 ∪ 全员可见库（管理员全部）；文档=可见库内名称匹配；
          *     会话=本人的标题匹配。一期仅名称/标题包含匹配，每类最多 limit 条。
          */
         get: {
@@ -6994,7 +7090,7 @@ export interface paths {
         put?: never;
         /**
          * 创建后台管理员与平台管理员（一次性）
-         * @description 仅 BOOTSTRAP_MODE=web 且系统无管理员时可用；必须携带一次性 token。
+         * @description 仅 BOOTSTRAP_MODE=web 且系统零用户（空库）时可用；必须携带一次性 token。
          *     两个账号在同一事务内创建，任一步失败全部回滚；成功后入口关闭。
          */
         post: {
@@ -7303,7 +7399,9 @@ export interface components {
             total_24h?: number;
         };
         "handler.OpsOverview": {
+            build_time?: string;
             checks?: components["schemas"]["handler.OpsChecks"];
+            commit?: string;
             db?: components["schemas"]["handler.OpsCheck"];
             env?: string;
             ingest?: components["schemas"]["handler.OpsIngest"];
@@ -7418,6 +7516,7 @@ export interface components {
         "handler.oidcSettingsRequest": {
             admin_claim?: string;
             admin_claim_value?: string;
+            allow_missing_email_verified?: boolean;
             client_id?: string;
             /** @description 明文仅传入；空=不修改 */
             client_secret?: string;
@@ -7458,7 +7557,8 @@ export interface components {
             message?: string;
         };
         "handler.registerReq": {
-            password: string;
+            /** @description 不在 binding 层强制 required：空/短密码统一由 service 返回 AUTH_006（D14）。 */
+            password?: string;
             username: string;
         };
         "handler.renameConversationReq": {
@@ -7508,7 +7608,7 @@ export interface components {
             username?: string;
         };
         "repo.AuditRow": {
-            /** @description 动作（枚举见数据库设计 §5，如 user.create、kb.delete、document.git_add、setting.update、kb.access.denied_admin_bypass 等） */
+            /** @description 动作（枚举见数据库设计 ，如 user.create、kb.delete、document.git_add、setting.update、kb.access.denied_admin_bypass 等） */
             action?: string;
             /** @description 发生时间 RFC3339 UTC */
             created_at?: string;
@@ -7695,7 +7795,7 @@ export interface components {
             token?: string;
         };
         "service.DocumentDetail": {
-            /** @description 定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync */
+            /** @description 定时同步开关（仅 git 类型）：true=worker 周期扫描并入队增量 sync */
             auto_sync?: boolean;
             /** @description 当前用户可否重建索引（管理者+且 ready） */
             can_reindex?: boolean;
@@ -7719,7 +7819,7 @@ export interface components {
             files_total?: number;
             /** @description 分支/标签（仅 git，空=默认分支） */
             git_ref?: string;
-            /** @description 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显） */
+            /** @description 是否已配置 webhook 验签 token（仅 git 类型；secret 本体永不回显） */
             has_webhook?: boolean;
             /** @description 文档 ID */
             id?: number;
@@ -7787,7 +7887,7 @@ export interface components {
             total_files?: number;
         };
         "service.DocumentItem": {
-            /** @description 定时同步开关（M14，仅 git 类型）：true=worker 周期扫描并入队增量 sync */
+            /** @description 定时同步开关（仅 git 类型）：true=worker 周期扫描并入队增量 sync */
             auto_sync?: boolean;
             /** @description 当前用户可否重建索引（管理者+且 ready） */
             can_reindex?: boolean;
@@ -7805,7 +7905,7 @@ export interface components {
             file_count?: number;
             /** @description 分支/标签（仅 git，空=默认分支） */
             git_ref?: string;
-            /** @description 是否已配置 webhook 验签 token（M14，仅 git 类型；secret 本体永不回显） */
+            /** @description 是否已配置 webhook 验签 token（仅 git 类型；secret 本体永不回显） */
             has_webhook?: boolean;
             /** @description 文档 ID */
             id?: number;
@@ -8163,10 +8263,17 @@ export interface components {
             line_end?: number;
             /** @description 起始行 */
             line_start?: number;
-            /** @description 融合得分（RRF，越小越相关） */
+            /**
+             * @description 融合得分（RRF 倒数排名之和，越大越相关）。仅供排查：rerank 精排后它与展示顺序无关；
+             *     前端按名次展示相关度档位，不展示该分数。
+             */
             score?: number;
+            /** @description 网页文档原文地址（仅 url 类型文档；其余为 null） */
+            source_url?: string;
         };
         "service.SearchResult": {
+            /** @description 混合检索送入精排的候选上限（固定 50） */
+            candidate_limit?: number;
             /** @description 命中条目（按相关度排序） */
             items?: components["schemas"]["service.SearchItem"][];
             /** @description 当前页码 */
@@ -8178,15 +8285,17 @@ export interface components {
              *     阶段一可观测性：降级不再静默，前端可据此展示质量标记。
              */
             reranked?: boolean;
-            /** @description 命中总数 */
+            /** @description 当前候选集条数（rerank/阈值过滤后、分页前；不是全库命中总数） */
             total?: number;
+            /** @description 原始检索候选是否达到上限；true 表示可能还有未进入精排的内容 */
+            truncated?: boolean;
         };
         "service.SettingsView": {
             /** @description 自定义排除规则（glob 数组）；null=未自定义，用内置默认清单 */
             exclusion_rules?: string[];
             /** @description 排除规则是否已自定义 */
             exclusion_rules_customized?: boolean;
-            /** @description 自助注册开关（POST /auth/register 是否可用，默认关闭，FR-01） */
+            /** @description 自助注册开关（POST /auth/register 是否可用，默认关闭） */
             self_register?: boolean;
         };
         "service.UpdateRequest": {

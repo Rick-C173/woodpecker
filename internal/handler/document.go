@@ -16,7 +16,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// DocumentHandler 文档接入与摄取（API设计.md §3.6）。
+// DocumentHandler 文档接入与摄取（md/API设计.md）。
 type DocumentHandler struct{ svc *service.DocumentService }
 
 func NewDocumentHandler(svc *service.DocumentService) *DocumentHandler {
@@ -34,10 +34,10 @@ func parseDocID(c *gin.Context) int64 {
 //	@Summary	文档列表
 //	@Description	文档列表（分页，新到旧）。返回 {items,total,page,page_size}。
 //	@Description
-//	@Description	权限：库成员（R6：非成员按 404 处理，不泄露库名；管理员越权访问会记审计）。
+//	@Description	权限：库成员（非成员按 404 处理，不泄露库名；管理员越权访问会记审计）。
 //	@Description
 //	@Description	操作类字段 can_sync/can_reindex/can_retry 按请求者权限与文档状态动态返回，前端据此渲染按钮。
-//	@Tags		documents
+//	@Tags documents
 //	@Produce	json
 //	@Success	200	{object}	object{items=[]service.DocumentItem,total=int,page=int,page_size=int}
 //	@Param	kb	path	integer	true	"知识库 ID"
@@ -58,7 +58,7 @@ func (h *DocumentHandler) List(c *gin.Context) {
 	}
 	typ, _ := strconv.ParseInt(c.Query("type"), 10, 16)
 	status, _ := strconv.ParseInt(c.Query("status"), 10, 16)
-	items, total, err := h.svc.List(c.Request.Context(), middleware.KBID(c), int16(typ), int16(status), page, perPage)
+	items, total, err := h.svc.List(c.Request.Context(), middleware.KBID(c), middleware.KBRole(c), int16(typ), int16(status), page, perPage)
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return
@@ -66,8 +66,8 @@ func (h *DocumentHandler) List(c *gin.Context) {
 	httpx.PageOK(c, items, total, page, perPage)
 }
 
-// CredentialInput Git 仓库凭证对象（API设计.md §5 / 数据库设计.md §3.2：{"kind","secret"}）。
-// kind 决定 worker 走 HTTPS BasicAuth 还是 SSH PublicKeys（审计 P1-12）。
+// CredentialInput Git 仓库凭证对象（md/API设计.md / 数据库设计.md：{"kind","secret"}）。
+// kind 决定 worker 走 HTTPS BasicAuth 还是 SSH PublicKeys。
 type CredentialInput struct {
 	Kind   string `json:"kind" binding:"required,oneof=token ssh"`
 	Secret string `json:"secret" binding:"required"`
@@ -75,7 +75,7 @@ type CredentialInput struct {
 
 // parseCredentialInput 解析请求体里的 credential 字段。
 // 新契约为对象 {"kind","secret"}；**向后兼容**裸字符串（按 kind=token 处理，
-// 避免旧前端/脚本直接 422——审计 P1-12）。空值表示匿名访问。
+// 避免旧前端/脚本直接 422——）。空值表示匿名访问。
 func parseCredentialInput(raw json.RawMessage) (service.GitCredential, error) {
 	trimmed := strings.TrimSpace(string(raw))
 	if trimmed == "" || trimmed == "null" {
@@ -118,10 +118,10 @@ var (
 //	@Description	权限：编辑者及以上（owner/editor，含管理员）。
 //	@Description
 //	@Description	错误：422 VALIDATION_FAILED（repo_url 为空 / credential 格式非法、kind 必须为 token 或 ssh、secret 非空）/ DOC_003 凭证无效或地址不可达；401。
-//	@Tags		documents
-//	@Accept		json
+//	@Tags documents
+//	@Accept json
 //	@Produce	json
-//	@Param		body	body		object{repo_url=string,git_ref=string,credential=handler.CredentialInput,ignore_rules=[]string}	true	"仓库地址与凭证"
+//	@Param body	body object{repo_url=string,git_ref=string,credential=handler.CredentialInput,ignore_rules=[]string}	true	"仓库地址与凭证"
 //	@Success	201	{object}	service.DocumentItem
 //	@Param	kb	path	integer	true	"知识库 ID"
 //	@Failure	422	{object}	httpx.ErrorBody	"参数校验失败（repo_url 为空 / credential 格式非法）或 DOC_003 凭证无效、地址不可达"
@@ -151,10 +151,10 @@ func (h *DocumentHandler) CreateGit(c *gin.Context) {
 	httpx.Created(c, item)
 }
 
-// 上传请求前置限制（审计 P2-28）：在读取任何文件之前就拒掉超限请求，
+// 上传请求前置限制：在读取任何文件之前就拒掉超限请求，
 // 避免「先把几十个 5MB 文件全读进内存再逐个拒绝」。
 const (
-	maxUploadFiles = service.MaxUploadFiles // R2：单次最多 50 个
+	maxUploadFiles = service.MaxUploadFiles // 单次最多 50 个
 	// maxUploadBodyBytes 请求体上限：50×5MB + 1MB 余量（multipart 边界与其它字段）。
 	maxUploadBodyBytes = maxUploadFiles*service.MaxUploadFileBytes + (1 << 20)
 )
@@ -168,13 +168,13 @@ var uploadBodyLimit int64 = maxUploadBodyBytes
 //	@Summary	上传文件（每文件一个文档）
 //	@Description	multipart 上传，每个文件创建一个独立文档，摄取任务异步执行。
 //	@Description
-//	@Description	限制（R2）：单次最多 50 个文件、单文件 5MB。请求体超过 50×5MB+1MB 直接 413（不读取文件内容）；文件数超过 50 返回 422。
+//	@Description	限制：单次最多 50 个文件、单文件 5MB。请求体超过 50×5MB+1MB 直接 413（不读取文件内容）；文件数超过 50 返回 422。
 //	@Description
 //	@Description	格式不支持的文件逐个记入响应 rejected 数组（code=DOC_002），不影响其他文件继续入库。
 //	@Description
 //	@Description	权限：编辑者及以上（owner/editor，含管理员）。
-//	@Tags		documents
-//	@Accept		multipart/form-data
+//	@Tags documents
+//	@Accept multipart/form-data
 //	@Produce	json
 //	@Param		files	formData	file	true	"上传文件列表，字段名 files[]，可重复（≤50 个，单文件 ≤5MB）"
 //	@Success	201	{object}	object{items=[]service.DocumentItem,rejected=[]object{code=string,message=string}}
@@ -247,8 +247,8 @@ type createURLReq struct {
 //	@Description	权限：编辑者及以上（owner/editor，含管理员）。
 //	@Description
 //	@Description	错误：422 VALIDATION_FAILED（url 为空/非法）/ DOC_003 地址不可达。
-//	@Tags		documents
-//	@Accept		json
+//	@Tags documents
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body	createURLReq	true	"网页地址"
 //	@Success	201	{object}	service.DocumentItem
@@ -276,7 +276,7 @@ func (h *DocumentHandler) CreateURL(c *gin.Context) {
 //	@Description	文档详情：基础字段 + 文件清单（含已排除标记与原因）+ 任务历史（新到旧）。
 //	@Description
 //	@Description	权限：库成员。
-//	@Tags		documents
+//	@Tags documents
 //	@Produce	json
 //	@Success	200	{object}	service.DocumentDetail
 //	@Param	kb	path	integer	true	"知识库 ID"
@@ -285,7 +285,7 @@ func (h *DocumentHandler) CreateURL(c *gin.Context) {
 //	@Failure	401	{object}	httpx.ErrorBody	"未登录 / token 失效（AUTH_004 版本号不符，禁用/改密/设撤管理员后旧 token 立即失效）/ 账号被禁用（AUTH_003）"
 //	@Router		/api/v1/kbs/{kb}/documents/{doc} [get]
 func (h *DocumentHandler) Get(c *gin.Context) {
-	item, err := h.svc.Get(c.Request.Context(), middleware.KBID(c), parseDocID(c))
+	item, err := h.svc.Get(c.Request.Context(), middleware.KBID(c), parseDocID(c), middleware.KBRole(c))
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return
@@ -361,7 +361,7 @@ func (h *DocumentHandler) PreviewFile(c *gin.Context) {
 //	@Description	删除文档，级联删除分块、文件清单与任务历史；进行中的任务按僵尸任务语义收尾。删除写审计。
 //	@Description
 //	@Description	权限：管理者及以上（owner，含管理员）。
-//	@Tags		documents
+//	@Tags documents
 //	@Produce	json
 //	@Success	200	{object}	object{message=string}
 //	@Param	kb	path	integer	true	"知识库 ID"
@@ -385,7 +385,7 @@ func (h *DocumentHandler) Delete(c *gin.Context) {
 //	@Description	仅 failed 状态可重试；同文档已有运行中任务时 409 DOC_TASK_RUNNING（任务幂等）。
 //	@Description
 //	@Description	权限：编辑者及以上（owner/editor，含管理员）。
-//	@Tags		documents
+//	@Tags documents
 //	@Produce	json
 //	@Success	202	{object}	object{message=string}
 //	@Param	kb	path	integer	true	"知识库 ID"
@@ -411,7 +411,7 @@ func (h *DocumentHandler) Retry(c *gin.Context) {
 //	@Description	仅 ready 状态可重建；同文档已有运行中任务时 409 DOC_TASK_RUNNING。
 //	@Description
 //	@Description	权限：管理者及以上（owner，含管理员）。
-//	@Tags		documents
+//	@Tags documents
 //	@Produce	json
 //	@Success	202	{object}	object{message=string}
 //	@Param	kb	path	integer	true	"知识库 ID"
@@ -461,7 +461,7 @@ func (h *DocumentHandler) ReindexAll(c *gin.Context) {
 //	@Description	仅 git 类型可同步；同文档已有运行中任务时 409 DOC_TASK_RUNNING；同步失败（远端不可达）旧内容保持可用（DOC_004）。
 //	@Description
 //	@Description	权限：编辑者及以上（owner/editor，含管理员）。
-//	@Tags		documents
+//	@Tags documents
 //	@Produce	json
 //	@Success	202	{object}	object{message=string}
 //	@Param	kb	path	integer	true	"知识库 ID"
@@ -483,12 +483,12 @@ func (h *DocumentHandler) Sync(c *gin.Context) {
 //
 //	@Summary	开关定时同步
 //	@Description	仅 git 类型：true 时 worker 按 GIT_AUTO_SYNC_MINUTES 周期扫描并入队增量 sync（幂等，重复设置同值直接 200）。
-//	@Tags		documents
-//	@Accept		json
+//	@Tags documents
+//	@Accept json
 //	@Produce	json
-//	@Param		kb	path	integer	true	"知识库 ID"
-//	@Param		doc	path	integer	true	"文档 ID"
-//	@Param		body	body	object{auto_sync=bool}	true	"开关"
+//	@Param kb	path	integer	true	"知识库 ID"
+//	@Param doc	path	integer	true	"文档 ID"
+//	@Param body	body	object{auto_sync=bool}	true	"开关"
 //	@Success	200	{object}	object{auto_sync=bool}
 //	@Failure	422	{object}	httpx.ErrorBody	"仅 git 类型可设置"
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在"
@@ -546,10 +546,10 @@ func (h *DocumentHandler) SetPinned(c *gin.Context) {
 //
 //	@Summary	生成/轮换 webhook 验签 token
 //	@Description	生成 32 字节随机 token（AES-GCM 加密落库），明文仅本次响应返回；Git 平台侧配置自定义 header X-Woodpecker-Token=<token>。
-//	@Tags		documents
+//	@Tags documents
 //	@Produce	json
-//	@Param		kb	path	integer	true	"知识库 ID"
-//	@Param		doc	path	integer	true	"文档 ID"
+//	@Param kb	path	integer	true	"知识库 ID"
+//	@Param doc	path	integer	true	"文档 ID"
 //	@Success	200	{object}	object{webhook_token=string,webhook_url=string}
 //	@Failure	422	{object}	httpx.ErrorBody	"仅 git 类型"
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在"
@@ -571,9 +571,9 @@ func (h *DocumentHandler) RotateWebhookSecret(c *gin.Context) {
 //	@Description	校验自定义 header X-Woodpecker-Token（与加密落库 secret 比对），通过即入队增量 sync；
 //	@Description	未配置 webhook 与文档不存在统一 404（不泄露）；token 无效 401 DOC_005；已有任务 409。
 //	@Description	公开路由（无登录态）：文档级权限由 webhook secret 替代用户认证。
-//	@Tags		documents
+//	@Tags documents
 //	@Produce	json
-//	@Param		X-Woodpecker-Token	header	string	true	"webhook 验签 token"
+//	@Param X-Woodpecker-Token	header	string	true	"webhook 验签 token"
 //	@Success	202	{object}	object{message=string}
 //	@Failure	401	{object}	httpx.ErrorBody	"token 无效（DOC_005）"
 //	@Failure	404	{object}	httpx.ErrorBody	"文档不存在或未启用 webhook"

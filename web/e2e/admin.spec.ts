@@ -7,7 +7,7 @@ import { uniqueEmail, uniqueName } from './helpers/env';
 
 test.describe('管理端 @nightly', () => {
   test('创建用户展示一次性初始密码，并可禁用', async ({ browser, adminAuth, api, adminToken, track }) => {
-    const { context, page } = await openAs(browser, adminAuth, '/admin/users');
+    const { context, page } = await openAs(browser, adminAuth, '/platform/users');
     await expect(page.getByRole('heading', { name: '用户管理' })).toBeVisible();
 
     const username = uniqueName('ui-user');
@@ -33,7 +33,7 @@ test.describe('管理端 @nightly', () => {
   });
 
   test('创建邀请并撤销', async ({ browser, adminAuth }) => {
-    const { context, page } = await openAs(browser, adminAuth, '/admin/invitations');
+    const { context, page } = await openAs(browser, adminAuth, '/platform/invitations');
     await expect(page.getByRole('heading', { name: '邀请管理' })).toBeVisible();
 
     const email = uniqueEmail();

@@ -10,7 +10,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// SearchHandler 检索页（FR-10，API设计.md §3.7）。
+// SearchHandler 检索页（md/API设计.md）。
 type SearchHandler struct{ svc *service.SearchService }
 
 func NewSearchHandler(svc *service.SearchService) *SearchHandler {
@@ -22,10 +22,11 @@ func NewSearchHandler(svc *service.SearchService) *SearchHandler {
 //	@Summary	混合检索（向量 HNSW + trigram，RRF 融合，rerank 精排）
 //	@Description	纯检索（不产生会话）。流程：查询向量化 → 混合检索（向量 HNSW + trigram 全文，RRF 融合 Top-50）→ rerank 精排（缺省配置时降级 RRF 排序）→ 分页返回。
 //	@Description
-//	@Description	score 为融合得分，越小越相关。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
+//	@Description	score 为 RRF 融合得分（倒数排名之和，越大越相关），rerank 精排后与展示顺序无关，仅供排查。返回分块片段含快照字段（file_path/line/heading_path/source_url），与问答 citations 的引用结构一致。
+//	@Description	total 是 rerank/阈值过滤后的当前候选集条数（不是全库命中总数）；candidate_limit=50，truncated=true 表示原始检索候选达到上限、可能还有未进入精排的内容。分页仅在候选集内进行。
 //	@Description
 //	@Description	权限：库成员。
-//	@Tags		search
+//	@Tags search
 //	@Produce	json
 //	@Success	200	{object}	service.SearchResult
 //	@Param	kb	path	integer	true	"知识库 ID"

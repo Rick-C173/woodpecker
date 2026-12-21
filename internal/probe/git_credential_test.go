@@ -1,6 +1,6 @@
 package probe_test
 
-// P2-4 回归探针（审计 2026-11-24，原为 /tmp 下的缺陷复现用例，修复后固化为回归测试）：
+// 回归探针（原为 /tmp 下的缺陷复现用例，修复后固化为回归测试）：
 // 确认 FetchGit 把私有仓库 token 放在 Basic 认证的哪一侧。
 // 用一个假的 git-http 服务捕获 Authorization 头。
 //
@@ -15,8 +15,19 @@ import (
 	"strings"
 	"testing"
 
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/rag"
 )
+
+// loopbackPolicy 放行回环地址的出站策略（httptest 服务监听在 127.0.0.1）。
+func loopbackPolicy(t *testing.T) *netguard.Policy {
+	t.Helper()
+	p, err := netguard.NewPolicy("127.0.0.0/8,::1/128")
+	if err != nil {
+		t.Fatalf("构造出站策略: %v", err)
+	}
+	return p
+}
 
 func TestProbeGitCredentialPlacement(t *testing.T) {
 	var gotAuth string
@@ -26,11 +37,12 @@ func TestProbeGitCredentialPlacement(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	// 凭证按契约改为 {kind, secret} 对象（审计 P1-12）：token 走 HTTPS BasicAuth。
+	// 凭证按契约改为 {kind, secret} 对象：token 走 HTTPS BasicAuth。
 	// 断言内容未变——仍是「token 必须出现在密码位」。
+	// 第 9 个参数是出站策略：探针服务在 127.0.0.1，需显式放行回环（默认策略拒绝回环，防 SSRF）。
 	_, err := rag.FetchGit(context.Background(), ts.URL+"/repo.git", "",
 		rag.Credential{Kind: rag.CredentialKindToken, Secret: "MYTOKEN123"},
-		1<<30, 50000, nil, rag.ExclusionRules{})
+		1<<30, 50000, nil, rag.ExclusionRules{}, loopbackPolicy(t))
 	t.Logf("【FetchGit 返回】err = %v", err)
 	t.Logf("【服务端收到的 Authorization】%q", gotAuth)
 

@@ -15,7 +15,7 @@ type ServiceError = httpx.ServiceError
 var NewServiceError = httpx.NewServiceError
 
 const (
-	// 认证与会话（API设计.md §2 AUTH_0xx）
+	// 认证与会话（md/API设计.md AUTH_0xx）
 	CodeAuthInvalid    = httpx.CodeAuthInvalid    // 401 用户名或密码错误
 	CodeAuthLocked     = httpx.CodeAuthLocked     // 401 账号已锁定
 	CodeAuthDisabled   = httpx.CodeAuthDisabled   // 401 账号被禁用
@@ -40,7 +40,7 @@ const (
 	CodeKBNameExists    = httpx.CodeKBNameExists    // 409 知识库名称重复
 	CodeForbidden       = httpx.CodeForbidden       // 403 通用越权
 
-	// 用户组（FR-18）
+	// 用户组
 	CodeGroupNameExists = httpx.CodeGroupNameExists // 409 用户组名已存在
 	CodeGroupUserExists = httpx.CodeGroupUserExists // 409 用户已在组内
 	CodeGroupKBGranted  = httpx.CodeGroupKBGranted  // 409 组已授权到该库
@@ -64,7 +64,7 @@ const (
 	CodeValidation  = httpx.CodeValidation  // 422 参数校验失败
 	CodeRateLimited = httpx.CodeRateLimited // 429 请求过于频繁
 
-	// 个人 API Token（M15 / FR-20）
+	// 个人 API Token
 	CodeTokenLimit   = httpx.CodeTokenLimit   // 422 数量超出上限
 	CodeTokenInvalid = httpx.CodeTokenInvalid // 401 无效或已吊销/过期
 )

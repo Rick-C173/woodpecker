@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +21,7 @@ import (
 
 // 错误码 MODEL_001~004 定义于 httpx/errcode.go（全局唯一事实源）。
 
-// 模型服务字段上限（FR-12）。
+// 模型服务字段上限。
 const (
 	maxModelServiceName = 100
 	maxModelServiceURL  = 500
@@ -56,7 +58,7 @@ type ModelCfgRepo interface {
 	ListServices(ctx context.Context) ([]repo.ModelServiceRow, error)
 	DeleteService(ctx context.Context, id int64) error
 	CountEntriesByService(ctx context.Context, serviceID int64) (int64, error)
-	// CountDefaultEntries 该服务下 is_default=true 的条目数（停用前的守门条件，审计 P1-6）。
+	// CountDefaultEntries 该服务下 is_default=true 的条目数（停用前的守门条件）。
 	CountDefaultEntries(ctx context.Context, serviceID int64) (int64, error)
 	CreateEntry(ctx context.Context, e *model.ModelEntry) error
 	SaveEntry(ctx context.Context, e *model.ModelEntry) error
@@ -72,7 +74,7 @@ type ModelCfgRepo interface {
 	CountServicesByOwner(ctx context.Context, userID int64) (int64, error)
 }
 
-// ModelConfigService 模型服务配置（PRD FR-12）。
+// ModelConfigService 模型服务配置。
 type ModelConfigService struct {
 	repo     ModelCfgRepo
 	cipher   ModelCipher
@@ -246,7 +248,7 @@ func (s *ModelConfigService) UpdateService(ctx context.Context, actorID, id int6
 		detail["api_key"] = "replaced"
 	}
 	if enabled != nil {
-		// 停用持有默认条目的服务 → 422 MODEL_004（审计 P1-6 / PRD FR-12「已停用的服务不允许
+		// 停用持有默认条目的服务 → 422 MODEL_004（「已停用的服务不允许
 		// 作为默认」）：GetDefaultEntry 带 `AND s.enabled = TRUE`，一旦停用，该用途就没有默认
 		// 配置，问答与检索/摄取同时抛 MODEL_001，管理员只是想「临时停用」却打死了整条 RAG 链路。
 		if !*enabled {
@@ -300,7 +302,7 @@ func (s *ModelConfigService) DeleteService(ctx context.Context, actorID, id int6
 	return nil
 }
 
-// TestConnection 逐项验证该服务下已有条目的用途连通性（FR-12）。
+// TestConnection 逐项验证该服务下已有条目的用途连通性。
 // 返回 purpose → "ok" 或 "err: 原因"；该服务未配置的用途不出现在结果中。
 func (s *ModelConfigService) TestConnection(ctx context.Context, actorID, serviceID int64, ip string) (map[string]string, error) {
 	svc, err := s.repo.GetServiceByID(ctx, serviceID)
@@ -376,7 +378,65 @@ func validateEntryInput(purpose int16, modelName, params string) error {
 	if err := json.Unmarshal([]byte(params), &m); err != nil {
 		return NewServiceError(CodeValidation, "params 必须是合法的 JSON 对象")
 	}
+	if purpose == model.ModelPurposeEmbedding {
+		if dims, ok := paramIntValue(m, "dimensions", "dims"); ok && (dims <= 0 || dims > 16000) {
+			return NewServiceError(CodeValidation, "向量维度必须为 1～16000 的整数；超过 2000 维时无法使用 HNSW 索引，将退化为精确扫描")
+		}
+		if v, ok, err := paramFloatValue(m, "min_similarity"); err != nil || (ok && (v < 0 || v > 1)) {
+			return NewServiceError(CodeValidation, "min_similarity 必须是 0～1 之间的数字（向量命中的余弦相似度下限）")
+		}
+	}
+	if purpose == model.ModelPurposeRerank {
+		// 不限定取值区间：不同重排服务的分数标度不同（归一化到 0～1，或未归一化的原始分）
+		if _, _, err := paramFloatValue(m, "min_relevance"); err != nil {
+			return NewServiceError(CodeValidation, "min_relevance 必须是数字（重排分数下限，低于它的分块不作为引用）")
+		}
+	}
 	return nil
+}
+
+// paramFloatValue 读取 params 里的数字项（兼容 JSON 数字与数字字符串）；
+// 项不存在返回 ok=false；存在但不是有限数字返回错误。
+func paramFloatValue(m map[string]any, keys ...string) (value float64, ok bool, err error) {
+	for _, key := range keys {
+		v, exists := m[key]
+		if !exists || v == nil {
+			continue
+		}
+		switch n := v.(type) {
+		case float64:
+			if math.IsNaN(n) || math.IsInf(n, 0) {
+				return 0, true, fmt.Errorf("%s 不是有限数字", key)
+			}
+			return n, true, nil
+		case string:
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+			if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
+				return 0, true, fmt.Errorf("%s 不是数字", key)
+			}
+			return parsed, true, nil
+		default:
+			return 0, true, fmt.Errorf("%s 不是数字", key)
+		}
+	}
+	return 0, false, nil
+}
+
+// paramFloatFromJSON 从模型条目 params（JSON 字符串，可为空）读取阈值项；未配置返回 0。
+// 条目写入时已校验类型；解析失败按未配置处理，不让检索失败。
+func paramFloatFromJSON(params, key string) float64 {
+	if strings.TrimSpace(params) == "" {
+		return 0
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(params), &m); err != nil {
+		return 0
+	}
+	v, ok, err := paramFloatValue(m, key)
+	if err != nil || !ok {
+		return 0
+	}
+	return v
 }
 
 // CreateEntry 创建条目；isDefault=true 时要求服务启用中并切换默认。
@@ -1107,23 +1167,44 @@ func (s *ModelConfigService) ResolveEmbedding(ctx context.Context, kbID int64) (
 	}, nil
 }
 
-// validateEmbeddingDimensions 当前 chunks.embedding 固定 vector(1024)；
-// 条目参数显式声明 dimensions 时必须为 1024（未声明时运行期由数据库校验）。
+// validateEmbeddingDimensions 校验模型参数中的 dimensions（兼容 dims）。
+// 存储使用裸 vector，支持不同模型/知识库使用不同维度；未声明时由 Provider
+// 按实际返回向量推断。pgvector 单向量存储上限为 16000 维，HNSW 索引上限另见索引迁移。
 func validateEmbeddingDimensions(entry *model.ModelEntry) error {
 	if len(entry.Params) == 0 {
 		return nil
 	}
-	var p struct {
-		Dimensions *float64 `json:"dimensions"`
-	}
+	var p map[string]any
 	if err := json.Unmarshal(entry.Params, &p); err != nil {
 		return NewServiceError(CodeValidation, "params 必须是合法的 JSON 对象")
 	}
-	if p.Dimensions == nil {
-		return NewServiceError(CodeValidation, "请先在模型条目参数中设置 dimensions=1024（chunks.embedding 固定 1024 维）")
+	dims, ok := paramIntValue(p, "dimensions", "dims")
+	if !ok {
+		return nil
 	}
-	if int(*p.Dimensions) != 1024 {
-		return NewServiceError(CodeValidation, "向量维度必须为 1024（与 chunks.embedding 一致）")
+	if dims <= 0 || dims > 16000 {
+		return NewServiceError(CodeValidation, "向量维度必须为 1～16000 的整数；超过 2000 维时无法使用 HNSW 索引，将退化为精确扫描")
 	}
 	return nil
+}
+
+// paramIntValue 从已解析的参数对象读取整数（兼容 JSON number 与数字字符串）。
+func paramIntValue(p map[string]any, keys ...string) (int, bool) {
+	for _, key := range keys {
+		v, exists := p[key]
+		if !exists || v == nil {
+			continue
+		}
+		switch n := v.(type) {
+		case float64:
+			if n == math.Trunc(n) {
+				return int(n), true
+			}
+		case string:
+			if parsed, err := strconv.Atoi(strings.TrimSpace(n)); err == nil {
+				return parsed, true
+			}
+		}
+	}
+	return 0, false
 }

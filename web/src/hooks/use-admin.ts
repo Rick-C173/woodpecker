@@ -1,5 +1,5 @@
 /**
- * 管理端 queries/mutations（架构 §1.2 失效纪律；API设计 §3.2/§3.3/§3.4）。
+ * 管理端 queries/mutations（失效纪律；API设计.md.4）。
  * 管理端列表 staleTime 15s；写操作成功后按资源前缀 invalidate。
  */
 
@@ -42,6 +42,8 @@ export interface OpsOverviewView {
   };
   storage: { upload_dir_bytes: number; error?: string };
   version: string;
+  commit?: string;
+  build_time?: string;
   env: string;
   started_at: string;
   uptime_seconds: number;
@@ -172,7 +174,7 @@ export function useResetPassword() {
   });
 }
 
-/* ---------------- 模型服务与条目（FR-12） ---------------- */
+/* ---------------- 模型服务与条目 ---------------- */
 
 export function useModelServices(enabled = true) {
   return useQuery({
@@ -397,7 +399,7 @@ export function usePatchPlatformSettings() {
   });
 }
 
-/* ---------------- 审计查询（FR-15） ---------------- */
+/* ---------------- 审计查询 ---------------- */
 
 export interface AuditLogsFilters {
   user_id: number | null;
@@ -451,7 +453,7 @@ export function useAuditLogs(filters: AuditLogsFilters, scope: AuditScope = 'pla
   });
 }
 
-/* ---------------- 反馈列表（FR-14 管理侧） ---------------- */
+/* ---------------- 反馈列表（管理侧） ---------------- */
 
 export interface FeedbacksFilters {
   kb_id: number | null;

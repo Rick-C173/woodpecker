@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-// 模型条目用途（PRD FR-12）。
+// 模型条目用途。
 const (
 	ModelPurposeChat      int16 = 1
 	ModelPurposeEmbedding int16 = 2

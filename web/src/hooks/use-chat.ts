@@ -1,5 +1,5 @@
 /**
- * 会话域 queries/mutations + SSE 提问流（架构 §1.2 / §4.2 / API设计 §3.7、§4）。
+ * 会话域 queries/mutations + SSE 提问流（API设计.md）。
  * - 会话列表 / 消息历史入 Query cache（staleTime 30s / Infinity）；
  *   一切写操作后按资源前缀 invalidate，不做乐观更新。
  * - SSE 流式内容不入 cache：走 chatStore（权威瞬态），done/interrupted 后
@@ -244,6 +244,10 @@ export function useChatStream(kbId: number, cId: number) {
                   if (content !== null) s.appendDelta(content);
                   break;
                 }
+                case 'reset':
+                  // 后端重新生成（引用校验未通过时的第二次尝试）：清空上一版增量
+                  s.resetBuffer();
+                  break;
                 case 'citations':
                   s.setCitations(normalizeCitationItems(event.data));
                   break;
@@ -251,6 +255,13 @@ export function useChatStream(kbId: number, cId: number) {
                   s.markDone(normalizeDoneMessageId(event.data));
                   break;
                 case 'error': {
+                  // 上游中途失败但已保存部分回答：后端先落库再发 message_id，
+                  // 按 interrupted 处理并在流结束后刷新服务端历史（不显示「未落库」重试卡）。
+                  const savedMessageId = normalizeDoneMessageId(event.data);
+                  if (savedMessageId !== null) {
+                    s.markInterrupted(savedMessageId);
+                    break;
+                  }
                   const body = normalizeErrorBody(event.data);
                   if (body) s.markError(body);
                   break;

@@ -42,12 +42,12 @@ test.describe('认证与守卫 @core', () => {
     await expect(page.getByTestId('chat-home')).toBeVisible();
   });
 
-  test('非管理员访问 /admin → 403 无权访问', async ({ browser, newUser }) => {
+  test('非管理员访问 /platform/users → 403 无权访问', async ({ browser, newUser }) => {
     const user = await newUser({ prefix: 'nonadmin' });
-    const { context, page } = await openAs(browser, user.auth, '/admin/users');
+    const { context, page } = await openAs(browser, user.auth, '/platform/users');
     await expect(page.getByRole('heading', { name: '无权访问' })).toBeVisible();
-    await expect(page.getByText('此页面仅系统管理员可访问。')).toBeVisible();
-    await expect(page).toHaveURL(/\/admin\/users$/);
+    await expect(page.getByText('当前账号无权访问此页面，请联系管理员。')).toBeVisible();
+    await expect(page).toHaveURL(/\/platform\/users$/);
     await context.close();
   });
 

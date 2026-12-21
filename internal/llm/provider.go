@@ -1,6 +1,6 @@
-// Package llm Provider 抽象（技术选型 §8）：Chat 流式 / Embed 批量 / Rerank。
+// Package llm Provider 抽象：Chat 流式 / Embed 批量 / Rerank。
 // 实现面向 OpenAI 兼容 API；Rerank 走 SiliconFlow/Jina 风格 /v1/rerank 端点。
-// 配置随调用注入（管理员改默认配置后新请求立即生效，PRD FR-12）。
+// 配置随调用注入（管理员改默认配置后新请求立即生效）。
 package llm
 
 import "context"
@@ -23,9 +23,11 @@ type ResolvedConfig struct {
 	PublicEgressOnly bool
 }
 
-// ChatDelta 流式增量。
+// ChatDelta 流式增量：正常内容用 Content，上游中断用 Err（消费方据此发 error 事件，
+// 不再把错误文案拼进回答正文——那会落库成"回答的一部分"，并被引用提取与统计当成内容）。
 type ChatDelta struct {
 	Content string
+	Err     error
 }
 
 // ChatRequest 对话请求。

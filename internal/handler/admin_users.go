@@ -12,7 +12,7 @@ import (
 	"woodpecker/internal/service"
 )
 
-// AdminUsersHandler 管理员用户管理端点（FR-13）。
+// AdminUsersHandler 管理员用户管理端点。
 type AdminUsersHandler struct {
 	svc *service.UserAdminService
 }
@@ -27,12 +27,12 @@ func NewAdminUsersHandler(svc *service.UserAdminService) *AdminUsersHandler {
 //	@Description	用户列表（分页，按创建时间排序）。status: 1=启用 2=禁用；含 must_change_password 与 kb_count（所属库数量）。
 //	@Description
 //	@Description	权限：管理员（普通用户 403）。
-//	@Tags		admin-users
+//	@Tags admin-users
 //	@Produce	json
-//	@Param		q		query		string	false	"用户名关键词"
-//	@Param		status	query		int		false	"1=启用 2=禁用"
-//	@Param		page	query		int		false	"页码"
-//	@Success	200		{object}	object{items=[]service.AdminUserItem,total=int,page=int,page_size=int}
+//	@Param q query string	false	"用户名关键词"
+//	@Param status	query int false	"1=启用 2=禁用"
+//	@Param page	query int false	"页码"
+//	@Success	200 {object}	object{items=[]service.AdminUserItem,total=int,page=int,page_size=int}
 //	@Param	page_size	query	integer	false	"每页数量，1-100；小于 1、大于 100 或非法值归一化为 20"
 //	@Failure	403	{object}	httpx.ErrorBody	"非管理员 FORBIDDEN"
 //	@Router		/api/v1/admin/platform/users [get]
@@ -81,8 +81,8 @@ type createUserResp struct {
 //	@Description	错误：409 USER_001 用户名已存在；422 AUTH_006 初始密码不符合规则。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		admin-users
-//	@Accept		json
+//	@Tags admin-users
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body	createUserReq	true	"新用户信息"
 //	@Success	201	{object}	createUserResp
@@ -127,8 +127,8 @@ type patchUserResp struct {
 //	@Description	保护规则：禁用自己 → 422 USER_002；撤销最后一个管理员 → 422 USER_003。权限变更（禁用/撤管理员）后旧 token 立即失效（token_version 不符 → 401 AUTH_004）。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		admin-users
-//	@Accept		json
+//	@Tags admin-users
+//	@Accept json
 //	@Produce	json
 //	@Param		body	body	patchUserReq	true	"待修改字段（均可缺省）"
 //	@Success	200	{object}	patchUserResp
@@ -178,7 +178,7 @@ type resetPasswordResp struct {
 //	@Description	重置用户密码，响应含**一次性初始密码**。重置后 must_change_password=true，旧 token 立即失效。
 //	@Description
 //	@Description	权限：管理员。
-//	@Tags		admin-users
+//	@Tags admin-users
 //	@Produce	json
 //	@Success	200	{object}	resetPasswordResp
 //	@Param	id	path	integer	true	"ID"

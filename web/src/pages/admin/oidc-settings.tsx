@@ -1,5 +1,5 @@
 /**
- * SSO 登录配置（FR-19，/admin/oidc）：OIDC IdP 连接参数 + 连接测试。
+ * SSO 登录配置（/admin/oidc）：OIDC IdP 连接参数 + 连接测试。
  * client_secret 不回显（保存时留空=不修改）；groups_claim 默认 groups；
  * admin_claim 留空=不映射管理员（仅对 JIT 新用户生效）。保存记审计。
  */
@@ -25,6 +25,7 @@ type OidcSettingsReq = Partial<{
   groups_claim: string;
   admin_claim: string;
   admin_claim_value: string;
+  allow_missing_email_verified: boolean;
 }>;
 
 interface OidcSettingsView {
@@ -37,6 +38,7 @@ interface OidcSettingsView {
   groups_claim?: string;
   admin_claim?: string;
   admin_claim_value?: string;
+  allow_missing_email_verified?: boolean;
   configured?: boolean;
 }
 
@@ -64,6 +66,7 @@ export function AdminOidcSettingsPage() {
     groups_claim: 'groups',
     admin_claim: '',
     admin_claim_value: '',
+    allow_missing_email_verified: false,
   });
   const [secret, setSecret] = useState('');
   const [hasSecret, setHasSecret] = useState(false);
@@ -137,6 +140,7 @@ export function AdminOidcSettingsPage() {
           groups_claim: cfg.groups_claim?.trim() || 'groups',
           admin_claim: cfg.admin_claim?.trim(),
           admin_claim_value: cfg.admin_claim_value?.trim(),
+          allow_missing_email_verified: cfg.allow_missing_email_verified === true,
         } satisfies OidcSettingsReq,
       });
       if (!response.ok) {
@@ -316,6 +320,22 @@ export function AdminOidcSettingsPage() {
             />
           </div>
         </div>
+        <div className="flex items-start gap-3 rounded-md border border-[var(--border)] p-3">
+          <input
+            id="oidc-allow-missing-verified"
+            type="checkbox"
+            className="mt-1 size-4 accent-[var(--accent)]"
+            checked={cfg.allow_missing_email_verified === true}
+            onChange={(e) => setCfg({ ...cfg, allow_missing_email_verified: e.target.checked })}
+          />
+          <div className="grid gap-1">
+            <Label htmlFor="oidc-allow-missing-verified">允许 IdP 不返回 email_verified</Label>
+            <p className="text-xs text-[var(--faint)]">
+              默认关闭：缺少该 claim 时拒绝登录，防止未验证邮箱绑定已有账号。仅对完全缺失该字段的旧 IdP 开启；显式 false 始终拒绝。
+            </p>
+          </div>
+        </div>
+
         <p className="text-xs text-[var(--faint)]">
           管理员映射仅对 SSO 首次建号的用户生效；已有账号绑定后角色不变。
         </p>

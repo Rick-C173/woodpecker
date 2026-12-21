@@ -64,19 +64,22 @@ func itInsertChunk(t *testing.T, db *gorm.DB, c *model.Chunk) {
 	if c.UpdatedAt.IsZero() {
 		c.UpdatedAt = now
 	}
+	if c.EmbeddingDim == 0 {
+		c.EmbeddingDim = len(c.Embedding)
+	}
 	if isSQLiteDB(db) {
 		require.NoError(t, db.Exec(`INSERT INTO chunks
-			(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_entry_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_dim, embedding_entry_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c.DocumentID, c.KBID, c.FileID, c.Content, c.ChunkIndex, c.TokenCount, c.FilePath,
-			c.LineStart, c.LineEnd, c.HeadingPath, model.EncodeVector(c.Embedding), c.EmbeddingEntryID,
+			c.LineStart, c.LineEnd, c.HeadingPath, model.EncodeVector(c.Embedding), c.EmbeddingDim, c.EmbeddingEntryID,
 			c.CreatedAt, c.UpdatedAt).Error)
 		return
 	}
 	require.NoError(t, db.Exec(`INSERT INTO chunks
-		(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_entry_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?, ?)`,
+		(document_id, kb_id, file_id, content, chunk_index, token_count, file_path, line_start, line_end, heading_path, embedding, embedding_dim, embedding_entry_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, ?, ?, ?)`,
 		c.DocumentID, c.KBID, c.FileID, c.Content, c.ChunkIndex, c.TokenCount, c.FilePath,
-		c.LineStart, c.LineEnd, c.HeadingPath, pgvector.NewVector(c.Embedding), c.EmbeddingEntryID,
+		c.LineStart, c.LineEnd, c.HeadingPath, pgvector.NewVector(c.Embedding), c.EmbeddingDim, c.EmbeddingEntryID,
 		c.CreatedAt, c.UpdatedAt).Error)
 }

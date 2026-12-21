@@ -137,7 +137,7 @@ function EmbeddingSection({ kbId }: { kbId: number }) {
           </Select>
           <p className="flex items-start gap-1.5 text-xs text-[var(--faint)]">
             <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-            库内向量固定 1024 维，仅支持输出 1024 维的模型；切换后需重建索引。
+            支持不同维度的向量模型；切换模型后需重建索引，旧向量不会参与新模型检索。
           </p>
         </div>
       )}

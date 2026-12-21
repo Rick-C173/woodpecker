@@ -81,7 +81,7 @@ export async function createUser(
   adminToken: string,
   body: { username: string; password?: string; is_admin?: boolean },
 ): Promise<CreatedUser> {
-  const res = await request.post(`${API_URL}/admin/users`, {
+  const res = await request.post(`${API_URL}/platform/users`, {
     headers: authHeaders(adminToken),
     data: body,
   });
@@ -94,7 +94,7 @@ export async function patchUser(
   userID: number,
   body: { status?: number; is_admin?: boolean },
 ): Promise<void> {
-  const res = await request.patch(`${API_URL}/admin/users/${userID}`, {
+  const res = await request.patch(`${API_URL}/platform/users/${userID}`, {
     headers: authHeaders(adminToken),
     data: body,
   });
@@ -171,7 +171,7 @@ export async function findUserId(
   username: string,
 ): Promise<number | undefined> {
   const res = await request.get(
-    `${API_URL}/admin/users?q=${encodeURIComponent(username)}&page_size=100`,
+    `${API_URL}/platform/users?q=${encodeURIComponent(username)}&page_size=100`,
     { headers: authHeaders(adminToken) },
   );
   const body = await parse<{ items: Array<{ id: number; username: string }> }>(

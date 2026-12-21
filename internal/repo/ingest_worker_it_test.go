@@ -1,10 +1,11 @@
 //go:build integration
 
-// 摄取任务 worker 归属真库集成测试（审计 P1-8）。
+// 摄取任务 worker 归属真库集成测试。
 package repo
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 	"woodpecker/internal/model"
 )
 
-// TestIngestTaskWorkerScopeIT P1-8：重启恢复只清理本 worker 的残留，不得杀掉其它实例的任务。
+// TestIngestTaskWorkerScopeIT：重启恢复只清理本 worker 的残留，不得杀掉其它实例的任务。
 func TestIngestTaskWorkerScopeIT(t *testing.T) {
 	itTruncate(t)
 	ctx := context.Background()
@@ -55,7 +56,7 @@ func TestIngestTaskWorkerScopeIT(t *testing.T) {
 	assert.Equal(t, model.DocStatusProcessing, gotDocB.Status, "B 的文档仍在处理中")
 }
 
-// TestIngestTaskLegacyNullWorkerIT P1-8：无归属（worker_id IS NULL）时只清理**运行中**的僵尸；
+// TestIngestTaskLegacyNullWorkerIT：无归属（worker_id IS NULL）时只清理**运行中**的僵尸；
 // 排队中（status=1）的任务不动——asynq 队列持久化，重启后会重投，DB 先置失败会造成库/队列不一致。
 func TestIngestTaskLegacyNullWorkerIT(t *testing.T) {
 	itTruncate(t)
@@ -98,6 +99,107 @@ func TestIngestTaskLegacyNullWorkerIT(t *testing.T) {
 	gotRunning, err := r.GetTaskByID(ctx, running.ID)
 	require.NoError(t, err)
 	assert.Equal(t, model.TaskStatusFailed, gotRunning.Status, "运行中僵尸应置失败")
+}
+
+// TestFailStaleQueuedTasksIT 排队超时只终结陈旧 queued 任务及其文档；
+// 运行中与未超时的排队任务、以及它们的文档状态均不受影响。
+func TestFailStaleQueuedTasksIT(t *testing.T) {
+	itTruncate(t)
+	ctx := context.Background()
+	r, _, docs := itSeedDocKB(t, "stale-queued.md", "now-running.md", "fresh-queued.md")
+	staleDoc, activeDoc, freshDoc := docs[0], docs[1], docs[2]
+	stale := time.Now().Add(-3 * time.Hour)
+	now := time.Now()
+
+	for _, d := range []*model.Document{staleDoc, freshDoc} {
+		d.Status = model.DocStatusPending
+		require.NoError(t, r.SaveDocument(ctx, d))
+	}
+
+	staleTask := &model.IngestTask{DocumentID: staleDoc.ID, Type: model.TaskTypeFull,
+		Status: model.TaskStatusQueued, QueuedAt: &stale}
+	runningTask := &model.IngestTask{DocumentID: activeDoc.ID, Type: model.TaskTypeFull,
+		Status: model.TaskStatusRunning, StartedAt: &now, HeartbeatAt: &now}
+	freshTask := &model.IngestTask{DocumentID: freshDoc.ID, Type: model.TaskTypeFull,
+		Status: model.TaskStatusQueued, QueuedAt: &now}
+	for _, task := range []*model.IngestTask{staleTask, runningTask, freshTask} {
+		require.NoError(t, r.CreateTask(ctx, task))
+	}
+
+	n, _, err := r.FailStaleQueuedTasks(ctx, 120)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n, "陈旧 queued 任务置失败；running/fresh 不命中")
+
+	gotStale, err := r.GetDocumentByID(ctx, staleDoc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusFailed, gotStale.Status)
+	require.NotNil(t, gotStale.Error)
+	assert.Contains(t, *gotStale.Error, "排队超时")
+
+	gotActive, err := r.GetDocumentByID(ctx, activeDoc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusProcessing, gotActive.Status, "已有 running 任务的文档不得被排队清扫误杀")
+
+	gotFresh, err := r.GetDocumentByID(ctx, freshDoc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusPending, gotFresh.Status)
+	gotFreshTask, err := r.GetTaskByID(ctx, freshTask.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.TaskStatusQueued, gotFreshTask.Status)
+
+	gotRunning, err := r.GetTaskByID(ctx, runningTask.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.TaskStatusRunning, gotRunning.Status)
+
+	// <=0 关闭：不再产生任何变更
+	n, _, err = r.FailStaleQueuedTasks(ctx, 0)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+}
+
+// TestFailStaleQueuedTasksProtectsRunningDocIT 覆盖清扫的 SELECT/UPDATE 竞态：
+// docIDs 在批量更新前取出；若任务更新后、文档更新前同一文档已有 running 任务，
+// 文档更新必须被 NOT EXISTS running 条件排除。用 AFTER UPDATE 触发器在该时点插入
+// 新的 running 任务，精确复现并发接管（部分唯一索引不允许两个未结束任务并存）。
+func TestFailStaleQueuedTasksProtectsRunningDocIT(t *testing.T) {
+	if isSQLiteDB(itDB) {
+		t.Skip("触发器按 PostgreSQL 语法构造；SQLite 由 fake 单测覆盖同口径")
+	}
+	itTruncate(t)
+	ctx := context.Background()
+	r, _, docs := itSeedDocKB(t, "raced.md")
+	doc := docs[0]
+	stale := time.Now().Add(-3 * time.Hour)
+	queued := &model.IngestTask{DocumentID: doc.ID, Type: model.TaskTypeFull,
+		Status: model.TaskStatusQueued, QueuedAt: &stale}
+	require.NoError(t, r.CreateTask(ctx, queued))
+
+	const (
+		fn      = "wp_test_spawn_running_after_fail"
+		trigger = "trg_wp_test_spawn_running"
+	)
+	require.NoError(t, itDB.Exec(`CREATE OR REPLACE FUNCTION `+fn+`() RETURNS trigger AS $$
+		BEGIN
+			INSERT INTO ingest_tasks (document_id, type, status, created_at)
+			VALUES (NEW.document_id, NEW.type, 2, now());
+			RETURN NULL;
+		END;
+		$$ LANGUAGE plpgsql`).Error)
+	require.NoError(t, itDB.Exec(`CREATE TRIGGER `+trigger+` AFTER UPDATE ON ingest_tasks
+		FOR EACH ROW WHEN (OLD.status = 1 AND NEW.status = 4) EXECUTE FUNCTION `+fn+`()`).Error)
+	t.Cleanup(func() {
+		_ = itDB.Exec(`DROP TRIGGER IF EXISTS ` + trigger + ` ON ingest_tasks`).Error
+		_ = itDB.Exec(`DROP FUNCTION IF EXISTS ` + fn + `()`).Error
+	})
+
+	n, _, err := r.FailStaleQueuedTasks(ctx, 120)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	got, err := r.GetDocumentByID(ctx, doc.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusProcessing, got.Status, "running 任务所在文档不得被置失败")
+	assert.Equal(t, int64(1), itCount(t,
+		"SELECT count(*) FROM ingest_tasks WHERE document_id = "+strconv.FormatInt(doc.ID, 10)+" AND status = 2"))
 }
 
 // TestIngestTaskCrossWorkerStaleIT 验收回归 8-1（原本会永久卡死的场景）：
@@ -291,7 +393,7 @@ func TestFailStaleTasksReclaimsStaleTaskIT(t *testing.T) {
 	assert.False(t, running, "回收后不应再有运行中任务挡住 retry")
 }
 
-// TestTransitionTaskIfRunningGuardIT 审查 #1 回归：任务被 sweeper 回收（failed）后，
+// TestTransitionTaskIfRunningGuardIT 回归：任务被 sweeper 回收（failed）后，
 // 原 worker 的迟到收尾（finishTask 的 CAS 流转）必须被守卫拦下，不得把 failed 覆写回
 // success/queued——否则窗口期用户 retry 会与原 worker 双跑同一文档。
 func TestTransitionTaskIfRunningGuardIT(t *testing.T) {

@@ -21,7 +21,7 @@ type SettingRepo struct{ db *gorm.DB }
 
 func NewSettingRepo(db *gorm.DB) *SettingRepo { return &SettingRepo{db: db} }
 
-// GetBool 读取布尔设置；键不存在返回 def（如 self_register_enabled 默认 false，PRD FR-01）。
+// GetBool 读取布尔设置；键不存在返回 def（如 self_register_enabled 默认 false）。
 func (r *SettingRepo) GetBool(ctx context.Context, key string, def bool) (bool, error) {
 	var s model.Setting
 	err := r.db.WithContext(ctx).First(&s, "key = ?", key).Error

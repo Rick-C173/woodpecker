@@ -14,7 +14,8 @@ import (
 // chatPromptVersion prompt 模板版本（落库 messages.prompt_version，供质量回溯——
 // 排查「改了 prompt 之后回答质量变化」时按版本对齐）。v2 = 阶段二：引入 token
 // 预算裁剪（历史从最旧丢弃）；v1 = M6 初版（无预算控制，历史固定 8 条全量拼接）。
-const chatPromptVersion = "v2"
+// v3 = 2026-12-05：历史末尾的当前提问去重（此前 prompt 里问题出现两次）。
+const chatPromptVersion = "v3"
 
 // chatContinuationPromptVersion 续写模板版本（P2-A）：与普通回答区分，便于质量回溯。
 const chatContinuationPromptVersion = "v3-continue"
@@ -72,6 +73,9 @@ func historyLines(history []model.Message, replaceMsgID int64) []string {
 // 返回 prompt 与「是否发生了裁剪」（调用方记日志/落库溯源）。
 // 裁剪优先级（高→低）：资料（system，不参与裁剪）> 提问 > 最近 promptMinHistoryLines 条 > 其余历史。
 func buildChatPromptBudgeted(history []string, question string) (string, bool) {
+	// 当前提问已作为 user 消息落库，历史末尾就是它；不去重则 prompt 里同一问题出现两次
+	// （模型容易把第二处当成重复提问而重复回答）。
+	history = trimCurrentQuestion(history, question)
 	avail := promptBudgetRunes - utf8.RuneCountInString(question) - promptOverheadRunes
 	if avail < 0 {
 		avail = 0
@@ -89,6 +93,18 @@ func buildChatPromptBudgeted(history []string, question string) (string, bool) {
 	}
 	truncated := keep > 0
 	return renderPrompt(history[keep:], question), truncated
+}
+
+// trimCurrentQuestion 去掉历史末尾与提问重复的用户行：历史里已包含刚落库的当前提问
+// （普通回答），重新生成时则是被替换回答之前的同一条提问。
+func trimCurrentQuestion(history []string, question string) []string {
+	if len(history) == 0 {
+		return history
+	}
+	if strings.TrimSpace(history[len(history)-1]) == "用户: "+strings.TrimSpace(question) {
+		return history[:len(history)-1]
+	}
+	return history
 }
 
 // renderPrompt 模板拼装（buildChatPrompt 与预算裁剪共用同一结构，保证模板单源）。
@@ -114,6 +130,7 @@ func buildChatContinueSystem(hits []SearchItem) string {
 // buildChatContinuePromptBudgeted 续写 prompt：历史按预算裁剪；已生成回答只带末尾
 // promptContinueTailRunes，避免重复占用预算。返回是否发生裁剪（历史或回答尾部）。
 func buildChatContinuePromptBudgeted(history []string, question, partial string) (string, bool) {
+	history = trimCurrentQuestion(history, question)
 	qRunes := utf8.RuneCountInString(question)
 	// 已生成回答的尾部预算：至少给提问与框架留出空间，剩余给尾部。
 	tailBudget := promptBudgetRunes - qRunes - promptOverheadRunes

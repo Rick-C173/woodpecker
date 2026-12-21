@@ -1,4 +1,4 @@
-// Package mail 邮件发送（FR-16 邀请制注册）：SMTP 配置管理 + 发送抽象。
+// Package mail 邮件发送（邀请制注册）：SMTP 配置管理 + 发送抽象。
 //
 // 配置持久化在 settings 表（key=email_smtp，JSON），SMTP 密码经 AESGCM 加密落库。
 // Sender 抽象便于测试替身；SMTP 未配置时返回 ErrNotConfigured，调用方降级
@@ -115,12 +115,13 @@ func (s *SMTPSettingStore) Save(ctx context.Context, actorID int64, c *Config, n
 
 // SMTPSender 生产实现。
 type SMTPSender struct {
-	Store   *SMTPSettingStore
-	Timeout int // 秒；<=0 取 15
+	Store *SMTPSettingStore
+	// Timeout 为整个 SMTP 会话的总 deadline（秒），<=0 取 30。
+	Timeout int
 }
 
 func NewSMTPSender(store *SMTPSettingStore) *SMTPSender {
-	return &SMTPSender{Store: store, Timeout: 15}
+	return &SMTPSender{Store: store, Timeout: 30}
 }
 
 // Configured SMTP 是否已配置。
@@ -150,59 +151,99 @@ func (s *SMTPSender) Send(ctx context.Context, to, subject, body string) error {
 	auth := smtp.PlainAuth("", c.Username, password, c.Host)
 	timeout := s.Timeout
 	if timeout <= 0 {
-		timeout = 15
+		timeout = 30
 	}
-	dialer := &net.Dialer{Timeout: time.Duration(timeout) * time.Second}
+	// 整个会话共用 deadline；拨号单独限制 15s，避免不可达地址耗尽全部预算。
+	sendCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	defer cancel()
+	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	hostOnly, _, _ := strings.Cut(addr, ":")
 	tlsCfg := &tls.Config{ServerName: hostOnly}
 
+	// closeOnCancel 在调用方取消或总 deadline 到期时关闭连接。net/smtp 的 Auth/Mail/
+	// Rcpt/Data 不接收 context，只有关闭底层连接才能让阻塞中的命令立即返回。
+	var rawConn net.Conn
+	stopCloseOnCancel := func() {}
+	watchCancel := func(conn net.Conn) {
+		rawConn = conn
+		done := make(chan struct{})
+		stopCloseOnCancel = func() { close(done) }
+		go func() {
+			select {
+			case <-sendCtx.Done():
+				_ = conn.SetDeadline(time.Now())
+				_ = conn.Close()
+			case <-done:
+			}
+		}()
+	}
+	defer func() {
+		stopCloseOnCancel()
+		if rawConn != nil {
+			_ = rawConn.Close()
+		}
+	}()
+
 	if c.Port == 465 {
 		// 隐式 TLS：先建立 TLS 连接再协商 SMTP
-		conn, derr := dialer.DialContext(ctx, "tcp", addr)
+		conn, derr := dialer.DialContext(sendCtx, "tcp", addr)
 		if derr != nil {
-			return fmt.Errorf("SMTP 连接失败(%s): %w", addr, derr)
+			return smtpTimeoutError(sendCtx, fmt.Errorf("SMTP 连接失败(%s): %w", addr, derr))
 		}
+		watchCancel(conn)
 		tlsConn := tls.Client(conn, tlsCfg)
-		if herr := tlsConn.HandshakeContext(ctx); herr != nil {
-			_ = conn.Close()
-			return fmt.Errorf("TLS 握手失败(%s): %w", addr, herr)
+		if herr := tlsConn.HandshakeContext(sendCtx); herr != nil {
+			return smtpTimeoutError(sendCtx, fmt.Errorf("TLS 握手失败(%s): %w", addr, herr))
 		}
 		cl, cerr := smtp.NewClient(tlsConn, hostOnly)
 		if cerr != nil {
-			_ = tlsConn.Close()
-			return fmt.Errorf("SMTP 会话失败: %w", cerr)
+			return smtpTimeoutError(sendCtx, fmt.Errorf("SMTP 会话失败: %w", cerr))
 		}
-		defer func() { _ = cl.Quit() }()
+		defer func() { _ = cl.Close() }()
 		if c.Username != "" {
 			if aerr := cl.Auth(auth); aerr != nil {
-				return fmt.Errorf("SMTP 认证失败: %w", aerr)
+				return smtpTimeoutError(sendCtx, fmt.Errorf("SMTP 认证失败: %w", aerr))
 			}
 		}
-		return deliver(cl, from, to, msg)
+		if derr := deliver(cl, from, to, msg); derr != nil {
+			return smtpTimeoutError(sendCtx, derr)
+		}
+		return nil
 	}
 
 	// 明文 + STARTTLS（服务器支持时升级）
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := dialer.DialContext(sendCtx, "tcp", addr)
 	if err != nil {
-		return fmt.Errorf("SMTP 连接失败(%s): %w", addr, err)
+		return smtpTimeoutError(sendCtx, fmt.Errorf("SMTP 连接失败(%s): %w", addr, err))
 	}
+	watchCancel(conn)
 	cl, cerr := smtp.NewClient(conn, hostOnly)
 	if cerr != nil {
-		_ = conn.Close()
-		return fmt.Errorf("SMTP 会话失败: %w", cerr)
+		return smtpTimeoutError(sendCtx, fmt.Errorf("SMTP 会话失败: %w", cerr))
 	}
-	defer func() { _ = cl.Quit() }()
+	defer func() { _ = cl.Close() }()
 	if ok, _ := cl.Extension("STARTTLS"); ok {
 		if terr := cl.StartTLS(tlsCfg); terr != nil {
-			return fmt.Errorf("STARTTLS 失败: %w", terr)
+			return smtpTimeoutError(sendCtx, fmt.Errorf("STARTTLS 失败: %w", terr))
 		}
 	}
 	if c.Username != "" {
 		if aerr := cl.Auth(auth); aerr != nil {
-			return fmt.Errorf("SMTP 认证失败: %w", aerr)
+			return smtpTimeoutError(sendCtx, fmt.Errorf("SMTP 认证失败: %w", aerr))
 		}
 	}
-	return deliver(cl, from, to, msg)
+	if derr := deliver(cl, from, to, msg); derr != nil {
+		return smtpTimeoutError(sendCtx, derr)
+	}
+	return nil
+}
+
+// smtpTimeoutError 让调用方能区分“总预算耗尽/请求取消”和普通 SMTP 协议错误。
+func smtpTimeoutError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("SMTP 发送超时或已取消（%w）: %w", ctx.Err(), err)
+	}
+	return err
 }
 
 // deliver 从 MailFrom 到正文交付（认证已在调用方完成）。
