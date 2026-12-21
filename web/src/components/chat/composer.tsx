@@ -6,6 +6,8 @@
 
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowUp, Square } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 
 const MAX_CONTENT_LENGTH = 4000; // 后端契约：提问内容 ≤4000 字符
@@ -58,18 +60,17 @@ export function ChatComposer({
           )}
           data-testid="chat-composer"
         >
-          <textarea
+          <Textarea
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={handleKeyDown}
             disabled={streaming || disabled}
             autoFocus={autoFocus}
-            rows={1}
             maxLength={MAX_CONTENT_LENGTH}
             placeholder={
               placeholder ?? (streaming ? '回答生成中…' : '输入问题，Enter 发送…')
             }
-            className="block min-h-[26px] w-full resize-none bg-transparent text-[15px] leading-[1.7] text-[var(--foreground)] outline-none placeholder:text-[var(--faint)]"
+            className="min-h-[26px] w-full resize-none border-0 bg-transparent px-0 text-[15px] leading-[1.7] shadow-none focus-visible:border-0 focus-visible:ring-0"
             aria-label="提问输入"
             data-testid="chat-input"
           />
@@ -78,28 +79,29 @@ export function ChatComposer({
               {value.length > 0 ? `${value.length}/${MAX_CONTENT_LENGTH}` : 'Enter 发送 · Shift+Enter 换行'}
             </span>
             {streaming ? (
-              <button
-                type="button"
+              <Button
+                variant="outline"
+                size="icon"
                 onClick={onStop}
                 title="停止生成（已生成部分将保留）"
                 aria-label="停止生成"
                 data-testid="chat-stop"
-                className="flex size-8 flex-none items-center justify-center rounded-full border border-[var(--border-strong)] text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--foreground)]"
+                className="size-8 flex-none rounded-full border-[var(--border-strong)]"
               >
-                <Square className="size-3.5" aria-hidden="true" />
-              </button>
+                <Square aria-hidden="true" />
+              </Button>
             ) : (
-              <button
-                type="button"
+              <Button
+                size="icon"
                 onClick={send}
                 disabled={!canSend}
                 title="发送"
                 aria-label="发送"
                 data-testid="chat-send"
-                className="flex size-8 flex-none items-center justify-center rounded-full bg-[var(--accent-action)] text-white transition-colors hover:bg-[var(--accent-action-hover)] disabled:opacity-35"
+                className="size-8 flex-none rounded-full"
               >
-                <ArrowUp className="size-4" aria-hidden="true" />
-              </button>
+                <ArrowUp aria-hidden="true" />
+              </Button>
             )}
           </div>
         </div>

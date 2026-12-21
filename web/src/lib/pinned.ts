@@ -7,19 +7,33 @@
 const CONV_KEY = 'wp-pinned-convs';
 const KB_KEY = 'wp-pinned-kbs';
 
+/**
+ * 模块级读缓存（js-cache-storage）：isConvPinned/isKbPinned 在侧栏每行渲染时调用，
+ * 避免反复 JSON.parse localStorage；写入时同步失效缓存。
+ */
+const cache = new Map<string, number[]>();
+
 function readIds(key: string): number[] {
+  const hit = cache.get(key);
+  if (hit) return hit;
+  let ids: number[] = [];
   try {
     const raw = localStorage.getItem(key);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        ids = parsed.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+      }
+    }
   } catch {
-    return [];
+    ids = [];
   }
+  cache.set(key, ids);
+  return ids;
 }
 
 function writeIds(key: string, ids: number[]): void {
+  cache.set(key, ids);
   try {
     localStorage.setItem(key, JSON.stringify(ids));
   } catch {

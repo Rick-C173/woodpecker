@@ -52,6 +52,7 @@ import {
 import { useFeatureFlag } from '@/hooks/use-feature-flags';
 import type { components } from '@/api/schema';
 import { UserAvatar } from '@/components/shared/user-avatar';
+import { Button } from '@/components/ui/button';
 import { KbAvatar } from '@/components/shared/kb-avatar';
 import { ConfirmDialog } from '@/components/shared/confirm-dialog';
 import { useTheme, THEME_PREFERENCES } from '@/components/theme/theme-provider';
@@ -79,16 +80,12 @@ const SIDE_ITEM =
 const SIDE_ITEM_ON = 'bg-[var(--primary-soft)] font-semibold text-[var(--accent-text)]';
 const GROUP_SUMMARY =
   'group/sum flex h-[34px] list-none items-center gap-2 rounded-lg px-2 text-xs font-semibold text-[var(--muted)] cursor-pointer select-none transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--foreground)] [&::-webkit-details-marker]:hidden';
-const GROUP_ACTS_BTN =
-  'flex size-6 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--accent-text)]';
+const GROUP_ACT =
+  'size-6 rounded-md [&_svg]:size-3.5';
 const CONV_ROW =
   'group/row ml-2 flex h-9 items-center gap-2 rounded-lg py-0 pl-3 pr-2 text-[13px] no-underline text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--foreground)]';
 const CONV_ROW_ON =
   'bg-[var(--primary-soft)] font-semibold text-[var(--accent-text)] hover:bg-[var(--primary-soft)] hover:text-[var(--accent-text)]';
-const ROW_ACT_BTN =
-  'flex size-6 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--primary-soft)] hover:text-[var(--accent-text)]';
-const ROW_DEL_BTN =
-  'flex size-6 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--destructive-soft)] hover:text-[var(--destructive)]';
 
 /** 单条会话行：标题 + 相对时间；hover 直出 📌 / 🗑。 */
 function ConvRow({
@@ -117,9 +114,10 @@ function ConvRow({
         {time}
       </span>
       <span className="hidden shrink-0 items-center gap-0.5 group-hover/row:flex">
-        <button
-          type="button"
-          className={ROW_ACT_BTN}
+        <Button
+          variant="ghost"
+          size="icon"
+          className={GROUP_ACT}
           data-act="pin"
           title={pinned ? '取消置顶' : '置顶'}
           aria-label={pinned ? '取消置顶' : '置顶'}
@@ -130,10 +128,11 @@ function ConvRow({
           }}
         >
           <Pin className={cn('size-3.5', pinned && 'text-[var(--wood)]')} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className={ROW_DEL_BTN}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn(GROUP_ACT, 'hover:bg-[var(--destructive-soft)] hover:text-[var(--destructive)]')}
           data-act="del"
           title="删除"
           aria-label="删除"
@@ -144,7 +143,7 @@ function ConvRow({
           }}
         >
           <Trash2 className="size-3.5" aria-hidden="true" />
-        </button>
+        </Button>
       </span>
     </NavLink>
   );
@@ -235,12 +234,14 @@ function KbSidebarGroup({
         <span className="min-w-0 flex-1 truncate">{kb.name}</span>
         {pinned ? <Pin className="size-3 shrink-0 text-[var(--wood)]" aria-hidden="true" /> : null}
         <span className="hidden items-center gap-0.5 group-hover/sum:flex">
-          <button
-            type="button"
-            className={GROUP_ACTS_BTN}
+          <Button
+            variant="ghost"
+            size="icon"
+            className={GROUP_ACT}
             data-act="pin-group"
             title={pinned ? '取消置顶项目' : '置顶项目'}
             aria-label={pinned ? '取消置顶项目' : '置顶项目'}
+            disabled={kb.id === undefined}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -248,10 +249,11 @@ function KbSidebarGroup({
             }}
           >
             <Pin className="size-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className={GROUP_ACTS_BTN}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={GROUP_ACT}
             data-act="new"
             title="新建对话"
             aria-label="新建对话"
@@ -263,7 +265,7 @@ function KbSidebarGroup({
             }}
           >
             <Plus className="size-3.5" aria-hidden="true" />
-          </button>
+          </Button>
         </span>
         <span className="ml-auto text-[11px] font-normal tabular-nums text-[var(--faint)] group-hover/sum:hidden">
           {conversations.isPending ? '…' : items.length}

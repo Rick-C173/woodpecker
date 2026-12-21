@@ -8,7 +8,7 @@
  * - 数据流沿用 use-chat / chat-store：服务端权威历史 + SSE 瞬态，done 后 refetch 换权威数据。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
@@ -21,6 +21,13 @@ import {
   Undo2,
 } from 'lucide-react';
 import { Markdown } from '@/components/shared/markdown';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@/components/ui/accordion';
+import { Button } from '@/components/ui/button';
 import { formatErrorMessage, formatRequestId } from '@/lib/errors';
 import { cn } from '@/lib/utils';
 import type { useChatStreamView } from '@/stores/chat-store';
@@ -105,7 +112,7 @@ function SourceRow({
   );
 }
 
-/** 折叠「依据 · N 条来源」：点正文 [n] 由父级置 open/lit。 */
+/** 折叠「依据 · N 条来源」（shadcn Accordion，高度动画）：点正文 [n] 由父级置 open/lit。 */
 function ChatSources({
   kbId,
   citations,
@@ -121,36 +128,42 @@ function ChatSources({
 }) {
   if (citations.length === 0) return null;
   return (
-    <details
+    <Accordion
+      type="single"
+      collapsible
+      value={open ? 'sources' : ''}
+      onValueChange={(v) => onOpenChange(v === 'sources')}
       className="mt-5"
-      open={open}
-      onToggle={(e) => onOpenChange((e.currentTarget as HTMLDetailsElement).open)}
     >
-      <summary
-        className="inline-flex h-8 cursor-pointer list-none items-center gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] px-3.5 text-[12.5px] font-medium text-[var(--muted)] transition-colors hover:border-[var(--ink-3)] hover:text-[var(--foreground)] [&::-webkit-details-marker]:hidden"
-        data-testid="citation-chips"
-      >
-        <span className="font-semibold text-[var(--foreground)]">依据</span>
-        <span className="text-[var(--faint)]">· {citations.length} 条来源</span>
-        <span
-          className={cn(
-            'inline-flex size-4 items-center justify-center rounded bg-[var(--wood-soft)] font-mono text-[10px] font-bold text-[var(--wood)]',
-            open && 'bg-[var(--wood)] text-white',
-          )}
+      <AccordionItem value="sources" className="border-0">
+        <AccordionTrigger
+          className="h-8 w-fit flex-none justify-start gap-2 rounded-full border border-[var(--line-strong)] bg-[var(--surface)] px-3.5 py-0 text-[12.5px] font-medium text-[var(--muted)] shadow-none transition-colors hover:border-[var(--ink-3)] hover:bg-[var(--surface)] hover:text-[var(--foreground)] [&>svg]:size-3.5"
+          data-testid="citation-chips"
         >
-          {citations.length}
-        </span>
-      </summary>
-      <div className="mt-3 flex flex-col gap-2">
-        {citations.map((c) => (
-          <SourceRow key={c.seq} seq={c.seq ?? 0} citation={c} kbId={kbId} lit={litSeq === c.seq} />
-        ))}
-      </div>
-    </details>
+          <span className="font-semibold text-[var(--foreground)]">依据</span>
+          <span className="text-[var(--faint)]">· {citations.length} 条来源</span>
+          <span
+            className={cn(
+              'inline-flex size-4 items-center justify-center rounded bg-[var(--wood-soft)] font-mono text-[10px] font-bold text-[var(--wood)]',
+              open && 'bg-[var(--wood)] text-white',
+            )}
+          >
+            {citations.length}
+          </span>
+        </AccordionTrigger>
+        <AccordionContent className="pt-3 pb-0">
+          <div className="flex flex-col gap-2">
+            {citations.map((c) => (
+              <SourceRow key={c.seq} seq={c.seq ?? 0} citation={c} kbId={kbId} lit={litSeq === c.seq} />
+            ))}
+          </div>
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
   );
 }
 
-/** 回答操作行（常驻，低强调）。 */
+/** 回答操作行（常驻，低强调；shadcn Button ghost 保证一致 hover/focus）。 */
 function AnswerActions({
   content,
   feedback,
@@ -171,11 +184,12 @@ function AnswerActions({
   onRevokeFeedback: () => void;
 }) {
   const act =
-    'inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] text-[var(--ink-3)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-50';
+    'h-7 gap-1.5 rounded-lg px-2.5 text-[12.5px] text-[var(--ink-3)] hover:bg-[var(--surface-2)] hover:text-[var(--foreground)] disabled:opacity-50 [&_svg]:size-3.5';
   return (
     <div className="mt-4 flex items-center gap-1">
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="sm"
         className={act}
         title="复制回答"
         onClick={() => {
@@ -185,18 +199,18 @@ function AnswerActions({
             .catch(() => toast.error('复制失败'));
         }}
       >
-        <Copy className="size-3.5" aria-hidden="true" />
+        <Copy aria-hidden="true" />
         复制
-      </button>
-      <button type="button" className={act} disabled={busy} onClick={onRegenerate} title="重新生成（替换该回答）">
-        <RotateCcw className="size-3.5" aria-hidden="true" />
+      </Button>
+      <Button variant="ghost" size="sm" className={act} disabled={busy} onClick={onRegenerate} title="重新生成（替换该回答）">
+        <RotateCcw aria-hidden="true" />
         重新生成
-      </button>
+      </Button>
       {interrupted ? (
-        <button type="button" className={act} disabled={busy} onClick={onContinue} title="从中断处继续生成">
-          <Play className="size-3.5" aria-hidden="true" />
+        <Button variant="ghost" size="sm" className={act} disabled={busy} onClick={onContinue} title="从中断处继续生成">
+          <Play aria-hidden="true" />
           继续生成
-        </button>
+        </Button>
       ) : null}
       {feedback ? (
         <>
@@ -208,19 +222,19 @@ function AnswerActions({
             已点踩（
             {FEEDBACK_REASON_LABELS[(feedback.reason ?? 0) as FeedbackReason] ?? feedback.reason}）
           </span>
-          <button type="button" className={act} onClick={onRevokeFeedback} title="撤销点踩">
-            <Undo2 className="size-3.5" aria-hidden="true" />
+          <Button variant="ghost" size="sm" className={act} onClick={onRevokeFeedback} title="撤销点踩">
+            <Undo2 aria-hidden="true" />
             撤销
-          </button>
-          <button type="button" className={act} onClick={onFeedback} title="重新选择原因（覆盖上次反馈）">
+          </Button>
+          <Button variant="ghost" size="sm" className={act} onClick={onFeedback} title="重新选择原因（覆盖上次反馈）">
             重选
-          </button>
+          </Button>
         </>
       ) : (
-        <button type="button" className={act} disabled={busy} onClick={onFeedback} title="点踩（4 原因单选，可撤销）" data-testid="feedback-button">
-          <ThumbsDown className="size-3.5" aria-hidden="true" />
+        <Button variant="ghost" size="sm" className={act} disabled={busy} onClick={onFeedback} title="点踩（4 原因单选，可撤销）" data-testid="feedback-button">
+          <ThumbsDown aria-hidden="true" />
           点踩
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -253,22 +267,24 @@ function InlineErrorCard({
       </p>
       {canRetry ? (
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--destructive)] px-2 py-1 text-xs text-[var(--destructive)] transition-colors hover:bg-[var(--destructive)] hover:text-white"
+          <Button
+            variant="destructive"
+            size="sm"
+            className="h-7 gap-1 rounded-lg px-2 text-xs"
             onClick={onRetry}
           >
-            <RotateCcw className="size-3" aria-hidden="true" />
+            <RotateCcw aria-hidden="true" />
             重试
-          </button>
+          </Button>
           {onUseSystemModel ? (
-            <button
-              type="button"
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--border-strong)] px-2 py-1 text-xs text-[var(--muted)] transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--foreground)]"
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1 rounded-lg px-2 text-xs"
               onClick={onUseSystemModel}
             >
               改用系统模型重试
-            </button>
+            </Button>
           ) : null}
         </div>
       ) : null}
@@ -276,8 +292,12 @@ function InlineErrorCard({
   );
 }
 
-/** 历史回答块：文档排版 + 折叠依据 + 常驻操作。regenerate/continue 重演时以流式 buffer 替换。 */
-function AnswerBlock({
+/**
+ * 历史回答块（React.memo，rerender-memo 规则）：
+ * streaming 期间 view.buffer 每帧变化会触发列表重渲染——memo 后未受影响的消息
+ * （message/overriding 均为稳定引用）不再重放 Markdown 解析。
+ */
+const AnswerBlock = memo(function AnswerBlock({
   kbId,
   message,
   overriding,
@@ -369,7 +389,7 @@ function AnswerBlock({
       ) : null}
     </div>
   );
-}
+});
 
 /** 提问条（右对齐中性圆角）。 */
 function UserQuote({ content, pending }: { content: string; pending?: boolean }) {
@@ -413,6 +433,16 @@ export function ChatReadingView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const busy = view.status === 'streaming';
 
+  // 流式重演内容块：引用记忆化，buffer 变化时只有活跃消息重渲染
+  const streamOverride = useMemo(
+    () => ({
+      content: view.buffer,
+      streaming: view.status === 'streaming',
+      interrupted: view.status === 'interrupted',
+    }),
+    [view.buffer, view.status],
+  );
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -430,11 +460,10 @@ export function ChatReadingView({
 
   const rendered = messages.map((m) => {
     const isUser = m.role === 'user';
+    // overriding 引用按 buffer/status 记忆化（rerender-memo-with-default-value）：
+    // 非活跃消息拿到稳定的 null，配合 memo(AnswerBlock) 跳过重渲染。
     const overriding =
-      (view.regenerateMessageId !== null && m.id === view.regenerateMessageId) ||
-      (view.continueMessageId !== null && m.id === view.continueMessageId)
-        ? { content: view.buffer, streaming: view.status === 'streaming', interrupted: view.status === 'interrupted' }
-        : null;
+      view.regenerateMessageId === m.id || view.continueMessageId === m.id ? streamOverride : null;
     if (isUser) return <UserQuote key={m.id} content={m.content ?? ''} />;
     return (
       <AnswerBlock

@@ -5,12 +5,13 @@
  * - 数据流沿用 use-chat / chat-store / use-chat-models：SSE 流式、done 后换权威数据、错误卡重试。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ChevronDown, FolderKanban, Info, LibraryBig, Sparkles } from 'lucide-react';
+import { ChevronDown, FolderKanban, Info, LibraryBig, Sparkles, ArrowUp } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
+import { Textarea } from '@/components/ui/textarea';
 import { ChatComposer } from '@/components/chat/composer';
 import { ChatReadingView } from '@/components/chat/reading';
 import { ModelSelector } from '@/components/chat/model-selector';
@@ -31,6 +32,7 @@ import {
   useConversationDetail,
   useSetFeedback,
   useUnsetFeedback,
+  type MessageItem,
 } from '@/hooks/use-chat';
 import { qk } from '@/lib/queryKeys';
 import { useChatModelSelection } from '@/hooks/use-chat-models';
@@ -216,12 +218,57 @@ export function KbChatPage() {
     );
   };
 
-  const handleRevokeFeedback = (messageId: number) => {
-    unsetFeedback.mutate(messageId, {
-      onSuccess: () => toast.success('已撤销点踩'),
-      onError: toastError,
+  const handleRevokeFeedback = useCallback(
+    (messageId: number) => {
+      unsetFeedback.mutate(messageId, {
+        onSuccess: () => toast.success('已撤销点踩'),
+        onError: toastError,
+      });
+    },
+    [unsetFeedback],
+  );
+
+  // 阅读态回调记忆化（rerender-functional-setstate）：配合 memo(AnswerBlock)，
+  // 流式 buffer 每帧更新时历史消息不重放 Markdown 解析。
+  const handleRegenerate = useCallback(
+    (messageId: number) => {
+      void send({ regenerateMessageId: messageId, modelEntryId: modelEntryId ?? undefined });
+    },
+    [send, modelEntryId],
+  );
+  const handleContinue = useCallback(
+    (m: MessageItem) => {
+      void send({
+        continueMessageId: m.id ?? 0,
+        baseContent: m.content ?? '',
+        modelEntryId: modelEntryId ?? undefined,
+      });
+    },
+    [send, modelEntryId],
+  );
+  const handleFeedback = useCallback((m: MessageItem) => {
+    setFeedbackTarget({
+      id: m.id ?? 0,
+      feedback: m.feedback ? { reason: m.feedback.reason, comment: m.feedback.comment } : null,
     });
-  };
+  }, []);
+  const handleRetry = useCallback(
+    (content: string) => {
+      void send({ content, modelEntryId: modelEntryId ?? undefined });
+    },
+    [send, modelEntryId],
+  );
+  const systemModelId = systemDefaultModel?.id;
+  const handleUseSystemModel = useMemo(
+    () =>
+      systemModelId !== undefined
+        ? (content: string) => {
+            selectModel(systemModelId);
+            void send({ content, modelEntryId: systemModelId });
+          }
+        : undefined,
+    [systemModelId, selectModel, send],
+  );
 
   // 无可用知识库：引导创建（不再重定向，避免 / 循环）
   if (!convSelected && kbOptions.length === 0) {
@@ -257,7 +304,7 @@ export function KbChatPage() {
           </p>
 
           <div className="mt-8 rounded-[var(--radius-island)] border border-[var(--border)] bg-[var(--card)] px-4 pb-2.5 pt-3.5 text-left shadow-[var(--shadow-pop)] transition-colors focus-within:border-[var(--border-strong)]">
-            <textarea
+            <Textarea
               rows={1}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -268,28 +315,26 @@ export function KbChatPage() {
                 }
               }}
               disabled={startingConversation}
+              maxLength={4000}
               placeholder="向知识库提问…"
               aria-label="提问输入"
               data-testid="chat-input"
-              className="block min-h-[26px] w-full resize-none bg-transparent text-base leading-[1.7] text-[var(--foreground)] outline-none placeholder:text-[var(--faint)]"
+              className="min-h-[26px] w-full resize-none border-0 bg-transparent px-0 text-base leading-[1.7] shadow-none focus-visible:border-0 focus-visible:ring-0"
             />
             <div className="mt-2 flex items-center gap-1.5">
               <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--faint)]">
                 {startingConversation ? '正在创建会话…' : 'Enter 发送 · Shift+Enter 换行'}
               </span>
-              <button
-                type="button"
+              <Button
+                size="icon"
                 aria-label="发送"
                 data-testid="chat-send"
                 disabled={startingConversation || draft.trim().length === 0}
                 onClick={() => handleEmptySend(draft.trim())}
-                className="flex size-9 flex-none items-center justify-center rounded-full bg-[var(--accent-action)] text-white transition-colors hover:bg-[var(--accent-action-hover)] disabled:opacity-35"
+                className="size-9 flex-none rounded-full"
               >
-                <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M12 19V5" />
-                  <path d="M6 11l6-6 6 6" />
-                </svg>
-              </button>
+                <ArrowUp aria-hidden="true" />
+              </Button>
             </div>
           </div>
 
@@ -376,32 +421,12 @@ export function KbChatPage() {
                   messages={messages}
                   view={view}
                   feedbackEnabled
-                  onRegenerate={(messageId) =>
-                    void send({ regenerateMessageId: messageId, modelEntryId: modelEntryId ?? undefined })
-                  }
-                  onContinue={(m) =>
-                    void send({
-                      continueMessageId: m.id ?? 0,
-                      baseContent: m.content ?? '',
-                      modelEntryId: modelEntryId ?? undefined,
-                    })
-                  }
-                  onFeedback={(m) =>
-                    setFeedbackTarget({
-                      id: m.id ?? 0,
-                      feedback: m.feedback ? { reason: m.feedback.reason, comment: m.feedback.comment } : null,
-                    })
-                  }
+                  onRegenerate={handleRegenerate}
+                  onContinue={handleContinue}
+                  onFeedback={handleFeedback}
                   onRevokeFeedback={handleRevokeFeedback}
-                  onRetry={(content) => void send({ content, modelEntryId: modelEntryId ?? undefined })}
-                  onUseSystemModel={
-                    systemDefaultModel?.id !== undefined
-                      ? (content) => {
-                          selectModel(systemDefaultModel.id ?? null);
-                          void send({ content, modelEntryId: systemDefaultModel.id });
-                        }
-                      : undefined
-                  }
+                  onRetry={handleRetry}
+                  onUseSystemModel={handleUseSystemModel}
                 />
               )}
             </article>

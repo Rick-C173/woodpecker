@@ -206,6 +206,28 @@ html[data-theme='dark'] {
   --radius-base: var(--radius);
   --font-sans: var(--font);
   --font-mono: var(--mono);
+
+  /* shadcn Accordion 高度动画（运行时 --radix-accordion-content-height） */
+  --animate-accordion-down: accordion-down var(--motion-normal) var(--ease-out);
+  --animate-accordion-up: accordion-up var(--motion-normal) var(--ease-out);
+
+  @keyframes accordion-down {
+    from {
+      height: 0;
+    }
+    to {
+      height: var(--radix-accordion-content-height);
+    }
+  }
+
+  @keyframes accordion-up {
+    from {
+      height: var(--radix-accordion-content-height);
+    }
+    to {
+      height: 0;
+    }
+  }
 }
 
 /* ---------- 兜底与降级 ---------- */
