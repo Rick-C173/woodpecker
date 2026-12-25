@@ -2,6 +2,8 @@ package rag
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +11,30 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"woodpecker/internal/netguard"
 )
+
+func TestRedactURLUserInfoKeepsQueryAtSign(t *testing.T) {
+	assert.Equal(t, "https://a.com?e=x@b.com#frag@x", RedactURLUserInfo("https://a.com?e=x@b.com#frag@x"))
+	assert.Equal(t, "https://gitlab.example.com/g/repo.git", RedactURLUserInfo("https://oauth2:secret-token@gitlab.example.com/g/repo.git"))
+}
+
+func TestFetchURLQueryContainingAtNotRewritten(t *testing.T) {
+	gotRawQuery := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotRawQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<html><head><title>q</title></head><body>ok body content</body></html>"))
+	}))
+	defer srv.Close()
+
+	policy, err := netguard.NewPolicy("127.0.0.0/8,::1/128")
+	require.NoError(t, err)
+	_, _, err = FetchURL(context.Background(), srv.URL+"/page?e=x@b.com", policy)
+	require.NoError(t, err)
+	assert.Equal(t, "e=x@b.com", gotRawQuery, "query 中的 @ 不得被当作 userinfo 正则改写成另一个主机")
+}
 
 // P3-9：glob 语义 * 不跨 /、** 跨目录，docs/*.md 可从任意层起始匹配但不命中更深层子目录。
 func TestGlobSemanticsStarVsDoubleStar(t *testing.T) {

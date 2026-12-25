@@ -204,3 +204,50 @@ func TestModelCfgRepoIT(t *testing.T) {
 	_, err = r.GetServiceByID(ctx, svc.ID)
 	require.ErrorIs(t, err, ErrNotFound)
 }
+
+// P2-4 升级残留自愈：uq_model_entries_default 按 purpose 全局唯一，若旧版本曾把私有条目设为全局默认，
+// GetDefaultEntry 只查平台条目会查不到，而 SetDefaultEntry 必须能清掉该残留私有默认并设上平台默认，不得撞唯一索引。
+func TestModelCfgRepoSetDefaultHealsStalePrivateDefaultIT(t *testing.T) {
+	itTruncate(t)
+	ctx := context.Background()
+	ur := NewUserRepo(itDB)
+	r := NewModelCfgRepo(itDB)
+
+	u := itSeedUser(t, ur, "private-default-owner", false)
+	privSvc := &model.ModelService{
+		Name: "user-private-svc", BaseURL: "https://private.example.com", APIKeyEnc: []byte("enc"),
+		Enabled: true, OwnerUserID: &u.ID,
+	}
+	require.NoError(t, r.CreateService(ctx, privSvc))
+	privEntry := &model.ModelEntry{
+		ServiceID: privSvc.ID, Purpose: model.ModelPurposeChat, ModelName: "private-chat",
+		IsDefault: true, Params: []byte("{}"),
+	}
+	require.NoError(t, r.CreateEntry(ctx, privEntry))
+
+	// 构造升级后状态：唯一默认行是私有条目，平台条目尚未设为默认。
+	platSvc := &model.ModelService{
+		Name: "platform-svc", BaseURL: "https://platform.example.com", APIKeyEnc: []byte("enc"), Enabled: true,
+	}
+	require.NoError(t, r.CreateService(ctx, platSvc))
+	platEntry := &model.ModelEntry{
+		ServiceID: platSvc.ID, Purpose: model.ModelPurposeChat, ModelName: "platform-chat", Params: []byte("{}"),
+	}
+	require.NoError(t, r.CreateEntry(ctx, platEntry))
+
+	_, _, err := r.GetDefaultEntry(ctx, model.ModelPurposeChat)
+	require.ErrorIs(t, err, ErrNotFound, "平台视角看不到私有默认条目")
+
+	require.NoError(t, r.SetDefaultEntry(ctx, model.ModelPurposeChat, platEntry.ID),
+		"设置平台默认必须清掉存量私有默认，不得撞 uq_model_entries_default")
+	err = r.SetDefaultEntry(ctx, model.ModelPurposeChat, privEntry.ID)
+	require.ErrorIs(t, err, ErrNotFound, "私有条目仍不能被设为平台默认")
+
+	gotDefault, gotSvc, err := r.GetDefaultEntry(ctx, model.ModelPurposeChat)
+	require.NoError(t, err)
+	assert.Equal(t, platEntry.ID, gotDefault.ID)
+	assert.Equal(t, platSvc.ID, gotSvc.ID)
+	gotPriv, err := r.GetEntryByID(ctx, privEntry.ID)
+	require.NoError(t, err)
+	assert.False(t, gotPriv.IsDefault)
+}

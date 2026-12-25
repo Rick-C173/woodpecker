@@ -520,8 +520,7 @@ func (f *FakeModelCfgRepo) SetDefaultEntry(_ context.Context, purpose int16, ent
 		return repo.ErrNotFound // 私有条目不能成为全局默认（P2-4）
 	}
 	for _, other := range f.entries {
-		otherSvc := f.services[other.ServiceID]
-		if other.Purpose == purpose && otherSvc != nil && otherSvc.OwnerUserID == nil {
+		if other.Purpose == purpose {
 			other.IsDefault = false
 		}
 	}

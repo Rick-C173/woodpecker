@@ -341,7 +341,8 @@ func (r *ModelCfgRepo) CountServicesByOwner(ctx context.Context, userID int64) (
 }
 
 // SetDefaultEntry 事务内切换平台默认：目标必须是属于平台服务（owner_user_id IS NULL）的对应用途条目，
-// 私有条目即使传入 ID 也会被拒绝（P2-4）。清旧默认也只作用于平台条目。
+// 私有条目即使传入 ID 也会被拒绝（P2-4）。清旧默认不限 owner_user_id，与全局部分唯一索引
+// uq_model_entries_default(purpose) WHERE is_default 的作用域一致，避免存量私有默认残留导致唯一冲突。
 func (r *ModelCfgRepo) SetDefaultEntry(ctx context.Context, purpose int16, entryID int64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var cnt int64
@@ -356,7 +357,6 @@ func (r *ModelCfgRepo) SetDefaultEntry(ctx context.Context, purpose int16, entry
 		}
 		if err := tx.Model(&model.ModelEntry{}).
 			Where("purpose = ? AND is_default = TRUE", purpose).
-			Where("EXISTS (SELECT 1 FROM model_services s WHERE s.id = model_entries.service_id AND s.owner_user_id IS NULL)").
 			Update("is_default", false).Error; err != nil {
 			return err
 		}

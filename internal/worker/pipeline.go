@@ -217,7 +217,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 			slog.Warn("摄取任务不存在，跳过", "task_id", taskID)
 			return nil
 		}
-		return p.requeueInfra(ctx, taskID, err, false)
+		return p.requeueInfra(ctx, taskID, 0, err, false)
 	}
 	if t.Status != model.TaskStatusQueued {
 		return nil // 已被处理或已取消
@@ -227,7 +227,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 	// worker_id 与 running 同一条 UPDATE 落库，避免「running 但无归属」的中间态。
 	claimed, err := p.docs.ClaimQueuedTask(ctx, t.ID, p.workerID, now)
 	if err != nil {
-		return p.requeueInfra(ctx, taskID, err, false)
+		return p.requeueInfra(ctx, taskID, t.DocumentID, err, false)
 	}
 	if !claimed {
 		slog.Info("任务已被其他执行者领取或终结，跳过重复投递", "task", t.ID, "worker_id", p.workerID)
@@ -262,7 +262,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		if errors.Is(err, repo.ErrNotFound) {
 			return p.finishTask(ctx, t, model.TaskStatusFailed, "文档已删除") // 删除处理中文档即中止任务
 		}
-		return p.requeueInfra(ctx, t.ID, err, true)
+		return p.requeueInfra(ctx, t.ID, d.ID, err, true)
 	}
 
 	// ---- 解析（stage 1）----
@@ -270,7 +270,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		if errors.Is(err, ErrTaskFenced) {
 			return p.abandonFenced(t, d)
 		}
-		return p.requeueInfra(ctx, t.ID, err, true)
+		return p.requeueInfra(ctx, t.ID, d.ID, err, true)
 	}
 	res, err := p.fetch(ctx, d, t)
 	if err != nil {
@@ -282,7 +282,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		if errors.Is(err, ErrTaskFenced) {
 			return p.abandonFenced(t, d)
 		}
-		return p.requeueInfra(ctx, t.ID, err, true)
+		return p.requeueInfra(ctx, t.ID, d.ID, err, true)
 	}
 	isSync := t.Type == model.TaskTypeSync
 	groups, fileCount, totalSize, keepPaths, err := p.buildChunks(ctx, t.ID, d, res, isSync)
@@ -298,7 +298,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		if errors.Is(err, ErrTaskFenced) {
 			return p.abandonFenced(t, d)
 		}
-		return p.requeueInfra(ctx, t.ID, err, true)
+		return p.requeueInfra(ctx, t.ID, d.ID, err, true)
 	}
 	// 同步只处理新增/变更分组，未变更文件不在待处理集合中；
 	// 只有全量替换才能用完整清单清理消失文件，避免误删未变更文件记录。
@@ -328,7 +328,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 	applied, err := p.docs.FinishTaskIfRunning(ctx, t.ID, d.ID,
 		map[string]any{"status": model.TaskStatusSuccess, "finished_at": p.now()}, docUpdates)
 	if err != nil {
-		return p.requeueInfra(ctx, t.ID, err, true)
+		return p.requeueInfra(ctx, t.ID, d.ID, err, true)
 	}
 	if !applied {
 		return p.abandonFenced(t, d)
@@ -349,8 +349,9 @@ const infraRetryDelay = 15 * time.Second
 // requeueInfra 处理领取前/后的临时 DB 等基础设施错误（P2-13 位置 B）：
 // 入队使用 asynq.MaxRetry(0)，直接返回 error 会被 asynq 立即归档且不重投。
 // 这里显式把任务保持/恢复为 queued 并以延迟 asynq 消息重投；成功后返回 nil 消费掉当前投递。
-// 若连恢复 queued 或写 Redis 队列都失败（DB/Redis 仍不可用），返回原始错误，交由独立清扫兜底。
-func (p *Pipeline) requeueInfra(ctx context.Context, taskID int64, cause error, restoreQueued bool) error {
+// 若重投写 Redis 也失败，说明消息根本不在队列里，必须立即用 FinishTaskIfQueued 原子补偿置 failed，
+// 否则任务会在 DB 空挂 queued 并占住唯一索引/HasRunningTask 最长 120 分钟，期间用户重试全部 409。
+func (p *Pipeline) requeueInfra(ctx context.Context, taskID, docID int64, cause error, restoreQueued bool) error {
 	if p.queue == nil {
 		return cause
 	}
@@ -372,8 +373,17 @@ func (p *Pipeline) requeueInfra(ctx context.Context, taskID int64, cause error, 
 	}
 	payload, _ := json.Marshal(IngestPayload{TaskID: taskID})
 	if _, err := p.queue.EnqueueContext(cctx, asynq.NewTask(TypeIngest, payload, asynq.MaxRetry(0), asynq.ProcessIn(infraRetryDelay))); err != nil {
-		slog.Error("基础设施错误延迟重投失败，任务保留 queued 待清扫/队列恢复", "task", taskID, "err", err)
-		// 任务行已确保为 queued：返回 nil 避免 asynq 把这条投递归档；排队超时清扫负责兜底。
+		msg := "任务基础设施异常且延迟重投失败，请手动重试（DOC_003）"
+		taskUpd := map[string]any{"status": model.TaskStatusFailed, "finished_at": p.now(), "error": msg}
+		docUpd := map[string]any{"status": model.DocStatusFailed, "stage": nil, "error": msg, "updated_at": p.now()}
+		fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		applied, ferr := p.docs.FinishTaskIfQueued(fctx, taskID, docID, taskUpd, docUpd)
+		fcancel()
+		if ferr != nil || !applied {
+			slog.Error("基础设施重投失败后补偿置失败未生效，留待独立清扫兜底", "task", taskID, "applied", applied, "err", ferr)
+			return cause
+		}
+		slog.Error("基础设施错误延迟重投失败，已原子补偿任务与文档为 failed（可手动重试）", "task", taskID, "err", err)
 		return nil
 	}
 	slog.Warn("摄取任务遇到临时基础设施错误，已延迟重投", "task", taskID, "delay", infraRetryDelay.String(), "err", cause)
@@ -397,7 +407,7 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 			"status": model.TaskStatusQueued, "retries": t.Retries, "queued_at": p.now(),
 		})
 		if err != nil {
-			return p.requeueInfra(context.WithoutCancel(ctx), t.ID, err, true)
+			return p.requeueInfra(context.WithoutCancel(ctx), t.ID, d.ID, err, true)
 		}
 		if !requeued {
 			slog.Warn("任务已被先行终结（僵尸回收），放弃重试重排", "task", t.ID)
@@ -431,7 +441,7 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 	}
 	if err != nil {
 		slog.Error("置文档失败态出错", "doc", d.ID, "err", err)
-		return p.requeueInfra(context.WithoutCancel(ctx), t.ID, err, !isQueuedState)
+		return p.requeueInfra(context.WithoutCancel(ctx), t.ID, d.ID, err, !isQueuedState)
 	}
 	if !applied {
 		slog.Warn("任务已被先行终结（僵尸回收/级联删除），放弃收尾覆写",
@@ -474,12 +484,12 @@ func (p *Pipeline) abandonFenced(t *model.IngestTask, d *model.Document) error {
 
 // isNonRetryable 判断是否为重试也不会改变结果的确定性失败。
 // ErrRepoUnreachable 也可能由临时网络故障包装而来，因此只对明确的认证/仓库不存在
-// 错误文本免重试；DNS、连接超时等仍走最多 3 次递增重试。
+// 错误文本及明确的 ErrGitRefNotFound 免重试；DNS、连接超时等仍走最多 3 次递增重试。
 func isNonRetryable(err error) bool {
 	switch {
 	case errors.Is(err, rag.ErrRepoBlocked), errors.Is(err, rag.ErrURLBlocked),
 		errors.Is(err, rag.ErrRepoTooLarge), errors.Is(err, rag.ErrURLNotHTML),
-		errors.Is(err, rag.ErrRepoURLUserInfo):
+		errors.Is(err, rag.ErrRepoURLUserInfo), errors.Is(err, rag.ErrGitRefNotFound):
 		return true
 	}
 	if errors.Is(err, rag.ErrRepoUnreachable) {
@@ -502,6 +512,8 @@ func classifyFail(err error) string {
 	switch {
 	case errors.Is(err, rag.ErrRepoTooLarge):
 		return "仓库超过大小或文件数限制（DOC_001）"
+	case errors.Is(err, rag.ErrGitRefNotFound):
+		return "指定的分支或标签不存在，请检查 git_ref 配置（DOC_003）"
 	case errors.Is(err, rag.ErrRepoUnreachable):
 		return "仓库地址不可达或凭证无效（DOC_003）"
 	case errors.Is(err, rag.ErrURLUnreachable):

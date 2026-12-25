@@ -164,7 +164,14 @@ func (s *ChatService) ContinueWithModel(ctx context.Context, messageID, userID i
 	if !claimed {
 		return nil, NewServiceError(CodeValidation, "该回答正在继续生成，请稍后重试")
 	}
-	return s.continueCore(ctx, c, userID, question, m, cfg, m.ModelEntryID, genVersion), nil
+	// 抢占前读取的 m.Content 可能是旧快照（另一轮续写/重生成在抢占前刚提交并释放占位）；
+	// 占位已由本请求持有，重新读取当前正文作为续写基底，避免旧内容拼回覆盖新内容。
+	fresh, err := s.store.GetMessageByID(ctx, messageID)
+	if err != nil {
+		_ = s.store.ReleaseGeneration(context.WithoutCancel(ctx), messageID, genVersion)
+		return nil, err
+	}
+	return s.continueCore(ctx, c, userID, question, fresh, cfg, fresh.ModelEntryID, genVersion), nil
 }
 
 // questionBeforeMessage 取目标回答 id 之前最近一条 user 消息作为原提问（P1-2）。
@@ -347,8 +354,12 @@ func (s *ChatService) continueCore(
 			return
 		}
 		if !applied {
-			// 代际已被更新的生成接管：迟到结果直接丢弃，不覆盖新内容也不发 done（P2-9）。
+			// 代际已被更新的生成接管：迟到结果直接丢弃，不覆盖新内容也不发 done（P2-9）；
+			// 若客户端仍在线则补发终态 error，避免前端收到无终态 EOF 后一直停留在 streaming。
 			slog.Warn("续写落库被代际守卫拒绝（已有更新生成），丢弃本次迟到结果", "message_id", m.ID, "gen_version", genVersion)
+			if ctx.Err() == nil {
+				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: "生成状态已变更，本次续写结果未保存，请刷新会话查看最新内容", MessageID: m.ID})
+			}
 			return
 		}
 		finalized = true
@@ -449,6 +460,9 @@ func (s *ChatService) askCore(
 				}
 				if !applied {
 					slog.Warn("重生成落库被代际守卫拒绝（已有更新生成），保留新内容", "message_id", replaceMsgID, "gen_version", genVersion)
+					if ctx.Err() == nil {
+						emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: "生成状态已变更，本次生成结果未保存，请刷新会话查看最新内容", MessageID: replaceMsgID})
+					}
 					return 0
 				}
 				finalized = true

@@ -45,6 +45,8 @@ var (
 	ErrURLBlocked  = errors.New("地址不允许访问")
 	// ErrRepoURLUserInfo 仓库地址内嵌 userinfo 凭据：凭据必须走加密 credential 字段，禁止明文拼进 URL。
 	ErrRepoURLUserInfo = errors.New("仓库地址不能包含用户名或密码")
+	// ErrGitRefNotFound 指定的分支或标签不存在：配置类确定性错误，重试无意义（同时包装 ErrRepoUnreachable 兼容分类）。
+	ErrGitRefNotFound = errors.New("指定的分支或标签不存在")
 )
 
 // 拉取过程限制。
@@ -333,7 +335,7 @@ func ValidateGitURLUserInfo(repoURL string) error {
 }
 
 // userInfoRe 匹配 URL 内嵌 userinfo（用于日志/错误信息脱敏）。
-var userInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
+var userInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@?#\s]+@`)
 
 // RedactURLUserInfo 去除字符串中 URL 的 userinfo 部分，避免凭据写入日志、错误信息或接口响应。
 func RedactURLUserInfo(raw string) string {
@@ -478,7 +480,7 @@ func resolveGitRef(ctx context.Context, cloneURL, gitRef string, auth transport.
 	if foundTag {
 		return tagName, nil
 	}
-	return "", fmt.Errorf("%w: 分支或标签 %q 不存在", ErrRepoUnreachable, gitRef)
+	return "", fmt.Errorf("%w: %w: 分支或标签 %q 不存在", ErrRepoUnreachable, ErrGitRefNotFound, gitRef)
 }
 
 // FetchGit 克隆仓库（浅克隆）并读取受支持文件。
@@ -683,7 +685,6 @@ func FetchURL(ctx context.Context, rawURL string, policy *netguard.Policy) (body
 	if u.User != nil {
 		return nil, "", fmt.Errorf("%w: 地址不能包含用户名或密码", ErrURLUnreachable)
 	}
-	rawURL = RedactURLUserInfo(rawURL)
 	reqCtx, cancel := context.WithTimeout(ctx, urlTimeout)
 	defer cancel()
 	if err := policy.CheckHost(reqCtx, u.Hostname()); err != nil {

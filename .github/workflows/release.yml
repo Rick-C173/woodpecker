@@ -80,10 +80,10 @@ jobs:
       - name: build image
         run: |
           docker build \
-            --build-arg VERSION=${{ github.ref_name }} \
-            --build-arg COMMIT=${{ github.sha }} \
-            --build-arg BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
-            -t woodpecker-server:${{ github.ref_name }} .
+            --build-arg "VERSION=${{ github.ref_name }}" \
+            --build-arg "COMMIT=${{ github.sha }}" \
+            --build-arg "BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            -t "woodpecker-server:${{ github.ref_name }}" .
           docker save woodpecker-server:${{ github.ref_name }} | gzip > woodpecker-server-image.tar.gz
       - uses: actions/upload-artifact@v4
         with:
