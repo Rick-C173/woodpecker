@@ -18,12 +18,17 @@ import (
 
 // staleDocRepo 冻结文档状态写入：模拟「两个并发请求都读到 failed」的竞态窗口，
 // 使两个请求都能通过 Retry 的失败态校验（走不到 422 分支）；
-// 最终「同文档只允许一条运行中任务」由 CreateTask 的唯一约束兜底。
+// 最终「同文档只允许一条运行中任务」由任务创建的唯一约束兜底。
 type staleDocRepo struct {
 	*testutil.FakeDocRepo
 }
 
 func (s *staleDocRepo) SaveDocument(context.Context, *model.Document) error { return nil }
+
+func (s *staleDocRepo) CreateTaskAndResetDoc(ctx context.Context, t *model.IngestTask, _ map[string]any) error {
+	// 不回写文档 status：等价于并发请求在文档仍是 failed 快照时同时进入建任务步骤。
+	return s.CreateTask(ctx, t)
+}
 
 // TestDocEnqueueConcurrentOnlyOneTask 8 个并发 Retry：1 个成功，其余全部 DOC_TASK_RUNNING。
 func TestDocEnqueueConcurrentOnlyOneTask(t *testing.T) {

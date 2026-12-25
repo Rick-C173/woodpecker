@@ -347,6 +347,29 @@ func (r *DocumentRepo) CreateTask(ctx context.Context, t *model.IngestTask) erro
 	return err
 }
 
+// CreateTaskAndResetDoc 同一事务内创建 queued 任务并仅回写文档的状态相关列
+// （status/stage/error/updated_at），绝不整行 Save 覆盖并发置顶/自动同步等局部更新。
+// 任一步失败整体回滚，不会留下文档状态未推进的孤儿 queued 任务（P2-11）。
+func (r *DocumentRepo) CreateTaskAndResetDoc(ctx context.Context, t *model.IngestTask, docUpdates map[string]any) error {
+	err := r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(t).Error; err != nil {
+			return err
+		}
+		res := tx.Model(&model.Document{}).Where("id = ?", t.DocumentID).Updates(docUpdates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if err != nil && isTaskRunningConflict(err) {
+		return ErrTaskRunning
+	}
+	return err
+}
+
 // isTaskRunningConflict 判定「同文档运行中任务唯一」冲突。
 // 用 pgconn.PgError 的结构化 ConstraintName 字段精确匹配索引名：不依赖驱动
 // 错误消息文本——换驱动/升级 pgx 都不会失配；唯一性判定仍校验 SQLSTATE 23505 双保险。
@@ -463,24 +486,49 @@ func (r *DocumentRepo) FailZombieTasks(ctx context.Context, workerID string, tim
 	}
 	// 在 Go 侧算 cutoff，避免在 SQL 里拼 interval（迁移只加列，不改查询方言）。
 	cutoff := time.Now().Add(-time.Duration(timeoutMinutes) * time.Minute)
+	scope := func(tx *gorm.DB) *gorm.DB {
+		return tx.Model(&model.IngestTask{}).
+			Where("(worker_id = ? AND status = ?) OR (status = ? AND COALESCE(heartbeat_at, started_at, created_at) < ?)",
+				workerID, model.TaskStatusRunning,
+				model.TaskStatusRunning, cutoff)
+	}
+	return r.failTasksAndDocs(ctx, scope, zombieTaskError)
+}
+
+// failTasksAndDocs 在同一事务内把命中 scope 的任务置 failed，并把对应文档
+// （status ∈ pending/processing 且不存在其他活跃任务）一并置 failed（P2-12）。
+// 进程在两步之间崩溃或第二步失败导致整体回滚，都不会出现「任务已 failed、文档永久卡 pending/processing」。
+func (r *DocumentRepo) failTasksAndDocs(ctx context.Context, scope func(*gorm.DB) *gorm.DB, reason string) (tasks int64, docIDs []int64, err error) {
+	now := time.Now()
 	err = r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
-		zombie := func() *gorm.DB {
-			return tx.Model(&model.IngestTask{}).
-				Where("(worker_id = ? AND status = ?) OR (status = ? AND COALESCE(heartbeat_at, started_at, created_at) < ?)",
-					workerID, model.TaskStatusRunning,
-					model.TaskStatusRunning, cutoff)
-		}
-		// 先取文档 ID（置失败后这些行不再命中 status 条件）
-		if perr := zombie().Distinct("document_id").Pluck("document_id", &docIDs).Error; perr != nil {
+		if perr := scope(tx).Distinct("document_id").Pluck("document_id", &docIDs).Error; perr != nil {
 			return perr
 		}
-		res := zombie().Updates(map[string]any{
+		res := scope(tx).Updates(map[string]any{
 			"status":      model.TaskStatusFailed,
-			"error":       zombieTaskError,
-			"finished_at": time.Now(),
+			"error":       reason,
+			"finished_at": now,
 		})
+		if res.Error != nil {
+			return res.Error
+		}
 		tasks = res.RowsAffected
-		return res.Error
+		if len(docIDs) == 0 {
+			return nil
+		}
+		return tx.Model(&model.Document{}).
+			Where("id IN ?", docIDs).
+			Where("status IN ?", []int16{model.DocStatusPending, model.DocStatusProcessing}).
+			Where(`NOT EXISTS (
+				SELECT 1 FROM ingest_tasks it
+				WHERE it.document_id = documents.id AND it.status IN (?, ?)
+			)`, model.TaskStatusQueued, model.TaskStatusRunning).
+			Updates(map[string]any{
+				"status":     model.DocStatusFailed,
+				"stage":      nil,
+				"error":      reason,
+				"updated_at": now,
+			}).Error
 	})
 	if err != nil {
 		return 0, nil, err
@@ -506,27 +554,12 @@ func (r *DocumentRepo) FailStaleTasks(ctx context.Context, timeoutMinutes int) (
 		timeoutMinutes = defaultZombieTimeoutMinutes
 	}
 	cutoff := time.Now().Add(-time.Duration(timeoutMinutes) * time.Minute)
-	err = r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
-		stale := func() *gorm.DB {
-			return tx.Model(&model.IngestTask{}).
-				Where("status = ? AND COALESCE(heartbeat_at, started_at, created_at) < ?",
-					model.TaskStatusRunning, cutoff)
-		}
-		if perr := stale().Distinct("document_id").Pluck("document_id", &docIDs).Error; perr != nil {
-			return perr
-		}
-		res := stale().Updates(map[string]any{
-			"status":      model.TaskStatusFailed,
-			"error":       zombieTaskError,
-			"finished_at": time.Now(),
-		})
-		tasks = res.RowsAffected
-		return res.Error
-	})
-	if err != nil {
-		return 0, nil, err
+	scope := func(tx *gorm.DB) *gorm.DB {
+		return tx.Model(&model.IngestTask{}).
+			Where("status = ? AND COALESCE(heartbeat_at, started_at, created_at) < ?",
+				model.TaskStatusRunning, cutoff)
 	}
-	return tasks, docIDs, nil
+	return r.failTasksAndDocs(ctx, scope, zombieTaskError)
 }
 
 // HeartbeatTask 刷新运行中任务的心跳时刻。
@@ -864,16 +897,19 @@ func (r *DocumentRepo) FailStaleQueuedTasks(ctx context.Context, timeoutMinutes 
 	return tasks, docIDs, nil
 }
 
-// FailProcessingDocs 重启恢复：只把「本 worker 刚置失败的任务」对应的处理中文档置失败
-// （配合 FailZombieTasks）。docIDs 为其返回值——绝不做 `WHERE status = 2` 的全库 UPDATE，
-// 否则会误伤其它实例正在处理的文档。
+// FailProcessingDocs 兜底把给定文档中仍处 pending/processing 且无其它活跃任务的文档置失败。
+// 正常路径 FailZombieTasks / FailStaleTasks 已在同事务内完成文档收尾，本方法为幂等兜底。
 func (r *DocumentRepo) FailProcessingDocs(ctx context.Context, docIDs []int64) (int64, error) {
 	if len(docIDs) == 0 {
 		return 0, nil
 	}
 	res := r.dbx(ctx).Model(&model.Document{}).
 		Where("id IN ?", docIDs).
-		Where("status = ?", model.DocStatusProcessing).
+		Where("status IN ?", []int16{model.DocStatusPending, model.DocStatusProcessing}).
+		Where(`NOT EXISTS (
+			SELECT 1 FROM ingest_tasks it
+			WHERE it.document_id = documents.id AND it.status IN (?, ?)
+		)`, model.TaskStatusQueued, model.TaskStatusRunning).
 		Updates(map[string]any{
 			"status":     model.DocStatusFailed,
 			"stage":      nil,

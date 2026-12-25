@@ -159,6 +159,7 @@ func TestMigrateAcceptsLegacyBaselineChecksums(t *testing.T) {
 	for _, recorded := range []string{
 		"51df58632a1a294f1d1bb8686db6e3d7617d8beef9d64aaa59f072991748d881", // 5b92a1e
 		"65e76991e13bee98b7147258fd1a72208b88dce36aa064156c0a7bf725312076", // 48b776d
+		"0fdfa65aa29c3c6ddb4322e7b7ffe5eeaca194e825fdbefb25a3d09f2674c026", // 0fdfa65（仅注释差异，P3-7）
 	} {
 		t.Run(recorded[:12], func(t *testing.T) {
 			dsn := scratchDSN(t)
@@ -213,6 +214,66 @@ func TestMigrateUpgradesReleasedBaselineDatabase(t *testing.T) {
 	require.Equal(t, int64(1), queryScalar(t, dsn,
 		"SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'ingest_tasks' AND column_name = 'queued_at'"))
 	require.Equal(t, migrationChecksum(string(content)), appliedChecksum(t, dsn, "schema.up.sql"))
+}
+
+// 从已发布基线升级到最新增量：schema_0005 必须清理存量 documents.name/repo_url 与 audit_logs.detail
+// 中的 userinfo 明文凭据（P1-1），api_tokens.scope 列注释修正为 read，且 gen_version 列就位（P2-9）。
+func TestMigrateSanitizesGitUserInfoOnUpgrade(t *testing.T) {
+	dsn := scratchDSN(t)
+	content, err := migrations.FS.ReadFile("schema.up.sql")
+	require.NoError(t, err)
+	db, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	_, err = db.Exec(string(content))
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TABLE applied_migrations (
+		name TEXT PRIMARY KEY, checksum TEXT, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO applied_migrations (name, checksum) VALUES ('schema.up.sql', $1)`,
+		migrationChecksum(string(content)))
+	require.NoError(t, err)
+
+	_, err = db.Exec(`INSERT INTO users (username, password_hash) VALUES ('u1', 'h')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO knowledge_bases (name, created_by) VALUES ('kb1', (SELECT id FROM users WHERE username='u1'))`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO documents (kb_id, type, name, repo_url, created_by) VALUES (
+		(SELECT id FROM knowledge_bases WHERE name='kb1'), 1,
+		'https://oauth2:PATSECRET999@gitlab.example.com/group/repo.git',
+		'https://oauth2:PATSECRET999@gitlab.example.com/group/repo.git',
+		(SELECT id FROM users WHERE username='u1'))`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO documents (kb_id, type, name, repo_url, created_by) VALUES (
+		(SELECT id FROM knowledge_bases WHERE name='kb1'), 1,
+		'ssh://git:sshsecret777@git.example.com/g/r.git',
+		'ssh://git:sshsecret777@git.example.com/g/r.git',
+		(SELECT id FROM users WHERE username='u1'))`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO audit_logs (action, detail) VALUES (
+		'document.create', '{"name":"https://oauth2:PATSECRET999@gitlab.example.com/group/repo.git"}'::jsonb)`)
+	require.NoError(t, err)
+
+	require.NoError(t, Migrate(dsn))
+
+	require.Equal(t, "https://gitlab.example.com/group/repo.git", queryScalar(t, dsn,
+		"SELECT repo_url FROM documents WHERE repo_url LIKE 'https://gitlab.example.com%'"))
+	require.Equal(t, "ssh://git@git.example.com/g/r.git", queryScalar(t, dsn,
+		"SELECT repo_url FROM documents WHERE repo_url LIKE 'ssh://%'"),
+		"ssh:// 仅剥离密码，保留无密码用户名 git")
+	require.Equal(t, int64(0), queryScalar(t, dsn,
+		"SELECT count(*) FROM documents WHERE name LIKE '%PATSECRET999%' OR name LIKE '%sshsecret777%'"))
+	require.Equal(t, int64(0), queryScalar(t, dsn,
+		"SELECT count(*) FROM audit_logs WHERE detail::text LIKE '%PATSECRET999%'"))
+	require.Equal(t, "https://gitlab.example.com/group/repo.git", queryScalar(t, dsn,
+		"SELECT detail->>'name' FROM audit_logs WHERE action='document.create'"))
+	require.Equal(t, int64(1), queryScalar(t, dsn,
+		"SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'messages' AND column_name = 'gen_version'"))
+	scopeComment, _ := queryScalar(t, dsn,
+		"SELECT col_description('api_tokens'::regclass, attnum) FROM pg_attribute WHERE attrelid = 'api_tokens'::regclass AND attname = 'scope'").(string)
+	require.Contains(t, scopeComment, "read")
+	require.NotContains(t, scopeComment, "readonly")
 }
 
 // 未知的基线校验和（含更早的开发期基线）仍必须拒绝启动。

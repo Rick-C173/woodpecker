@@ -76,7 +76,7 @@ func (r *SearchRepo) hybridSearchSQLite(
 			Content:     row.Content,
 		}
 		r := rankedHit{hit: hit, dist: 1 - cosineSimilarity(queryVec, emb)}
-		if r.dist < maxDist {
+		if r.dist <= maxDist {
 			vecHits = append(vecHits, r)
 		}
 		// 关键词一路与 PostgreSQL 同口径（keywordQuery）：向量未通过阈值不影响文本命中

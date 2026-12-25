@@ -228,6 +228,7 @@ CREATE TABLE messages (
     interrupted       INTEGER NOT NULL DEFAULT 0,
     continuing        INTEGER NOT NULL DEFAULT 0,
     continuing_at     DATETIME,
+    gen_version       INTEGER NOT NULL DEFAULT 0,
     prompt_tokens     INTEGER,
     completion_tokens INTEGER,
     model_entry_id    INTEGER REFERENCES model_entries(id) ON DELETE SET NULL,

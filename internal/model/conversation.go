@@ -35,8 +35,9 @@ type Message struct {
 	Role             int16      `gorm:"column:role"`
 	Content          string     `gorm:"column:content"`
 	Interrupted      bool       `gorm:"column:interrupted"`
-	Continuing       bool       `gorm:"column:continuing"`    // P2-A：继续生成占位（防并发重复续写）
-	ContinuingAt     *time.Time `gorm:"column:continuing_at"` // 最近一次抢占/心跳时间；nil=历史数据或未在续写
+	Continuing       bool       `gorm:"column:continuing"`                     // 生成/重生成/续写互斥占位（防同一回答并发生成）
+	ContinuingAt     *time.Time `gorm:"column:continuing_at"`                  // 最近一次抢占/心跳时间；nil=历史数据或未在生成
+	GenVersion       int64      `gorm:"column:gen_version;not null;default:0"` // 生成代际版本（fencing 用，只增不减）
 	PromptTokens     *int       `gorm:"column:prompt_tokens"`
 	CompletionTokens *int       `gorm:"column:completion_tokens"`
 	ModelEntryID     *int64     `gorm:"column:model_entry_id"`

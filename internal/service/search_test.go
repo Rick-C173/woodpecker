@@ -328,7 +328,8 @@ func TestSearchPerModelThresholds(t *testing.T) {
 	resolver := &fakeSearchResolver{embedParams: `{"min_similarity":0.5}`, rerankParams: `{"min_relevance":0.6}`}
 	res, err := newSearchSvc(store, &fakeSearchEmbedder{}, resolver, rerank).Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err)
-	assert.InDelta(t, 0.5, store.gotTH.MaxDistance, 1e-9, "相似度下限 0.5 → 距离上限 0.5")
+	require.NotNil(t, store.gotTH.MaxDistance)
+	assert.InDelta(t, 0.5, *store.gotTH.MaxDistance, 1e-9, "相似度下限 0.5 → 距离上限 0.5")
 	require.Len(t, res.Items, 2, "重排分 0.2 的分块被截断")
 	assert.Equal(t, int64(1), res.Items[0].ChunkID)
 	assert.Equal(t, int64(3), res.Items[1].ChunkID)
@@ -338,14 +339,25 @@ func TestSearchPerModelThresholds(t *testing.T) {
 	resolver = &fakeSearchResolver{embedParams: `{"min_similarity":"0.35"}`}
 	_, err = newSearchSvc(store, &fakeSearchEmbedder{}, resolver, nil).Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err)
-	assert.InDelta(t, 0.65, store.gotTH.MaxDistance, 1e-9)
+	require.NotNil(t, store.gotTH.MaxDistance)
+	assert.InDelta(t, 0.65, *store.gotTH.MaxDistance, 1e-9)
+
+	// 边界值不被哨兵吞掉（P2-6）：min_similarity=1 → 距离上限 0；min_similarity=0 → 距离上限 1
+	for minSim, wantDist := range map[string]float64{"1": 0, "0": 1} {
+		store = &fakeSearchStore{hits: three()}
+		resolver = &fakeSearchResolver{embedParams: `{"min_similarity":` + minSim + `}`}
+		_, err = newSearchSvc(store, &fakeSearchEmbedder{}, resolver, nil).Search(context.Background(), 10, "q", 1, 20)
+		require.NoError(t, err)
+		require.NotNil(t, store.gotTH.MaxDistance, "min_similarity="+minSim+" 必须显式传值")
+		assert.InDelta(t, wantDist, *store.gotTH.MaxDistance, 1e-9)
+	}
 
 	// 未配置：存储层缺省阈值、不截断
 	store = &fakeSearchStore{hits: three()}
 	rerank = &fakeSearchReranker{scores: []float64{0.9, 0.2, 0.7}}
 	res, err = newSearchSvc(store, &fakeSearchEmbedder{}, &fakeSearchResolver{}, rerank).Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err)
-	assert.Zero(t, store.gotTH.MaxDistance, "零值 → 存储层缺省 0.85")
+	assert.Nil(t, store.gotTH.MaxDistance, "nil → 存储层缺省 0.85")
 	assert.Len(t, res.Items, 3)
 
 	// params 写坏了不致检索失败：按未配置处理
@@ -354,7 +366,7 @@ func TestSearchPerModelThresholds(t *testing.T) {
 	resolver = &fakeSearchResolver{embedParams: `{"min_similarity":"abc"}`, rerankParams: `not json`}
 	res, err = newSearchSvc(store, &fakeSearchEmbedder{}, resolver, rerank).Search(context.Background(), 10, "q", 1, 20)
 	require.NoError(t, err)
-	assert.Zero(t, store.gotTH.MaxDistance)
+	assert.Nil(t, store.gotTH.MaxDistance)
 	assert.Len(t, res.Items, 3)
 
 	// 截断后全部剔除 → 空态（问答据此直接回答"未找到相关资料"）

@@ -46,6 +46,8 @@ type UserRepo interface {
 	UpdateLoginState(ctx context.Context, userID int64, failedAttempts int, lockedUntil *time.Time) error
 	// UpdatePassword 改密只写密码哈希与版本号（清除首登强制改密标记由版本号语义保证）。
 	UpdatePassword(ctx context.Context, userID int64, passwordHash string, tokenVersion int) error
+	// SaveWithAdminGuard 原子更新用户列：guardRole > 0 时校验该角色活跃管理员数仍 >1 再写入（P3-1）。
+	SaveWithAdminGuard(ctx context.Context, userID int64, cols map[string]any, guardRole int16) (bool, error)
 }
 
 // InviteLookup 持邀注册所需（repo.InviteRepo 满足）。
@@ -149,6 +151,13 @@ func (s *AuthService) Login(ctx context.Context, identifier, password, ip string
 	}
 	if u.Status == model.UserStatusDisabled {
 		return nil, NewServiceError(CodeAuthDisabled, "账号已被禁用，请联系管理员")
+	}
+	// P2-5：OIDC 账号的 password_hash 是随机不可知哈希，设计注释承诺不可本地登录；
+	// 即使管理端误写入本地密码哈希，这里也统一拒绝，必须走 IdP 的 SSO/MFA/停用策略。
+	if u.AuthSource == model.AuthSourceOIDC {
+		s.audit.Record(ctx, &u.ID, "auth.login_failed", "user", &u.ID,
+			map[string]any{"reason": "oidc_account_local_password"}, ip)
+		return nil, NewServiceError(CodeAuthInvalid, "企业单点登录账号请通过 SSO 登录")
 	}
 	if u.LockedUntil != nil && u.LockedUntil.After(s.now()) {
 		remaining := int(time.Until(*u.LockedUntil).Minutes()) + 1
@@ -316,11 +325,25 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 		}
 		u.Phone = &phone
 	}
-	if err := s.users.Create(ctx, u); err != nil {
-		return nil, userUniqueError(err)
-	}
-	if err := s.invites.MarkAccepted(ctx, m.ID, u.ID); err != nil {
-		return nil, err
+	// P3-2：单事务内「条件更新邀请 pending→accepted + 创建用户」，任一步失败整体回滚；
+	// 与并发撤销/并发接受互斥，避免撤销被覆盖或留下「已建用户但邀请仍 pending」。
+	if atomicRepo, ok := s.users.(interface {
+		CreateUserWithInvite(ctx context.Context, u *model.User, inviteID int64, now time.Time) (bool, error)
+	}); ok {
+		accepted, aerr := atomicRepo.CreateUserWithInvite(ctx, u, m.ID, s.now())
+		if aerr != nil {
+			return nil, userUniqueError(aerr)
+		}
+		if !accepted {
+			return nil, NewServiceError(CodeInviteUsed, "该邀请已被使用、撤销或已过期")
+		}
+	} else {
+		if err := s.users.Create(ctx, u); err != nil {
+			return nil, userUniqueError(err)
+		}
+		if err := s.invites.MarkAccepted(ctx, m.ID, u.ID); err != nil {
+			return nil, err
+		}
 	}
 	s.audit.Record(ctx, &u.ID, "user.register", "user", &u.ID,
 		map[string]any{"username": username, "email": email, "via_invite": true, "role": role}, ip)
@@ -332,10 +355,13 @@ func (s *AuthService) RegisterInvited(ctx context.Context, token, username, pass
 }
 
 // ChangePassword 修改自己密码（含首登强制改密）：成功后 token_version+1，旧 token 全部失效。
-func (s *AuthService) ChangePassword(ctx context.Context, userID int64, oldPassword, newPassword string) (*AuthResult, error) {
+func (s *AuthService) ChangePassword(ctx context.Context, userID int64, oldPassword, newPassword, ip string) (*AuthResult, error) {
 	u, err := s.users.GetByID(ctx, userID)
 	if err != nil {
 		return nil, NewServiceError(CodeAuthInvalid, "用户不存在")
+	}
+	if u.AuthSource == model.AuthSourceOIDC {
+		return nil, NewServiceError(CodeValidation, "企业单点登录账号不支持修改本地密码")
 	}
 	ok, verr := crypto.VerifyPassword(oldPassword, u.PasswordHash)
 	if verr != nil || !ok {
@@ -353,7 +379,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID int64, oldPassw
 	if err := s.users.UpdatePassword(ctx, u.ID, hash, u.TokenVersion); err != nil {
 		return nil, err
 	}
-	s.audit.Record(ctx, &u.ID, "user.change_password", "user", &u.ID, nil, "")
+	s.audit.Record(ctx, &u.ID, "user.change_password", "user", &u.ID, nil, ip)
 	return s.result(u)
 }
 

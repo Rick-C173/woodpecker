@@ -1,8 +1,8 @@
 //go:build integration
 
 // 仓储层真库集成测试环境（TestMain）：
-//   - 默认使用临时 SQLite（internal/testdb.Open），无需 PostgreSQL
-//   - 可选：TEST_DSN 指向 PostgreSQL 时走旧路径（手工对拍）
+//   - 默认（未设置 TEST_DSN）使用临时 SQLite（internal/testdb.Open），无需 PostgreSQL
+//   - TEST_DSN 指向 PostgreSQL 时走真库路径（CI postgres job 会注入 TEST_DSN，亦支持本地对拍）
 package repo
 
 import (

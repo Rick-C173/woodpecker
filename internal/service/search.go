@@ -157,7 +157,15 @@ func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, 
 		perPage = searchDefaultPer
 	}
 	total := int64(len(items))
-	start := (page - 1) * perPage
+	// 溢出保护（P3-3）：先比较 page-1 与 total/perPage，确保乘积 (page-1)*perPage <= total 后再相乘，
+	// 避免极端 page（如 MaxInt64）乘法溢出为负数导致切片越界 panic。
+	start := len(items)
+	if int64(page-1) <= total/int64(perPage) {
+		start = (page - 1) * perPage
+		if start > len(items) {
+			start = len(items)
+		}
+	}
 	meta := func() (int, bool) { return searchCandidates, rawCandidates >= searchCandidates }
 	if start >= len(items) {
 		limit, truncated := meta()
@@ -216,10 +224,12 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
 	}
 
 	// 混合检索（DB 侧耗时单独计量；向量化/精排的耗时与失败由 llm.Provider 层埋点覆盖）。
-	// 向量阈值按模型校准（params.min_similarity）：存储层用余弦距离判定，相似度下限换算为距离上限
+	// 向量阈值按模型校准（params.min_similarity）：存储层用余弦距离判定，相似度下限换算为距离上限；
+	// 指针区分「未配置」（nil → 默认 0.85）与显式 0/1（P2-6：min_similarity=1 → MaxDistance=0 精确匹配）。
 	th := repo.SearchThresholds{}
-	if minSim := paramFloatFromJSON(cfg.Params, paramMinSimilarity); minSim > 0 {
-		th.MaxDistance = 1 - minSim
+	if minSim := paramFloatPtrFromJSON(cfg.Params, paramMinSimilarity); minSim != nil {
+		maxDist := 1 - *minSim
+		th.MaxDistance = &maxDist
 	}
 	start := time.Now()
 	hits, err := s.store.HybridSearch(
@@ -303,10 +313,10 @@ func (s *SearchService) tryRerank(
 	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].score > pairs[j].score })
 	// 分数截断（params.min_relevance）：重排分低的分块不是"排后面"，而是不该作为依据出现。
 	// 不设截断时"没有相关资料"这个状态触发不了，回答能否承认依据不足全看模型是否服从提示词。
-	if floor := paramFloatFromJSON(cfg.Params, paramMinRelevance); floor != 0 {
+	if floor := paramFloatPtrFromJSON(cfg.Params, paramMinRelevance); floor != nil {
 		kept := pairs[:0]
 		for _, p := range pairs {
-			if p.score >= floor {
+			if p.score >= *floor {
 				kept = append(kept, p)
 			}
 		}

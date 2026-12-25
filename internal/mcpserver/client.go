@@ -21,14 +21,21 @@ type Client struct {
 	baseURL string
 	token   string
 	hc      *http.Client
+	// streamHC 专用于 SSE 流式读取：不设 http.Client.Timeout（该定时器超时时 req.Context().Err() 仍为 nil，
+	// 会导致超时误判且无法识别已读部分答案），改由请求 context.WithTimeout 控制（P3-6）。
+	streamHC *http.Client
+	timeout  time.Duration
 }
 
 // NewClient 构造客户端；baseURL 形如 http://wp.corp:8080（尾部斜杠会被剥掉）。
 func NewClient(baseURL, token string, timeout time.Duration) *Client {
+	hc := &http.Client{Timeout: timeout}
 	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		token:   token,
-		hc:      &http.Client{Timeout: timeout},
+		baseURL:  strings.TrimRight(baseURL, "/"),
+		token:    token,
+		hc:       hc,
+		streamHC: &http.Client{Transport: hc.Transport},
+		timeout:  timeout,
 	}
 }
 

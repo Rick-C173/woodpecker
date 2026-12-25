@@ -117,17 +117,27 @@ func (c *Client) GetDocument(ctx context.Context, kbID, docID int64) (*DocumentD
 
 // AskResult ask 工具的最终输出。
 type AskResult struct {
-	Answer    string // 流式 delta 拼接的完整答案
+	Answer    string // 流式 delta 拼接的答案（reset 事件后重置为最新一版）
 	Citations []Citation
+	// Partial 为 true 表示流因超时/中断提前结束、当前答案只是已生成的部分（P3-6）。
+	Partial bool
 }
 
 // askViaConversation 在既有会话中提问并消费 SSE 流，拼装非流式答案。
 //
 // SSE 协议（internal/handler/chat.go）：`event: <名>` + `data: <JSON>`，空行分隔事件；
-// 事件名 delta/citations/done/error，ping 为 15s 心跳。读到 done 正常返回；
-// error 事件返回业务错误；流中断/ctx 超时返回已拼装的部分答案（服务端照常落库，无副作用）。
+// 事件名 delta/reset/citations/done/error，ping 为 15s 心跳：
+//   - delta 追加正文；citations 覆盖引用；done 正常结束；error 返回业务错误（若已产出部分文本一并保留）；
+//   - reset（引用越界重生成前服务端发出）清空已拼装的答案、引用与 sawDelta（P2-7）；
+//   - 超时或流中断且已有部分文本时，返回 partial=true 的部分答案与非 nil error（调用方可取回部分内容）。
 func (c *Client) askViaConversation(ctx context.Context, convID int64, question string) (*AskResult, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	rctx := ctx
+	var cancel context.CancelFunc
+	if c.timeout > 0 {
+		rctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+	req, err := http.NewRequestWithContext(rctx, http.MethodPost,
 		c.baseURL+fmt.Sprintf("/api/v1/conversations/%d/messages", convID),
 		strings.NewReader(fmt.Sprintf(`{"content":%q}`, question)))
 	if err != nil {
@@ -137,7 +147,11 @@ func (c *Client) askViaConversation(ctx context.Context, convID int64, question 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 
-	resp, err := c.hc.Do(req)
+	hc := c.streamHC
+	if hc == nil {
+		hc = c.hc
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -159,8 +173,14 @@ func (c *Client) askViaConversation(ctx context.Context, convID int64, question 
 	var (
 		event    string
 		data     strings.Builder
+		answer   strings.Builder
 		sawDelta bool
 	)
+	finishPartial := func(cause error) (*AskResult, error) {
+		result.Answer = answer.String()
+		result.Partial = true
+		return result, cause
+	}
 	// dispatch 处理一个已累积的事件；返回 done=true 表示问答正常结束
 	dispatch := func() (bool, error) {
 		payload := strings.TrimSpace(data.String())
@@ -175,15 +195,20 @@ func (c *Client) askViaConversation(ctx context.Context, convID int64, question 
 				Content string `json:"content"`
 			}
 			if json.Unmarshal([]byte(payload), &d) == nil {
-				result.Answer += d.Content
+				answer.WriteString(d.Content)
 				sawDelta = sawDelta || d.Content != ""
 			}
+		case "reset":
+			// P2-7：引用越界重生成前服务端发 reset——丢弃第一版答案与引用，只保留重试版本。
+			answer.Reset()
+			result.Citations = nil
+			sawDelta = false
 		case "citations":
 			var ce struct {
 				Items []Citation `json:"items"`
 			}
 			if json.Unmarshal([]byte(payload), &ce) == nil {
-				result.Citations = append(result.Citations, ce.Items...)
+				result.Citations = append(result.Citations[:0], ce.Items...)
 			}
 		case "error":
 			var ee struct {
@@ -195,6 +220,7 @@ func (c *Client) askViaConversation(ctx context.Context, convID int64, question 
 			}
 			return false, &APIError{Status: resp.StatusCode, Code: "SSE", Message: payload}
 		case "done":
+			result.Answer = answer.String()
 			return true, nil
 		case "ping", "":
 			// 心跳/无事件名：忽略
@@ -214,6 +240,9 @@ func (c *Client) askViaConversation(ctx context.Context, convID int64, question 
 		case line == "":
 			done, derr := dispatch()
 			if derr != nil {
+				if answer.Len() > 0 {
+					return finishPartial(derr) // 已产出半截答案：一并返回供调用方参考
+				}
 				return nil, derr
 			}
 			if done {
@@ -224,17 +253,34 @@ func (c *Client) askViaConversation(ctx context.Context, convID int64, question 
 	// 流 EOF：冲刷最后一个事件（服务端异常断开时可能没有 done）
 	done, derr := dispatch()
 	if derr != nil {
+		if answer.Len() > 0 {
+			return finishPartial(derr)
+		}
 		return nil, derr
 	}
-	if serr := sc.Err(); serr != nil && ctx.Err() == nil {
-		return nil, fmt.Errorf("读取问答流: %w", serr)
-	}
-	if !done && ctx.Err() != nil {
-		return result, fmt.Errorf("问答流中断（已返回部分答案，可能不完整）: %w", ctx.Err())
+	if !done {
+		// 超时/取消判断：rctx.Err() 覆盖 WithTimeout 到期（含 http client timer 与 context 双重路径，P3-6）
+		cause := ctx.Err()
+		if cause == nil {
+			cause = rctx.Err()
+		}
+		if cause == nil {
+			cause = sc.Err()
+		}
+		if sawDelta || answer.Len() > 0 {
+			if cause == nil {
+				cause = fmt.Errorf("问答流在未收到 done 的情况下结束")
+			}
+			return finishPartial(fmt.Errorf("问答流中断（已返回部分答案，可能不完整）: %w", cause))
+		}
+		if cause != nil {
+			return nil, fmt.Errorf("问答流中断且未收到内容: %w", cause)
+		}
 	}
 	if !sawDelta && len(result.Citations) == 0 && !done {
 		return nil, fmt.Errorf("问答流已结束但未收到任何内容")
 	}
+	result.Answer = answer.String()
 	return result, nil
 }
 

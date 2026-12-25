@@ -165,29 +165,27 @@ func (s *DocumentService) enqueueNewTask(ctx context.Context, actorID *int64, d 
 	statusBefore := d.Status
 	now := s.now()
 	t := &model.IngestTask{DocumentID: d.ID, Type: taskType, Status: model.TaskStatusQueued, CreatedAt: now, QueuedAt: &now}
-	// 幂等：并发窗口内可能已由另一请求建了任务，唯一索引拒绝时按既有 409 语义返回
-	if err := s.docs.CreateTask(ctx, t); err != nil {
+	// 建任务与文档状态回写在同一事务内完成（P2-11）：文档更新失败则任务一并回滚，不留孤儿 queued；
+	// 只局部更新 status/stage/error/updated_at，绝不整行 Save 覆盖并发 SetPinned/SetAutoSync 等修改。
+	docUpdates := map[string]any{
+		"status": model.DocStatusPending, "stage": nil, "error": nil, "updated_at": now,
+	}
+	if err := s.docs.CreateTaskAndResetDoc(ctx, t, docUpdates); err != nil {
 		if errors.Is(err, repo.ErrTaskRunning) {
 			return NewServiceError(CodeDocTaskRunning, "该文档已有运行中的摄取任务")
 		}
 		return err
 	}
-	// 文档回到待处理态并清除上次错误
-	d.Status = model.DocStatusPending
-	d.Error = nil
-	d.Stage = nil
-	d.UpdatedAt = now
-	if err := s.docs.SaveDocument(ctx, d); err != nil {
-		return err
-	}
 	if err := s.queue.EnqueueIngest(ctx, t.ID); err != nil {
 		// 补偿：否则 queued 任务会一直占用唯一索引，用户重试/同步全部 409。
-		// 任务与文档在同一事务内回到失败态；补偿失败也保留原始入队错误，
-		// 由 queued 超时清扫（WORKER_QUEUED_TIMEOUT_MINUTES）兜底。
+		// 任务与文档在同一事务内回到失败态；补偿失败也保留原始入队错误并记日志，
+		// 由独立的排队超时清扫（WORKER_QUEUED_TIMEOUT_MINUTES）兜底。
 		reason := "任务入队失败：" + err.Error()
-		_, _ = s.docs.FinishTaskIfQueued(context.WithoutCancel(ctx), t.ID, d.ID,
+		if _, cerr := s.docs.FinishTaskIfQueued(context.WithoutCancel(ctx), t.ID, d.ID,
 			map[string]any{"status": model.TaskStatusFailed, "error": reason, "finished_at": s.now()},
-			map[string]any{"status": model.DocStatusFailed, "stage": nil, "error": reason, "updated_at": s.now()})
+			map[string]any{"status": model.DocStatusFailed, "stage": nil, "error": reason, "updated_at": s.now()}); cerr != nil {
+			slog.Error("入队失败补偿回滚任务失败", "task_id", t.ID, "doc_id", d.ID, "err", cerr)
+		}
 		return fmt.Errorf("任务入队: %w", err)
 	}
 	action := "document.retry"

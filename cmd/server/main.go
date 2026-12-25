@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -27,6 +28,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -167,11 +169,32 @@ func run(mode string, cfg *config.Config) int {
 	svcCancel = cancel
 	defer func() { svcCancel = nil }()
 
+	// 任一核心组件（worker / HTTP API）非预期失败都汇总到 fatalErr，触发全进程停机并返回非 0 退出码，
+	// 确保 systemd Restart=on-failure / Docker unless-stopped 能把进程重新拉起（P1-3）。
+	var wg sync.WaitGroup
+	fatalErr := make(chan error, 2)
+	reportFatal := func(component string, err error) {
+		if ctx.Err() != nil {
+			return // 已处于停机流程，不再覆盖停机原因
+		}
+		if err == nil {
+			err = errors.New("意外提前退出")
+		}
+		select {
+		case fatalErr <- fmt.Errorf("%s: %w", component, err):
+		default:
+		}
+	}
+
 	if mode == "worker" || mode == "all" {
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			if err := worker.Run(ctx, cfg); err != nil {
 				slog.Error("worker 退出", "err", err)
-				cancel()
+				reportFatal("worker", err)
+			} else if ctx.Err() == nil {
+				reportFatal("worker", nil)
 			}
 		}()
 	}
@@ -180,15 +203,39 @@ func run(mode string, cfg *config.Config) int {
 	go worker.RunQueueMetrics(ctx, cfg)
 
 	if mode == "api" || mode == "all" {
-		if err := runAPI(ctx, cfg); err != nil {
-			slog.Error("api 退出", "err", err)
-			return 1
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := runAPI(ctx, cfg); err != nil {
+				slog.Error("api 退出", "err", err)
+				reportFatal("api", err)
+			}
+		}()
 	}
 
-	<-ctx.Done()
-	slog.Info("进程退出")
-	return 0
+	exitCode := 0
+	select {
+	case <-ctx.Done():
+	case err := <-fatalErr:
+		slog.Error("核心组件异常退出，触发全进程停机", "err", err)
+		exitCode = 1
+	}
+	cancel()
+
+	// 有界等待组件完成清理（http Shutdown ≤5s、asynq Shutdown ≤30s），避免永久悬挂。
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(40 * time.Second):
+		slog.Warn("等待组件停机超时，强制退出")
+		exitCode = 1
+	}
+	slog.Info("进程退出", "exit_code", exitCode)
+	return exitCode
 }
 
 func runAPI(ctx context.Context, cfg *config.Config) error {
@@ -394,15 +441,28 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		}
 	}()
 
+	srvErr := make(chan error, 1)
 	go func() {
 		slog.Info("api 已启动", "addr", srv.Addr, "mode", "api")
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("http 服务异常", "err", err)
-			os.Exit(1)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			srvErr <- err
 		}
+		close(srvErr)
 	}()
 
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case err := <-srvErr:
+		// HTTP 监听失败不再在 goroutine 中 os.Exit（绕过 defer 与停机清理），
+		// 先优雅关闭再向上返回错误，由 run 汇总为非 0 退出码（P1-3）。
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+		if err != nil {
+			return fmt.Errorf("HTTP 服务监听异常: %w", err)
+		}
+		return errors.New("HTTP 服务意外停止")
+	}
 	slog.Info("正在优雅关闭 api...")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

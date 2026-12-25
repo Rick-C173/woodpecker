@@ -125,6 +125,16 @@ type ConvStore interface {
 	UpsertFeedback(ctx context.Context, f *model.Feedback) error
 	DeleteFeedback(ctx context.Context, messageID, userID int64) error
 	GetFeedbackByUser(ctx context.Context, messageID, userID int64) (*repo.FeedbackRow, error)
+	// P1-2：严格限定目标回答之前的提问与上下文，避免历史回答重生成/续写拿错提问或混入后续轮次。
+	UserMessageBefore(ctx context.Context, convID, beforeID int64) (*model.Message, error)
+	LastMessagesBefore(ctx context.Context, conversationID, beforeID int64, n int) ([]model.Message, error)
+	// P2-9/P2-10：生成/重生成/续写共用的代际互斥与单事务落库。
+	ClaimMessageForGeneration(ctx context.Context, messageID int64, timeoutMinutes int, requireInterrupted bool) (int64, bool, error)
+	HeartbeatGeneration(ctx context.Context, messageID, genVersion int64) error
+	ReleaseGeneration(ctx context.Context, messageID, genVersion int64) error
+	SaveGeneratedMessage(ctx context.Context, m *model.Message, genVersion int64, cs []model.MessageCitation, clearFeedbacks bool) (bool, error)
+	// P3-4：批量查询当前请求者在多条消息上的点踩（消除 N+1）。
+	ListFeedbacksByUser(ctx context.Context, messageIDs []int64, userID int64) ([]repo.FeedbackRow, error)
 }
 
 // ChatMemberChecker 会话所属库的访问资格查询（repo.KBRepo 满足）：
@@ -317,6 +327,23 @@ func (s *ChatService) Get(ctx context.Context, convID, userID int64, isAdmin boo
 	if err != nil {
 		return nil, err
 	}
+	// 批量查「当前请求者」本人的反馈（P3-4：原实现逐条查且误传会话属主 c.UserID，
+	// 既产生 N+1 又使管理员查看他人会话时看到库主的点踩）。
+	assistantIDs := make([]int64, 0, len(msgRows))
+	for _, m := range msgRows {
+		if m.Role == model.MsgRoleAssistant {
+			assistantIDs = append(assistantIDs, m.ID)
+		}
+	}
+	fbRows, err := s.store.ListFeedbacksByUser(ctx, assistantIDs, userID)
+	if err != nil {
+		return nil, err
+	}
+	fbByMsg := make(map[int64]*repo.FeedbackRow, len(fbRows))
+	for i := range fbRows {
+		fbByMsg[fbRows[i].MessageID] = &fbRows[i]
+	}
+
 	detail := &ConversationDetail{ID: c.ID, KBID: c.KBID, Title: derefTitle(c.Title), Messages: []MessageItem{}}
 	for _, m := range msgRows {
 		item := MessageItem{
@@ -331,18 +358,12 @@ func (s *ChatService) Get(ctx context.Context, convID, userID int64, isAdmin boo
 		for _, ct := range m.Citations {
 			item.Citations = append(item.Citations, citationItem(ct))
 		}
-		if m.Role == model.MsgRoleAssistant {
-			fb, err := s.store.GetFeedbackByUser(ctx, m.ID, c.UserID)
-			if err != nil {
-				return nil, err
+		if fb, ok := fbByMsg[m.ID]; ok && fb != nil {
+			fi := &FeedbackItem{Reason: int(fb.Reason)}
+			if fb.Comment != nil {
+				fi.Comment = *fb.Comment
 			}
-			if fb != nil {
-				fi := &FeedbackItem{Reason: int(fb.Reason)}
-				if fb.Comment != nil {
-					fi.Comment = *fb.Comment
-				}
-				item.Feedback = fi
-			}
+			item.Feedback = fi
 		}
 		detail.Messages = append(detail.Messages, item)
 	}

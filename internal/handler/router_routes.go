@@ -230,7 +230,8 @@ func registerConversations(mustChangeOK *gin.RouterGroup, d Deps) {
 	convs.PATCH("/:c", d.Chat.RenameConversation)
 	convs.DELETE("/:c", d.Chat.DeleteConversation)
 	convs.POST("/:c/messages", middleware.NewRateLimiter(10, time.Minute).Handler(middleware.UserKey), d.Chat.Ask)
-	mustChangeOK.POST("/messages/:m/regenerate", d.Chat.Regenerate)
+	// 重新生成与提问/续写同档限流（P2-9：防止绕开提问限流高频刷模型配额）
+	mustChangeOK.POST("/messages/:m/regenerate", middleware.NewRateLimiter(10, time.Minute).Handler(middleware.UserKey), d.Chat.Regenerate)
 	// P2-A 继续生成：与重新生成同档限流（SSE 生成类端点）
 	mustChangeOK.POST("/messages/:m/continue", middleware.NewRateLimiter(10, time.Minute).Handler(middleware.UserKey), d.Chat.Continue)
 	mustChangeOK.POST("/messages/:m/feedback", featureGate(d, service.FeatureFeedback), d.Chat.Feedback)

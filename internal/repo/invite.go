@@ -99,18 +99,22 @@ func (r *InviteRepo) MarkSentIfUnchanged(ctx context.Context, id int64, tokenHas
 		Updates(updates).Error
 }
 
-// MarkAccepted 标记已接受（注册成功调用）。
+// MarkAccepted 标记已接受（条件更新：仅 pending 可改为 accepted，不覆盖并发撤销/重复接受）。
 func (r *InviteRepo) MarkAccepted(ctx context.Context, id, userID int64) error {
-	return r.dbx(ctx).Model(&model.Invite{}).Where("id = ?", id).Updates(map[string]any{
-		"status":      model.InviteStatusAccepted,
-		"accepted_at": time.Now(),
-		"accepted_by": userID,
-	}).Error
+	return r.dbx(ctx).Model(&model.Invite{}).
+		Where("id = ? AND status = ?", id, model.InviteStatusPending).
+		Updates(map[string]any{
+			"status":      model.InviteStatusAccepted,
+			"accepted_at": time.Now(),
+			"accepted_by": userID,
+			"updated_at":  time.Now(),
+		}).Error
 }
 
-// Revoke 撤销（仅待接受可撤销，调用方校验）。
+// Revoke 撤销（条件更新：仅 pending 可撤销，绝不覆盖已 accepted 的邀请）。
 func (r *InviteRepo) Revoke(ctx context.Context, id int64) error {
-	return r.dbx(ctx).Model(&model.Invite{}).Where("id = ?", id).
+	return r.dbx(ctx).Model(&model.Invite{}).
+		Where("id = ? AND status = ?", id, model.InviteStatusPending).
 		Updates(map[string]any{"status": model.InviteStatusRevoked, "updated_at": time.Now()}).Error
 }
 
