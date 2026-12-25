@@ -425,18 +425,24 @@ func paramFloatValue(m map[string]any, keys ...string) (value float64, ok bool, 
 // paramFloatFromJSON 从模型条目 params（JSON 字符串，可为空）读取阈值项；未配置返回 0。
 // 条目写入时已校验类型；解析失败按未配置处理，不让检索失败。
 func paramFloatFromJSON(params, key string) float64 {
+	v, _ := paramFloatFromJSONOK(params, key)
+	return v
+}
+
+// paramFloatFromJSONOK 同 paramFloatFromJSON，但用 ok 区分「未配置/非法」与「显式配置为 0」。
+func paramFloatFromJSONOK(params, key string) (float64, bool) {
 	if strings.TrimSpace(params) == "" {
-		return 0
+		return 0, false
 	}
 	var m map[string]any
 	if err := json.Unmarshal([]byte(params), &m); err != nil {
-		return 0
+		return 0, false
 	}
 	v, ok, err := paramFloatValue(m, key)
 	if err != nil || !ok {
-		return 0
+		return 0, false
 	}
-	return v
+	return v, true
 }
 
 // CreateEntry 创建条目；isDefault=true 时要求服务启用中并切换默认。

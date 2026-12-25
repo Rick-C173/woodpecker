@@ -216,10 +216,12 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
 	}
 
 	// 混合检索（DB 侧耗时单独计量；向量化/精排的耗时与失败由 llm.Provider 层埋点覆盖）。
-	// 向量阈值按模型校准（params.min_similarity）：存储层用余弦距离判定，相似度下限换算为距离上限
+	// 向量阈值按模型校准（params.min_similarity）：存储层用余弦距离判定，相似度下限换算为距离上限。
+	// 仅在显式配置时覆盖缺省阈值：0（相似度 >= 0）与 1（仅同向量命中，距离 0）都是合法边界。
 	th := repo.SearchThresholds{}
-	if minSim := paramFloatFromJSON(cfg.Params, paramMinSimilarity); minSim > 0 {
-		th.MaxDistance = 1 - minSim
+	if minSim, ok := paramFloatFromJSONOK(cfg.Params, paramMinSimilarity); ok {
+		th.MaxDistance = min(max(1-minSim, 0), 2)
+		th.MaxDistanceSet = true
 	}
 	start := time.Now()
 	hits, err := s.store.HybridSearch(

@@ -6656,8 +6656,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/httpx.ErrorBody"
                         }
                     },
+                    "409": {
+                        "description": "并发初始化冲突导致用户名或邮箱已被占用",
+                        "schema": {
+                            "$ref": "#/definitions/httpx.ErrorBody"
+                        }
+                    },
                     "422": {
-                        "description": "账号密码或邮箱格式非法",
+                        "description": "账号密码或邮箱格式非法 / 两账号登录名或邮箱重复",
                         "schema": {
                             "$ref": "#/definitions/httpx.ErrorBody"
                         }

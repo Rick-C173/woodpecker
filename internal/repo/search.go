@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/pgvector/pgvector-go"
 	"gorm.io/gorm"
@@ -27,10 +28,14 @@ type SearchHit struct {
 
 // SearchThresholds 混合检索阈值（零值取默认）。
 type SearchThresholds struct {
-	// MaxDistance 向量一侧的余弦距离上限（严格小于才算命中）。0 = 默认 0.85（相似度 0.15）。
+	// MaxDistance 向量一侧的余弦距离上限（<= 含边界：相似度下限 sim >= minSim 等价于距离 <= 1-minSim）。
+	// MaxDistanceSet=false 且值为 0 时取默认 0.85（相似度 0.15）。
 	// 推荐的 bge-m3 实测无关内容的距离在 0.59~0.71，默认值基本不过滤；
 	// 按模型在条目 params.min_similarity 校准后传到这里。
 	MaxDistance float64
+	// MaxDistanceSet 显式指定距离上限（如 min_similarity=1 → MaxDistance=0），
+	// 避免合法边界 0 被当作「未配置」哨兵回退成默认阈值。
+	MaxDistanceSet bool
 }
 
 // DefaultVectorMaxDistance 向量距离阈值缺省值（相似度 0.15）：HNSW top-N 语义下总会返回最近邻，
@@ -38,16 +43,30 @@ type SearchThresholds struct {
 const DefaultVectorMaxDistance = 0.85
 
 func (t SearchThresholds) maxDistance() float64 {
-	if t.MaxDistance > 0 {
+	if t.MaxDistanceSet || t.MaxDistance > 0 {
 		return t.MaxDistance
 	}
 	return DefaultVectorMaxDistance
 }
 
 // SearchRepo 手写检索 SQL（数据库设计.md：不走 GORM 条件构造）。
-type SearchRepo struct{ db *gorm.DB }
+type SearchRepo struct {
+	db         *gorm.DB
+	vecIdxOnce sync.Once
+	vecIdx     *vectorIndexCache
+}
 
 func NewSearchRepo(db *gorm.DB) *SearchRepo { return &SearchRepo{db: db} }
+
+// indexCache 惰性初始化向量索引缓存（生产同一 SearchRepo 实例跨请求共享）。
+func (r *SearchRepo) indexCache() *vectorIndexCache {
+	r.vecIdxOnce.Do(func() {
+		if r.vecIdx == nil {
+			r.vecIdx = newVectorIndexCache(r.db)
+		}
+	})
+	return r.vecIdx
+}
 
 // hybridSearchSQL 混合检索：向量 HNSW + 关键词（拆项子串命中 ∪ trigram 词相似度），RRF 融合
 // （k=60），Top-50 送 rerank。两支的阈值见 md/调参笔记.md §1、§5。
@@ -67,11 +86,11 @@ WITH vec_top AS (
     WHERE kb_id = @kb
       AND embedding_dim = @dim
       @entry_filter
-      AND (embedding::vector(@dim_sql)) <=> (@vec_text)::vector(@dim_sql) < @max_dist
-    ORDER BY distance
+      AND (embedding::vector(@dim_sql)) <=> (@vec_text)::vector(@dim_sql) <= @max_dist
+    ORDER BY distance, id
     LIMIT @candidate
 ), vec AS (
-    SELECT id, row_number() OVER (ORDER BY distance) AS rank
+    SELECT id, row_number() OVER (ORDER BY distance, id) AS rank
     FROM vec_top
 ), kw AS (
     SELECT c.id,
@@ -95,7 +114,7 @@ LEFT JOIN vec ON vec.id = c.id
 LEFT JOIN kw  ON kw.id  = c.id
 JOIN documents d ON d.id = c.document_id
 WHERE vec.id IS NOT NULL OR kw.id IS NOT NULL
-ORDER BY score DESC
+ORDER BY score DESC, c.id
 LIMIT @candidate`
 
 // HybridSearch 执行混合检索，返回按 RRF 分数降序的候选集（≤50 条）。

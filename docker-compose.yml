@@ -60,6 +60,10 @@ services:
       APP_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER:-woodpecker}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-woodpecker}?sslmode=disable
       REDIS_ADDR: redis:6379
+      # compose 内统一经 nginx 容器反代（nginx.conf 已用 $remote_addr 覆盖 X-Forwarded-For）：
+      # 默认信任 docker 默认网段 172.16.0.0/12，避免全站用户共享 nginx 容器 IP 导致登录限流互相误伤。
+      # .env 未设置时取 172.16.0.0/12；在 .env 显式设 TRUSTED_PROXIES= 空值则不信任任何代理。
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES-172.16.0.0/12}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # 容器内访问宿主机模型服务（Ollama 等）
     volumes:

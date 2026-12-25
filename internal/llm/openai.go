@@ -257,11 +257,16 @@ func (p *OpenAIProvider) Embed(ctx context.Context, cfg ResolvedConfig, texts []
 		return nil, fmt.Errorf("%w（向量化）: 返回 %d 条，期望 %d 条", ErrBadResponse, len(resp.Data), len(texts))
 	}
 	res := make([][]float32, len(texts))
+	seen := make([]bool, len(texts))
 	actualDims := expectDims
 	for _, d := range resp.Data {
 		if d.Index < 0 || d.Index >= len(texts) {
 			return nil, fmt.Errorf("%w（向量化）: 非法索引 %d", ErrBadResponse, d.Index)
 		}
+		if seen[d.Index] {
+			return nil, fmt.Errorf("%w（向量化）: 索引 %d 重复返回，结果不完整", ErrBadResponse, d.Index)
+		}
+		seen[d.Index] = true
 		got := len(d.Embedding)
 		if actualDims == 0 {
 			if got == 0 {

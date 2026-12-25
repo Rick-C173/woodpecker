@@ -17,6 +17,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -144,6 +145,27 @@ func logFileForSummary(cfg *config.Config) string {
 	return "（关闭）"
 }
 
+// defaultShutdownGrace 外部取消或组件故障后，等待其余组件优雅退出的兜底时长。
+// 须大于 asynq ShutdownTimeout（默认 8s）与 HTTP Shutdown 超时（5s），避免排空未完成就被截断。
+const defaultShutdownGrace = 30 * time.Second
+
+// runDeps 进程内子组件入口与关闭参数（可注入替身做编排单测，无需真实 DB/Redis）。
+type runDeps struct {
+	runAPI          func(ctx context.Context, cfg *config.Config) error
+	runWorker       func(ctx context.Context, cfg *config.Config) error
+	runQueueMetrics func(ctx context.Context, cfg *config.Config)
+	shutdownGrace   time.Duration
+}
+
+func defaultRunDeps() runDeps {
+	return runDeps{
+		runAPI:          runAPI,
+		runWorker:       worker.Run,
+		runQueueMetrics: worker.RunQueueMetrics,
+		shutdownGrace:   defaultShutdownGrace,
+	}
+}
+
 // run 服务主流程；返回进程退出码（0=正常，1=异常）。
 func run(mode string, cfg *config.Config) int {
 	if closer != nil {
@@ -161,34 +183,121 @@ func run(mode string, cfg *config.Config) int {
 	)
 	sigCtx, stopSignal := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignal()
-	ctx, cancel := context.WithCancel(sigCtx)
+	return runServices(sigCtx, mode, cfg, defaultRunDeps())
+}
+
+// runServices 编排 api / worker 子组件并决定进程退出码：
+//   - 任一关键子组件在未收到关闭信号时退出（含报错退出与意外返回 nil）：取消共享 ctx 通知其余
+//     组件停止，等待其优雅收尾（上限 shutdownGrace），并以退出码 1 结束。保证 worker 启动失败时
+//     --mode=worker 与 --mode=all 都返回非 0（systemd Restart=on-failure / 进程守护可感知拉起）。
+//   - 外部信号 / 父 ctx 取消（或 Windows SCM 经 svcCancel 取消）：等待所有已启动组件全部退出后再
+//     返回，避免 main 里的 os.Exit 在 asynq Shutdown 排空在途任务前把进程硬杀。
+func runServices(parent context.Context, mode string, cfg *config.Config, deps runDeps) int {
+	grace := deps.shutdownGrace
+	if grace <= 0 {
+		grace = defaultShutdownGrace
+	}
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	// 服务模式（Windows SCM）的 Stop 请求经 svcCancel 触发同一优雅关闭链路。
 	svcCancel = cancel
 	defer func() { svcCancel = nil }()
 
+	type componentResult struct {
+		name string
+		err  error
+	}
+	results := make(chan componentResult, 2)
+	remaining := 0
 	if mode == "worker" || mode == "all" {
-		go func() {
-			if err := worker.Run(ctx, cfg); err != nil {
-				slog.Error("worker 退出", "err", err)
-				cancel()
-			}
-		}()
+		remaining++
+		go func() { results <- componentResult{name: "worker", err: deps.runWorker(ctx, cfg)} }()
+	}
+	if mode == "api" || mode == "all" {
+		remaining++
+		go func() { results <- componentResult{name: "api", err: deps.runAPI(ctx, cfg)} }()
 	}
 
-	// 队列深度指标采集（阶段一可观测性）：只读 Redis，api-only 部署也能看到积压
-	go worker.RunQueueMetrics(ctx, cfg)
+	// 队列深度指标采集：只读 Redis，跟随 ctx 退出即可（api-only 部署也能看到积压）。
+	if deps.runQueueMetrics != nil {
+		go deps.runQueueMetrics(ctx, cfg)
+	}
 
-	if mode == "api" || mode == "all" {
-		if err := runAPI(ctx, cfg); err != nil {
-			slog.Error("api 退出", "err", err)
+	var firstErr error
+	var drainTimer *time.Timer
+	var drainC <-chan time.Time
+	startDrainTimer := func() {
+		if drainTimer == nil {
+			drainTimer = time.NewTimer(grace)
+			drainC = drainTimer.C
+		}
+	}
+	defer func() {
+		if drainTimer != nil {
+			drainTimer.Stop()
+		}
+	}()
+
+	for remaining > 0 {
+		select {
+		case res := <-results:
+			remaining--
+			if ctx.Err() == nil {
+				if firstErr == nil {
+					if res.err != nil {
+						firstErr = fmt.Errorf("%s 异常退出: %w", res.name, res.err)
+					} else {
+						firstErr = fmt.Errorf("%s 意外提前退出", res.name)
+					}
+				}
+				slog.Error("关键组件提前退出，正在停止其余组件", "component", res.name, "err", res.err)
+				cancel()
+				startDrainTimer()
+			} else if res.err != nil && firstErr == nil {
+				firstErr = fmt.Errorf("%s 关闭异常: %w", res.name, res.err)
+			}
+		case <-ctx.Done():
+			// 父 ctx 已取消（派生 ctx 也随之取消），启动排空兜底计时器后等待各组件收尾。
+			cancel()
+			startDrainTimer()
+		case <-drainC:
+			slog.Error("等待组件优雅退出超时，放弃等待", "grace", grace.String())
 			return 1
 		}
 	}
-
-	<-ctx.Done()
+	if firstErr != nil {
+		slog.Error("进程异常退出", "err", firstErr)
+		return 1
+	}
 	slog.Info("进程退出")
 	return 0
+}
+
+// serveHTTPUntilDone 运行 HTTP 服务并处理关闭：
+// ListenAndServe 的非 ErrServerClosed 错误经返回值交给上层编排（不在 goroutine 里 os.Exit）；
+// ctx 取消时执行优雅 Shutdown 并等待 ListenAndServe goroutine 退出。
+func serveHTTPUntilDone(ctx context.Context, srv *http.Server) error {
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("api 已启动", "addr", srv.Addr, "mode", "api")
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+			return
+		}
+		errCh <- nil
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		slog.Info("正在优雅关闭 api...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err := srv.Shutdown(shutdownCtx)
+		<-errCh
+		return err
+	}
 }
 
 func runAPI(ctx context.Context, cfg *config.Config) error {
@@ -394,17 +503,5 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		}
 	}()
 
-	go func() {
-		slog.Info("api 已启动", "addr", srv.Addr, "mode", "api")
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("http 服务异常", "err", err)
-			os.Exit(1)
-		}
-	}()
-
-	<-ctx.Done()
-	slog.Info("正在优雅关闭 api...")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	return serveHTTPUntilDone(ctx, srv)
 }
