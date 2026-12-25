@@ -72,7 +72,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	// 周期性僵尸回收：覆盖「Pod 秒级重建」——崩溃后新 Pod 立刻起来时
 	// 心跳还没过期，启动恢复看不到陈旧任务；由后台循环在心跳过期后的第一个周期内回收。
-	// 跟随 worker 的 ctx 退出（Run 返回即停），不会泄漏。<=0 关闭并在日志中说明。
+	// 跟随 worker 的 ctx 退出（Run 返回即停），不会泄漏。<=0 仅关闭 running 僵尸清扫。
 	if cfg.WorkerZombieSweepMinutes <= 0 {
 		slog.Warn("WORKER_ZOMBIE_SWEEP_MINUTES<=0：周期性僵尸回收已关闭，" +
 			"心跳超时的僵尸任务只能靠 worker 重启回收")
@@ -80,9 +80,11 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		pipeline.SetZombieSweepMinutes(cfg.WorkerZombieSweepMinutes)
 		go pipeline.RunSweeper(ctx)
 	}
+	// 排队超时清扫独立运行（P2-13）：不受僵尸清扫开关影响，避免入队补偿失败的任务永久卡 queued。
+	go pipeline.RunQueuedSweeper(ctx)
 
 	// Git 定时同步扫描：周期遍历 auto_sync=true 的 git 文档并入队增量 sync
-	// （内容变化由 sync 任务的 last_commit diff 判定）。<=0 关闭（webhook 触发不受影响）。
+	// （内容变化由 sync 任务的文件内容 hash 比对判定，见 pipeline.go buildChunks）。<=0 关闭（webhook 触发不受影响）。
 	if cfg.GitAutoSyncMinutes <= 0 {
 		slog.Warn("GIT_AUTO_SYNC_MINUTES<=0：Git 定时同步已关闭（webhook 触发不受影响）")
 	} else {

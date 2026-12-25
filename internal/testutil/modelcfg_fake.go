@@ -98,6 +98,9 @@ func (f *FakeModelCfgRepo) ListServices(_ context.Context) ([]repo.ModelServiceR
 	}
 	rows := make([]repo.ModelServiceRow, 0, len(f.services))
 	for _, s := range f.services {
+		if s.OwnerUserID != nil {
+			continue // 平台列表不含用户私有服务（P2-4）
+		}
 		count := int64(0)
 		for _, e := range f.entries {
 			if e.ServiceID == s.ID {
@@ -111,6 +114,146 @@ func (f *FakeModelCfgRepo) ListServices(_ context.Context) ([]repo.ModelServiceR
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	return rows, nil
+}
+
+func (f *FakeModelCfgRepo) GetPlatformServiceByID(_ context.Context, id int64) (*model.ModelService, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnServiceGet != nil {
+		return nil, f.ErrOnServiceGet
+	}
+	s, ok := f.services[id]
+	if !ok || s.OwnerUserID != nil {
+		return nil, repo.ErrNotFound
+	}
+	cp := *s
+	return &cp, nil
+}
+
+func (f *FakeModelCfgRepo) SavePlatformService(_ context.Context, s *model.ModelService) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnServiceSave != nil {
+		return f.ErrOnServiceSave
+	}
+	cur, ok := f.services[s.ID]
+	if !ok || cur.OwnerUserID != nil {
+		return repo.ErrNotFound
+	}
+	cp := *s
+	owner := cur.OwnerUserID
+	cp.OwnerUserID = owner
+	f.services[s.ID] = &cp
+	return nil
+}
+
+func (f *FakeModelCfgRepo) DeletePlatformService(_ context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnServiceDelete != nil {
+		return f.ErrOnServiceDelete
+	}
+	s, ok := f.services[id]
+	if !ok || s.OwnerUserID != nil {
+		return repo.ErrNotFound
+	}
+	delete(f.services, id)
+	for eid, e := range f.entries {
+		if e.ServiceID == id {
+			delete(f.entries, eid)
+		}
+	}
+	return nil
+}
+
+func (f *FakeModelCfgRepo) SavePlatformEntry(_ context.Context, e *model.ModelEntry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnEntrySave != nil {
+		return f.ErrOnEntrySave
+	}
+	cur, ok := f.entries[e.ID]
+	if !ok {
+		return repo.ErrNotFound
+	}
+	svc := f.services[cur.ServiceID]
+	if svc == nil || svc.OwnerUserID != nil {
+		return repo.ErrNotFound
+	}
+	cp := *e
+	f.entries[e.ID] = &cp
+	return nil
+}
+
+func (f *FakeModelCfgRepo) DeletePlatformEntry(_ context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnEntryDelete != nil {
+		return f.ErrOnEntryDelete
+	}
+	e, ok := f.entries[id]
+	if !ok {
+		return repo.ErrNotFound
+	}
+	svc := f.services[e.ServiceID]
+	if svc == nil || svc.OwnerUserID != nil {
+		return repo.ErrNotFound
+	}
+	delete(f.entries, id)
+	return nil
+}
+
+func (f *FakeModelCfgRepo) SaveUserService(_ context.Context, s *model.ModelService) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnServiceSave != nil {
+		return f.ErrOnServiceSave
+	}
+	cur, ok := f.services[s.ID]
+	if !ok || s.OwnerUserID == nil || cur.OwnerUserID == nil || *cur.OwnerUserID != *s.OwnerUserID {
+		return repo.ErrNotFound
+	}
+	cp := *s
+	f.services[s.ID] = &cp
+	return nil
+}
+
+func (f *FakeModelCfgRepo) SaveUserEntry(_ context.Context, e *model.ModelEntry, ownerID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnEntrySave != nil {
+		return f.ErrOnEntrySave
+	}
+	cur, ok := f.entries[e.ID]
+	if !ok {
+		return repo.ErrNotFound
+	}
+	svc := f.services[cur.ServiceID]
+	if svc == nil || svc.OwnerUserID == nil || *svc.OwnerUserID != ownerID {
+		return repo.ErrNotFound
+	}
+	cp := *e
+	f.entries[e.ID] = &cp
+	return nil
+}
+
+func (f *FakeModelCfgRepo) DeleteUserService(_ context.Context, id, ownerID int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnServiceDelete != nil {
+		return f.ErrOnServiceDelete
+	}
+	s, ok := f.services[id]
+	if !ok || s.OwnerUserID == nil || *s.OwnerUserID != ownerID {
+		return repo.ErrNotFound
+	}
+	delete(f.services, id)
+	for eid, e := range f.entries {
+		if e.ServiceID == id {
+			delete(f.entries, eid)
+		}
+	}
+	return nil
 }
 
 func (f *FakeModelCfgRepo) DeleteService(_ context.Context, id int64) error {
@@ -135,11 +278,15 @@ func (f *FakeModelCfgRepo) CountEntriesByService(_ context.Context, serviceID in
 	return n, nil
 }
 
-// CountDefaultEntries 该服务下 is_default=true 的条目数（与真实现同口径）。
+// CountDefaultEntries 该平台服务下 is_default=true 的条目数（与真实现同口径）。
 func (f *FakeModelCfgRepo) CountDefaultEntries(_ context.Context, serviceID int64) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var n int64
+	svc := f.services[serviceID]
+	if svc == nil || svc.OwnerUserID != nil {
+		return 0, nil
+	}
 	for _, e := range f.entries {
 		if e.ServiceID == serviceID && e.IsDefault {
 			n++
@@ -211,6 +358,9 @@ func (f *FakeModelCfgRepo) ListEntries(_ context.Context, serviceID int64, purpo
 			continue
 		}
 		svc := f.services[e.ServiceID]
+		if svc != nil && svc.OwnerUserID != nil {
+			continue // 平台条目列表不含私有模型条目（P2-4）
+		}
 		svcName, enabled := "", false
 		if svc != nil {
 			svcName, enabled = svc.Name, svc.Enabled
@@ -251,8 +401,8 @@ func (f *FakeModelCfgRepo) GetDefaultEntry(_ context.Context, purpose int16) (*m
 	for _, e := range f.entries {
 		if e.Purpose == purpose && e.IsDefault {
 			svc := f.services[e.ServiceID]
-			if svc == nil || !svc.Enabled {
-				continue // 停用服务不作为默认（与 SQL 行为一致）
+			if svc == nil || !svc.Enabled || svc.OwnerUserID != nil {
+				continue // 停用服务或用户私有服务不作为平台默认（与 SQL 行为一致）
 			}
 			cpE := *e
 			cpS := *svc
@@ -362,11 +512,16 @@ func (f *FakeModelCfgRepo) SetDefaultEntry(_ context.Context, purpose int16, ent
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.entries[entryID]
-	if !ok {
+	if !ok || e.Purpose != purpose {
 		return repo.ErrNotFound
 	}
+	svc := f.services[e.ServiceID]
+	if svc == nil || svc.OwnerUserID != nil {
+		return repo.ErrNotFound // 私有条目不能成为全局默认（P2-4）
+	}
 	for _, other := range f.entries {
-		if other.Purpose == purpose {
+		otherSvc := f.services[other.ServiceID]
+		if other.Purpose == purpose && otherSvc != nil && otherSvc.OwnerUserID == nil {
 			other.IsDefault = false
 		}
 	}

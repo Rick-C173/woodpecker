@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"woodpecker/internal/domain"
 	"woodpecker/internal/model"
@@ -66,8 +67,13 @@ func (p *Pipeline) fetch(ctx context.Context, d *model.Document, _ *model.Ingest
 		}
 		name := title
 		if name == "" {
-			name = *d.SourceURL
+			name = rag.URLDisplayName(*d.SourceURL)
+		} else {
+			name = strings.Join(strings.Fields(name), " ")
 		}
+		// document_files.path 上限 VARCHAR(1000)：网页 <title> 或回退 URL 都可能超长，
+		// 统一截断并附哈希后缀避免超长写库失败（PG 22001）及不同长标题相互覆盖。
+		name = rag.TruncateWithHash(name, 200)
 		res := &rag.FetchResult{}
 		if rag.IsExcluded(name, ignore, excl) {
 			res.Excluded = append(res.Excluded, name)

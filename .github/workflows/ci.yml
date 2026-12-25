@@ -4,8 +4,25 @@ on:
   push:
     branches: [main]
   pull_request:
+  # P2-18：允许 release.yml 以同一套测试/lint 门禁作为发布前置条件。
+  workflow_call:
 
 jobs:
+  # P2-17：工作流文件自身的静态检查（actionlint 能拦截 job env 引用 runner.temp 这类解析期错误，
+  # 防止 e2e.yml 曾经出现过的「0 秒失败、从未执行过任何 job」静默失效）。
+  workflow-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install actionlint v1.7.7 (pinned SHA-256)
+        run: |
+          curl -fsSLo actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          sudo install -m 0755 actionlint /usr/local/bin/actionlint
+      - name: Run actionlint
+        run: actionlint -color
+
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -65,6 +82,17 @@ jobs:
       - run: go test -tags=integration -p 1 -count=1 ./...
         env:
           TEST_DSN: postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_test?sslmode=disable
+
+  # P3-10：高并发共享状态包（SSE 心跳、续写/生成心跳、摄取心跳、进度 Hub、内存限流桶）的竞态检测。
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go test -race
+        run: go test -race -count=1 ./internal/service ./internal/worker ./internal/middleware ./internal/mcpserver
 
   # 前端：类型检查 + ESLint + 单测 + 生产构建
   web:

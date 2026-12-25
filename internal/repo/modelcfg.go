@@ -89,6 +89,7 @@ func (r *ModelCfgRepo) ListServices(ctx context.Context) ([]ModelServiceRow, err
 SELECT s.id, s.name, s.base_url, s.enabled, s.created_at, s.updated_at,
        (SELECT COUNT(*) FROM model_entries e WHERE e.service_id = s.id) AS entry_count
 FROM model_services s
+WHERE s.owner_user_id IS NULL
 ORDER BY s.id ASC`
 	var rows []ModelServiceRow
 	err := r.dbx(ctx).Raw(q).Scan(&rows).Error
@@ -111,8 +112,128 @@ func (r *ModelCfgRepo) CountEntriesByService(ctx context.Context, serviceID int6
 func (r *ModelCfgRepo) CountDefaultEntries(ctx context.Context, serviceID int64) (int64, error) {
 	var n int64
 	err := r.dbx(ctx).Model(&model.ModelEntry{}).
-		Where("service_id = ? AND is_default = TRUE", serviceID).Count(&n).Error
+		Where("service_id = ? AND is_default = TRUE", serviceID).
+		Where("EXISTS (SELECT 1 FROM model_services s WHERE s.id = model_entries.service_id AND s.owner_user_id IS NULL)").
+		Count(&n).Error
 	return n, err
+}
+
+// ---- 平台级显式归属方法（P2-4）：所有 SQL 显式限定 owner_user_id IS NULL，绝不触达用户私有模型 ----
+
+// GetPlatformServiceByID 仅返回平台服务；私有服务一律按 ErrNotFound 处理。
+func (r *ModelCfgRepo) GetPlatformServiceByID(ctx context.Context, id int64) (*model.ModelService, error) {
+	var s model.ModelService
+	if err := r.dbx(ctx).Where("id = ? AND owner_user_id IS NULL", id).First(&s).Error; err != nil {
+		if isNoRows(err) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *ModelCfgRepo) SavePlatformService(ctx context.Context, s *model.ModelService) error {
+	res := r.dbx(ctx).Model(&model.ModelService{}).
+		Where("id = ? AND owner_user_id IS NULL", s.ID).
+		Updates(map[string]any{
+			"name": s.Name, "base_url": s.BaseURL, "api_key_enc": s.APIKeyEnc,
+			"enabled": s.Enabled, "updated_at": s.UpdatedAt,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *ModelCfgRepo) DeletePlatformService(ctx context.Context, id int64) error {
+	res := r.dbx(ctx).Where("id = ? AND owner_user_id IS NULL", id).Delete(&model.ModelService{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *ModelCfgRepo) SavePlatformEntry(ctx context.Context, e *model.ModelEntry) error {
+	res := r.dbx(ctx).Model(&model.ModelEntry{}).
+		Where("id = ?", e.ID).
+		Where("EXISTS (SELECT 1 FROM model_services s WHERE s.id = model_entries.service_id AND s.owner_user_id IS NULL)").
+		Updates(map[string]any{
+			"purpose": e.Purpose, "model_name": e.ModelName, "params": e.Params,
+			"is_default": e.IsDefault, "updated_at": e.UpdatedAt,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *ModelCfgRepo) DeletePlatformEntry(ctx context.Context, id int64) error {
+	res := r.dbx(ctx).Where("id = ?", id).
+		Where("EXISTS (SELECT 1 FROM model_services s WHERE s.id = model_entries.service_id AND s.owner_user_id IS NULL)").
+		Delete(&model.ModelEntry{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---- 用户私有模型显式归属方法（P2-4）：严格按 owner_user_id = ? 限定 ----
+
+func (r *ModelCfgRepo) SaveUserService(ctx context.Context, s *model.ModelService) error {
+	if s.OwnerUserID == nil {
+		return ErrNotFound
+	}
+	res := r.dbx(ctx).Model(&model.ModelService{}).
+		Where("id = ? AND owner_user_id = ?", s.ID, *s.OwnerUserID).
+		Updates(map[string]any{
+			"name": s.Name, "base_url": s.BaseURL, "api_key_enc": s.APIKeyEnc, "updated_at": s.UpdatedAt,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *ModelCfgRepo) SaveUserEntry(ctx context.Context, e *model.ModelEntry, ownerID int64) error {
+	res := r.dbx(ctx).Model(&model.ModelEntry{}).
+		Where("id = ?", e.ID).
+		Where("EXISTS (SELECT 1 FROM model_services s WHERE s.id = model_entries.service_id AND s.owner_user_id = ?)", ownerID).
+		Updates(map[string]any{
+			"model_name": e.ModelName, "params": e.Params, "updated_at": e.UpdatedAt,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *ModelCfgRepo) DeleteUserService(ctx context.Context, id, ownerID int64) error {
+	res := r.dbx(ctx).Where("id = ? AND owner_user_id = ?", id, ownerID).Delete(&model.ModelService{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *ModelCfgRepo) CreateEntry(ctx context.Context, e *model.ModelEntry) error {
@@ -140,7 +261,8 @@ SELECT e.id, e.service_id, s.name AS service_name, e.purpose, e.model_name, e.pa
        e.is_default, s.enabled, e.created_at, e.updated_at
 FROM model_entries e
 JOIN model_services s ON s.id = e.service_id
-WHERE (? = 0 OR e.service_id = ?) AND (? = 0 OR e.purpose = ?)
+WHERE s.owner_user_id IS NULL
+  AND (? = 0 OR e.service_id = ?) AND (? = 0 OR e.purpose = ?)
 ORDER BY e.purpose ASC, e.id ASC`
 	var rows []ModelEntryRow
 	err := r.dbx(ctx).Raw(q, serviceID, serviceID, purpose, purpose).Scan(&rows).Error
@@ -155,7 +277,7 @@ func (r *ModelCfgRepo) DeleteEntry(ctx context.Context, id int64) error {
 func (r *ModelCfgRepo) GetDefaultEntry(ctx context.Context, purpose int16) (*model.ModelEntry, *model.ModelService, error) {
 	var e model.ModelEntry
 	err := r.dbx(ctx).
-		Joins("JOIN model_services s ON s.id = model_entries.service_id AND s.enabled = TRUE").
+		Joins("JOIN model_services s ON s.id = model_entries.service_id AND s.enabled = TRUE AND s.owner_user_id IS NULL").
 		Where("model_entries.purpose = ? AND model_entries.is_default = TRUE", purpose).
 		First(&e).Error
 	if err != nil {
@@ -218,16 +340,35 @@ func (r *ModelCfgRepo) CountServicesByOwner(ctx context.Context, userID int64) (
 	return n, err
 }
 
-// SetDefaultEntry 事务内切换默认：先清旧默认再设新默认（部分唯一索引保证每用途唯一）。
+// SetDefaultEntry 事务内切换平台默认：目标必须是属于平台服务（owner_user_id IS NULL）的对应用途条目，
+// 私有条目即使传入 ID 也会被拒绝（P2-4）。清旧默认也只作用于平台条目。
 func (r *ModelCfgRepo) SetDefaultEntry(ctx context.Context, purpose int16, entryID int64) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var cnt int64
+		if err := tx.Model(&model.ModelEntry{}).
+			Where("model_entries.id = ? AND model_entries.purpose = ?", entryID, purpose).
+			Joins("JOIN model_services s ON s.id = model_entries.service_id AND s.owner_user_id IS NULL").
+			Count(&cnt).Error; err != nil {
+			return err
+		}
+		if cnt == 0 {
+			return ErrNotFound
+		}
 		if err := tx.Model(&model.ModelEntry{}).
 			Where("purpose = ? AND is_default = TRUE", purpose).
+			Where("EXISTS (SELECT 1 FROM model_services s WHERE s.id = model_entries.service_id AND s.owner_user_id IS NULL)").
 			Update("is_default", false).Error; err != nil {
 			return err
 		}
-		return tx.Model(&model.ModelEntry{}).
-			Where("id = ?", entryID).
-			Update("is_default", true).Error
+		res := tx.Model(&model.ModelEntry{}).
+			Where("id = ? AND purpose = ?", entryID, purpose).
+			Update("is_default", true)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
 	})
 }

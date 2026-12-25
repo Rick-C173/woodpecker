@@ -116,7 +116,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 		httpx.Fail(c, httpx.CodeValidation, "原密码与新密码不能为空")
 		return
 	}
-	res, err := h.svc.ChangePassword(c.Request.Context(), middleware.UserID(c), req.OldPassword, req.NewPassword)
+	res, err := h.svc.ChangePassword(c.Request.Context(), middleware.UserID(c), req.OldPassword, req.NewPassword, c.ClientIP())
 	if err != nil {
 		httpx.FailServiceError(c, err)
 		return

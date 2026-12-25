@@ -160,32 +160,35 @@ func (s *UserAdminService) SetStatus(ctx context.Context, actorID, targetID int6
 		if targetID == actorID {
 			return NewServiceError(CodeUserSelfDisable, "不能禁用自己")
 		}
-		// 只对「当前可用」的管理员做最后一名保护；重复禁用已禁用用户是幂等操作。
+		// 只对「当前可用」的管理员做最后一名保护；检查与写入在 SaveWithAdminGuard 单事务内原子完成（P3-1），
+		// 两个管理员并发互禁/互降时后提交者必被 USER_003 拦截。
+		var guardRole int16
 		if target.IsAdmin && target.Status == model.UserStatusActive {
-			role := target.EffectiveAdminRole()
-			admins, err := s.users.CountActiveByRole(ctx, role)
-			if err != nil {
-				return err
-			}
-			if admins <= 1 {
+			guardRole = target.EffectiveAdminRole()
+		}
+		cols := map[string]any{
+			"status":        model.UserStatusDisabled,
+			"token_version": target.TokenVersion + 1, // 立即失效其全部 token
+			"updated_at":    s.now(),
+		}
+		ok, err := s.users.SaveWithAdminGuard(ctx, targetID, cols, guardRole)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			if guardRole > 0 {
 				return NewServiceError(CodeUserLastAdmin, "最后一个管理员不可被禁用")
 			}
-		}
-		target.Status = model.UserStatusDisabled
-		target.TokenVersion++ // 立即失效其全部 token
-		target.UpdatedAt = s.now()
-		if err := s.users.Save(ctx, target); err != nil {
-			return err
+			return NewServiceError(CodeNotFound, "用户不存在")
 		}
 		s.audit.Record(ctx, &actorID, "user.disable", "user", &targetID,
 			map[string]any{"username": target.Username}, ip)
 		return nil
 	}
-	target.Status = model.UserStatusActive
-	target.FailedAttempts = 0
-	target.LockedUntil = nil
-	target.UpdatedAt = s.now()
-	if err := s.users.Save(ctx, target); err != nil {
+	cols := map[string]any{
+		"status": model.UserStatusActive, "failed_attempts": 0, "locked_until": nil, "updated_at": s.now(),
+	}
+	if _, err := s.users.SaveWithAdminGuard(ctx, targetID, cols, 0); err != nil {
 		return err
 	}
 	s.audit.Record(ctx, &actorID, "user.enable", "user", &targetID,
@@ -204,40 +207,45 @@ func (s *UserAdminService) SetAdmin(ctx context.Context, actorID, targetID int64
 	if err := s.ensureCanManage(ctx, actorID, targetID); err != nil {
 		return err
 	}
+	var guardRole int16
 	if !makeAdmin && target.IsAdmin {
-		role := target.EffectiveAdminRole()
-		admins, err := s.users.CountActiveByRole(ctx, role)
-		if err != nil {
-			return err
-		}
-		if admins <= 1 {
-			return NewServiceError(CodeUserLastAdmin, "最后一个管理员不可被降级")
-		}
+		guardRole = target.EffectiveAdminRole()
 	}
+	role := model.UserRoleUser
 	if makeAdmin {
-		target.AdminRole = model.UserRoleTenantAdmin
-	} else {
-		target.AdminRole = model.UserRoleUser
+		role = model.UserRoleTenantAdmin
 	}
-	target.IsAdmin = makeAdmin
-	// 权限变化即失效旧 token：middleware 的 adm 取自 JWT claim，
-	// 不 bump 版本号会让「已撤权管理员」在 JWT 有效期内继续越权（要求立即生效）。
-	// 设/撤两个方向都 bump：与 SetStatus/ResetPassword 保持一致的失效模型。
-	target.TokenVersion++
-	target.UpdatedAt = s.now()
-	if err := s.users.Save(ctx, target); err != nil {
+	// 权限变化即失效旧 token：middleware 的 adm 取自 JWT claim，设/撤两个方向都 bump。
+	cols := map[string]any{
+		"admin_role":    role,
+		"is_admin":      makeAdmin,
+		"token_version": target.TokenVersion + 1,
+		"updated_at":    s.now(),
+	}
+	ok, err := s.users.SaveWithAdminGuard(ctx, targetID, cols, guardRole)
+	if err != nil {
 		return err
 	}
+	if !ok {
+		if guardRole > 0 {
+			return NewServiceError(CodeUserLastAdmin, "最后一个管理员不可被降级")
+		}
+		return NewServiceError(CodeNotFound, "用户不存在")
+	}
 	s.audit.Record(ctx, &actorID, "user.set_admin", "user", &targetID,
-		map[string]any{"username": target.Username, "role": target.AdminRole}, ip)
+		map[string]any{"username": target.Username, "role": role}, ip)
 	return nil
 }
 
 // ResetPassword 重置密码：生成新初始密码，下次登录强制修改，并踢出全部会话。
+// P2-5：OIDC 账号不持有本地密码登录资格，拒绝为其重置本地密码以绕过 IdP 认证。
 func (s *UserAdminService) ResetPassword(ctx context.Context, actorID, targetID int64, ip string) (string, error) {
 	target, err := s.users.GetByID(ctx, targetID)
 	if err != nil {
 		return "", NewServiceError(CodeNotFound, "用户不存在")
+	}
+	if target.AuthSource == model.AuthSourceOIDC {
+		return "", NewServiceError(CodeValidation, "企业单点登录（OIDC）账号不支持重置本地密码，请通过 SSO 登录或联系 IdP 管理员")
 	}
 	if err := s.ensureCanManage(ctx, actorID, targetID); err != nil {
 		return "", err

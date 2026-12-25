@@ -33,6 +33,8 @@ type FakeUserRepo struct {
 	ErrOnKBCount          error // 注入 CountKBMemberships 错误
 	ErrOnUpdateLoginState error // 注入 UpdateLoginState 错误
 	ErrOnUpdatePassword   error // 注入 UpdatePassword 错误
+	// AcceptInviteHook 原子接受邀请回调（CreateUserWithInvite 用；由测试装配 fakeInviteRepo 注入）。
+	AcceptInviteHook func(inviteID, userID int64) bool
 }
 
 func NewFakeUsers() *FakeUserRepo {
@@ -244,6 +246,88 @@ func (f *FakeUserRepo) Save(_ context.Context, u *model.User) error {
 	cp := *u
 	f.byName[u.Username] = &cp
 	return nil
+}
+
+// SaveWithAdminGuard 与 repo 同口径：guardRole > 0 时校验该角色活跃管理员 >1 后原子应用列更新。
+func (f *FakeUserRepo) SaveWithAdminGuard(_ context.Context, userID int64, cols map[string]any, guardRole int16) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnSave != nil {
+		return false, f.ErrOnSave
+	}
+	var target *model.User
+	var activeCount int
+	for _, u := range f.byName {
+		if u.ID == userID {
+			target = u
+		}
+		if guardRole > 0 && u.Status == model.UserStatusActive {
+			role := u.EffectiveAdminRole()
+			legacySys := guardRole == model.UserRoleSysAdmin && u.AdminRole == 0 && u.IsAdmin
+			if role == guardRole || legacySys {
+				activeCount++
+			}
+		}
+	}
+	if target == nil {
+		return false, nil
+	}
+	if guardRole > 0 && activeCount <= 1 {
+		return false, nil
+	}
+	for k, v := range cols {
+		switch k {
+		case "status":
+			target.Status = v.(int16)
+		case "token_version":
+			target.TokenVersion = v.(int)
+		case "is_admin":
+			target.IsAdmin = v.(bool)
+		case "admin_role":
+			target.AdminRole = v.(int16)
+		case "failed_attempts":
+			target.FailedAttempts = v.(int)
+		case "locked_until":
+			if v == nil {
+				target.LockedUntil = nil
+			} else {
+				target.LockedUntil = v.(*time.Time)
+			}
+		case "updated_at":
+			target.UpdatedAt = v.(time.Time)
+		}
+	}
+	return true, nil
+}
+
+// CreateUserWithInvite 内存原子实现：先查重用户，再条件占用邀请，全部成功才落用户。
+func (f *FakeUserRepo) CreateUserWithInvite(_ context.Context, u *model.User, inviteID int64, _ time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnCreate != nil {
+		return false, f.ErrOnCreate
+	}
+	if _, ok := f.byName[u.Username]; ok {
+		return false, &repo.UniqueConflictError{Constraint: repo.UniqueUsername}
+	}
+	for _, ex := range f.byName {
+		if u.Email != nil && ex.Email != nil && strings.EqualFold(*ex.Email, *u.Email) {
+			return false, &repo.UniqueConflictError{Constraint: repo.UniqueEmail}
+		}
+		if u.Phone != nil && ex.Phone != nil && *ex.Phone == *u.Phone {
+			return false, &repo.UniqueConflictError{Constraint: repo.UniquePhone}
+		}
+	}
+	if f.AcceptInviteHook != nil {
+		if ok := f.AcceptInviteHook(inviteID, f.nextID); !ok {
+			return false, nil
+		}
+	}
+	u.ID = f.nextID
+	f.nextID++
+	cp := *u
+	f.byName[u.Username] = &cp
+	return true, nil
 }
 
 func (f *FakeUserRepo) CountKBMemberships(_ context.Context, userID int64) (int64, error) {

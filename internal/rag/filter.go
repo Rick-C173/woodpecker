@@ -59,13 +59,17 @@ func DefaultExcludeRules() []string {
 	return append([]string(nil), defaultExcludeRules...)
 }
 
-// IsExcluded 判断相对路径是否命中排除规则：
-// - 形如 secrets/ 的目录规则匹配该路径的任意层目录；
-// - 其余 glob 与完整路径及文件名匹配（.env* 这类点前缀规则只命中文件名）；
-// - 文档自身 ignore_rules（用户配置）与 清单取并集。
+// IsExcluded 判断相对路径是否命中排除规则（类 gitignore 语义）：
+//   - 形如 secrets/ 的目录规则匹配该路径的任意层目录；
+//   - 不含 / 的模式匹配任意层文件名（.env* 命中 a/b/.env）；
+//   - 含 / 的模式从路径任意层级起始匹配，* 不跨 /、** 可跨任意目录层级：
+//     docs/*.md 命中 docs/a.md 与 src/docs/a.md，但不命中 docs/sub/a.md；
+//     docs/**/*.md 同时命中 docs/a.md、docs/sub/a.md 与 src/docs/sub/a.md；
+//   - 命中父目录规则时其下所有内容一并排除。
 func IsExcluded(relPath string, userRules []string, exclusion ExclusionRules) bool {
 	relPath = strings.ReplaceAll(relPath, "\\", "/")
 	relPath = strings.TrimPrefix(relPath, "./")
+	relPath = strings.TrimSuffix(relPath, "/")
 	if relPath == "" {
 		return false
 	}
@@ -78,7 +82,11 @@ func IsExcluded(relPath string, userRules []string, exclusion ExclusionRules) bo
 		// 目录规则（以 / 结尾）：匹配任意层目录
 		if strings.HasSuffix(pat, "/") {
 			dir := strings.TrimSuffix(pat, "/")
-			if matchSegment(relPath, dir) {
+			if strings.Contains(dir, "/") {
+				if matchPathRule(relPath, dir) {
+					return true
+				}
+			} else if matchSegment(relPath, dir) {
 				return true
 			}
 			continue
@@ -90,10 +98,35 @@ func IsExcluded(relPath string, userRules []string, exclusion ExclusionRules) bo
 	return false
 }
 
-// matchGlob 含 / 的模式与完整路径匹配，否则与任意后缀段匹配（含文件名）。
+// matchPathRule 含 / 的规则：匹配完整路径、任意祖先目录（父目录排除即整目录排除），
+// 或路径后缀起点（使 docs/*.md 这类不带前导 / 的规则对 src/docs/a.md 同样生效）。
+func matchPathRule(relPath, pattern string) bool {
+	pattern = strings.TrimPrefix(pattern, "/")
+	if pattern == "" {
+		return false
+	}
+	for i := 0; i < len(relPath); i++ {
+		if i != 0 && relPath[i-1] != '/' {
+			continue
+		}
+		// 每个路径段起点（含 0 与 '/' 之后）：匹配该子串本身或其祖先目录前缀
+		sub := relPath[i:]
+		if globMatch(sub, pattern) {
+			return true
+		}
+		for k := 0; k < len(sub); k++ {
+			if sub[k] == '/' && globMatch(sub[:k], pattern) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// matchGlob 不含 / 的模式与任意层级段匹配；含 / 的模式按路径段规则匹配。
 func matchGlob(s, pattern string) bool {
 	if strings.Contains(pattern, "/") {
-		return globMatch(s, pattern)
+		return matchPathRule(s, pattern)
 	}
 	// 任意目录层下的文件名匹配：a/b.env 命中 .env*
 	for i := 0; i < len(s); i++ {
@@ -114,29 +147,63 @@ func matchSegment(relPath, dir string) bool {
 	return false
 }
 
-// globMatch 递归实现 * 与 ? 通配（路径分隔符不特殊处理）。
+// globMatch 路径感知通配：* 与 ? 不跨 /；** 跨任意层级（**\/ 可匹配零层目录）。
 func globMatch(s, pattern string) bool {
-	// 迭代实现，避免 recursion（gocritic 风格）；指针法匹配
-	si, pi := 0, 0
-	starS, starP := -1, -1
-	for si < len(s) {
-		switch {
-		case pi < len(pattern) && (pattern[pi] == '?' || pattern[pi] == s[si]):
-			si++
-			pi++
-		case pi < len(pattern) && pattern[pi] == '*':
-			starS, starP = si, pi
-			pi++
-		case starP >= 0:
-			starS++
-			si = starS
-			pi = starP + 1
-		default:
-			return false
+	type state struct{ si, pi int }
+	memo := make(map[state]bool, 64)
+	var match func(si, pi int) bool
+	match = func(si, pi int) bool {
+		// 末尾 /** 表示目录及其全部内容：目录本身也视为命中（遍历时可整目录跳过）。
+		if pi+3 == len(pattern) && pattern[pi:] == "/**" && si == len(s) {
+			return true
 		}
+		key := state{si, pi}
+		if v, ok := memo[key]; ok {
+			return v
+		}
+		res := false
+		switch {
+		case pi == len(pattern):
+			res = si == len(s)
+		case pattern[pi] == '*':
+			j := pi
+			for j < len(pattern) && pattern[j] == '*' {
+				j++
+			}
+			if j-pi >= 2 {
+				// **：跨目录分隔符
+				if j < len(pattern) && pattern[j] == '/' {
+					// **/ 匹配零层目录，或直接吞掉 s 的下一段后继续匹配
+					res = match(si, j+1)
+					for k := si; !res && k < len(s); k++ {
+						if s[k] == '/' {
+							res = match(k+1, pi)
+						}
+					}
+				} else if j == len(pattern) {
+					res = true
+				} else {
+					for k := si; !res && k <= len(s); k++ {
+						res = match(k, j)
+					}
+				}
+			} else {
+				// 单个 *：只匹配当前路径段内的字符
+				end := si
+				for end < len(s) && s[end] != '/' {
+					end++
+				}
+				for k := si; !res && k <= end; k++ {
+					res = match(k, pi+1)
+				}
+			}
+		case pattern[pi] == '?':
+			res = si < len(s) && s[si] != '/' && match(si+1, pi+1)
+		default:
+			res = si < len(s) && pattern[pi] == s[si] && match(si+1, pi+1)
+		}
+		memo[key] = res
+		return res
 	}
-	for pi < len(pattern) && pattern[pi] == '*' {
-		pi++
-	}
-	return pi == len(pattern)
+	return match(0, 0)
 }

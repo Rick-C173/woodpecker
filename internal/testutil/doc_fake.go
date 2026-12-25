@@ -555,6 +555,10 @@ func applyTaskUpdates(t *model.IngestTask, updates map[string]any) {
 		ts := v
 		t.FinishedAt = &ts
 	}
+	if v, ok := updates["queued_at"].(time.Time); ok {
+		ts := v
+		t.QueuedAt = &ts
+	}
 }
 
 // applyDocUpdates 应用文档字段更新（与 repo 的 map Updates 同口径，nil 表示清空）。
@@ -668,6 +672,35 @@ func (f *FakeDocRepo) CreateTask(_ context.Context, t *model.IngestTask) error {
 	t.CreatedAt = time.Now()
 	cp := *t
 	f.tasks[t.ID] = &cp
+	return nil
+}
+
+// CreateTaskAndResetDoc 模拟同事务建任务 + 局部更新文档状态列：任一步失败全部回滚，不留孤儿任务。
+func (f *FakeDocRepo) CreateTaskAndResetDoc(_ context.Context, t *model.IngestTask, docUpdates map[string]any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ErrOnCreateTask != nil {
+		return f.ErrOnCreateTask
+	}
+	if f.ErrOnSaveDoc != nil {
+		return f.ErrOnSaveDoc
+	}
+	d, ok := f.docs[t.DocumentID]
+	if !ok {
+		return repo.ErrNotFound
+	}
+	for _, ex := range f.tasks {
+		if ex.DocumentID == t.DocumentID &&
+			(ex.Status == model.TaskStatusQueued || ex.Status == model.TaskStatusRunning) {
+			return repo.ErrTaskRunning
+		}
+	}
+	t.ID = f.nextTaskID
+	f.nextTaskID++
+	t.CreatedAt = time.Now()
+	cp := *t
+	f.tasks[t.ID] = &cp
+	applyDocUpdates(d, docUpdates)
 	return nil
 }
 
@@ -802,6 +835,7 @@ func (f *FakeDocRepo) ListTaskHistory(_ context.Context, documentID int64, limit
 // - worker_id = workerID 的运行中任务：本实例上次运行留下的残留，立即回收；
 // - 心跳（缺失时回落 started_at / created_at）超过 timeoutMinutes 的运行中任务：跨实例僵尸；
 // - 排队中（status=1）的任务**无论归属如何**都不动——交给 asynq 重投，否则会造成库/队列不一致。
+// - 任务与对应文档在同一临界区内原子置失败（P2-12）。
 //
 // 返回任务数与被波及文档 ID。
 func (f *FakeDocRepo) FailZombieTasks(_ context.Context, workerID string, timeoutMinutes int) (int64, []int64, error) {
@@ -837,11 +871,12 @@ func (f *FakeDocRepo) FailZombieTasks(_ context.Context, workerID string, timeou
 			docIDs = append(docIDs, t.DocumentID)
 		}
 	}
+	f.failDocsLocked(docIDs, msg, now)
 	return n, docIDs, nil
 }
 
 // FailStaleTasks 周期性僵尸回收，与 repo 实现同口径：**只看心跳时间，不带归属条件**
-// （带归属会杀掉本实例正在处理的任务）。
+// （带归属会杀掉本实例正在处理的任务）；文档在同一临界区内一并置失败。
 func (f *FakeDocRepo) FailStaleTasks(_ context.Context, timeoutMinutes int) (int64, []int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -870,7 +905,33 @@ func (f *FakeDocRepo) FailStaleTasks(_ context.Context, timeoutMinutes int) (int
 			docIDs = append(docIDs, t.DocumentID)
 		}
 	}
+	f.failDocsLocked(docIDs, msg, now)
 	return n, docIDs, nil
+}
+
+// failDocsLocked 调用方须已持有 f.mu：把无其它活跃任务的 pending/processing 文档置失败。
+func (f *FakeDocRepo) failDocsLocked(docIDs []int64, reason string, now time.Time) {
+	for _, id := range docIDs {
+		d, ok := f.docs[id]
+		if !ok || (d.Status != model.DocStatusPending && d.Status != model.DocStatusProcessing) {
+			continue
+		}
+		hasActive := false
+		for _, other := range f.tasks {
+			if other.DocumentID == id && (other.Status == model.TaskStatusQueued || other.Status == model.TaskStatusRunning) {
+				hasActive = true
+				break
+			}
+		}
+		if hasActive {
+			continue
+		}
+		d.Status = model.DocStatusFailed
+		d.Stage = nil
+		msg := reason
+		d.Error = &msg
+		d.UpdatedAt = now
+	}
 }
 
 // FailStaleQueuedTasks 与 repo 同口径：queued_at/created_at 早于 cutoff 的任务置失败，
@@ -968,7 +1029,7 @@ func (f *FakeDocRepo) BackdateTask(taskID int64, ago time.Duration) {
 	}
 }
 
-// FailProcessingDocs 只把给定文档中仍是处理中的置失败（不做全库 UPDATE）。
+// FailProcessingDocs 只把给定文档中仍处 pending/processing 且无其它活跃任务的置失败（幂等兜底）。
 func (f *FakeDocRepo) FailProcessingDocs(_ context.Context, docIDs []int64) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -977,12 +1038,23 @@ func (f *FakeDocRepo) FailProcessingDocs(_ context.Context, docIDs []int64) (int
 	msg := zombieErr
 	for _, id := range docIDs {
 		d, ok := f.docs[id]
-		if !ok || d.Status != model.DocStatusProcessing {
+		if !ok || (d.Status != model.DocStatusProcessing && d.Status != model.DocStatusPending) {
+			continue
+		}
+		hasActive := false
+		for _, other := range f.tasks {
+			if other.DocumentID == id && (other.Status == model.TaskStatusQueued || other.Status == model.TaskStatusRunning) {
+				hasActive = true
+				break
+			}
+		}
+		if hasActive {
 			continue
 		}
 		d.Status = model.DocStatusFailed
 		d.Stage = nil
-		d.Error = &msg
+		m := msg
+		d.Error = &m
 		d.UpdatedAt = now
 		f.docs[id] = d
 		n++

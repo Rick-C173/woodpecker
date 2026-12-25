@@ -105,6 +105,9 @@ type Config struct {
 	// X-Forwarded-For / X-Real-IP 才被采信为客户端 IP，其余请求取 TCP 对端地址。
 	// 空=不信任任何代理；反代部署必须配置，否则按 IP 的限流与审计 IP 都取到代理地址。
 	TrustedProxies string
+	// CookieSecure 强制为认证类 Cookie（如 OIDC oidc_flow）设置 Secure 属性（COOKIE_SECURE=true）。
+	// 默认 false=自动判定：直连 TLS 或可信代理传来的 X-Forwarded-Proto=https 时启用 Secure（P2-3）。
+	CookieSecure bool
 
 	// 密码策略
 	PasswordMinLen        int // 密码最小长度
@@ -288,6 +291,7 @@ func Load() *Config {
 		RateLimitBackend:      envStr("RATE_LIMIT_BACKEND", "memory"),
 		MetricsAllowCIDRs:     envStr("METRICS_ALLOW_CIDRS", defaultMetricsAllowCIDRs(env)),
 		TrustedProxies:        envStr("TRUSTED_PROXIES", ""),
+		CookieSecure:          envBool("COOKIE_SECURE", false),
 
 		PasswordMinLen:        envInt("PASSWORD_MIN_LEN", 8),
 		PasswordLockThreshold: envInt("PASSWORD_LOCK_THRESHOLD", 5),

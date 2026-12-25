@@ -43,11 +43,19 @@ func (p *OpenAIProvider) client(cfg ResolvedConfig) *openai.Client {
 	return openai.NewClientWithConfig(cc)
 }
 
+// maxModelRedirects 用户自带模型请求允许的最大重定向次数。
+const maxModelRedirects = 5
+
 // httpClient 构造 HTTP 客户端；用户自带模型在 DialContext 中对解析后的 IP 做私网拦截，
-// 防止保存时 DNS 校验后发生 rebinding。管理员自有模型不受限（允许内网部署）。
+// 防止保存时 DNS 校验后发生 rebinding，并禁用环境代理与限制重定向（P2-2）。
+// 管理员自有模型不受限（允许内网部署）。
 func (p *OpenAIProvider) httpClient(cfg ResolvedConfig, timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	httpClient := &http.Client{Transport: transport}
 	if cfg.PublicEgressOnly {
+		// 关键：必须禁掉 ProxyFromEnvironment。经 HTTP_PROXY 连接时 DialContext 收到的是代理 IP，
+		// 真实目标由代理去解析连接，BlockedIP 与 DNS rebinding 防线会被整体绕过（与 netguard 一致）。
+		transport.Proxy = nil
 		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
@@ -57,6 +65,9 @@ func (p *OpenAIProvider) httpClient(cfg ResolvedConfig, timeout time.Duration) *
 			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 			if err != nil {
 				return nil, err
+			}
+			if len(addrs) == 0 {
+				return nil, fmt.Errorf("用户模型地址无可用 IP")
 			}
 			for _, a := range addrs {
 				if netguard.BlockedIP(a.IP) {
@@ -76,12 +87,40 @@ func (p *OpenAIProvider) httpClient(cfg ResolvedConfig, timeout time.Duration) *
 			}
 			return nil, lastErr
 		}
+		httpClient.CheckRedirect = checkPublicModelRedirect
 	}
-	httpClient := &http.Client{Transport: transport}
 	if timeout > 0 {
 		httpClient.Timeout = timeout
 	}
 	return httpClient
+}
+
+// checkPublicModelRedirect 用户自带模型的重定向守卫：
+// 限制跳转次数；只允许 http/https；禁止 HTTPS → HTTP 降级；拒绝回环/内网字面量与 .localhost/.local/.internal 主机名。
+// 域名最终连接 IP 仍由 DialContext 逐次解析校验，防跳转后的 DNS rebinding。
+func checkPublicModelRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxModelRedirects {
+		return errors.New("用户模型重定向次数过多")
+	}
+	scheme := strings.ToLower(req.URL.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("用户模型重定向协议不允许：%s", scheme)
+	}
+	if len(via) > 0 && strings.EqualFold(via[len(via)-1].URL.Scheme, "https") && scheme != "https" {
+		return errors.New("用户模型禁止从 HTTPS 降级重定向到 HTTP")
+	}
+	host := strings.ToLower(strings.TrimSpace(req.URL.Hostname()))
+	if host == "" {
+		return errors.New("用户模型重定向目标缺少主机名")
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return fmt.Errorf("用户模型禁止跳转到内网或本机主机名：%s", host)
+	}
+	if ip := net.ParseIP(host); ip != nil && netguard.BlockedIP(ip) {
+		return fmt.Errorf("用户模型禁止跳转到受限 IP：%s", host)
+	}
+	return nil
 }
 
 // streamClient 流式调用专用客户端：**不设** http.Client.Timeout。
@@ -171,6 +210,8 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 		Model:    cfg.ModelName,
 		Messages: messages,
 		Stream:   true,
+		// 请求上游在流末尾回传真实 token usage（OpenAI 兼容协议；不支持的服务端会忽略该字段）。
+		StreamOptions: &openai.StreamOptions{IncludeUsage: true},
 	}
 	if params.Temperature != nil {
 		creq.Temperature = *params.Temperature
@@ -204,19 +245,30 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 				}
 				return
 			}
+			var usage *TokenUsage
+			if resp.Usage != nil && (resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0) {
+				usage = &TokenUsage{PromptTokens: resp.Usage.PromptTokens, CompletionTokens: resp.Usage.CompletionTokens}
+			}
 			if len(resp.Choices) == 0 {
+				if usage != nil {
+					select {
+					case ch <- ChatDelta{Usage: usage}:
+					case <-ctx.Done():
+						return
+					}
+				}
 				continue
 			}
 			delta := resp.Choices[0].Delta.Content
-			if delta == "" {
+			if delta == "" && usage == nil {
 				continue
 			}
-			if !firstSeen {
+			if delta != "" && !firstSeen {
 				metrics.ObserveFirstToken(time.Since(start)) // TTFT（含建连）
 				firstSeen = true
 			}
 			select {
-			case ch <- ChatDelta{Content: delta}:
+			case ch <- ChatDelta{Content: delta, Usage: usage}:
 			case <-ctx.Done():
 				return
 			}
@@ -329,7 +381,7 @@ func (p *OpenAIProvider) Rerank(ctx context.Context, cfg ResolvedConfig, query s
 	httpReq.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	client := p.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: p.Timeout}
+		client = p.httpClient(cfg, p.Timeout)
 	}
 	httpResp, err := client.Do(httpReq)
 	if err != nil {

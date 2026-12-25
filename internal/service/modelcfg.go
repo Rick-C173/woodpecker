@@ -51,27 +51,32 @@ type ChunkEmbeddingStats interface {
 }
 
 // ModelCfgRepo 模型配置存储接口（实现在 internal/repo）。
+// 平台方法全部限定 owner_user_id IS NULL，用户私有方法全部限定 owner_user_id = ?（P2-4）。
 type ModelCfgRepo interface {
 	CreateService(ctx context.Context, s *model.ModelService) error
-	SaveService(ctx context.Context, s *model.ModelService) error
+	GetPlatformServiceByID(ctx context.Context, id int64) (*model.ModelService, error)
+	SavePlatformService(ctx context.Context, s *model.ModelService) error
+	DeletePlatformService(ctx context.Context, id int64) error
 	GetServiceByID(ctx context.Context, id int64) (*model.ModelService, error)
 	ListServices(ctx context.Context) ([]repo.ModelServiceRow, error)
-	DeleteService(ctx context.Context, id int64) error
 	CountEntriesByService(ctx context.Context, serviceID int64) (int64, error)
-	// CountDefaultEntries 该服务下 is_default=true 的条目数（停用前的守门条件）。
+	// CountDefaultEntries 该平台服务下 is_default=true 的条目数（停用前的守门条件）。
 	CountDefaultEntries(ctx context.Context, serviceID int64) (int64, error)
 	CreateEntry(ctx context.Context, e *model.ModelEntry) error
-	SaveEntry(ctx context.Context, e *model.ModelEntry) error
+	SavePlatformEntry(ctx context.Context, e *model.ModelEntry) error
 	GetEntryByID(ctx context.Context, id int64) (*model.ModelEntry, error)
 	ListEntries(ctx context.Context, serviceID int64, purpose int16) ([]repo.ModelEntryRow, error)
-	DeleteEntry(ctx context.Context, id int64) error
+	DeletePlatformEntry(ctx context.Context, id int64) error
 	GetDefaultEntry(ctx context.Context, purpose int16) (*model.ModelEntry, *model.ModelService, error)
 	SetDefaultEntry(ctx context.Context, purpose int16, entryID int64) error
-	// 用户私有对话模型（一期）
+	// 用户私有对话模型（一期）：全部按 owner_user_id 限定
 	ListChatModelRows(ctx context.Context, userID int64) ([]repo.ChatModelRow, error)
 	GetEntryWithService(ctx context.Context, entryID int64) (*model.ModelEntry, *model.ModelService, error)
 	CreateServiceWithEntry(ctx context.Context, s *model.ModelService, e *model.ModelEntry) error
 	CountServicesByOwner(ctx context.Context, userID int64) (int64, error)
+	SaveUserService(ctx context.Context, s *model.ModelService) error
+	SaveUserEntry(ctx context.Context, e *model.ModelEntry, ownerID int64) error
+	DeleteUserService(ctx context.Context, id, ownerID int64) error
 }
 
 // ModelConfigService 模型服务配置。
@@ -217,7 +222,7 @@ func (s *ModelConfigService) CreateService(ctx context.Context, actorID int64, n
 
 // UpdateService 更新/启停：各字段缺省表示不修改；API Key 缺省不修改。
 func (s *ModelConfigService) UpdateService(ctx context.Context, actorID, id int64, name, baseURL, apiKey *string, enabled *bool, ip string) (*ModelServiceItem, error) {
-	svc, err := s.repo.GetServiceByID(ctx, id)
+	svc, err := s.repo.GetPlatformServiceByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
 			return nil, NewServiceError(CodeNotFound, "模型服务不存在")
@@ -264,7 +269,7 @@ func (s *ModelConfigService) UpdateService(ctx context.Context, actorID, id int6
 		detail["enabled"] = *enabled
 	}
 	svc.UpdatedAt = s.now()
-	if err := s.repo.SaveService(ctx, svc); err != nil {
+	if err := s.repo.SavePlatformService(ctx, svc); err != nil {
 		return nil, err
 	}
 	s.audit.Record(ctx, &actorID, "model.service_update", "model_service", &id, detail, ip)
@@ -279,7 +284,7 @@ func (s *ModelConfigService) UpdateService(ctx context.Context, actorID, id int6
 
 // DeleteService 删除服务：存在条目时 409 MODEL_003。
 func (s *ModelConfigService) DeleteService(ctx context.Context, actorID, id int64, ip string) error {
-	svc, err := s.repo.GetServiceByID(ctx, id)
+	svc, err := s.repo.GetPlatformServiceByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
 			return NewServiceError(CodeNotFound, "模型服务不存在")
@@ -293,7 +298,7 @@ func (s *ModelConfigService) DeleteService(ctx context.Context, actorID, id int6
 	if n > 0 {
 		return NewServiceError(CodeModelHasEntries, "服务下存在模型条目，请先删除条目")
 	}
-	if err := s.repo.DeleteService(ctx, id); err != nil {
+	if err := s.repo.DeletePlatformService(ctx, id); err != nil {
 		return err
 	}
 	s.audit.Record(ctx, &actorID, "model.service_update", "model_service", &id,
@@ -305,7 +310,7 @@ func (s *ModelConfigService) DeleteService(ctx context.Context, actorID, id int6
 // TestConnection 逐项验证该服务下已有条目的用途连通性。
 // 返回 purpose → "ok" 或 "err: 原因"；该服务未配置的用途不出现在结果中。
 func (s *ModelConfigService) TestConnection(ctx context.Context, actorID, serviceID int64, ip string) (map[string]string, error) {
-	svc, err := s.repo.GetServiceByID(ctx, serviceID)
+	svc, err := s.repo.GetPlatformServiceByID(ctx, serviceID)
 	if err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
 			return nil, NewServiceError(CodeNotFound, "模型服务不存在")
@@ -422,26 +427,49 @@ func paramFloatValue(m map[string]any, keys ...string) (value float64, ok bool, 
 	return 0, false, nil
 }
 
-// paramFloatFromJSON 从模型条目 params（JSON 字符串，可为空）读取阈值项；未配置返回 0。
-// 条目写入时已校验类型；解析失败按未配置处理，不让检索失败。
-func paramFloatFromJSON(params, key string) float64 {
+// ensureEmbeddingDimsUnchanged 校验向量条目更新 params 时 dimensions/dims 保持不变（含显式/未显式状态）。
+// 改维度会让存量 chunks 的 embedding_dim 与新查询向量维度错位；检索超参（min_similarity 等）不受影响。
+func ensureEmbeddingDimsUnchanged(oldParams, newParams string) error {
+	oldDims, oldExplicit := embeddingDimsParam(oldParams)
+	newDims, newExplicit := embeddingDimsParam(newParams)
+	if oldDims != newDims || oldExplicit != newExplicit {
+		return NewServiceError(CodeValidation,
+			"向量条目不可原地修改 params.dimensions/dims（会改变向量维度归属）；仅可调整 min_similarity 等检索超参，换模型请新建条目并重建索引")
+	}
+	return nil
+}
+
+func embeddingDimsParam(params string) (int, bool) {
 	if strings.TrimSpace(params) == "" {
-		return 0
+		return 0, false
 	}
 	var m map[string]any
 	if err := json.Unmarshal([]byte(params), &m); err != nil {
-		return 0
+		return 0, false
+	}
+	return paramIntValue(m, "dimensions", "dims")
+}
+
+// paramFloatPtrFromJSON 从模型条目 params（JSON 字符串，可为空）读取阈值项：
+// 返回 nil 表示「未配置/非法」，非 nil 返回具体数值——显式配置 0 不会被哨兵吞掉（P2-6）。
+func paramFloatPtrFromJSON(params, key string) *float64 {
+	if strings.TrimSpace(params) == "" {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(params), &m); err != nil {
+		return nil
 	}
 	v, ok, err := paramFloatValue(m, key)
 	if err != nil || !ok {
-		return 0
+		return nil
 	}
-	return v
+	return &v
 }
 
-// CreateEntry 创建条目；isDefault=true 时要求服务启用中并切换默认。
+// CreateEntry 创建平台条目（私有服务不属于平台管理域，按 404 处理）。
 func (s *ModelConfigService) CreateEntry(ctx context.Context, actorID, serviceID int64, purposeStr, modelName, params string, isDefault bool, ip string) (*ModelEntryItem, error) {
-	svc, err := s.repo.GetServiceByID(ctx, serviceID)
+	svc, err := s.repo.GetPlatformServiceByID(ctx, serviceID)
 	if err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
 			return nil, NewServiceError(CodeNotFound, "模型服务不存在")
@@ -499,10 +527,9 @@ func (s *ModelConfigService) UpdateEntry(ctx context.Context, actorID, id int64,
 		}
 		return nil, err
 	}
-	// 三期：向量条目 ID 即分块向量归属，原地改模型会造成旧向量与新查询向量混比；
-	// 必须新建条目后切换，并重建索引。
-	if e.Purpose == model.ModelPurposeEmbedding && (purposeStr != nil || modelName != nil || params != nil) {
-		return nil, NewServiceError(CodeValidation, "向量模型条目不可原地修改；请新建条目并切换后重建索引")
+	// P2-4：平台条目管理域不能触碰用户私有服务下的条目。
+	if svc.OwnerUserID != nil {
+		return nil, NewServiceError(CodeNotFound, "模型条目不存在")
 	}
 	detail := map[string]any{}
 	if purposeStr != nil {
@@ -510,7 +537,22 @@ func (s *ModelConfigService) UpdateEntry(ctx context.Context, actorID, id int64,
 		if !ok {
 			return nil, NewServiceError(CodeValidation, "purpose 取值仅 chat|embedding|rerank")
 		}
-		e.Purpose, detail["purpose"] = p, *purposeStr
+		if p != e.Purpose {
+			// 跨用途改参会令旧用途默认漂移、向量/对话/重排语义混用（P2-4）。
+			return nil, NewServiceError(CodeValidation, "模型用途（purpose）不可原地修改，请新建对应用途的条目")
+		}
+	}
+	if e.Purpose == model.ModelPurposeEmbedding {
+		// 三期：向量条目 ID 与维度即分块向量归属，原地改模型/维度会造成旧向量与新查询向量混比；
+		// 但 params 中的检索超参（min_similarity 等）允许在线调参（P2-6）。
+		if modelName != nil && *modelName != e.ModelName {
+			return nil, NewServiceError(CodeValidation, "向量模型条目的 model_name 不可原地修改；请新建条目并切换后重建索引")
+		}
+		if params != nil {
+			if err := ensureEmbeddingDimsUnchanged(string(e.Params), *params); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if modelName != nil {
 		if err := validateEntryInput(e.Purpose, *modelName, "{}"); err != nil {
@@ -535,7 +577,7 @@ func (s *ModelConfigService) UpdateEntry(ctx context.Context, actorID, id int64,
 		if err := s.repo.SetDefaultEntry(ctx, e.Purpose, e.ID); err != nil {
 			return nil, err
 		}
-		// 与 SetDefaultEntry 结果保持一致：随后的 SaveEntry 全字段写回时不会覆盖掉默认标记
+		// 与 SetDefaultEntry 结果保持一致：随后的 SavePlatformEntry 局部写回时不会覆盖掉默认标记
 		e.IsDefault = true
 		detail["is_default"] = true
 	}
@@ -543,7 +585,7 @@ func (s *ModelConfigService) UpdateEntry(ctx context.Context, actorID, id int64,
 		return nil, NewServiceError(httpx.CodeModelDefaultLocked, "默认条目不可取消默认，请先将默认切换到其他条目")
 	}
 	e.UpdatedAt = s.now()
-	if err := s.repo.SaveEntry(ctx, e); err != nil {
+	if err := s.repo.SavePlatformEntry(ctx, e); err != nil {
 		return nil, err
 	}
 	// isDefault 切换后重读最新状态
@@ -573,10 +615,19 @@ func (s *ModelConfigService) DeleteEntry(ctx context.Context, actorID, id int64,
 		}
 		return err
 	}
+	if svc, serr := s.repo.GetServiceByID(ctx, e.ServiceID); serr != nil {
+		if errors.Is(serr, repo.ErrNotFound) {
+			return NewServiceError(CodeNotFound, "模型条目不存在")
+		}
+		return serr
+	} else if svc.OwnerUserID != nil {
+		// P2-4：私有条目只能由其属主通过 /me 私有模型接口管理。
+		return NewServiceError(CodeNotFound, "模型条目不存在")
+	}
 	if e.IsDefault {
 		return NewServiceError(httpx.CodeModelDefaultLocked, "默认条目不可删除，请先将默认切换到其他条目")
 	}
-	if err := s.repo.DeleteEntry(ctx, id); err != nil {
+	if err := s.repo.DeletePlatformEntry(ctx, id); err != nil {
 		return err
 	}
 	s.audit.Record(ctx, &actorID, "model.entry_update", "model_entry", &id,
@@ -822,10 +873,10 @@ func (s *ModelConfigService) UpdateUserChatModel(
 	}
 	now := s.now()
 	svc.UpdatedAt, entry.UpdatedAt = now, now
-	if err := s.repo.SaveService(ctx, svc); err != nil {
+	if err := s.repo.SaveUserService(ctx, svc); err != nil {
 		return nil, err
 	}
-	if err := s.repo.SaveEntry(ctx, entry); err != nil {
+	if err := s.repo.SaveUserEntry(ctx, entry, userID); err != nil {
 		return nil, err
 	}
 	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entryID, detail, ip)
@@ -838,7 +889,7 @@ func (s *ModelConfigService) DeleteUserChatModel(ctx context.Context, userID, en
 	if err != nil {
 		return err
 	}
-	if err := s.repo.DeleteService(ctx, svc.ID); err != nil {
+	if err := s.repo.DeleteUserService(ctx, svc.ID, userID); err != nil {
 		return err
 	}
 	s.audit.Record(ctx, &userID, "model.user_update", "model_entry", &entryID,

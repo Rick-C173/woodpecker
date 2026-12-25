@@ -74,6 +74,8 @@ type DocStore interface {
 	UpdateDocumentIfTaskRunning(ctx context.Context, taskID, documentID int64, updates map[string]any) (bool, error)
 	// FinishTaskIfRunning 原子收尾任务终态与文档终态。
 	FinishTaskIfRunning(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error)
+	// FinishTaskIfQueued 原子收尾仍处于 queued 的任务与文档终态（重排入队失败补偿用）。
+	FinishTaskIfQueued(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error)
 	// HeartbeatTask 刷新运行中任务的心跳时刻（跨实例僵尸任务的时间兜底依据）。
 	HeartbeatTask(ctx context.Context, taskID int64) error
 	// TransitionTaskIfRunning 带守卫的状态流转：仅当任务仍为 running 时应用 updates
@@ -215,7 +217,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 			slog.Warn("摄取任务不存在，跳过", "task_id", taskID)
 			return nil
 		}
-		return err
+		return p.requeueInfra(ctx, taskID, err, false)
 	}
 	if t.Status != model.TaskStatusQueued {
 		return nil // 已被处理或已取消
@@ -225,7 +227,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 	// worker_id 与 running 同一条 UPDATE 落库，避免「running 但无归属」的中间态。
 	claimed, err := p.docs.ClaimQueuedTask(ctx, t.ID, p.workerID, now)
 	if err != nil {
-		return err
+		return p.requeueInfra(ctx, taskID, err, false)
 	}
 	if !claimed {
 		slog.Info("任务已被其他执行者领取或终结，跳过重复投递", "task", t.ID, "worker_id", p.workerID)
@@ -260,12 +262,15 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		if errors.Is(err, repo.ErrNotFound) {
 			return p.finishTask(ctx, t, model.TaskStatusFailed, "文档已删除") // 删除处理中文档即中止任务
 		}
-		return err
+		return p.requeueInfra(ctx, t.ID, err, true)
 	}
 
 	// ---- 解析（stage 1）----
 	if err := p.markStage(ctx, t, d, model.DocStageParse); err != nil {
-		return err
+		if errors.Is(err, ErrTaskFenced) {
+			return p.abandonFenced(t, d)
+		}
+		return p.requeueInfra(ctx, t.ID, err, true)
 	}
 	res, err := p.fetch(ctx, d, t)
 	if err != nil {
@@ -274,7 +279,10 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 
 	// ---- 切块 + 文件清单（stage 2）----
 	if err := p.markStage(ctx, t, d, model.DocStageChunk); err != nil {
-		return err
+		if errors.Is(err, ErrTaskFenced) {
+			return p.abandonFenced(t, d)
+		}
+		return p.requeueInfra(ctx, t.ID, err, true)
 	}
 	isSync := t.Type == model.TaskTypeSync
 	groups, fileCount, totalSize, keepPaths, err := p.buildChunks(ctx, t.ID, d, res, isSync)
@@ -287,7 +295,10 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 
 	// ---- 向量化 + 入库（stage 3）----
 	if err := p.markStage(ctx, t, d, model.DocStageEmbed); err != nil {
-		return err
+		if errors.Is(err, ErrTaskFenced) {
+			return p.abandonFenced(t, d)
+		}
+		return p.requeueInfra(ctx, t.ID, err, true)
 	}
 	// 同步只处理新增/变更分组，未变更文件不在待处理集合中；
 	// 只有全量替换才能用完整清单清理消失文件，避免误删未变更文件记录。
@@ -317,7 +328,7 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 	applied, err := p.docs.FinishTaskIfRunning(ctx, t.ID, d.ID,
 		map[string]any{"status": model.TaskStatusSuccess, "finished_at": p.now()}, docUpdates)
 	if err != nil {
-		return err
+		return p.requeueInfra(ctx, t.ID, err, true)
 	}
 	if !applied {
 		return p.abandonFenced(t, d)
@@ -332,12 +343,51 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 // retryDelays R3 重试策略：最多 3 次，间隔递增。
 var retryDelays = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 
+// infraRetryDelay 临时基础设施（DB/Redis）故障重投延迟。
+const infraRetryDelay = 15 * time.Second
+
+// requeueInfra 处理领取前/后的临时 DB 等基础设施错误（P2-13 位置 B）：
+// 入队使用 asynq.MaxRetry(0)，直接返回 error 会被 asynq 立即归档且不重投。
+// 这里显式把任务保持/恢复为 queued 并以延迟 asynq 消息重投；成功后返回 nil 消费掉当前投递。
+// 若连恢复 queued 或写 Redis 队列都失败（DB/Redis 仍不可用），返回原始错误，交由独立清扫兜底。
+func (p *Pipeline) requeueInfra(ctx context.Context, taskID int64, cause error, restoreQueued bool) error {
+	if p.queue == nil {
+		return cause
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if restoreQueued {
+		ok, err := p.docs.TransitionTaskIfRunning(cctx, taskID, map[string]any{
+			"status": model.TaskStatusQueued, "queued_at": p.now(),
+		})
+		if err != nil {
+			slog.Error("基础设施错误恢复 queued 状态失败，留待心跳/僵尸清扫接管", "task", taskID, "err", err)
+			return cause
+		}
+		if !ok {
+			// 任务已被终结或删除：无需重投。
+			slog.Warn("任务已不在 running，跳过重投", "task", taskID)
+			return nil
+		}
+	}
+	payload, _ := json.Marshal(IngestPayload{TaskID: taskID})
+	if _, err := p.queue.EnqueueContext(cctx, asynq.NewTask(TypeIngest, payload, asynq.MaxRetry(0), asynq.ProcessIn(infraRetryDelay))); err != nil {
+		slog.Error("基础设施错误延迟重投失败，任务保留 queued 待清扫/队列恢复", "task", taskID, "err", err)
+		// 任务行已确保为 queued：返回 nil 避免 asynq 把这条投递归档；排队超时清扫负责兜底。
+		return nil
+	}
+	slog.Warn("摄取任务遇到临时基础设施错误，已延迟重投", "task", taskID, "delay", infraRetryDelay.String(), "err", cause)
+	return nil
+}
+
 // fail 单次失败：重试未达上限 → 复位任务状态并按递增间隔重排；达到上限 → 文档与任务置失败（R3）。
 // 确定性失败不重试：出站策略拒绝（改配置才有变化）、仓库超限、地址不可达/凭证无效、
 // 非 HTML 页面。后者在 Git 场景多为仓库不存在或凭证错误，重试只会重复克隆并放大限流。
 func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Document, cause error) error {
 	msg := classifyFail(cause)
 	noRetry := isNonRetryable(cause)
+	// isQueuedState 记录当前任务行是否已被本方法流转回 queued（重排后投递失败时必须按 queued 收尾）。
+	isQueuedState := false
 	if !noRetry && t.Retries < len(retryDelays) && p.queue != nil {
 		t.Retries++
 		t.Status = model.TaskStatusQueued // 重排后等待下一次投递重新进入 running
@@ -347,16 +397,17 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 			"status": model.TaskStatusQueued, "retries": t.Retries, "queued_at": p.now(),
 		})
 		if err != nil {
-			return err
+			return p.requeueInfra(context.WithoutCancel(ctx), t.ID, err, true)
 		}
 		if !requeued {
 			slog.Warn("任务已被先行终结（僵尸回收），放弃重试重排", "task", t.ID)
 			return nil
 		}
+		isQueuedState = true
 		delay := retryDelays[t.Retries-1]
 		payload, _ := json.Marshal(IngestPayload{TaskID: t.ID})
-		if _, qerr := p.queue.EnqueueContext(ctx, asynq.NewTask(TypeIngest, payload, asynq.MaxRetry(0), asynq.ProcessIn(delay))); qerr != nil {
-			slog.Error("重试入队失败，按最终失败处理", "task", t.ID, "err", qerr)
+		if _, qerr := p.queue.EnqueueContext(context.WithoutCancel(ctx), asynq.NewTask(TypeIngest, payload, asynq.MaxRetry(0), asynq.ProcessIn(delay))); qerr != nil {
+			slog.Error("重试入队失败，按最终失败处理（按 queued 状态原子补偿）", "task", t.ID, "err", qerr)
 		} else {
 			slog.Warn("摄取失败，已排重试", "task", t.ID, "doc", d.ID, "retries", t.Retries, "delay", delay.String(), "err", msg)
 			return nil
@@ -364,14 +415,23 @@ func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Docum
 	}
 	// 文档失败态与任务失败态同事务落库。任务已被 sweeper 回收时两者都不写——
 	// 否则旧 worker 会把接管方（新任务）刚写入的文档状态覆盖回 failed。
-	applied, err := p.docs.FinishTaskIfRunning(ctx, t.ID, d.ID,
-		map[string]any{"status": model.TaskStatusFailed, "finished_at": p.now(), "error": msg},
-		map[string]any{
-			"status": model.DocStatusFailed, "stage": nil, "error": msg, "updated_at": p.now(),
-		})
+	taskUpd := map[string]any{"status": model.TaskStatusFailed, "finished_at": p.now(), "error": msg}
+	docUpd := map[string]any{
+		"status": model.DocStatusFailed, "stage": nil, "error": msg, "updated_at": p.now(),
+	}
+	var (
+		applied bool
+		err     error
+	)
+	if isQueuedState {
+		// P2-13：任务刚被改为 queued，不能再调只匹配 running 的 FinishTaskIfRunning（否则补偿失效）。
+		applied, err = p.docs.FinishTaskIfQueued(context.WithoutCancel(ctx), t.ID, d.ID, taskUpd, docUpd)
+	} else {
+		applied, err = p.docs.FinishTaskIfRunning(context.WithoutCancel(ctx), t.ID, d.ID, taskUpd, docUpd)
+	}
 	if err != nil {
 		slog.Error("置文档失败态出错", "doc", d.ID, "err", err)
-		return err
+		return p.requeueInfra(context.WithoutCancel(ctx), t.ID, err, !isQueuedState)
 	}
 	if !applied {
 		slog.Warn("任务已被先行终结（僵尸回收/级联删除），放弃收尾覆写",
@@ -418,7 +478,8 @@ func (p *Pipeline) abandonFenced(t *model.IngestTask, d *model.Document) error {
 func isNonRetryable(err error) bool {
 	switch {
 	case errors.Is(err, rag.ErrRepoBlocked), errors.Is(err, rag.ErrURLBlocked),
-		errors.Is(err, rag.ErrRepoTooLarge), errors.Is(err, rag.ErrURLNotHTML):
+		errors.Is(err, rag.ErrRepoTooLarge), errors.Is(err, rag.ErrURLNotHTML),
+		errors.Is(err, rag.ErrRepoURLUserInfo):
 		return true
 	}
 	if errors.Is(err, rag.ErrRepoUnreachable) {
@@ -449,6 +510,8 @@ func classifyFail(err error) string {
 		return "URL 内容不是 HTML 页面（DOC_002）"
 	case errors.Is(err, rag.ErrRepoBlocked), errors.Is(err, rag.ErrURLBlocked):
 		return "地址不允许访问：回环、内网与云元数据地址默认拒绝，需要时请管理员配置 FETCH_ALLOW_CIDRS 放行（DOC_003）"
+	case errors.Is(err, rag.ErrRepoURLUserInfo):
+		return "仓库地址不能包含用户名或密码，请重新接入并使用 credential 字段传入凭据（DOC_003）"
 	default:
 		return strings.TrimSpace(err.Error())
 	}

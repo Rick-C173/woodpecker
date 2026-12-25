@@ -2,6 +2,8 @@ package rag
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -18,11 +21,13 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/go-enry/go-enry/v2"
 	git "github.com/go-git/go-git/v5"
+	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	gitclient "github.com/go-git/go-git/v5/plumbing/transport/client"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
+	"github.com/go-git/go-git/v5/storage/memory"
 	xssh "golang.org/x/crypto/ssh"
 
 	"woodpecker/internal/netguard"
@@ -38,6 +43,8 @@ var (
 	// 需要摄取内网页面或内网仓库时由管理员配置 FETCH_ALLOW_CIDRS 放行。
 	ErrRepoBlocked = errors.New("仓库地址不允许访问")
 	ErrURLBlocked  = errors.New("地址不允许访问")
+	// ErrRepoURLUserInfo 仓库地址内嵌 userinfo 凭据：凭据必须走加密 credential 字段，禁止明文拼进 URL。
+	ErrRepoURLUserInfo = errors.New("仓库地址不能包含用户名或密码")
 )
 
 // 拉取过程限制。
@@ -286,13 +293,206 @@ func InstallGitTransport(policy *netguard.Policy) {
 	gitTransport = policy
 }
 
+// ValidateGitURLUserInfo 校验仓库 URL 不内嵌明文密码/令牌：
+//   - http(s):// 一律禁止 userinfo（令牌走加密 credential）；
+//   - ssh:// 允许无密码用户名（如 ssh://git@host/repo.git），但禁止携带密码；
+//   - scp 形式 git@host:path 的 user 只是 SSH 登录名，不含密码位，允许。
+func ValidateGitURLUserInfo(repoURL string) error {
+	raw := strings.TrimSpace(repoURL)
+	if u, err := url.Parse(raw); err == nil && u.Scheme != "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https":
+			if u.User != nil {
+				return ErrRepoURLUserInfo
+			}
+		case "ssh":
+			if u.User != nil {
+				if _, hasPw := u.User.Password(); hasPw {
+					return ErrRepoURLUserInfo
+				}
+			}
+		}
+		return nil
+	}
+	// url.Parse 失败时兜底检查显式 scheme://user:pass@ 形态，防止畸形地址绕过校验。
+	if idx := strings.Index(raw, "://"); idx >= 0 {
+		rest := raw[idx+3:]
+		if at := strings.IndexByte(rest, '@'); at > 0 {
+			slash := strings.IndexByte(rest, '/')
+			if slash < 0 || at < slash {
+				if strings.HasPrefix(strings.ToLower(raw[:idx]), "ssh") {
+					if !strings.Contains(rest[:at], ":") {
+						return nil
+					}
+				}
+				return ErrRepoURLUserInfo
+			}
+		}
+	}
+	return nil
+}
+
+// userInfoRe 匹配 URL 内嵌 userinfo（用于日志/错误信息脱敏）。
+var userInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@`)
+
+// RedactURLUserInfo 去除字符串中 URL 的 userinfo 部分，避免凭据写入日志、错误信息或接口响应。
+func RedactURLUserInfo(raw string) string {
+	return userInfoRe.ReplaceAllString(raw, "${1}")
+}
+
+// redactErrorText 从错误文本中抹掉仓库地址 userinfo（go-git 报错常回显完整 URL）。
+func redactErrorText(msg string, urls ...string) string {
+	for _, raw := range urls {
+		if raw == "" {
+			continue
+		}
+		if safe := RedactURLUserInfo(raw); safe != raw {
+			msg = strings.ReplaceAll(msg, raw, safe)
+		}
+	}
+	return RedactURLUserInfo(msg)
+}
+
+// GitRepoName 从仓库地址提取短显示名（去目录与 .git 后缀，不含任何凭据/host 路径参数）。
+func GitRepoName(repoURL string) string {
+	raw := strings.TrimSpace(repoURL)
+	p := ""
+	if u, err := url.Parse(raw); err == nil && u.Path != "" {
+		p = u.Path
+	} else if colon := strings.Index(raw, ":"); colon >= 0 {
+		p = raw[colon+1:]
+	}
+	p = strings.Trim(p, "/")
+	seg := p
+	if idx := strings.LastIndex(seg, "/"); idx >= 0 {
+		seg = seg[idx+1:]
+	}
+	seg = strings.TrimSuffix(seg, ".git")
+	seg = strings.TrimSpace(seg)
+	if seg == "" {
+		seg = GitHost(raw)
+	}
+	return TruncateRunes(seg, 100)
+}
+
+// TruncateRunes 截断到至多 n 个 rune。
+func TruncateRunes(s string, n int) string {
+	r := []rune(s)
+	if n <= 0 {
+		return ""
+	}
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+// TruncateWithHash 超长字符串截断并附内容短哈希后缀，保证截断后仍不撞唯一索引且长度可控。
+func TruncateWithHash(s string, maxRunes int) string {
+	r := []rune(s)
+	if maxRunes <= 0 {
+		return ""
+	}
+	if len(r) <= maxRunes {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	suffix := "-" + hex.EncodeToString(sum[:5]) // 11 个字符
+	keep := maxRunes - len(suffix)
+	if keep < 1 {
+		keep = 1
+	}
+	return string(r[:keep]) + suffix
+}
+
+// URLDisplayName 生成网页文档的短显示名（host + 路径摘要，不含 userinfo/query/fragment，≤120 rune）。
+func URLDisplayName(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return TruncateWithHash(RedactURLUserInfo(rawURL), 120)
+	}
+	p := strings.Trim(u.Path, "/")
+	s := u.Hostname()
+	if p != "" {
+		s += "/" + p
+	}
+	return TruncateWithHash(s, 120)
+}
+
+// ValidateGitRef 校验分支/标签入参格式（允许短名 main / v1.0 或完整 refs/heads/... refs/tags/...）。
+func ValidateGitRef(gitRef string) error {
+	gitRef = strings.TrimSpace(gitRef)
+	if gitRef == "" {
+		return nil
+	}
+	if len(gitRef) > 200 {
+		return errors.New("git_ref 不超过 200 字符")
+	}
+	candidate := gitRef
+	if !strings.HasPrefix(candidate, "refs/") {
+		candidate = "refs/heads/" + candidate
+	}
+	if err := plumbing.ReferenceName(candidate).Validate(); err != nil {
+		return fmt.Errorf("git_ref 不是合法的分支或标签名: %w", err)
+	}
+	return nil
+}
+
+// resolveGitRef 把 git_ref 解析为远端真实存在的分支或标签引用。
+// 支持 refs/heads/x、refs/tags/v1 完整引用，或短名先匹配分支、再匹配同名标签。
+func resolveGitRef(ctx context.Context, cloneURL, gitRef string, auth transport.AuthMethod) (plumbing.ReferenceName, error) {
+	gitRef = strings.TrimSpace(gitRef)
+	if err := ValidateGitRef(gitRef); err != nil {
+		return "", fmt.Errorf("%w: %s", ErrRepoUnreachable, err.Error())
+	}
+	if gitRef == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(gitRef, "refs/") {
+		refName := plumbing.ReferenceName(gitRef)
+		if refName.IsBranch() || refName.IsTag() {
+			return refName, nil
+		}
+	}
+	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	rem := git.NewRemote(memory.NewStorage(), &gitconfig.RemoteConfig{Name: "origin", URLs: []string{cloneURL}})
+	refs, err := rem.ListContext(listCtx, &git.ListOptions{Auth: auth})
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", ErrRepoUnreachable, redactErrorText(err.Error(), cloneURL, gitRef))
+	}
+	branchName := plumbing.NewBranchReferenceName(gitRef)
+	tagName := plumbing.NewTagReferenceName(gitRef)
+	foundBranch, foundTag := false, false
+	for _, r := range refs {
+		switch r.Name() {
+		case branchName:
+			foundBranch = true
+		case tagName:
+			foundTag = true
+		}
+	}
+	if foundBranch {
+		return branchName, nil
+	}
+	if foundTag {
+		return tagName, nil
+	}
+	return "", fmt.Errorf("%w: 分支或标签 %q 不存在", ErrRepoUnreachable, gitRef)
+}
+
 // FetchGit 克隆仓库（浅克隆）并读取受支持文件。
 // cred 为零值时匿名拉取；kind=token 走 HTTPS BasicAuth（token 放密码位），
 // kind=ssh 走 PublicKeys（私钥 PEM + 强制 known_hosts 主机指纹校验）。
+// gitRef 支持分支名、标签名或完整 refs/heads/... refs/tags/...。
 // policy 为出站策略（nil = 默认策略）：回环、内网、云元数据地址默认拒绝。
 // HTTP(S) 通过自定义 Transport 固定 IP；SSH 不支持注入 DialContext，因此解析校验后
 // 将连接 URL 的主机替换为本次校验通过的 IP，避免二次 DNS 解析绕过。
 func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxRepoBytes int64, maxFiles int, ignoreRules []string, excl ExclusionRules, policy *netguard.Policy) (*FetchResult, error) {
+	// 防御性拒绝内嵌 userinfo 凭据（防止历史存量数据或绕过 service 的调用把明文 PAT 发给远端/写进错误日志）。
+	if err := ValidateGitURLUserInfo(repoURL); err != nil {
+		return nil, err
+	}
 	policy = fetchPolicy(policy)
 	originalHost := GitHost(repoURL)
 	checkCtx, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
@@ -305,10 +505,22 @@ func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxR
 	if IsSSHURL(repoURL) {
 		cloneURL, err = sshURLWithHost(repoURL, ips[0].String())
 		if err != nil {
-			return nil, fmt.Errorf("%w: %s", ErrRepoUnreachable, err.Error())
+			return nil, fmt.Errorf("%w: %s", ErrRepoUnreachable, redactErrorText(err.Error(), repoURL, cloneURL))
 		}
 	} else {
 		InstallGitTransport(policy)
+	}
+
+	auth, aerr := authFor(repoURL, cred, originalHost)
+	if aerr != nil {
+		return nil, errors.New(redactErrorText(aerr.Error(), repoURL, cloneURL))
+	}
+	var refName plumbing.ReferenceName
+	if gitRef != "" {
+		refName, err = resolveGitRef(ctx, cloneURL, gitRef, auth)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	tmp, err := os.MkdirTemp("", "wp-clone-*")
@@ -318,19 +530,15 @@ func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxR
 	defer func() { _ = os.RemoveAll(tmp) }()
 
 	cloneOpts := &git.CloneOptions{URL: cloneURL, Depth: 1, SingleBranch: true}
-	if gitRef != "" {
-		cloneOpts.ReferenceName = plumbing.NewBranchReferenceName(gitRef)
-	}
-	auth, aerr := authFor(repoURL, cred, originalHost)
-	if aerr != nil {
-		return nil, aerr
+	if refName != "" {
+		cloneOpts.ReferenceName = refName
 	}
 	cloneOpts.Auth = auth
 	cloneCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	repo, err := git.PlainCloneContext(cloneCtx, tmp, false, cloneOpts)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", ErrRepoUnreachable, err.Error())
+		return nil, fmt.Errorf("%w: %s", ErrRepoUnreachable, redactErrorText(err.Error(), repoURL, cloneURL))
 	}
 	res := &FetchResult{}
 	if head, herr := repo.Head(); herr == nil {
@@ -365,14 +573,14 @@ func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxR
 		if ierr != nil {
 			return nil //nolint:nilerr // 容错跳过：单个条目失败不中断遍历
 		}
+		if IsExcluded(rel, ignoreRules, excl) {
+			res.Excluded = append(res.Excluded, rel)
+			return nil
+		}
 		res.FileSeen++
 		res.RepoSize += info.Size()
 		if res.RepoSize > maxRepoBytes || res.FileSeen > maxFiles {
 			return ErrRepoTooLarge
-		}
-		if IsExcluded(rel, ignoreRules, excl) {
-			res.Excluded = append(res.Excluded, rel)
-			return nil
 		}
 		if !IsSupportedExt(rel) {
 			return nil // 不支持的格式静默跳过（不进清单）
@@ -429,14 +637,14 @@ func FetchLocalDir(ctx context.Context, root string, maxRepoBytes int64, maxFile
 		if ierr != nil {
 			return nil //nolint:nilerr // 容错跳过：单个条目失败不中断遍历
 		}
+		if IsExcluded(rel, ignoreRules, excl) {
+			res.Excluded = append(res.Excluded, rel)
+			return nil
+		}
 		res.FileSeen++
 		res.RepoSize += info.Size()
 		if res.RepoSize > maxRepoBytes || res.FileSeen > maxFiles {
 			return ErrRepoTooLarge
-		}
-		if IsExcluded(rel, ignoreRules, excl) {
-			res.Excluded = append(res.Excluded, rel)
-			return nil
 		}
 		if !IsSupportedExt(rel) {
 			return nil
@@ -475,6 +683,7 @@ func FetchURL(ctx context.Context, rawURL string, policy *netguard.Policy) (body
 	if u.User != nil {
 		return nil, "", fmt.Errorf("%w: 地址不能包含用户名或密码", ErrURLUnreachable)
 	}
+	rawURL = RedactURLUserInfo(rawURL)
 	reqCtx, cancel := context.WithTimeout(ctx, urlTimeout)
 	defer cancel()
 	if err := policy.CheckHost(reqCtx, u.Hostname()); err != nil {

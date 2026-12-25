@@ -9,12 +9,16 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"woodpecker/internal/model"
 )
 
 // ErrNotFound 查询无结果；service 层据此映射业务错误码。
 var ErrNotFound = errors.New("记录不存在")
+
+// errInviteClaimLost 邀请条件抢占失败哨兵：仅用于触发事务回滚，对调用方转换为 (false, nil)。
+var errInviteClaimLost = errors.New("邀请状态已被并发变更")
 
 // 登录身份唯一索引名（唯一冲突判定用，与 schema 一致）。
 const (
@@ -228,6 +232,72 @@ func (r *UserRepo) CreateUsers(ctx context.Context, users []*model.User) error {
 
 func (r *UserRepo) Save(ctx context.Context, u *model.User) error {
 	return asUniqueConflict(r.dbx(ctx).Save(u).Error)
+}
+
+// SaveWithAdminGuard 原子执行「最后一名活跃管理员」保护 + 局部列更新（P3-1）。
+// guardRole > 0 时在事务内对该角色全部活跃管理员行加 FOR UPDATE 行锁，确认人数仍 >1 后
+// 才应用 cols；并发互禁/互降的两个事务在行锁上串行化，后到者看到人数已为 1 而返回 applied=false。
+func (r *UserRepo) SaveWithAdminGuard(ctx context.Context, userID int64, cols map[string]any, guardRole int16) (bool, error) {
+	allowed := false
+	err := r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		if guardRole > 0 {
+			q := tx.Model(&model.User{}).Where("status = ?", model.UserStatusActive)
+			if guardRole == model.UserRoleSysAdmin {
+				q = q.Where("admin_role = ? OR (admin_role = 0 AND is_admin = ?)", guardRole, true)
+			} else {
+				q = q.Where("admin_role = ?", guardRole)
+			}
+			var ids []int64
+			if err := q.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Find(&ids).Error; err != nil {
+				return err
+			}
+			if len(ids) <= 1 {
+				return nil // 不写库，事务提交 0 变更，allowed=false 返回
+			}
+		}
+		if len(cols) > 0 {
+			if err := tx.Model(&model.User{}).Where("id = ?", userID).Updates(cols).Error; err != nil {
+				return err
+			}
+		}
+		allowed = true
+		return nil
+	})
+	return allowed, err
+}
+
+// CreateUserWithInvite 单事务完成「创建用户 + 邀请条件置 accepted」（P3-2）。
+// 先插用户拿到 ID，再以 `WHERE id=? AND status='pending' AND expires_at > now` 条件更新邀请行
+// （该行 UPDATE 同时持有行锁直到提交）；若并发撤销先提交，条件更新命中 0 行，整个事务回滚（用户不落库）。
+func (r *UserRepo) CreateUserWithInvite(ctx context.Context, u *model.User, inviteID int64, now time.Time) (bool, error) {
+	err := r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(u).Error; err != nil {
+			return err
+		}
+		res := tx.Model(&model.Invite{}).
+			Where("id = ? AND status = ? AND expires_at > ?", inviteID, model.InviteStatusPending, now).
+			Updates(map[string]any{
+				"status":      model.InviteStatusAccepted,
+				"accepted_at": now,
+				"accepted_by": u.ID,
+				"updated_at":  now,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			// 邀请已被并发接受/撤销/过期：返回哨兵错误触发整体回滚（撤销刚插入的 u）。
+			return errInviteClaimLost
+		}
+		return nil
+	})
+	if errors.Is(err, errInviteClaimLost) {
+		return false, nil
+	}
+	if err != nil {
+		return false, asUniqueConflict(err)
+	}
+	return true, nil
 }
 
 // UpdatePassword 改密只写密码相关列：密码哈希、清除首登强制改密标记、版本号 +1（旧 token 全失效）。

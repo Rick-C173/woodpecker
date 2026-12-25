@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +28,28 @@ const Version = "0.1.0"
 
 // DefaultToolTimeout 单次工具调用超时缺省值（ask 的 LLM 生成较慢，建议 ≥120s）。
 const DefaultToolTimeout = 120 * time.Second
+
+// HTTPToolTimeout 返回 HTTP MCP 单次工具调用超时：读取环境变量 MCP_TOOL_TIMEOUT
+// （支持 Go duration 如 "300s"/"5m"，或纯整数秒如 "300"）；未设置/非法时回退 DefaultToolTimeout（P3-6）。
+func HTTPToolTimeout() time.Duration {
+	return ParseToolTimeout(os.Getenv("MCP_TOOL_TIMEOUT"), DefaultToolTimeout)
+}
+
+// ParseToolTimeout 解析超时字符串（Go duration 或整数秒）；空/非法/<=0 时返回 def。
+func ParseToolTimeout(raw string, def time.Duration) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return def
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return d
+	}
+	if sec, err := strconv.Atoi(raw); err == nil && sec > 0 {
+		return time.Duration(sec) * time.Second
+	}
+	slog.Warn("MCP_TOOL_TIMEOUT 非法，回退默认工具超时", "value", raw, "default", def.String())
+	return def
+}
 
 // tokenPrefix 个人 API Token 前缀（与 internal/httpx.TokenPrefix 保持同步；
 // 本包按契约边界不 import httpx，见包注释）。
@@ -60,12 +84,20 @@ func HTTPClientResolver(baseURL string, timeout time.Duration) ClientResolver {
 // 与 stdio exe 的 -server 参数同构）；disableLocalhostProtection 用于
 // 「同机 Nginx 反代 + proxy_set_header Host $host」部署（见 md/MCP接入指南.md）。
 func NewHTTPHandler(selfURL string, disableLocalhostProtection bool) http.Handler {
+	return NewHTTPHandlerWithTimeout(selfURL, disableLocalhostProtection, HTTPToolTimeout())
+}
+
+// NewHTTPHandlerWithTimeout 显式指定工具超时的构造入口（便于测试与程序化装配）。
+func NewHTTPHandlerWithTimeout(selfURL string, disableLocalhostProtection bool, timeout time.Duration) http.Handler {
+	if timeout <= 0 {
+		timeout = DefaultToolTimeout
+	}
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "woodpecker-mcp",
 		Title:   "Woodpecker 知识库",
 		Version: Version,
 	}, nil)
-	Register(srv, HTTPClientResolver(selfURL, DefaultToolTimeout))
+	Register(srv, HTTPClientResolver(selfURL, timeout))
 	return mcp.NewStreamableHTTPHandler(
 		func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{

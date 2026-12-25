@@ -1,9 +1,10 @@
 name: release
 
-# 发布流程（打 tag 由维护者手动执行，本工作流只负责从 tag 产出制品与 Release 说明）：
+# 发布流程（打 tag 由维护者手动执行，本工作流负责前置门禁验证、产出制品与 Release 说明）：
 #   1. 更新 CHANGELOG.md（把「未发布」改成版本号与日期）
 #   2. git tag -a v0.2.0 -m "v0.2.0" && git push origin v0.2.0
-#   3. 本工作流构建多平台二进制 + 镜像并创建 GitHub Release
+#   3. verify 复用 ci.yml 全部门禁（lint / workflow-lint / vet / 单测 / PG 集成 / race / 前端契约）全部通过后，
+#      才构建多平台二进制（含应急工具 adminctl）+ 镜像并创建 GitHub Release（P2-18）
 #
 # 版本号沿用语义化版本；预发布用 v0.2.0-rc.1 形式的 tag（自动标记为 prerelease）。
 
@@ -15,7 +16,14 @@ permissions:
   contents: write
 
 jobs:
+  # P2-18：打 tag 不等于代码合格——必须先通过与 main/PR 相同的 CI 门禁再产出正式制品。
+  verify:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   binaries:
+    needs: [verify]
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -35,7 +43,7 @@ jobs:
       # 单二进制：内嵌前端产物（与 scripts/deploy 同一链路）
       - run: cd web && npm ci && npm run build
       - run: go run scripts/embed_web.go
-      - name: build
+      - name: build server + adminctl
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
@@ -43,18 +51,28 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          CGO_ENABLED=0 go build -trimpath \
-            -ldflags "-s -w \
-              -X woodpecker/internal/handler.BuildVersion=${VERSION} \
-              -X woodpecker/internal/handler.BuildCommit=${COMMIT:0:7} \
-              -X woodpecker/internal/handler.BuildTime=${BUILD_TIME}" \
+          LDFLAGS="-s -w \
+            -X woodpecker/internal/handler.BuildVersion=${VERSION} \
+            -X woodpecker/internal/handler.BuildCommit=${COMMIT:0:7} \
+            -X woodpecker/internal/handler.BuildTime=${BUILD_TIME}"
+          CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" \
             -o woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }} ./cmd/server
+          # P2-18：同步发布平台管理员应急工具 adminctl，裸机二进制用户不再缺应急密码重置工具
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
+            -o adminctl_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }} ./cmd/adminctl
+          tar -czf woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}.tar.gz \
+            woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }} \
+            adminctl_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }}
       - uses: actions/upload-artifact@v4
         with:
           name: woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}
-          path: woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }}
+          path: |
+            woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }}
+            adminctl_${{ matrix.goos }}_${{ matrix.goarch }}${{ matrix.ext }}
+            woodpecker_${{ matrix.goos }}_${{ matrix.goarch }}.tar.gz
 
   image:
+    needs: [verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

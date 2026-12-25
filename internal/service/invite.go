@@ -464,6 +464,11 @@ func (s *InviteService) Revoke(ctx context.Context, actorID, id int64, ip string
 	if err := s.invites.Revoke(ctx, id); err != nil {
 		return err
 	}
+	// 复查状态：若并发接受在条件 UPDATE 前完成，Revoke 的 WHERE status=pending 命中 0 行，
+	// 邀请仍为 accepted，此处补判避免并发下向调用方误报撤销成功（P3-2）。
+	if after, gerr := s.invites.GetByID(ctx, id); gerr == nil && after.Status == model.InviteStatusAccepted {
+		return NewServiceError(CodeInviteUsed, "该邀请已被使用，不可撤销")
+	}
 	s.audit.Record(ctx, &actorID, "invite.revoke", "user", &m.ID,
 		map[string]any{"email": m.Email}, ip)
 	return nil

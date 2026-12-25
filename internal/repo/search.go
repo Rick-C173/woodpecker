@@ -25,12 +25,11 @@ type SearchHit struct {
 	Score       float64 // RRF 融合分（k=60），越大越相关
 }
 
-// SearchThresholds 混合检索阈值（零值取默认）。
+// SearchThresholds 混合检索阈值。
 type SearchThresholds struct {
-	// MaxDistance 向量一侧的余弦距离上限（严格小于才算命中）。0 = 默认 0.85（相似度 0.15）。
-	// 推荐的 bge-m3 实测无关内容的距离在 0.59~0.71，默认值基本不过滤；
-	// 按模型在条目 params.min_similarity 校准后传到这里。
-	MaxDistance float64
+	// MaxDistance 向量一侧的余弦距离上限（<= 上限算命中，对应相似度 >= 1-MaxDistance）。
+	// nil = 未配置，使用默认 0.85（相似度 0.15）；非 nil 按显式数值生效（含 0，供 min_similarity=1 精确匹配使用）。
+	MaxDistance *float64
 }
 
 // DefaultVectorMaxDistance 向量距离阈值缺省值（相似度 0.15）：HNSW top-N 语义下总会返回最近邻，
@@ -38,8 +37,8 @@ type SearchThresholds struct {
 const DefaultVectorMaxDistance = 0.85
 
 func (t SearchThresholds) maxDistance() float64 {
-	if t.MaxDistance > 0 {
-		return t.MaxDistance
+	if t.MaxDistance != nil {
+		return *t.MaxDistance
 	}
 	return DefaultVectorMaxDistance
 }
@@ -67,7 +66,7 @@ WITH vec_top AS (
     WHERE kb_id = @kb
       AND embedding_dim = @dim
       @entry_filter
-      AND (embedding::vector(@dim_sql)) <=> (@vec_text)::vector(@dim_sql) < @max_dist
+      AND (embedding::vector(@dim_sql)) <=> (@vec_text)::vector(@dim_sql) <= @max_dist
     ORDER BY distance
     LIMIT @candidate
 ), vec AS (
@@ -114,7 +113,8 @@ func (r *SearchRepo) HybridSearch(
 	if len(queryVec) == 0 {
 		return nil, errors.New("检索查询向量为空")
 	}
-	r.ensureVectorIndex(ctx, kbID, embeddingEntryID, len(queryVec))
+	// 索引建立移到后台异步并发执行（P2-15），检索热路径立即执行查询（缺索引时精确扫描，不阻塞）。
+	r.ensureVectorIndexAsync(kbID, embeddingEntryID, len(queryVec))
 	sqlText := strings.ReplaceAll(hybridSearchSQL, "@dim_sql", fmt.Sprintf("%d", len(queryVec)))
 	entryFilter := ""
 	if embeddingEntryID != 0 {
