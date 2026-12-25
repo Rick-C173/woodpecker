@@ -1,0 +1,153 @@
+name: ci
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  # P2-18：允许 release.yml 以同一套测试/lint 门禁作为发布前置条件。
+  workflow_call:
+  # G-04：允许任意候选分支或 RC commit 不依赖 PR/push 独立复跑全部门禁。
+  workflow_dispatch:
+
+jobs:
+  # P2-17：工作流文件自身的静态检查（actionlint 能拦截 job env 引用 runner.temp 这类解析期错误，
+  # 防止 e2e.yml 曾经出现过的「0 秒失败、从未执行过任何 job」静默失效）。
+  workflow-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install actionlint v1.7.7 (pinned SHA-256)
+        run: |
+          curl -fsSLo actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          sudo install -m 0755 actionlint /usr/local/bin/actionlint
+      - name: Run actionlint
+        run: actionlint -color
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # golangci-lint v2 官方 action；配置读取 .golangci.yml。
+      # 版本固定而不是 latest：lint 规则随版本变化，latest 会让同一份代码在无关 PR 上突然变红。
+      # 升级时改这里并在本地跑 `make lint` 对齐。
+      - uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.15.0
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # 编译验证：先确认全量可构建再跑 vet/测试
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+      # 契约门禁：handler 注解与生成产物漂移即失败（阶段一；版本与 go.mod 的 swag 对齐）
+      - run: go install github.com/swaggo/swag/cmd/swag@v1.16.6
+      - run: swag init -g cmd/server/main.go -o docs --parseInternal
+      - run: git diff --exit-code -- docs/docs.go
+      # 集成测试默认使用临时 SQLite（internal/testdb），无需 PostgreSQL service；
+      # -p 1 保留：避免多个包同时创建临时库造成资源峰值。
+      - run: go test -tags=integration -p 1 ./...
+
+  # PostgreSQL 真库集成测试：迁移校验和、向量维度隔离、关键词一路的 pg_trgm 行为等
+  # 只在真库上成立；SQLite 路径与生产 SQL 是两套实现，必须分别验证。
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: woodpecker
+          POSTGRES_PASSWORD: woodpecker
+          POSTGRES_DB: woodpecker_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U woodpecker -d woodpecker_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -tags=integration -p 1 -count=1 ./...
+        env:
+          TEST_DSN: postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_test?sslmode=disable
+
+  # G-04：查询改写评测真 PG17 门禁。固定非矩阵 job 名，保证分支保护必需 context 稳定为 postgres-rewrite。
+  # 初期沿用原断言（改写命中 > 14）先转绿，由 B-03 在 D4 收紧下限。
+  postgres-rewrite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: woodpecker
+          POSTGRES_PASSWORD: woodpecker
+          POSTGRES_DB: woodpecker_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U woodpecker -d woodpecker_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: EVAL_REWRITE=1 go test -tags=integration -p 1 -count=1 -run '^TestRealCorpusRetrievalEvalIT$' ./internal/repo
+        env:
+          TEST_DSN: postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_test?sslmode=disable
+
+  # P3-10：高并发共享状态包（SSE 心跳、续写/生成心跳、摄取心跳、进度 Hub、内存限流桶）的竞态检测。
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: go test -race
+        run: go test -race -count=1 ./internal/service ./internal/worker ./internal/middleware ./internal/mcpserver
+
+  # 前端：类型检查 + ESLint + 单测 + 生产构建
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # gen:api 依赖 docs/swagger.json（被 .gitignore 忽略），web job 需先生成契约
+      - run: go install github.com/swaggo/swag/cmd/swag@v1.16.6
+        working-directory: .
+      - run: swag init -g cmd/server/main.go -o docs --parseInternal
+        working-directory: .
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      # 契约门禁：docs/swagger.json → openapi.json/schema.d.ts 漂移即失败（阶段一）
+      - run: npm run gen:api
+      - run: git diff --exit-code -- src/api/openapi.json src/api/schema.d.ts
+      - run: npm test
+      - run: npm run build

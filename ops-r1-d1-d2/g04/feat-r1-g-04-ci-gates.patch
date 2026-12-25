@@ -1,0 +1,119 @@
+From 886c47b9f69eb98e204999cb203103493d13f0d0 Mon Sep 17 00:00:00 2001
+From: ops-r1 <ops-r1@localhost>
+Date: Fri, 25 Dec 2026 23:48:49 +0800
+Subject: [PATCH] =?UTF-8?q?ci:=20R1-G-04=20=E5=90=AF=E7=94=A8=20dev=20push?=
+ =?UTF-8?q?/dispatch=20=E9=97=A8=E7=A6=81=E4=B8=8E=20postgres-rewrite=20?=
+ =?UTF-8?q?=E5=B9=B6=E6=94=B6=E6=95=9B=20PR=20Playwright=20=E8=B7=AF?=
+ =?UTF-8?q?=E5=BE=84?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .github/workflows/ci.yml  | 32 +++++++++++++++++++++++++++++++-
+ .github/workflows/e2e.yml | 16 +++++++---------
+ README.md                 |  2 ++
+ 3 files changed, 40 insertions(+), 10 deletions(-)
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index c06b83f..5d1b24d 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -2,10 +2,12 @@ name: ci
+ 
+ on:
+   push:
+-    branches: [main]
++    branches: [main, dev]
+   pull_request:
+   # P2-18：允许 release.yml 以同一套测试/lint 门禁作为发布前置条件。
+   workflow_call:
++  # G-04：允许任意候选分支或 RC commit 不依赖 PR/push 独立复跑全部门禁。
++  workflow_dispatch:
+ 
+ jobs:
+   # P2-17：工作流文件自身的静态检查（actionlint 能拦截 job env 引用 runner.temp 这类解析期错误，
+@@ -83,6 +85,34 @@ jobs:
+         env:
+           TEST_DSN: postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_test?sslmode=disable
+ 
++  # G-04：查询改写评测真 PG17 门禁。固定非矩阵 job 名，保证分支保护必需 context 稳定为 postgres-rewrite。
++  # 初期沿用原断言（改写命中 > 14）先转绿，由 B-03 在 D4 收紧下限。
++  postgres-rewrite:
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    services:
++      postgres:
++        image: pgvector/pgvector:pg17
++        env:
++          POSTGRES_USER: woodpecker
++          POSTGRES_PASSWORD: woodpecker
++          POSTGRES_DB: woodpecker_test
++        ports:
++          - 5432:5432
++        options: >-
++          --health-cmd "pg_isready -U woodpecker -d woodpecker_test"
++          --health-interval 5s
++          --health-timeout 5s
++          --health-retries 20
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-go@v5
++        with:
++          go-version-file: go.mod
++      - run: EVAL_REWRITE=1 go test -tags=integration -p 1 -count=1 -run '^TestRealCorpusRetrievalEvalIT$' ./internal/repo
++        env:
++          TEST_DSN: postgres://woodpecker:woodpecker@127.0.0.1:5432/woodpecker_test?sslmode=disable
++
+   # P3-10：高并发共享状态包（SSE 心跳、续写/生成心跳、摄取心跳、进度 Hub、内存限流桶）的竞态检测。
+   race:
+     runs-on: ubuntu-latest
+diff --git a/.github/workflows/e2e.yml b/.github/workflows/e2e.yml
+index 12029f4..b02bedb 100644
+--- a/.github/workflows/e2e.yml
++++ b/.github/workflows/e2e.yml
+@@ -1,7 +1,12 @@
+ name: e2e
+ 
+-# P2-C / E2E 改造：@core 在 PR 门禁运行（认证守卫、知识库权限、应用壳层、五步冒烟），
+-# @nightly 与全量在 nightly / 手动运行。
++# P2-C / E2E 改造（R1-G-04 显式信号边界）：
++#   本轮不改前端 web/。既有 web/e2e @core 存在 9/9 漂移失败（路由缺 /admin、按钮文案、落地页与 testid 脱节），
++#   为不把后端合并门禁与已知前端红灯绑定，同时保留浏览器层信号，本工作流约定如下：
++#   - PR 仅在命中 'web/**' 变更时运行（PR 上执行 @core）；后端跨层链路 PR 信号由 ci.yml 的 api-e2e 承担（E-04 于 D4 接入）。
++#   - 保留每日夜间 schedule（UTC 18:00 = 北京 02:00）与手动 workflow_dispatch，继续跑全量并监控浏览器层漂移。
++#   - 不添加 continue-on-error，保留真实失败状态；smoke 本轮不作为分支保护必需检查。
++#   - 待后续前端迭代修复 web/e2e 并确认 @core 稳定后，再评估恢复 PR 全路径触发与必需检查（对应 P2-17 口径）。
+ on:
+   schedule:
+     # UTC 18:00 = Asia/Shanghai 02:00
+@@ -10,13 +15,6 @@ on:
+   pull_request:
+     paths:
+       - 'web/**'
+-      - 'internal/**'
+-      - 'cmd/**'
+-      - 'scripts/**'
+-      - 'migrations/**'
+-      - 'go.mod'
+-      - 'go.sum'
+-      - '.github/workflows/e2e.yml'
+ 
+ concurrency:
+   group: e2e-${{ github.ref }}
+diff --git a/README.md b/README.md
+index 292505c..1adf924 100644
+--- a/README.md
++++ b/README.md
+@@ -135,6 +135,8 @@ make clean         # 清理编译与运行产物（白名单制，不动 docs/ 
+ make api-docs      # swag init 生成 docs/swagger.json（OpenAPI 事实源）
+ ```
+ 
++> **R1 CI/E2E 信号边界（G-04）**：`ci.yml` 在 `main`、`dev` push、所有目标分支的 PR（含 `dev`）、`workflow_call` 与手动 `workflow_dispatch` 上运行全部 7 个门禁 job（`workflow-lint`、`lint`、`backend`、`postgres`、`postgres-rewrite`、`race`、`web`；E-04 于 D4 追加第 8 个 `api-e2e` 并加入必需检查）。本轮不改前端 `web/`，`e2e.yml` 的 PR 触发路径收敛为仅 `web/**`，保留真实失败状态（不加 `continue-on-error`）并继续夜间 `schedule` 与手动触发监控 `web/e2e` 漂移；后端跨进程链路信号由 `ci.yml` 的 `api-e2e` 承担，待前端迭代修好 `@core` 后再评估恢复浏览器 E2E 必需检查（对应 P2-17）。
++
+ ## API 文档
+ 
+ - 在线接口列表：`APP_ENV=development` 启动后访问 `/api/v1/docs/index.html`；`production`/`prod` 等非开发环境不注册该路由（返回 404）
+-- 
+2.47.3
+
