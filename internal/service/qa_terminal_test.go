@@ -638,7 +638,12 @@ func testutilToFloat64QACitationRetry(t *testing.T) float64 {
 func TestQATerminalConcurrentDisconnectStress(t *testing.T) {
 	const n = 60
 	st := newFakeConvStore()
-	conv := st.conv(100)
+	// PR #21 起同一会话有未完成 Ask 时新 Ask 会在建流前 422 拒绝；本压测针对已进入生成执行的并发流，
+	// 因此为每次请求分配独立会话以避开前置互斥拒绝（前置拒绝单独由 TestQATerminalConcurrentAskRejectedNotCounted 覆盖）。
+	convs := make([]*model.Conversation, n)
+	for i := 0; i < n; i++ {
+		convs[i] = st.conv(100)
+	}
 	var callSeq atomic.Int32
 	stream := streamerFunc(func(sctx context.Context, _ llm.ResolvedConfig, _ llm.ChatRequest) (<-chan llm.ChatDelta, error) {
 		idx := callSeq.Add(1) % 5
@@ -681,7 +686,7 @@ func TestQATerminalConcurrentDisconnectStress(t *testing.T) {
 	for i := 0; i < n; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
 		ctxs = append(ctxs, cancel)
-		ch, err := svc.Ask(ctx, conv.ID, 100, false, "并发提问")
+		ch, err := svc.Ask(ctx, convs[i].ID, 100, false, "并发提问")
 		require.NoError(t, err)
 		mu.Lock()
 		chans = append(chans, ch)

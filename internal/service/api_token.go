@@ -33,6 +33,8 @@ type APITokenRepo interface {
 	CountByUser(ctx context.Context, userID int64) (int64, error)
 	ListByUser(ctx context.Context, userID int64) ([]model.APIToken, error)
 	Create(ctx context.Context, m *model.APIToken) error
+	// CreateWithinLimit 在单事务内按用户串行化计数并插入：仅当未吊销且未过期的有效 token 数 < limit 时创建。
+	CreateWithinLimit(ctx context.Context, m *model.APIToken, limit int, now time.Time) (bool, error)
 	Revoke(ctx context.Context, id, userID int64) error
 }
 
@@ -116,13 +118,6 @@ func (s *APITokenService) CreateWithScope(ctx context.Context, userID int64, nam
 		t := s.now().AddDate(0, 0, *expiresDays)
 		expiresAt = &t
 	}
-	n, err := s.tokens.CountByUser(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	if n >= MaxTokensPerUser {
-		return nil, NewServiceError(CodeTokenLimit, fmt.Sprintf("最多持有 %d 个有效 Token，请先吊销不再使用的", MaxTokensPerUser))
-	}
 	plain, err := genPlainToken()
 	if err != nil {
 		return nil, err
@@ -135,8 +130,12 @@ func (s *APITokenService) CreateWithScope(ctx context.Context, userID int64, nam
 		Scope:     scope,
 		ExpiresAt: expiresAt,
 	}
-	if err := s.tokens.Create(ctx, m); err != nil {
+	created, err := s.tokens.CreateWithinLimit(ctx, m, MaxTokensPerUser, s.now())
+	if err != nil {
 		return nil, err
+	}
+	if !created {
+		return nil, NewServiceError(CodeTokenLimit, fmt.Sprintf("最多持有 %d 个有效 Token，请先吊销不再使用的", MaxTokensPerUser))
 	}
 	s.audit.Record(ctx, &userID, "token.create", "api_token", &m.ID,
 		map[string]any{"name": name, "scope": scope}, ip)
@@ -185,6 +184,9 @@ func (s *APITokenService) ValidateToken(ctx context.Context, plain string) (Toke
 	}
 	m, err := s.tokens.GetByHash(ctx, HashToken(plain))
 	if err != nil {
+		if !errors.Is(err, repo.ErrNotFound) {
+			return TokenInfo{}, NewServiceError(CodeDBUnreachable, "数据库暂时不可用，请稍后重试")
+		}
 		return TokenInfo{}, NewServiceError(CodeTokenInvalid, "API Token 无效")
 	}
 	if m.RevokedAt != nil {

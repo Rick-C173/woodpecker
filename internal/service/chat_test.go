@@ -249,7 +249,7 @@ func (f *fakeConvStore) ListMessages(_ context.Context, conversationID int64) ([
 		}
 		for _, ct := range f.cites[m.ID] {
 			row.Citations = append(row.Citations, repo.CitationRow{
-				ID: ct.ID, MessageID: ct.MessageID, DocumentID: ct.DocumentID, Seq: ct.Seq,
+				ID: ct.ID, MessageID: ct.MessageID, DocumentID: ct.DocumentID, Seq: ct.Seq, SourceIndex: ct.SourceIndex,
 				ChunkID: ct.ChunkID, FilePath: ct.FilePath, LineStart: ct.LineStart, LineEnd: ct.LineEnd,
 				HeadingPath: ct.HeadingPath, SourceURL: ct.SourceURL, Snippet: ct.Snippet,
 			})

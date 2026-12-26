@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -249,4 +250,22 @@ func TestRetrievalRequestsFourResultsAndSources(t *testing.T) {
 		after := counterSnapshot(t, "woodpecker_retrieval_requests_total")
 		assert.InDelta(t, 1, counterDelta(before, after, "source", metrics.RetrievalSourceSearchPage, "result", metrics.RetrievalError), 0)
 	})
+}
+
+// PR #21 合并回归：rerank 全部返回 -Inf（top_n 截断无有效候选）时回退 RRF，且 rerank_step_total 计 failed。
+func TestRerankStepAllNegInfFallsBackFailed(t *testing.T) {
+	hits := []repo.SearchHit{mkHit(1, "doc-a"), mkHit(2, "doc-b")}
+	scores := []float64{math.Inf(-1), math.Inf(-1)}
+	svc := newSearchSvc(&fakeSearchStore{hits: hits}, &fakeSearchEmbedder{}, &fakeSearchResolver{}, &fakeSearchReranker{scores: scores})
+
+	before := counterSnapshot(t, "woodpecker_rerank_step_total")
+	res, err := svc.Search(context.Background(), 10, "q", 1, 20)
+	require.NoError(t, err)
+	assert.False(t, res.Reranked)
+	assert.Equal(t, int64(2), res.Total, "降级回 RRF 原候选")
+
+	after := counterSnapshot(t, "woodpecker_rerank_step_total")
+	assert.InDelta(t, 1, counterDelta(before, after, "outcome", metrics.RerankFailed), 0)
+	assert.InDelta(t, 0, counterDelta(before, after, "outcome", metrics.RerankApplied), 0)
+	assert.InDelta(t, 0, counterDelta(before, after, "outcome", metrics.RerankUnconfigured), 0)
 }

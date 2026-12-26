@@ -48,8 +48,8 @@ type TokenLookup func(c *gin.Context, bearer string) (int64, string, error)
 // 不受首登改密约束）；CtxIsAdmin 取 DB 实时值
 // - 否则走 JWT：解析失败/过期/版本号不符 → 401 AUTH_004
 //
-// 注：JWT 路径不逐请求回查 is_admin——权限变更由 service 侧 bump token_version 生效
-// 一次查询即可同时覆盖「禁用/改密/权限变更」三种失效场景。
+// JWT 路径同样每请求执行 userLookup 回查，角色与状态直接取 DB 实时快照（不额外增加 SQL），
+// token_version 比对负责吊销旧会话，DB 角色负责兜底任何版本碰撞下的越权残留。
 func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tokenStr, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
@@ -60,7 +60,10 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 		if strings.HasPrefix(tokenStr, httpx.TokenPrefix) && tokens != nil {
 			userID, scope, err := tokens(c, tokenStr)
 			if err != nil {
-				httpx.AbortFailWith(c, http.StatusUnauthorized, httpx.CodeTokenInvalid, "API Token 无效或已吊销/过期")
+				// 无效/吊销/过期由 service 返回 *httpx.ServiceError(TOK_002)，存储故障返回 SYS_001 或普通 error；
+				// 统一走 FailServiceError，避免把 DB 故障伪装成 401 TOK_002。
+				httpx.FailServiceError(c, err)
+				c.Abort()
 				return
 			}
 			state, err := lookup(c, userID)
@@ -72,10 +75,7 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 				httpx.AbortFailWith(c, http.StatusUnauthorized, httpx.CodeAuthDisabled, "账号已被禁用，请联系管理员")
 				return
 			}
-			role := state.AdminRole
-			if role == 0 && state.IsAdmin {
-				role = model.UserRoleSysAdmin // 兼容仅提供 IsAdmin 的旧夹具/令牌
-			}
+			role := roleFromUserState(state)
 			c.Set(CtxUserID, userID)
 			c.Set(CtxAdminRole, role)
 			c.Set(CtxIsAdmin, model.IsManagementAdmin(role))
@@ -102,13 +102,23 @@ func Auth(issuer *jwt.Issuer, lookup UserLookup, tokens TokenLookup) gin.Handler
 			httpx.AbortFailWith(c, http.StatusUnauthorized, httpx.CodeAuthStaleToken, "登录状态已失效，请重新登录")
 			return
 		}
+		role := roleFromUserState(state)
 		c.Set(CtxUserID, claims.UserID)
-		c.Set(CtxAdminRole, claims.AdminRole)
-		c.Set(CtxIsAdmin, model.IsManagementAdmin(claims.AdminRole))
+		c.Set(CtxAdminRole, role)
+		c.Set(CtxIsAdmin, model.IsManagementAdmin(role))
 		c.Set(CtxMustChangePassword, state.MustChangePassword)
 		c.Set(CtxTokenScope, model.TokenScopeFull)
 		c.Next()
 	}
+}
+
+// roleFromUserState 从每请求回查到的用户状态取有效角色（兼容仅提供 IsAdmin 的旧测试夹具）。
+func roleFromUserState(state UserState) int16 {
+	role := state.AdminRole
+	if role == 0 && state.IsAdmin {
+		role = model.UserRoleSysAdmin
+	}
+	return role
 }
 
 // passwordChangeAllowlist 强制改密期间仍可访问的端点（"METHOD 完整路径"）。
@@ -125,7 +135,7 @@ var passwordChangeAllowlist = map[string]struct{}{
 }
 
 // RequirePasswordChanged 「首次登录强制修改初始密码」的服务端强制。
-// 必须挂在 Auth 之后；标记为 true 的会话只放行 passwordChangeAllowlist，其余一律 403 AUTH_07。
+// 必须挂在 Auth 之后；标记为 true 的会话只放行 passwordChangeAllowlist，其余一律 403 AUTH_007。
 // 改密成功后 service 把 must_change_password 置 false 并 bump token_version（service/auth.go
 // ChangePassword），下一次请求从 DB 读到的最新值即为 false，放行自然恢复。
 func RequirePasswordChanged() gin.HandlerFunc {
