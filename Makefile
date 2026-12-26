@@ -161,7 +161,7 @@ docker-build:
 docker-up:
 	@-chcp 65001 >nul
 	docker compose up -d --build
-	@echo 已启动；首次部署打开 http://localhost:8080? 见 docker-compose.yml 头部说明
+	@echo 已启动；访问入口 http://localhost:$${WEB_PORT:-80}（见 docker-compose.yml 头部说明）
 	@-chcp 936 >nul
 
 docker-down:

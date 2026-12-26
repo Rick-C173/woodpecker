@@ -7127,7 +7127,16 @@ export interface paths {
                         "application/json": components["schemas"]["httpx.ErrorBody"];
                     };
                 };
-                /** @description 账号密码或邮箱格式非法 */
+                /** @description 并发初始化冲突导致用户名或邮箱已被占用 */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["httpx.ErrorBody"];
+                    };
+                };
+                /** @description 账号密码或邮箱格式非法 / 两账号登录名或邮箱重复 */
                 422: {
                     headers: {
                         [name: string]: unknown;

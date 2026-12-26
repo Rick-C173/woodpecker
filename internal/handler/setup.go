@@ -61,7 +61,8 @@ type bootstrapReq struct {
 //	@Param		body	body		bootstrapReq	true	"引导 token 与两个管理员账号"
 //	@Success	201		{object}	object{message=string}
 //	@Failure	403		{object}	httpx.ErrorBody	"未启用引导 / token 无效 / 系统已初始化"
-//	@Failure	422		{object}	httpx.ErrorBody	"账号密码或邮箱格式非法"
+//	@Failure	409		{object}	httpx.ErrorBody	"并发初始化冲突导致用户名或邮箱已被占用"
+//	@Failure	422		{object}	httpx.ErrorBody	"账号密码或邮箱格式非法 / 两账号登录名或邮箱重复"
 //	@Router		/api/v1/setup/bootstrap [post]
 func (h *SetupHandler) Bootstrap(c *gin.Context) {
 	var req bootstrapReq

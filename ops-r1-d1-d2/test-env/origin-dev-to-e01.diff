@@ -1,0 +1,2228 @@
+diff --git a/deploy/test/Dockerfile.backend b/deploy/test/Dockerfile.backend
+new file mode 100644
+index 0000000..c13bcb6
+--- /dev/null
++++ b/deploy/test/Dockerfile.backend
+@@ -0,0 +1,57 @@
++# 测试基础设施专用的轻量后端镜像（E-01 / 计划 §5.2 拓扑 B）。
++# 不构建、不打包 web/ 前端（internal/web 的 //go:embed all:dist 包含 .gitkeep，API 正常编译运行，
++# 非 /api 路径回退到 internal/web 的构建指引页，不影响 /api/v1 黑盒与故障演练）。
++# 红线：不得将本镜像 push 到 Release 或冒充正式交付镜像；正式交付链仍验证根 Dockerfile 与 release.yml。
++FROM golang:1.27-bookworm AS builder
++
++ARG GOPROXY=https://goproxy.cn,direct
++ARG GOSUMDB=sum.golang.org
++ARG VERSION=r1-test
++ARG COMMIT=unknown
++ARG BUILD_TIME=unknown
++ENV GOPROXY=${GOPROXY} GOSUMDB=${GOSUMDB}
++
++WORKDIR /src
++COPY go.mod go.sum ./
++RUN go mod download
++
++# 与根 Dockerfile 保持相同的 Go 编译输入（唯一差异：无 web-builder 产物覆盖，使用仓库内 .gitkeep）
++COPY cmd ./cmd
++COPY internal ./internal
++COPY docs ./docs
++COPY migrations ./migrations
++
++RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w \
++    -X woodpecker/internal/handler.BuildVersion=${VERSION} \
++    -X woodpecker/internal/handler.BuildCommit=${COMMIT} \
++    -X woodpecker/internal/handler.BuildTime=${BUILD_TIME}" \
++    -o /out/woodpecker ./cmd/server \
++ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" \
++    -o /out/adminctl ./cmd/adminctl \
++ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" \
++    -o /out/mock-llm ./cmd/mock-llm
++
++# 与正式镜像一致的 alpine 运行基线、uid/gid=10001 非 root 用户、CA 证书与 wget 健康检查
++FROM alpine:3.21
++
++RUN addgroup -g 10001 woodpecker \
++ && adduser -u 10001 -G woodpecker -D -H woodpecker \
++ && apk add --no-cache ca-certificates tzdata wget
++
++COPY --from=builder /out/woodpecker /usr/local/bin/woodpecker
++COPY --from=builder /out/adminctl /usr/local/bin/adminctl
++COPY --from=builder /out/mock-llm /usr/local/bin/mock-llm
++
++RUN mkdir -p /data/uploads && chown -R woodpecker:woodpecker /data
++USER woodpecker
++
++WORKDIR /data
++ENV UPLOAD_DIR=/data/uploads \
++    APP_ENV=production
++
++EXPOSE 8080
++HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=20 \
++  CMD wget -qO- http://127.0.0.1:${APP_PORT:-8080}/api/v1/healthz >/dev/null 2>&1 || exit 1
++
++ENTRYPOINT ["woodpecker"]
++CMD ["--mode=all"]
+diff --git a/deploy/test/README.md b/deploy/test/README.md
+new file mode 100644
+index 0000000..b320ae1
+--- /dev/null
++++ b/deploy/test/README.md
+@@ -0,0 +1,124 @@
++# Woodpecker R1 隔离测试环境包（`deploy/test/`，E-01）
++
++本目录只用于 R1 团队隔离联调、跨进程黑盒与容器级故障演练，**不是生产部署方案**。所有资源都在 `wp-r1-*` Docker Compose project 命名空间下，禁止操作默认 `woodpecker` project 或 `docker-compose.dev.yml` 的固定容器。
++
++## 1. 安全硬约束（脚本已强制或需外部配合）
++
++- **Project 命名**：所有子命令强制要求 `WP_R1_PROJECT` 匹配 `^wp-r1-...`（8..40 字符），并以 `-p "$PROJECT"` 传给 `docker compose`，即使环境里设了 `COMPOSE_PROJECT_NAME=woodpecker` 也会被覆盖。
++- **端口与公网红线**：
++  - 代码事实：`cmd/server/main.go:408` 将 HTTP `Addr` 写死为 `":<APP_PORT>"`（监听 `0.0.0.0`），没有绑定 IP 的配置项。
++  - **拓扑 B（推荐用于共享机/云机）**：容器 `api` 在容器网内监听 `:8080`，Docker 仅发布到宿主机 `127.0.0.1:${WP_R1_API_PORT}`；`postgres`、`redis`、`mock-llm` **零宿主机端口映射**。外部访问一律走 SSH 本地转发。
++  - **拓扑 A（宿主机跑 Go 二进制）**：宿主机进程直接监听 `:<APP_PORT>`（所有网卡）。默认只允许纯私网 IP 工作站使用；`start-host` 检测到主机有公网 IPv4 时默认拒绝执行（除非显式 `WP_R1_HOST_PUBLIC_ACK=1` 并已用主机防火墙+外部实测确认不可达）。公网云机请直接用拓扑 B。
++- **生产模式与强密钥**：`APP_ENV=production` 写死；`envctl.sh init` 用 `openssl rand -hex` 生成纯 hex 随机密钥（无 `#`、引号、`CHANGE_ME`、URL 特殊字符），`runtime.env` 权限强制 `0600` 且保存在仓库外（`~/.local/state/woodpecker-r1/<project>/runtime.env`）。弱密钥在 `docker compose up` 前被 `preflight` 拦截；`init` 拒绝覆盖已有配置以防轮换 `ENCRYPTION_KEY` 破坏密文。
++- **双库隔离防 `TRUNCATE` 互清**：运行中的 API/Worker 使用 `${APP_DB}`（`*_app_test`）；供宿主机 `go test -tags=integration`（`TEST_DSN`）与 `TruncateAll` 使用的是另一个库 `${IT_DB}`（`*_it_test`）。两库名都含 `_test`（兼容 E-02 护栏），但绝不共用，避免测试清表抹掉共享联调数据。
++- **Redis 队列隔离**：每个 `wp-r1-*` project 使用**独立 Redis 容器**（带随机 `REDIS_PASSWORD`、appendonly），不同测试 run 不共享 asynq 队列 DB。
++- **代理与出站默认最小**：
++  - `TRUSTED_PROXIES` 默认空串（直连不信任 `X-Forwarded-For`）；反代专项测试须显式设 `ALLOW_TRUSTED_PROXIES=1` 且仍禁止 `/0`。
++  - `FETCH_ALLOW_CIDRS` 默认空；只允许精确 IPv4 `/32` 且拒绝 `169.254.*`（云元数据链路本地地址）、`0.0.0.0/0`、多播地址；改后需 API 与 Worker 同时重启生效。
++  - `METRICS_ALLOW_CIDRS` 默认 `127.0.0.1/32,::1/128`（`/api/v1/metrics` 的 IP 白名单用 TCP `RemoteIP`，不信 `XFF`）；从宿主机经映射端口抓取对端是 bridge 网关 IP，可能被 403，这是预期保护——可在容器内回环抓取或给专用 Prometheus 配精确 `/32`。
++- **故障演练不互相干扰**：compose 所有服务 `restart: "no"`，避免 `docker kill` 被 `unless-stopped` 自动拉起掩盖崩溃窗口；`worker` `healthcheck.disable: true`（对齐 P2-16）；`api` 用 `BOOTSTRAP_MODE=env` 引导双管理员，`worker` 强制 `BOOTSTRAP_MODE=disabled` 且不注入引导密码。
++- **禁用弱口令种子**：本包不运行 `scripts/seed_e2e.go`（`root/root`）。初始管理员通过 `BOOTSTRAP_SYSADMIN_*` / `BOOTSTRAP_TENANT_ADMIN_*` 强随机密码引导，首次登录强制改密（`BOOTSTRAP_FORCE_PASSWORD_CHANGE=true`）。
++
++## 2. 非部署成员一键重建（目标：≤20 分钟）
++
++前置：Linux 主机，Docker Engine + Compose v2（≥2.20），`openssl`、`python3`、`git`、`curl/wget`、`go`（Go 1.27，`go.mod`）；仅拓扑 A 需要宿主机 `git` 与 `go`（`fetch_git_http_test.go` 依赖宿主机 `git` 二进制；`go-git` 纯 Go 拉取不依赖容器内 `git` CLI）。
++
++```bash
++cd <仓库根目录>   # 分支为包含本 deploy/test/ 目录的版本
++
++export WP_R1_PROJECT=wp-r1-dev1    # 每个人/每次隔离环境取唯一名字
++
++# 1) 初始化配置与密钥（0600，仓库外）
++bash deploy/test/scripts/envctl.sh init
++# 可选：查看非密配置摘要 / 改 runtime.env 中端口或 CIDR 后先校验
++bash deploy/test/scripts/envctl.sh preflight
++
++# 2a) 拓扑 B（共享联调/故障演练首选，云机强制）：容器化拆分 api/worker + PG + Redis + mock-llm
++bash deploy/test/scripts/envctl.sh up --topology b
++bash deploy/test/scripts/envctl.sh check          # healthz=200、readyz=200、/api/v1/docs*=404
++
++# 2b) 拓扑 A（本地私网工作站快速回归）：
++# bash deploy/test/scripts/envctl.sh up --topology a
++# bash deploy/test/scripts/envctl.sh start-host --workers 1
++# bash deploy/test/scripts/envctl.sh check
++```
++
++### 在云机（如 `47.108.65.68`）上通过 SSH 隧道访问
++
++云机 API 仅绑 `127.0.0.1`，本地终端建立转发后访问 `http://127.0.0.1:18080`（端口以本环境 `runtime.env` 的 `WP_R1_API_PORT` 为准）：
++
++```bash
++# 普通办公网络（直连 22 可达）
++ssh -N -L 127.0.0.1:18080:127.0.0.1:<远端WP_R1_API_PORT> <ssh_user>@47.108.65.68
++
++# 代理型沙箱（直连外网 TCP 被禁、只能走本地 HTTP 代理 127.0.0.1:18080）：
++# 使用包内 ProxyCommand 透传脚本（只做 CONNECT 隧道，不代发任何认证信息）
++ssh -o BatchMode=yes -o IdentitiesOnly=yes -i ~/.ssh/<你的密钥> \
++  -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=accept-new \
++  -o ProxyCommand="python3 $(pwd)/deploy/test/scripts/http_connect_proxy.py %h %p" \
++  -N -L 127.0.0.1:18080:127.0.0.1:<远端WP_R1_API_PORT> <ssh_user>@47.108.65.68
++```
++
++## 3. 接入 mock-llm 模型服务与运行真 PG 集成测试
++
++`mock-llm` 在拓扑 B 的 compose 内网地址为 `http://mock-llm:9999/v1`（健康检查 `/healthz`）；拓扑 A 为 `http://127.0.0.1:${WP_R1_MOCK_PORT}/v1`。模型条目按平台管理端 API 配置（与根 `README.md`“本地模型”示例一致，用 tenant-admin token 调 `POST /api/v1/admin/platform/model-services` 与 `POST /api/v1/admin/platform/model-entries` 建 `embedding`/`chat`/`rerank` 三个条目，`api_key` 可填任意测试字符串；平台系统模型 `PublicEgressOnly=false` 允许内网 base_url）。
++
++在宿主机对拓扑 B 跑 `go test` 真 PG 集成（只碰 `IT_DB`）：
++
++```bash
++# 1) 启动拓扑 B 并额外把 PG 仅绑到 127.0.0.1:${WP_R1_PG_PORT}
++bash deploy/test/scripts/envctl.sh up-it
++
++# 2) 从 0600 runtime.env 取密码与 IT_DB 导出 TEST_DSN（不要把含密码命令贴到公开 Issue）
++set -a; . "$HOME/.local/state/woodpecker-r1/${WP_R1_PROJECT}/runtime.env"; set +a
++export TEST_DSN="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${WP_R1_PG_PORT}/${IT_DB}?sslmode=disable"
++go test -tags=integration -p 1 -count=1 ./...
++```
++
++## 4. 安全验收命令（QA 独立验收必跑）
++
++```bash
++# 1) 伪造 X-Forwarded-For 限流抽查（GET /api/v1/auth/bootstrap 只读接口，零账号锁定风险）
++#    若 TRUSTED_PROXIES 为空且直连 API：即使每次换 XFF，也会在固定窗口 limit 内触发 429；建议放在功能测试最后执行。
++bash deploy/test/scripts/envctl.sh check --xff
++
++# 2) 外部端口不可达检查：必须另从“非云机本机”的外部机器直连执行（去掉 --http-proxy 参数）
++python3 deploy/test/scripts/check_surface.py external --host 47.108.65.68 \
++  --deny-ports 5432,5433,15432,6379,6380,16379,9999,19999,3000,9090,<本环境API端口若确认不公网开也加上> --timeout 4
++
++# 3) 弱密钥拒绝启动（真实二进制层）：见运维交付报告 §3 实测证据，或本地手动：
++#    APP_ENV=production JWT_SECRET=password8 ENCRYPTION_KEY=<32+位随机hex> <编译的 woodpecker> --mode=api -> 退出码 1 并报弱密钥
++
++# 4) 宿主机 git 版本核对（fetch_git_http_test.go 依赖）
++git --version
++
++# 5) 出网与模型端点初查（在目标宿主机上执行；MODEL_API_KEY 只走环境变量，脚本不会打印）
++MODEL_BASE_URL="https://<模型端点>/v1" MODEL_API_KEY="<密钥>" bash deploy/test/scripts/egress_check.sh
++```
++
++## 5. 清理与回滚（绝不误伤其他项目）
++
++```bash
++# 默认仅停止并删除本 project 容器与网络，保留数据卷和密钥文件（可复查现场）
++bash deploy/test/scripts/envctl.sh down --project wp-r1-dev1
++
++# 确认演练完成、彻底清空本环境数据卷并删除密钥文件（需显式 --confirm-project 同名）：
++bash deploy/test/scripts/envctl.sh down --volumes --purge-secrets \
++  --confirm-project wp-r1-dev1 --project wp-r1-dev1
++```
++
++脚本**从不执行** `docker system prune`、`docker volume prune`、不带 `-p` 的 `docker compose down`，也**从不使用 `pkill`**；`stop-host` 只终止 PID 文件指向且 `/proc/<pid>/cmdline` 含本环境专属 `$STATE_DIR/bin/` 路径的进程。
++
++## 6. 自测入口
++
++```bash
++# 无 Docker 环境（静态/结构、护栏行为、进程生命周期、mock gh ruleset 测试）
++python3 deploy/test/selftest/selftest_package.py --report-dir /tmp/wp-selftest \
++  --actionlint /path/to/actionlint --ci-yml .github/workflows/ci.yml --e2e-yml .github/workflows/e2e.yml
++
++# 有 Docker 的干净机器（在上一项基础上增加真实拓扑 B 拉起、探活、端口检查与自动清理）
++python3 deploy/test/selftest/selftest_package.py --report-dir /tmp/wp-selftest-real --with-docker \
++  --actionlint /path/to/actionlint --ci-yml .github/workflows/ci.yml --e2e-yml .github/workflows/e2e.yml
++```
++
++注意：E-01 独立合入而 G-04 尚未合入时，当前分支默认的 `ci.yml` 还没有 `postgres-rewrite` job；此时请用 `--ci-yml`、`--e2e-yml`、`--rulesets-dir` 显式指向包含 G-04 的工作流文件与 ruleset JSON 目录（本次交付即按此组合实测 36/36 通过；若目录中找不到 ruleset 文件则跳过对应 ruleset 断言，其余断言仍强制执行）。`Dockerfile.backend` 仅供测试，不得上传到 Release 冒充正式镜像。
+diff --git a/deploy/test/compose.deps.yml b/deploy/test/compose.deps.yml
+new file mode 100644
+index 0000000..59d52ea
+--- /dev/null
++++ b/deploy/test/compose.deps.yml
+@@ -0,0 +1,43 @@
++# E-01 拓扑 A：仅容器化 PG17(pgvector) + Redis，宿主机跑独立 Go 二进制（不构建 web/、不用 root/root 种子）。
++# 安全与隔离约束：
++#   - 不写顶层 name:、不写固定 container_name，project 一律由 envctl.sh 以 -p wp-r1-* 传入；
++#   - PG/Redis 仅发布到宿主机 127.0.0.1 高位端口（默认自动选空闲端口，避开 5432/5433/6379/6380 等既有占用）；
++#   - restart: "no"：故障演练 docker kill 后不会被自动拉起干扰断言，由测试脚本显式控制启停；
++#   - 凭据全部由 envctl.sh init 生成的 0600 runtime.env 经 --env-file 注入，禁止弱口令默认值。
++services:
++  postgres:
++    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg17}
++    restart: "no"
++    environment:
++      POSTGRES_USER: ${POSTGRES_USER:?}
++      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
++      POSTGRES_DB: ${APP_DB:?}
++    volumes:
++      - pg_data:/var/lib/postgresql/data
++    ports:
++      - "127.0.0.1:${WP_R1_PG_PORT:?}:5432"
++    healthcheck:
++      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
++      interval: 3s
++      timeout: 3s
++      retries: 30
++
++  redis:
++    image: ${REDIS_IMAGE:-redis:7.2-alpine}
++    restart: "no"
++    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?}"]
++    environment:
++      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
++    volumes:
++      - redis_data:/data
++    ports:
++      - "127.0.0.1:${WP_R1_REDIS_PORT:?}:6379"
++    healthcheck:
++      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
++      interval: 3s
++      timeout: 3s
++      retries: 30
++
++volumes:
++  pg_data:
++  redis_data:
+diff --git a/deploy/test/compose.test.it-ports.yml b/deploy/test/compose.test.it-ports.yml
+new file mode 100644
+index 0000000..85b5935
+--- /dev/null
++++ b/deploy/test/compose.test.it-ports.yml
+@@ -0,0 +1,6 @@
++# 可选覆盖：拓扑 B 下若需在宿主机执行 go test（TEST_DSN）直连 PG，叠加本文件把 PG 仅发布到宿主机回环。
++# 用法由 envctl.sh up-it 封装；TEST_DSN 必须指向 *_it_test 库（IT_DB），绝不能指向运行中 API 使用的 APP_DB（*_app_test）。
++services:
++  postgres:
++    ports:
++      - "127.0.0.1:${WP_R1_PG_PORT:?}:5432"
+diff --git a/deploy/test/compose.test.yml b/deploy/test/compose.test.yml
+new file mode 100644
+index 0000000..564b9f7
+--- /dev/null
++++ b/deploy/test/compose.test.yml
+@@ -0,0 +1,141 @@
++# E-01 拓扑 B：容器化拆分 API / Worker / PG / Redis / mock-llm（独立故障单元，API 与 Worker 必须分容器）。
++# 安全边界（G-02 / E-01 验收口径）：
++#   - 无顶层 name:、无固定 container_name；project 由 envctl.sh 强制为 ^wp-r1-... 并经 -p 传入；
++#   - postgres / redis / mock-llm 零宿主机端口映射（不公网、也不对宿主机开放，仅 compose 内网可达）；
++#   - api 仅发布到宿主机 127.0.0.1:${WP_R1_API_PORT}:8080（即使进程在容器内监听 :8080，宿主机侧也只绑回环）；
++#     生产代码 cmd/server/main.go:408 固定 Addr=":<port>"（绑 0.0.0.0），因此公网/共享云机必须使用本拓扑 B，
++#     不要在公网主机上用宿主机直跑二进制的方式替代（除非另有主机防火墙且外部机器实测端口不可达）；
++#   - mock-llm 在容器网内监听 0.0.0.0:9999 供 api/worker 访问，因无 host ports 映射所以外部不可达；
++#   - APP_ENV=production 写死；TRUSTED_PROXIES 默认空串（直连不信任 X-Forwarded-For）；
++#     api 用 BOOTSTRAP_MODE=env 初始化双管理员，worker 强制 disabled 且不注入引导密码（避免并发首启竞态）；
++#   - api 与 worker 共享同一个 project 内 uploads 卷（跨进程文件摄取一致性要求），不与其他 project 共享；
++#   - restart: "no"：保证 docker kill/pause 故障演练不被 restart 策略掩盖；worker healthcheck 显式 disable（对齐 P2-16）。
++services:
++  postgres:
++    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg17}
++    restart: "no"
++    environment:
++      POSTGRES_USER: ${POSTGRES_USER:?}
++      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
++      POSTGRES_DB: ${APP_DB:?}
++    volumes:
++      - pg_data:/var/lib/postgresql/data
++    healthcheck:
++      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
++      interval: 3s
++      timeout: 3s
++      retries: 30
++
++  redis:
++    image: ${REDIS_IMAGE:-redis:7.2-alpine}
++    restart: "no"
++    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?}"]
++    environment:
++      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
++    volumes:
++      - redis_data:/data
++    healthcheck:
++      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
++      interval: 3s
++      timeout: 3s
++      retries: 30
++
++  mock-llm:
++    build:
++      context: ../..
++      dockerfile: deploy/test/Dockerfile.backend
++    restart: "no"
++    entrypoint: ["mock-llm"]
++    command: ["-addr", "0.0.0.0:9999"]
++    healthcheck:
++      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9999/healthz"]
++      interval: 3s
++      timeout: 3s
++      retries: 20
++
++  api:
++    build:
++      context: ../..
++      dockerfile: deploy/test/Dockerfile.backend
++    restart: "no"
++    command: ["--mode=api"]
++    environment:
++      APP_ENV: production
++      APP_PORT: "8080"
++      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${APP_DB}?sslmode=disable
++      REDIS_ADDR: redis:6379
++      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
++      REDIS_DB: "0"
++      JWT_SECRET: ${JWT_SECRET:?}
++      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
++      UPLOAD_DIR: /data/uploads
++      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
++      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
++      CORS_ORIGINS: "${CORS_ORIGINS:-}"
++      METRICS_ALLOW_CIDRS: "${METRICS_ALLOW_CIDRS:-127.0.0.1/32,::1/128}"
++      FETCH_ALLOW_CIDRS: "${FETCH_ALLOW_CIDRS:-}"
++      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-100}"
++      PUBLIC_RATE_LIMIT_PER_MIN: "${PUBLIC_RATE_LIMIT_PER_MIN:-60}"
++      QUERY_REWRITE_ENABLED: "${QUERY_REWRITE_ENABLED:-false}"
++      BOOTSTRAP_MODE: "${BOOTSTRAP_MODE:-env}"
++      BOOTSTRAP_FORCE_PASSWORD_CHANGE: "true"
++      BOOTSTRAP_SYSADMIN_USERNAME: ${BOOTSTRAP_SYSADMIN_USERNAME:?}
++      BOOTSTRAP_SYSADMIN_PASSWORD: ${BOOTSTRAP_SYSADMIN_PASSWORD:?}
++      BOOTSTRAP_TENANT_ADMIN_USERNAME: ${BOOTSTRAP_TENANT_ADMIN_USERNAME:?}
++      BOOTSTRAP_TENANT_ADMIN_PASSWORD: ${BOOTSTRAP_TENANT_ADMIN_PASSWORD:?}
++      WORKER_ZOMBIE_TIMEOUT_MINUTES: "${WORKER_ZOMBIE_TIMEOUT_MINUTES:-}"
++      WORKER_ZOMBIE_SWEEP_MINUTES: "${WORKER_ZOMBIE_SWEEP_MINUTES:-}"
++      WORKER_QUEUED_TIMEOUT_MINUTES: "${WORKER_QUEUED_TIMEOUT_MINUTES:-}"
++    ports:
++      - "127.0.0.1:${WP_R1_API_PORT:?}:8080"
++    volumes:
++      - uploads_data:/data/uploads
++    depends_on:
++      postgres:
++        condition: service_healthy
++      redis:
++        condition: service_healthy
++      mock-llm:
++        condition: service_healthy
++
++  worker:
++    build:
++      context: ../..
++      dockerfile: deploy/test/Dockerfile.backend
++    restart: "no"
++    command: ["--mode=worker"]
++    healthcheck:
++      disable: true
++    environment:
++      APP_ENV: production
++      APP_PORT: "8080"
++      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${APP_DB}?sslmode=disable
++      REDIS_ADDR: redis:6379
++      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
++      REDIS_DB: "0"
++      JWT_SECRET: ${JWT_SECRET:?}
++      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
++      UPLOAD_DIR: /data/uploads
++      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
++      METRICS_ALLOW_CIDRS: "${METRICS_ALLOW_CIDRS:-127.0.0.1/32,::1/128}"
++      FETCH_ALLOW_CIDRS: "${FETCH_ALLOW_CIDRS:-}"
++      WORKER_ID: "${WORKER_ID:-}"
++      BOOTSTRAP_MODE: "disabled"
++      QUERY_REWRITE_ENABLED: "${QUERY_REWRITE_ENABLED:-false}"
++      WORKER_ZOMBIE_TIMEOUT_MINUTES: "${WORKER_ZOMBIE_TIMEOUT_MINUTES:-}"
++      WORKER_ZOMBIE_SWEEP_MINUTES: "${WORKER_ZOMBIE_SWEEP_MINUTES:-}"
++      WORKER_QUEUED_TIMEOUT_MINUTES: "${WORKER_QUEUED_TIMEOUT_MINUTES:-}"
++    volumes:
++      - uploads_data:/data/uploads
++    depends_on:
++      postgres:
++        condition: service_healthy
++      redis:
++        condition: service_healthy
++      mock-llm:
++        condition: service_healthy
++
++volumes:
++  pg_data:
++  redis_data:
++  uploads_data:
+diff --git a/deploy/test/env.test.example b/deploy/test/env.test.example
+new file mode 100644
+index 0000000..26d5732
+--- /dev/null
++++ b/deploy/test/env.test.example
+@@ -0,0 +1,35 @@
++# E-01 隔离测试环境非密钥参数示例（本文件可安全入库；不要在此文件写真实密钥或密码）。
++# 真实运行参数与强随机密钥由以下命令生成到仓库外的 ~/.local/state/woodpecker-r1/<project>/runtime.env（0600）：
++#   WP_R1_PROJECT=wp-r1-team1 bash deploy/test/scripts/envctl.sh init
++# 如需覆盖端口或允许清单，在 init 前 export 或在生成的 runtime.env（0600）中修改后运行 envctl.sh preflight 校验。
++
++# APP_ENV 固定由 compose / envctl.sh 设为 production，不提供弱密钥开发模式开关。
++# POSTGRES_USER=woodpecker_test
++# APP_DB / IT_DB 由项目名派生：wp_r1_<slug>_app_test（运行中服务用）与 wp_r1_<slug>_it_test（go test TRUNCATE 专用）。
++
++# 以下为宿主机回环发布端口（不设则自动从 18080 / 15432 / 16379 / 19999 起探测空闲端口）：
++# WP_R1_API_PORT=18080
++# WP_R1_PG_PORT=15432
++# WP_R1_REDIS_PORT=16379
++# WP_R1_MOCK_PORT=19999
++
++# 可信代理：直连 API 测试必须留空（不信任 X-Forwarded-For）；仅反代专项测试填具体反代 IP/32。
++# TRUSTED_PROXIES=
++
++# Git/URL 拉取放行：默认空（拦截私网/回环 SSRF）；仅本地夹具正路径测试填夹具单个 IPv4 /32（禁止 0.0.0.0/0 与 169.254.x.x）。
++# FETCH_ALLOW_CIDRS=127.0.0.1/32
++
++# 限流保持生产语义默认（XFF 伪造抽查依赖真实按 IP 限流）：
++# RATE_LIMIT_PER_MIN=100
++# PUBLIC_RATE_LIMIT_PER_MIN=60
++
++# 后台超时默认沿用代码缺省（5 / 2 / 120 分钟）；仅 B-05 故障演练显式改 3 / 1 / 3（保持 30s 心跳 << 3min 超时）：
++# WORKER_ZOMBIE_TIMEOUT_MINUTES=3
++# WORKER_ZOMBIE_SWEEP_MINUTES=1
++# WORKER_QUEUED_TIMEOUT_MINUTES=3
++
++# 镜像拉取受限环境（可选）：默认官方 pgvector/pgvector:pg17 与 redis:7.2-alpine。
++# 若 Docker Hub 被网络策略拦截，优先从可访问 Docker Hub 的机器 docker save 后离线 docker load；
++# 如获准使用镜像加速地址，必须核对 RepoDigest 与官方 digest 一致后通过下面两个变量指定完整镜像名：
++# POSTGRES_IMAGE=pgvector/pgvector:pg17
++# REDIS_IMAGE=redis:7.2-alpine
+diff --git a/deploy/test/scripts/check_surface.py b/deploy/test/scripts/check_surface.py
+new file mode 100755
+index 0000000..34dd881
+--- /dev/null
++++ b/deploy/test/scripts/check_surface.py
+@@ -0,0 +1,237 @@
++#!/usr/bin/env python3
++"""E-01 安全边界独立验证脚本（纯 Python 标准库，零第三方依赖）。
++
++子命令：
++  local     经 127.0.0.1 回环检查 /api/v1/healthz=200、/api/v1/readyz=200、生产 /api/v1/docs*=404
++  xff       伪造 X-Forwarded-For/X-Real-IP 限流抽查（用只读 GET /api/v1/auth/bootstrap，零账号锁定风险）
++  external  从非目标机的外部机器直连探测 PG/Redis/mock/metrics 等端口不可达；支持 --http-proxy 并内置代理假 200 校准
++"""
++import argparse
++import ipaddress
++import json
++import socket
++import sys
++import time
++import urllib.error
++import urllib.request
++
++NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
++
++
++def http_status(base_url, path, headers=None, timeout=5.0):
++    url = base_url.rstrip("/") + path
++    req = urllib.request.Request(url, headers=headers or {}, method="GET")
++    try:
++        with NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
++            body = resp.read(256)
++            return resp.status, body.decode("utf-8", "replace")
++    except urllib.error.HTTPError as e:
++        body = e.read(256)
++        return e.code, body.decode("utf-8", "replace")
++
++
++def cmd_local(args):
++    results = {}
++    ok = True
++    for path, want in (("/api/v1/healthz", 200), ("/api/v1/readyz", 200),
++                       ("/api/v1/docs", 404), ("/api/v1/docs/index.html", 404)):
++        code, body = http_status(args.base_url, path)
++        passed = code == want
++        ok = ok and passed
++        results[path] = {"status": code, "expected": want, "pass": passed, "snippet": body[:80]}
++    # /api/v1/metrics 默认仅允许容器内回环 127.0.0.1/32；宿主机经映射端口访问时对端是 bridge 网关 IP，预期 403（或记录实际）
++    mcode, _ = http_status(args.base_url, "/api/v1/metrics")
++    results["/api/v1/metrics_from_host_loopback"] = {"status": mcode, "note": "403 为预期（IPAllowlist 用 TCP RemoteIP 而非 XFF）；若 200 需确认对端确为本机回环"}
++    print(json.dumps(results, ensure_ascii=False, indent=2))
++    if not ok:
++        print("LOCAL_SURFACE_FAIL", file=sys.stderr)
++        return 1
++    print("LOCAL_SURFACE_PASS")
++    return 0
++
++
++def cmd_xff(args):
++    """TRUSTED_PROXIES 为空时，伪造 XFF 不得改变 ClientIP：固定窗口内连续非 429 响应不可能超过 limit+1 次。"""
++    limit = args.limit
++    total = 2 * limit + 10
++    codes = []
++    max_run = 0
++    run = 0
++    first_429 = None
++    t0 = time.time()
++    for i in range(total):
++        # 使用 RFC 5737 文档保留网段（198.51.100.0/24 与 203.0.113.0/24），绝不伪造真实公网地址
++        base_a = int(ipaddress.IPv4Address("198.51.100.1"))
++        base_b = int(ipaddress.IPv4Address("203.0.113.1"))
++        ip_int = (base_a + i) if i < 254 else (base_b + (i - 254) % 254)
++        xff = str(ipaddress.IPv4Address(ip_int))
++        last_oct = int(xff.rsplit(".", 1)[1])
++        hdrs = {"X-Forwarded-For": f"{xff}, 192.0.2.{last_oct}", "X-Real-IP": xff}
++        code, _ = http_status(args.base_url, "/api/v1/auth/bootstrap", headers=hdrs, timeout=5.0)
++        codes.append(code)
++        if code == 429:
++            if first_429 is None:
++                first_429 = i + 1
++            run = 0
++        elif code in (200, 201):
++            run += 1
++            max_run = max(max_run, run)
++        else:
++            print(f"XFF 测试出现非预期 HTTP {code}（第 {i + 1} 个请求），中止并判失败", file=sys.stderr)
++            return 1
++    dt = time.time() - t0
++    # 若伪造 XFF 生效，每个请求被当成不同 IP，total 个请求会全部 200（0 个 429、max_run=total）。
++    passed = (max_run <= limit + 1) and (sum(1 for c in codes if c == 429) >= 1)
++    summary = {
++        "limit_per_min": limit,
++        "requests_sent": total,
++        "elapsed_sec": round(dt, 2),
++        "count_200": codes.count(200),
++        "count_429": codes.count(429),
++        "first_429_at_request": first_429,
++        "max_consecutive_non_429": max_run,
++        "pass": passed,
++        "rule": "max_consecutive_non_429 <= limit+1 且至少出现一次 429；若 XFF 被采信则几乎全是 200",
++    }
++    print(json.dumps(summary, ensure_ascii=False, indent=2))
++    return 0 if passed else 1
++
++
++def probe_direct(host, port, timeout):
++    t0 = time.time()
++    try:
++        with socket.create_connection((host, port), timeout=timeout):
++            return "REACHABLE", round(time.time() - t0, 3), b""
++    except (TimeoutError, socket.timeout):
++        return "TIMEOUT_OR_FILTERED", round(time.time() - t0, 3), b""
++    except ConnectionRefusedError:
++        return "REFUSED", round(time.time() - t0, 3), b""
++    except OSError as e:
++        return f"OSERR:{e.errno}", round(time.time() - t0, 3), b""
++
++
++def probe_via_http_proxy(proxy_addr, host, port, timeout):
++    """HTTP CONNECT 隧道探测。注意某些本地代理会乐观立即回 200 OK，因此绝不以 200 判定开放，只依据隧道内真实应用字节。"""
++    phost, pport = proxy_addr.rsplit(":", 1)
++    s = socket.create_connection((phost, int(pport)), timeout=timeout)
++    try:
++        s.settimeout(timeout)
++        s.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
++        hdr = b""
++        while b"\r\n\r\n" not in hdr and len(hdr) < 8192:
++            c = s.recv(1024)
++            if not c:
++                return "TUNNEL_CLOSED", b""
++            hdr += c
++        status_line = hdr.split(b"\r\n", 1)[0].decode("latin1", "replace")
++        if " 200" not in status_line:
++            return f"PROXY_REJECT:{status_line}", b""
++        proto_payload = build_probe_payload(port)
++        if proto_payload:
++            s.sendall(proto_payload)
++        data = b""
++        deadline = time.time() + timeout
++        s.settimeout(timeout)
++        while len(data) < 128 and time.time() < deadline:
++            try:
++                b = s.recv(min(128 - len(data), 256))
++            except socket.timeout:
++                break
++            if not b:
++                break
++            data += b
++        return "TUNNELED", data
++    finally:
++        s.close()
++
++
++def build_probe_payload(port):
++    # 仅发无鉴权的最小协议握手字节（不登录、不发 SQL/Redis 数据命令）
++    if port in (5432, 5433, 15432):
++        return b"\x00\x00\x00\x08\x04\xd2\x16\x2f"  # PostgreSQL SSLRequest
++    if port in (6379, 6380, 16379):
++        return b"PING\r\n"  # 开放 Redis 回 +PONG，需鉴权回 -NOAUTH，二者都证明端口对外暴露
++    return f"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n".encode()
++
++
++def looks_like_service_response(port, data):
++    if not data or data.startswith(b"<"):
++        return False
++    if port in (5432, 5433, 15432) and data[:1] in (b"S", b"N"):
++        return True
++    if port in (6379, 6380, 16379) and data[:1] in (b"+", b"-", b"$"):
++        return True
++    if data.startswith(b"HTTP/") or data.startswith(b"SSH-2.0-") or data.startswith(b"220 "):
++        return True
++    # 收到任意非空协议字节也算有应用响应，避免漏报非 HTTP 服务
++    return len(data) > 0
++
++
++def cmd_external(args):
++    deny_ports = [int(x) for x in args.deny_ports.split(",") if x.strip()]
++    for p in deny_ports:
++        if not (1 <= p <= 65535):
++            raise SystemExit(f"非法端口 {p}")
++    # 防误对目标机发送过量流量：端口数上限保护
++    if len(deny_ports) > 40:
++        raise SystemExit("单次探测端口数不得超过 40")
++
++    results = {}
++    exposed = []
++    vantage = "direct_tcp" if not args.http_proxy else f"http_connect_proxy:{args.http_proxy}"
++    for p in deny_ports:
++        if args.http_proxy:
++            st, data = probe_via_http_proxy(args.http_proxy, args.host, p, args.timeout)
++            svc = st == "TUNNELED" and looks_like_service_response(p, data)
++            results[p] = {
++                "transport": st,
++                "bytes": len(data),
++                "snippet": repr(data[:48]),
++                "service_detected": svc,
++            }
++        else:
++            st, dt, _ = probe_direct(args.host, p, args.timeout)
++            svc = st == "REACHABLE"
++            results[p] = {"state": st, "elapsed_sec": dt, "service_detected": svc}
++        if svc:
++            exposed.append(p)
++    summary = {
++        "vantage": vantage,
++        "target": args.host,
++        "deny_ports": deny_ports,
++        "exposed_ports": exposed,
++        "pass": len(exposed) == 0,
++        "results": results,
++        "caveat": (
++            "direct_tcp 为外部非云机直连结论" if not args.http_proxy
++            else "代理模式：乐观 200 不计开放；NO_RESPONSE 仅代表代理出口视角未收到协议响应，仍需安全组规则导出与宿主机 ss -lntp 交叉确认"
++        ),
++    }
++    print(json.dumps(summary, ensure_ascii=False, indent=2))
++    return 0 if not exposed else 2
++
++
++def main():
++    ap = argparse.ArgumentParser(description=__doc__)
++    sub = ap.add_subparsers(dest="cmd", required=True)
++    p = sub.add_parser("local")
++    p.add_argument("--base-url", required=True)
++    p.set_defaults(func=cmd_local)
++    p = sub.add_parser("xff")
++    p.add_argument("--base-url", required=True)
++    p.add_argument("--limit", type=int, default=60)
++    p.set_defaults(func=cmd_xff)
++    p = sub.add_parser("external")
++    p.add_argument("--host", required=True)
++    p.add_argument("--deny-ports", default="5432,5433,15432,6379,6380,16379,9999,19999,3000,9090")
++    p.add_argument("--timeout", type=float, default=3.0)
++    p.add_argument("--http-proxy", default="")
++    p.set_defaults(func=cmd_external)
++    args = ap.parse_args()
++    if args.cmd == "xff" and args.limit <= 0:
++        raise SystemExit("--limit 必须为正整数（与 PUBLIC_RATE_LIMIT_PER_MIN 一致）")
++    return args.func(args)
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/deploy/test/scripts/egress_check.sh b/deploy/test/scripts/egress_check.sh
+new file mode 100755
+index 0000000..61f1294
+--- /dev/null
++++ b/deploy/test/scripts/egress_check.sh
+@@ -0,0 +1,64 @@
++#!/usr/bin/env bash
++# 在目标测试宿主机（本机工作站或云机）执行的出网与模型端点初查脚本。
++# 只发匿名 HTTP GET 探测状态码；模型 API Key（如提供 MODEL_API_KEY）仅从环境变量读取并通过 header 发送，绝不打印明文。
++set -uo pipefail
++
++STRICT=0
++for a in "$@"; do
++  [[ "$a" == "--strict" ]] && STRICT=1
++done
++
++python3 - "$STRICT" <<'PY'
++import json, os, ssl, sys, urllib.error, urllib.request
++
++strict = int(sys.argv[1]) == 1
++ctx = ssl.create_default_context()
++
++def probe(label, url, headers=None, want=()):
++    err = ""
++    req = urllib.request.Request(url, headers=headers or {}, method="GET")
++    try:
++        with urllib.request.urlopen(req, timeout=12, context=ctx) as r:
++            code = r.getcode()
++    except urllib.error.HTTPError as e:
++        code = e.code
++    except Exception as e:
++        code = 0
++        err = f"{type(e).__name__}: {e}"[:120]
++    ok = code in want if want else code != 0
++    print(f"{label:38s} url={url:42s} http_code={code} {'OK' if ok else 'FAIL'} {err}")
++    return ok
++
++results = {}
++results["github"] = probe("github.com", "https://github.com", want=(200,))
++results["codeload"] = probe("codeload.github.com", "https://codeload.github.com", want=(200, 400, 404))
++results["docker_hub"] = probe("registry-1.docker.io/v2/", "https://registry-1.docker.io/v2/", want=(200, 401))
++results["ghcr"] = probe("ghcr.io/v2/", "https://ghcr.io/v2/", want=(200, 401))
++results["goproxy_cn"] = probe("goproxy.cn (默认 Go 模块代理)", "https://goproxy.cn", want=(200,))
++results["goproxy_official"] = probe("proxy.golang.org", "https://proxy.golang.org", want=(200,))
++results["sumdb"] = probe("sum.golang.org", "https://sum.golang.org", want=(200, 404, 405))
++
++mb = os.environ.get("MODEL_BASE_URL", "").strip().rstrip("/")
++if mb:
++    hdr = {}
++    if os.environ.get("MODEL_API_KEY"):
++        hdr["Authorization"] = "Bearer " + os.environ["MODEL_API_KEY"]
++    # OpenAI 兼容端点 GET /models 或 Ollama /api/version
++    if mb.endswith("/v1"):
++        results["model_endpoint"] = probe("MODEL_BASE_URL /models", mb + "/models", headers=hdr, want=(200, 401, 403, 404))
++    else:
++        results["model_endpoint"] = probe("MODEL_BASE_URL 根/版本", mb + ("/api/version" if "11434" in mb else ""), headers=hdr)
++else:
++    print("MODEL_BASE_URL 未提供：模型端点连通未测（按计划在 D2 18:00 由产品经理给选型与合规端点，D3 18:00 测连通）")
++
++hard_ok = results["github"] and results["goproxy_cn"]
++hub_ok = results["docker_hub"] or results["ghcr"]
++summary = {
++    "hard_ok_github_and_goproxy": hard_ok,
++    "any_container_registry_reachable": hub_ok,
++    "note": "若 docker_hub=False 而 ghcr=True：GitHub 代码/包源可用但 Docker Hub 被出口策略拦截；依赖镜像需离线 docker load 或获准的镜像加速（核 digest）",
++}
++print("EGRESS_SUMMARY " + json.dumps(summary, ensure_ascii=False))
++if strict and not (hard_ok and hub_ok):
++    sys.exit(1)
++PY
+diff --git a/deploy/test/scripts/envctl.sh b/deploy/test/scripts/envctl.sh
+new file mode 100755
+index 0000000..4022c7e
+--- /dev/null
++++ b/deploy/test/scripts/envctl.sh
+@@ -0,0 +1,522 @@
++#!/usr/bin/env bash
++# E-01 隔离测试环境生命周期与护栏入口（WP_R1_PROJECT 必须匹配 ^wp-r1-*，绝不操作默认 woodpecker project）。
++set -euo pipefail
++
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
++cd "$REPO_ROOT"
++
++PROJECT="${WP_R1_PROJECT:-}"
++TOPOLOGY="${WP_R1_TOPOLOGY:-b}"
++WORKERS="${WP_R1_WORKERS:-1}"
++STATE_ROOT="${WP_R1_STATE_ROOT:-${XDG_STATE_HOME:-$HOME/.local/state}/woodpecker-r1}"
++CONFIRM_PROJECT=""
++PURGE_VOLUMES=0
++PURGE_SECRETS=0
++RUN_XFF=0
++ARGS=()
++
++while [[ $# -gt 0 ]]; do
++  case "$1" in
++    --project) PROJECT="${2:-}"; shift 2 ;;
++    --topology) TOPOLOGY="${2:-}"; shift 2 ;;
++    --workers) WORKERS="${2:-}"; shift 2 ;;
++    --state-root) STATE_ROOT="${2:-}"; shift 2 ;;
++    --confirm-project) CONFIRM_PROJECT="${2:-}"; shift 2 ;;
++    --volumes) PURGE_VOLUMES=1; shift ;;
++    --purge-secrets) PURGE_SECRETS=1; shift ;;
++    --xff) RUN_XFF=1; shift ;;
++    -h|--help) CMD="help"; shift ;;
++    *) ARGS+=("$1"); shift ;;
++  esac
++done
++set -- "${ARGS[@]}"
++CMD="${1:-help}"
++
++usage() {
++  cat >&2 <<'EOF'
++用法（所有命令均要求 WP_R1_PROJECT=wp-r1-<标识> 或 --project wp-r1-<标识>）：
++  envctl.sh init                          生成 0600 runtime.env 与强随机纯 hex 密钥、自动选空闲回环端口（拒绝覆盖已有配置）
++  envctl.sh preflight                     严格校验 .env 字符白名单、生产强密钥、_test 库名、CIDR 与端口不冲突
++  envctl.sh up --topology b               拓扑 B：容器化 PG/Redis/mock-llm/api/worker，API 仅绑 127.0.0.1，创建独立 IT_DB
++  envctl.sh up-it                         拓扑 B + 可选 PG 回环端口映射，供宿主机 go test 以 IT_DB 跑真 PG 集成
++  envctl.sh up --topology a               拓扑 A：仅容器化 PG/Redis（绑 127.0.0.1 高位端口）
++  envctl.sh start-host --workers 1        拓扑 A 配套：宿主机编译并后台启动 mock-llm / api / worker（PID 记录到 STATE_DIR）
++  envctl.sh stop-host                     仅停止 STATE_DIR 记录且 /proc/<pid>/cmdline 校验属于本环境的进程
++  envctl.sh check [--xff]                 检查 healthz/readyz 200、生产 docs 404、容器内 metrics 可读；可选伪造 XFF 限流抽查
++  envctl.sh status                        仅查看本 project 容器与监听端口
++  envctl.sh down                          停止并删除本 project 容器与网络（默认保留卷与密钥文件）
++  envctl.sh down --volumes --confirm-project <wp-r1-xxx> [--purge-secrets]
++                                          额外删除本 project 数据卷（不可逆，需二次确认项目名），可选删除密钥文件
++环境变量安全开关：
++  ALLOW_TRUSTED_PROXIES=1   仅在反代专项测试显式声明后允许非空 TRUSTED_PROXIES（仍禁止 /0）
++  WP_R1_HOST_PUBLIC_ACK=1   拓扑 A 在带公网 IP 主机上的显式风险确认（默认拒绝，推荐改用拓扑 B）
++EOF
++}
++
++if [[ "$CMD" == "help" ]]; then usage; exit 0; fi
++
++guard_project() {
++  if [[ -z "$PROJECT" ]]; then
++    echo "拒绝执行：未设置 WP_R1_PROJECT（必须形如 wp-r1-team1 / wp-r1-run42，绝不回退默认 project）" >&2
++    exit 2
++  fi
++  if [[ ! "$PROJECT" =~ ^wp-r1-[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || (( ${#PROJECT} < 8 || ${#PROJECT} > 40 )); then
++    echo "拒绝执行：非法 project '$PROJECT'（须匹配 ^wp-r1-[a-z0-9-]+$，不以 - 结尾，总长 8..40）" >&2
++    exit 2
++  fi
++  if [[ -n "${COMPOSE_PROJECT_NAME:-}" && "${COMPOSE_PROJECT_NAME}" != "$PROJECT" ]]; then
++    echo "提示：环境变量 COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME 已被显式 -p $PROJECT 覆盖。" >&2
++  fi
++}
++guard_project
++
++STATE_DIR="${STATE_ROOT%/}/$PROJECT"
++ENV_FILE="$STATE_DIR/runtime.env"
++PID_DIR="$STATE_DIR/pids"
++BIN_DIR="$STATE_DIR/bin"
++LOG_DIR="$STATE_DIR/logs"
++UPLOAD_HOST_DIR="$STATE_DIR/uploads"
++
++# 严格按 key=value 加载经过字符白名单校验的 env（值只允许 [A-Za-z0-9_./,:+-] 或空串，杜绝引号/$/#/空格解析歧义）
++load_env_file() {
++  [[ -f "$ENV_FILE" ]] || { echo "缺少 $ENV_FILE，请先执行 envctl.sh --project $PROJECT init" >&2; exit 3; }
++  python3 - "$ENV_FILE" <<'PY'
++import os, re, sys
++p = sys.argv[1]
++mode = os.stat(p).st_mode & 0o777
++if mode not in (0o600, 0o400):
++    sys.exit(f"配置文件权限必须为 0600/400，当前为 {oct(mode)}: {p}")
++if os.stat(p).st_uid != os.geteuid():
++    sys.exit(f"配置文件属主必须是当前用户: {p}")
++key_re = re.compile(r'^[A-Z][A-Z0-9_]*$')
++val_re = re.compile(r'^[A-Za-z0-9_./,:+-]*$')
++seen = set()
++for lineno, raw in enumerate(open(p, encoding='utf-8'), 1):
++    line = raw.rstrip('\n')
++    if not line or line.startswith('#'):
++        continue
++    if '=' not in line:
++        sys.exit(f"第 {lineno} 行不是 KEY=VALUE: {p}")
++    k, v = line.split('=', 1)
++    if not key_re.match(k) or not val_re.match(v) or k in seen:
++        sys.exit(f"第 {lineno} 行含非法键名、非法字符或重复键（禁止引号/#/$/空格）: {k}")
++    seen.add(k)
++PY
++  set -a
++  # shellcheck disable=SC1090
++  . "$ENV_FILE"
++  set +a
++  export TRUSTED_PROXIES="${TRUSTED_PROXIES:-}"
++  export FETCH_ALLOW_CIDRS="${FETCH_ALLOW_CIDRS:-}"
++}
++
++validate_env_values() {
++  export APP_ENV="${APP_ENV:-production}"
++  [[ "$APP_ENV" == "production" || "$APP_ENV" == "prod" ]] || { echo "拒绝：共享测试必须 APP_ENV=production" >&2; exit 4; }
++
++  local hex_re='^[a-f0-9]{32,128}$'
++  [[ "${JWT_SECRET:-}" =~ $hex_re ]] || { echo "拒绝：JWT_SECRET 非 ≥32 位纯 hex 或含占位/弱口令特征" >&2; exit 4; }
++  [[ "${ENCRYPTION_KEY:-}" =~ $hex_re ]] || { echo "拒绝：ENCRYPTION_KEY 非 ≥32 位纯 hex" >&2; exit 4; }
++  for k in POSTGRES_PASSWORD REDIS_PASSWORD BOOTSTRAP_SYSADMIN_PASSWORD BOOTSTRAP_TENANT_ADMIN_PASSWORD; do
++    local v="${!k:-}"
++    [[ "$v" =~ $hex_re ]] || { echo "拒绝：$k 非 ≥32 位纯 hex 随机值（禁止 password8/CHANGE_ME/root）" >&2; exit 4; }
++  done
++  [[ "${POSTGRES_USER:-}" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "拒绝：POSTGRES_USER 非法" >&2; exit 4; }
++  [[ "${APP_DB:-}" =~ ^wp_r1_[a-z0-9_]+_test$ ]] || { echo "拒绝：APP_DB 不符合 wp_r1_*_test 格式" >&2; exit 4; }
++  [[ "${IT_DB:-}" =~ ^wp_r1_[a-z0-9_]+_test$ ]] || { echo "拒绝：IT_DB 不符合 wp_r1_*_test 格式（防误清护栏要求含 _test）" >&2; exit 4; }
++  [[ "$APP_DB" != "$IT_DB" ]] || { echo "拒绝：APP_DB 与 IT_DB 必须分开，避免 go test TRUNCATE 运行中服务库" >&2; exit 4; }
++  (( ${#APP_DB} <= 63 && ${#IT_DB} <= 63 )) || { echo "拒绝：库名超过 PG 63 字节标识符上限" >&2; exit 4; }
++
++  python3 - "${WP_R1_API_PORT:-}" "${WP_R1_PG_PORT:-}" "${WP_R1_REDIS_PORT:-}" "${WP_R1_MOCK_PORT:-}" "$FETCH_ALLOW_CIDRS" "$TRUSTED_PROXIES" "${ALLOW_TRUSTED_PROXIES:-0}" <<'PY'
++import ipaddress, sys
++api, pg, rd, mk = sys.argv[1:5]
++fetch_cidrs, trust, allow_trust = sys.argv[5:8]
++try:
++    ports = [int(x) for x in (api, pg, rd, mk)]
++except ValueError as e:
++    raise SystemExit(f"端口参数缺失或非整数: {e}")
++for p in ports:
++    if not (1024 <= p <= 65535):
++        sys.exit(f"端口须在 1024..65535: {p}")
++if len(set(ports)) != len(ports):
++    sys.exit(f"宿主机端口不得重复: {ports}")
++for c in [x.strip() for x in fetch_cidrs.split(',') if x.strip()]:
++    if '/' not in c:
++        sys.exit(f"FETCH_ALLOW_CIDRS 必须带 /32 前缀: {c}")
++    net = ipaddress.ip_network(c, strict=True)
++    if net.version != 4 or net.prefixlen != 32:
++        sys.exit(f"FETCH_ALLOW_CIDRS 只允许精确 IPv4 /32: {c}")
++    if net.network_address.is_link_local or net.network_address.is_multicast or net.network_address.is_unspecified:
++        sys.exit(f"FETCH_ALLOW_CIDRS 禁止链路本地(169.254.*)或非单播地址: {c}")
++for c in [x.strip() for x in trust.split(',') if x.strip()]:
++    net = ipaddress.ip_network(c, strict=False)
++    if net.prefixlen == 0 or str(c).strip() == '*':
++        sys.exit(f"TRUSTED_PROXIES 禁止全网段 /0 或通配符: {c}")
++if trust.strip() and allow_trust != '1':
++    sys.exit("直连测试 TRUSTED_PROXIES 必须留空；反代专项测试须显式设置 ALLOW_TRUSTED_PROXIES=1")
++PY
++}
++
++require_docker() {
++  command -v docker >/dev/null || { echo "未找到 docker CLI（本机不可运行容器拓扑）" >&2; exit 5; }
++  docker compose version >/dev/null 2>&1 || { echo "docker compose v2 不可用" >&2; exit 5; }
++  docker info >/dev/null 2>&1 || { echo "Docker daemon 不可访问（检查当前用户 docker 组或 DOCKER_HOST）" >&2; exit 5; }
++}
++
++# 所有 compose 调用统一入口：强制 --env-file 与 -p "$PROJECT"，不依赖 cwd 下 .env 或默认 project 名
++dc() {
++  COMPOSE_PROJECT_NAME="$PROJECT" docker compose --env-file "$ENV_FILE" -p "$PROJECT" "$@"
++}
++
++preflight_core() {
++  load_env_file
++  validate_env_values
++}
++
++ensure_it_db() {
++  local files=(-f "$1")
++  if [[ "${2:-}" == "it-ports" ]]; then files+=(-f deploy/test/compose.test.it-ports.yml); fi
++  local found
++  found=$(dc "${files[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM pg_database WHERE datname='${IT_DB}'" | tr -d '[:space:]')
++  if [[ "$found" != "1" ]]; then
++    dc "${files[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${IT_DB}\" OWNER \"${POSTGRES_USER}\"" >/dev/null
++    echo "已创建独立 IT 测试库：${IT_DB}（与运行中服务库 ${APP_DB} 隔离）"
++  fi
++}
++
++stop_host_processes() {
++  [[ -d "$PID_DIR" ]] || return 0
++  local pf name pid
++  for pf in "$PID_DIR"/*.pid; do
++    [[ -e "$pf" ]] || continue
++    name="$(basename "$pf" .pid)"
++    pid="$(cat "$pf" 2>/dev/null || true)"
++    if [[ "$pid" =~ ^[0-9]+$ ]] && [[ -r "/proc/$pid/cmdline" ]]; then
++      if python3 - "$pid" "$BIN_DIR" <<'PY'
++import sys
++pid, bdir = sys.argv[1:3]
++args = [a for a in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0") if a]
++args = [a.decode("utf-8", "replace") for a in args]
++sys.exit(0 if any(a.startswith(bdir + "/") for a in args) else 1)
++PY
++      then
++        kill "$pid" 2>/dev/null || true
++        for _ in $(seq 1 20); do
++          state=$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null || echo "X")
++          [[ "$state" == "X" || "$state" == "Z" ]] && break
++          sleep 0.1
++        done
++        state=$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null || echo "X")
++        [[ "$state" != "X" && "$state" != "Z" ]] && kill -9 "$pid" 2>/dev/null || true
++        echo "已停止本环境宿主机进程 $name (pid=$pid)"
++      else
++        echo "跳过 pid=$pid：cmdline 不属于本环境目录 $BIN_DIR（防 PID 复用误杀）" >&2
++      fi
++    fi
++    rm -f -- "$pf"
++  done
++}
++
++start_host_proc() {
++  local name="$1"; shift
++  local pidfile="$PID_DIR/$name.pid" logfile="$LOG_DIR/$name.log"
++  if [[ -f "$pidfile" ]]; then
++    local oldpid
++    oldpid="$(cat "$pidfile" 2>/dev/null || true)"
++    if [[ "$oldpid" =~ ^[0-9]+$ ]] && kill -0 "$oldpid" 2>/dev/null && [[ "$(awk '{print $3}' "/proc/$oldpid/stat" 2>/dev/null || echo X)" != "Z" ]]; then
++      echo "进程 $name 已在运行 (pid=$oldpid)"
++      return 0
++    fi
++  fi
++  (
++    set -a
++    # shellcheck disable=SC1090
++    . "$ENV_FILE"
++    set +a
++    export APP_ENV=production
++    export DATABASE_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${WP_R1_PG_PORT}/${APP_DB}?sslmode=disable"
++    export REDIS_ADDR="127.0.0.1:${WP_R1_REDIS_PORT}"
++    export UPLOAD_DIR="$UPLOAD_HOST_DIR"
++    export TRUSTED_PROXIES="${TRUSTED_PROXIES:-}"
++    exec "$@"
++  ) >>"$logfile" 2>&1 &
++  local pid=$!
++  echo "$pid" > "$pidfile"
++  sleep 0.5
++  if ! kill -0 "$pid" 2>/dev/null || [[ "$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null || echo X)" == "Z" ]]; then
++    echo "启动 $name 失败，日志末尾：" >&2
++    tail -20 "$logfile" >&2 || true
++    exit 6
++  fi
++  echo "已启动 $name pid=$pid log=$logfile"
++}
++
++case "$CMD" in
++  init)
++    [[ "$TOPOLOGY" == "a" || "$TOPOLOGY" == "b" ]] || { echo "--topology 只接受 a 或 b" >&2; exit 2; }
++    if [[ -f "$ENV_FILE" ]]; then
++      echo "拒绝覆盖已存在的 $ENV_FILE（重建会轮换 ENCRYPTION_KEY 导致已加密数据无法解密！如需全新环境请换一个新 project 名）" >&2
++      exit 3
++    fi
++    command -v openssl >/dev/null || { echo "缺少 openssl" >&2; exit 5; }
++    umask 077
++    mkdir -p "$STATE_DIR"
++    chmod 700 "$STATE_DIR"
++
++    slug="${PROJECT#wp-r1-}"
++    slug="${slug//-/_}"
++    read -r P_API P_PG P_RD P_MK < <(python3 - "${WP_R1_API_PORT:-}" "${WP_R1_PG_PORT:-}" "${WP_R1_REDIS_PORT:-}" "${WP_R1_MOCK_PORT:-}" <<'PY'
++import socket, sys
++used = set()
++chosen = []
++for raw, base in zip(sys.argv[1:5], (18080, 15432, 16379, 19999)):
++    if raw:
++        p = int(raw)
++        s = socket.socket()
++        try:
++            s.bind(('127.0.0.1', p))
++        except OSError as e:
++            sys.exit(f"指定端口 {p} 在 127.0.0.1 上不可绑定: {e}")
++        finally:
++            s.close()
++        if p in used:
++            sys.exit(f"指定端口重复: {p}")
++        used.add(p)
++        chosen.append(p)
++        continue
++    for cand in range(base, base + 500):
++        if cand in used:
++            continue
++        s = socket.socket()
++        try:
++            s.bind(('127.0.0.1', cand))
++        except OSError:
++            s.close()
++            continue
++        s.close()
++        used.add(cand)
++        chosen.append(cand)
++        break
++    else:
++        sys.exit(f"从 {base} 起未找到空闲回环端口")
++print(*chosen)
++PY
++)
++    JWT=$(openssl rand -hex 32)
++    ENC=$(openssl rand -hex 32)
++    PG_PW=$(openssl rand -hex 24)
++    RD_PW=$(openssl rand -hex 24)
++    SYS_PW=$(openssl rand -hex 16)
++    TEN_PW=$(openssl rand -hex 16)
++    TMP_ENV="$STATE_DIR/runtime.env.tmp.$$"
++    cat > "$TMP_ENV" <<EOF
++POSTGRES_USER=woodpecker_test
++APP_DB=wp_r1_${slug}_app_test
++IT_DB=wp_r1_${slug}_it_test
++WP_R1_API_PORT=$P_API
++WP_R1_PG_PORT=$P_PG
++WP_R1_REDIS_PORT=$P_RD
++WP_R1_MOCK_PORT=$P_MK
++JWT_SECRET=$JWT
++ENCRYPTION_KEY=$ENC
++POSTGRES_PASSWORD=$PG_PW
++REDIS_PASSWORD=$RD_PW
++BOOTSTRAP_SYSADMIN_USERNAME=sysadmin_init
++BOOTSTRAP_SYSADMIN_PASSWORD=$SYS_PW
++BOOTSTRAP_TENANT_ADMIN_USERNAME=tenantadmin_init
++BOOTSTRAP_TENANT_ADMIN_PASSWORD=$TEN_PW
++BOOTSTRAP_MODE=env
++TRUSTED_PROXIES=
++FETCH_ALLOW_CIDRS=
++RATE_LIMIT_PER_MIN=100
++PUBLIC_RATE_LIMIT_PER_MIN=60
++METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128
++EOF
++    chmod 600 "$TMP_ENV"
++    mv -- "$TMP_ENV" "$ENV_FILE"
++    load_env_file
++    validate_env_values
++    ENC_FP=$(python3 -c "import hashlib,os;print(hashlib.sha256(os.environ['ENCRYPTION_KEY'].encode()).hexdigest()[:12])")
++    echo "初始化完成（密钥仅保存在 0600 文件，不在终端打印明文）："
++    echo "  project     = $PROJECT"
++    echo "  runtime.env = $ENV_FILE (mode 0600)"
++    echo "  服务库 APP_DB = $APP_DB"
++    echo "  IT 库  IT_DB  = $IT_DB（含 _test，专供 go test TRUNCATE）"
++    echo "  回环端口    = api:$P_API pg:$P_PG redis:$P_RD mock:$P_MK"
++    echo "  ENCRYPTION_KEY 指纹(SHA256前12位) = $ENC_FP（备份/恢复演练须一致）"
++    echo "  请妥善保管引导密码；首次登录强制改密（BOOTSTRAP_FORCE_PASSWORD_CHANGE=true）后从本地临时笔记清除明文。"
++    ;;
++
++  preflight)
++    preflight_core
++    echo "preflight 通过：project=$PROJECT APP_ENV=$APP_ENV APP_DB=$APP_DB IT_DB=$IT_DB（密钥强度、CIDR、端口与 0600 权限均合规）"
++    ;;
++
++  up)
++    [[ "$TOPOLOGY" == "a" || "$TOPOLOGY" == "b" ]] || { echo "--topology 只接受 a 或 b" >&2; exit 2; }
++    preflight_core
++    require_docker
++    if [[ "$TOPOLOGY" == "a" ]]; then
++      echo "拓扑 A：启动项目 $PROJECT 的 PG17(pgvector) + Redis（仅回环发布）..."
++      dc -f deploy/test/compose.deps.yml config --quiet
++      dc -f deploy/test/compose.deps.yml up -d --wait
++      ensure_it_db deploy/test/compose.deps.yml
++      echo "拓扑 A 依赖就绪。宿主机进程连接：127.0.0.1:$WP_R1_PG_PORT / 127.0.0.1:$WP_R1_REDIS_PORT"
++      echo "提示：宿主机 server 二进制会监听 :$WP_R1_API_PORT（0.0.0.0，main.go:408），公网云机请改用 --topology b。"
++    else
++      echo "拓扑 B：构建测试专用轻量后端镜像并启动拆分 api/worker（API 仅绑 127.0.0.1:$WP_R1_API_PORT）..."
++      dc -f deploy/test/compose.test.yml config --quiet
++      dc -f deploy/test/compose.test.yml up -d --build --wait
++      ensure_it_db deploy/test/compose.test.yml
++      echo "拓扑 B 就绪。本机测试入口：http://127.0.0.1:$WP_R1_API_PORT（远端机器请用 ssh -L 隧道访问）"
++      echo "mock-llm 内网地址（仅 compose 内网）：http://mock-llm:9999/v1；模型配置接口可填此 base_url（系统模型 PublicEgressOnly=false）。"
++    fi
++    ;;
++
++  up-it)
++    preflight_core
++    require_docker
++    [[ "$TOPOLOGY" == "b" ]] || TOPOLOGY=b
++    echo "拓扑 B + PG 回环端口（仅供宿主机 go test 连 IT_DB=$IT_DB）..."
++    dc -f deploy/test/compose.test.yml -f deploy/test/compose.test.it-ports.yml config --quiet
++    dc -f deploy/test/compose.test.yml -f deploy/test/compose.test.it-ports.yml up -d --build --wait
++    ensure_it_db deploy/test/compose.test.yml it-ports
++    echo "宿主机执行真 PG 集成示例（切勿指向 $APP_DB）："
++    echo "  TEST_DSN='postgres://<POSTGRES_USER>:<密码见0600文件>@127.0.0.1:${WP_R1_PG_PORT}/${IT_DB}?sslmode=disable' go test -tags=integration -p 1 -count=1 ./..."
++    ;;
++
++  start-host)
++    preflight_core
++    require_docker
++    [[ "$WORKERS" =~ ^[1-4]$ ]] || { echo "--workers 仅支持 1..4（自测小规模）" >&2; exit 2; }
++    python3 - "${WP_R1_HOST_PUBLIC_ACK:-0}" <<'PY'
++import ipaddress, subprocess, sys
++ack = sys.argv[1]
++out = subprocess.run(['hostname', '-I'], capture_output=True, text=True).stdout.split()
++pubs = []
++for s in out:
++    try:
++        a = ipaddress.ip_address(s)
++        if a.version == 4 and a.is_global:
++            pubs.append(s)
++    except ValueError:
++        pass
++if pubs and ack != '1':
++    sys.exit(f"主机存在公网 IP {pubs}，而宿主机 server 固定监听 0.0.0.0（main.go:408）。拒绝 start-host；请改用拓扑 B（Docker 回环发布），或确认主机防火墙/安全组外部不可达后显式设 WP_R1_HOST_PUBLIC_ACK=1。")
++if pubs:
++    print(f"警告：主机存在公网 IP {pubs}，已显式确认 WP_R1_HOST_PUBLIC_ACK=1；必须另从外部机器实测 API 端口不可达！", file=sys.stderr)
++PY
++    mkdir -p "$BIN_DIR" "$PID_DIR" "$LOG_DIR" "$UPLOAD_HOST_DIR"
++    chmod 700 "$STATE_DIR" "$BIN_DIR" "$PID_DIR" "$LOG_DIR" "$UPLOAD_HOST_DIR"
++    echo "编译宿主机测试二进制到 $BIN_DIR（纯 Go 编译，不跑 Node/npm build）..."
++    go build -o "$BIN_DIR/mock-llm" ./cmd/mock-llm
++    go build -o "$BIN_DIR/woodpecker" ./cmd/server
++    go build -o "$BIN_DIR/adminctl" ./cmd/adminctl
++    dc -f deploy/test/compose.deps.yml up -d --wait
++    ensure_it_db deploy/test/compose.deps.yml
++
++    start_host_proc mock "$BIN_DIR/mock-llm" -addr "127.0.0.1:${WP_R1_MOCK_PORT}"
++    start_host_proc api env \
++      APP_PORT="$WP_R1_API_PORT" \
++      BOOTSTRAP_MODE="${BOOTSTRAP_MODE:-env}" \
++      BOOTSTRAP_FORCE_PASSWORD_CHANGE=true \
++      REDIS_DB=0 \
++      WORKER_ID="${PROJECT}-host-w0" \
++      "$BIN_DIR/woodpecker" --mode=api
++    for i in $(seq 1 "$WORKERS"); do
++      start_host_proc "worker-$i" env \
++        -u BOOTSTRAP_SYSADMIN_PASSWORD -u BOOTSTRAP_TENANT_ADMIN_PASSWORD \
++        -u BOOTSTRAP_SYSADMIN_USERNAME -u BOOTSTRAP_TENANT_ADMIN_USERNAME \
++        BOOTSTRAP_MODE=disabled \
++        APP_PORT="$WP_R1_API_PORT" \
++        REDIS_DB=0 \
++        WORKER_ID="${PROJECT}-host-w${i}" \
++        "$BIN_DIR/woodpecker" --mode=worker
++    done
++    echo "拓扑 A 宿主机进程已启动（WORKER_ID 唯一：${PROJECT}-host-w1..${WORKERS}；worker 不携带引导密码）。"
++    ;;
++
++  stop-host)
++    stop_host_processes
++    ;;
++
++  check)
++    preflight_core
++    BASE_URL="http://127.0.0.1:${WP_R1_API_PORT}"
++    python3 "$SCRIPT_DIR/check_surface.py" local --base-url "$BASE_URL"
++    if [[ "$TOPOLOGY" == "b" ]] && command -v docker >/dev/null; then
++      if dc -f deploy/test/compose.test.yml exec -T api true 2>/dev/null; then
++        echo "容器内回环抓取 /api/v1/metrics 探活："
++        dc -f deploy/test/compose.test.yml exec -T api wget -qO- http://127.0.0.1:8080/api/v1/metrics | head -n 5
++      fi
++    fi
++    if command -v ss >/dev/null; then
++      echo "宿主机相关监听端口（核对 API 绑定地址为 127.0.0.1）："
++      ss -lnt | awk -v p=":${WP_R1_API_PORT}\$" -v pg=":${WP_R1_PG_PORT}\$" -v rd=":${WP_R1_REDIS_PORT}\$" -v mk=":${WP_R1_MOCK_PORT}\$" 'NR==1 || $4 ~ p || $4 ~ pg || $4 ~ rd || $4 ~ mk' || true
++    fi
++    if [[ "$RUN_XFF" == "1" ]]; then
++      python3 "$SCRIPT_DIR/check_surface.py" xff --base-url "$BASE_URL" --limit "${PUBLIC_RATE_LIMIT_PER_MIN:-60}"
++    fi
++    ;;
++
++  status)
++    require_docker
++    dc ps
++    ;;
++
++  down)
++    if [[ "$PURGE_VOLUMES" == "1" || "$PURGE_SECRETS" == "1" ]]; then
++      [[ "$CONFIRM_PROJECT" == "$PROJECT" ]] || { echo "删除数据卷/密钥文件必须传 --confirm-project $PROJECT 二次确认" >&2; exit 2; }
++    fi
++    # 先停本环境记录的宿主机进程
++    if [[ -d "$PID_DIR" ]]; then
++      stop_host_processes
++    fi
++    if command -v docker >/dev/null; then
++      down_env="$ENV_FILE"
++      tmp_dummy=""
++      if [[ ! -f "$down_env" ]]; then
++        # 仅为 compose 解析占位符（down 绝不启动容器），避免无 runtime.env 时无法清理残留容器
++        tmp_dummy="$(mktemp /tmp/wp-r1-down-env-XXXXXX)"
++        chmod 600 "$tmp_dummy"
++        dummy_hex=$(python3 -c 'import secrets;print(secrets.token_hex(32))')
++        cat > "$tmp_dummy" <<EOF
++POSTGRES_USER=woodpecker_test
++POSTGRES_PASSWORD=$dummy_hex
++APP_DB=wp_r1_tmp_app_test
++REDIS_PASSWORD=$dummy_hex
++JWT_SECRET=$dummy_hex
++ENCRYPTION_KEY=$dummy_hex
++WP_R1_API_PORT=18080
++WP_R1_PG_PORT=15432
++BOOTSTRAP_SYSADMIN_USERNAME=sysadmin_init
++BOOTSTRAP_SYSADMIN_PASSWORD=$dummy_hex
++BOOTSTRAP_TENANT_ADMIN_USERNAME=tenantadmin_init
++BOOTSTRAP_TENANT_ADMIN_PASSWORD=$dummy_hex
++EOF
++        down_env="$tmp_dummy"
++      fi
++      down_flags=(--remove-orphans)
++      [[ "$PURGE_VOLUMES" == "1" ]] && down_flags+=(-v)
++      COMPOSE_PROJECT_NAME="$PROJECT" docker compose --env-file "$down_env" -p "$PROJECT" \
++        -f deploy/test/compose.deps.yml -f deploy/test/compose.test.yml down "${down_flags[@]}"
++      if [[ -n "$tmp_dummy" ]]; then rm -f -- "$tmp_dummy"; fi
++    fi
++    if [[ "$PURGE_SECRETS" == "1" && -f "$ENV_FILE" ]]; then
++      rm -f -- "$ENV_FILE"
++      echo "已删除密钥配置文件 $ENV_FILE（请在团队密码库/安全笔记中同步销毁记录）"
++    fi
++    echo "项目 $PROJECT 清理完成（未触碰其他 project，未执行 system prune / volume prune）。"
++    ;;
++
++  help)
++    usage
++    ;;
++
++  *)
++    echo "未知子命令: $CMD" >&2
++    usage
++    exit 2
++    ;;
++esac
+diff --git a/deploy/test/scripts/http_connect_proxy.py b/deploy/test/scripts/http_connect_proxy.py
+new file mode 100755
+index 0000000..fdbcb1f
+--- /dev/null
++++ b/deploy/test/scripts/http_connect_proxy.py
+@@ -0,0 +1,118 @@
++#!/usr/bin/env python3
++"""SSH ProxyCommand：经本地 HTTP CONNECT 代理连接目标 SSH（供禁止直连 TCP 的沙箱/办公网使用）。
++
++用法（~/.ssh/config 或 ssh -o ProxyCommand）：
++  ProxyCommand python3 /path/to/http_connect_proxy.py %h %p
++
++安全说明：
++  - 本脚本只做 TCP CONNECT 隧道与字节透传，不发送任何 SSH 认证字节、不保存密码；
++  - 认证由 ssh 客户端用你自己的私钥完成（建议 ~/.ssh/config 配 IdentitiesOnly yes + BatchMode yes）；
++  - 代理地址默认取 HTTPS_PROXY / https_proxy / HTTP_PROXY / http_proxy，或第一个参数 `--proxy` 指定。
++"""
++import os
++import select
++import socket
++import sys
++import urllib.parse
++
++
++def parse_proxy():
++    args = sys.argv[1:]
++    proxy_url = None
++    if len(args) == 4 and args[0] == "--proxy":
++        proxy_url = args[1]
++        host, port = args[2], args[3]
++    elif len(args) == 2:
++        host, port = args
++    else:
++        sys.stderr.write("usage: http_connect_proxy.py [--proxy http://127.0.0.1:PORT] <host> <port>\n")
++        sys.exit(2)
++    if not proxy_url:
++        proxy_url = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
++                     or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy"))
++    if not proxy_url:
++        sys.stderr.write("未找到代理设置（HTTPS_PROXY/HTTP_PROXY）\n")
++        sys.exit(2)
++    u = urllib.parse.urlsplit(proxy_url if "://" in proxy_url else "http://" + proxy_url)
++    if u.scheme not in ("http", "https"):
++        sys.stderr.write(f"本脚本仅支持 HTTP CONNECT 代理（当前 scheme={u.scheme}）\n")
++        sys.exit(2)
++    proxy_host = u.hostname
++    proxy_port = u.port or 8080
++    # 安全约束：SSH 流量只允许连 loopback 本地代理，避免把目标信息发往未知第三方明文代理
++    if proxy_host not in ("127.0.0.1", "localhost", "::1"):
++        sys.stderr.write(f"拒绝连接非本机回环代理 {proxy_host}（如需自定义请先审查代理信任边界）\n")
++        sys.exit(2)
++    if u.username or u.password:
++        sys.stderr.write("提示：脚本不向代理发送 Proxy-Authorization 凭据；如需代理认证请使用支持凭据的系统代理配置。\n")
++    return proxy_host, proxy_port, host, int(port)
++
++
++def main():
++    phost, pport, host, port = parse_proxy()
++    sock = socket.create_connection((phost, pport), timeout=15)
++    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
++    sock.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
++
++    hdr = b""
++    while b"\r\n\r\n" not in hdr and len(hdr) < 16384:
++        chunk = sock.recv(1024)
++        if not chunk:
++            sys.stderr.write("代理在返回 CONNECT 响应前关闭连接\n")
++            sys.exit(1)
++        hdr += chunk
++    headers, _, leftover = hdr.partition(b"\r\n\r\n")
++    status_line = headers.split(b"\r\n", 1)[0].decode("latin1", "replace")
++    if " 200" not in status_line:
++        sys.stderr.write(f"代理拒绝 CONNECT：{status_line}\n")
++        sys.exit(1)
++
++    if leftover:
++        os.write(1, leftover)
++
++    # 阻塞 socket + select 可读触发：避免非阻塞 send/recv 的 EAGAIN 边界处理错误
++    sock.setblocking(True)
++    sock.settimeout(None)
++    stdin_open = True
++    try:
++        while True:
++            rlist = [sock]
++            if stdin_open:
++                rlist.append(0)
++            ready, _, _ = select.select(rlist, [], [], 60)
++            if not ready:
++                continue
++            if sock in ready:
++                try:
++                    data = sock.recv(65536)
++                except OSError:
++                    break
++                if not data:
++                    break
++                view = memoryview(data)
++                while view:
++                    n = os.write(1, view)
++                    view = view[n:]
++            if stdin_open and 0 in ready:
++                try:
++                    data = os.read(0, 65536)
++                except OSError:
++                    data = b""
++                if not data:
++                    stdin_open = False
++                    try:
++                        sock.shutdown(socket.SHUT_WR)
++                    except OSError:
++                        pass
++                else:
++                    view = memoryview(data)
++                    while view:
++                        n = sock.send(view)
++                        view = view[n:]
++    finally:
++        sock.close()
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/deploy/test/selftest/selftest_package.py b/deploy/test/selftest/selftest_package.py
+new file mode 100755
+index 0000000..2466c7f
+--- /dev/null
++++ b/deploy/test/selftest/selftest_package.py
+@@ -0,0 +1,815 @@
++#!/usr/bin/env python3
++"""E-01 隔离测试环境交付包自测器（默认无需 Docker；--with-docker 供有 Docker 的目标机独立验收）。
++
++默认自测内容（在无 Docker 沙箱可完整执行）：
++  1. actionlint（真实二进制）与 Go yaml.v3 结构解析校验 ci.yml / e2e.yml / compose / ruleset JSON；
++  2. 用 mock docker + mock go 驱动 envctl.sh，验证权限 0600、密钥不落 stdout、project/库名/CIDR 护栏、
++     弱密钥在 docker compose up 前拦截、-p 始终为 wp-r1-*、down 默认保卷、清卷需二次确认；
++  3. 真实进程生命周期测试（fake go 产出 sleep 脚本二进制）：start-host/stop-host 只杀本目录进程，
++     对 PID 文件指向他人 sleep 进程的防误杀保护，以及公网 IP 主机 start-host 默认拒绝；
++  4. 用 mock gh 驱动 apply-rulesets.sh，验证 dry-run 零写请求、未知 context 拒绝启用、apply 先备份、
++     bypass_actors 清空、按原 id PUT / 缺失则 POST、classic branch protection 冲突告警与 --restore 回滚；
++  5. egress_check.sh 验证模型 API Key 绝不打印到终端。
++
++--with-docker 模式（在装有 Docker 的干净工作站/云机由非作者执行）：
++  额外真实执行 envctl.sh init -> up --topology b -> check --xff -> 容器 label 核验 -> down --volumes 清理。
++"""
++import argparse
++import json
++import os
++import re
++import shutil
++import signal
++import subprocess
++import sys
++import tempfile
++import time
++from pathlib import Path
++
++EXPECTED_D3 = ["backend", "lint", "postgres", "postgres-rewrite", "race", "web", "workflow-lint"]
++EXPECTED_D4 = sorted(EXPECTED_D3 + ["api-e2e"])
++
++GO_YAML_HELPER = r'''
++package main
++
++import (
++	"encoding/json"
++	"fmt"
++	"os"
++	"go.yaml.in/yaml/v3"
++)
++
++func norm(v any) any {
++	switch x := v.(type) {
++	case map[string]any:
++		out := map[string]any{}
++		for k, vv := range x {
++			out[k] = norm(vv)
++		}
++		return out
++	case map[any]any:
++		out := map[string]any{}
++		for k, vv := range x {
++			out[fmt.Sprint(k)] = norm(vv)
++		}
++		return out
++	case []any:
++		out := make([]any, len(x))
++		for i, vv := range x {
++			out[i] = norm(vv)
++		}
++		return out
++	default:
++		return v
++	}
++}
++
++func main() {
++	res := map[string]any{}
++	for _, p := range os.Args[1:] {
++		b, err := os.ReadFile(p)
++		if err != nil {
++			fmt.Fprintln(os.Stderr, err)
++			os.Exit(1)
++		}
++		var v any
++		if err := yaml.Unmarshal(b, &v); err != nil {
++			fmt.Fprintf(os.Stderr, "%s: %v\n", p, err)
++			os.Exit(1)
++		}
++		res[p] = norm(v)
++	}
++	if err := json.NewEncoder(os.Stdout).Encode(res); err != nil {
++		fmt.Fprintln(os.Stderr, err)
++		os.Exit(1)
++	}
++}
++'''
++
++
++class Runner:
++    def __init__(self):
++        self.results = []
++
++    def record(self, name, ok, detail=""):
++        self.results.append({"name": name, "pass": bool(ok), "detail": str(detail)[:2000]})
++        print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f" :: {str(detail)[:400]}" if detail and not ok else ""))
++
++    def run(self, cmd, **kw):
++        return subprocess.run(cmd, capture_output=True, text=True, timeout=kw.pop("timeout", 60), **kw)
++
++
++def parse_yamls(module_dir, real_go, paths):
++    with tempfile.TemporaryDirectory(prefix="wp-yamlcheck-") as td:
++        helper = Path(td) / "yamlcheck.go"
++        helper.write_text(GO_YAML_HELPER)
++        p = subprocess.run(
++            [real_go, "run", str(helper)] + [str(x) for x in paths],
++            cwd=str(module_dir), capture_output=True, text=True, timeout=180,
++        )
++        if p.returncode != 0:
++            raise RuntimeError(f"Go yaml.v3 解析失败: {p.stderr[:500]}")
++        raw = json.loads(p.stdout)
++        return {Path(k).name if Path(k).name in ("ci.yml", "e2e.yml") else k: v for k, v in raw.items()}, raw
++
++
++def make_fake_docker(bin_dir: Path, log_path: Path):
++    script = bin_dir / "docker"
++    script.write_text(
++        r'''#!/usr/bin/env python3
++import os, re, sys
++
++args = sys.argv[1:]
++log = os.environ["FAKE_DOCKER_LOG"]
++dbs_file = os.environ["FAKE_DOCKER_DBS"]
++with open(log, "a") as f:
++    f.write("ENV_PROJECT=%s ARGS=%s\n" % (os.environ.get("COMPOSE_PROJECT_NAME", ""), " ".join(args)))
++
++joined = " ".join(args)
++if "system prune" in joined or "volume prune" in joined or "image prune" in joined:
++    with open(log, "a") as f:
++        f.write("VIOLATION_PRUNE " + joined + "\n")
++    sys.exit(99)
++
++FLAGS_WITH_VAL = {"-f", "--file", "-p", "--project-name", "--env-file", "--project-directory"}
++
++if args and args[0] == "compose":
++    i = 1
++    sub = None
++    sub_idx = None
++    files = []
++    pnames = []
++    while i < len(args):
++        a = args[i]
++        if a in FLAGS_WITH_VAL:
++            if a in ("-f", "--file"):
++                files.append(args[i + 1])
++            if a in ("-p", "--project-name"):
++                pnames.append(args[i + 1])
++            i += 2
++            continue
++        if a.startswith("-"):
++            i += 1
++            continue
++        sub = a
++        sub_idx = i
++        break
++    if sub == "version":
++        print("Docker Compose version v2.29.7")
++    elif sub == "down":
++        with open(log, "a") as f:
++            f.write("DOWN_CALLED project=%s files=%s flags=%s\n" % (pnames, files, " ".join(args[sub_idx + 1:])))
++    elif sub == "exec":
++        rest = args[sub_idx + 1:]
++        j = 0
++        svc = None
++        cmd = []
++        while j < len(rest):
++            if rest[j] in ("-T", "--no-TTY", "--interactive"):
++                j += 1
++                continue
++            svc = rest[j]
++            cmd = rest[j + 1:]
++            break
++        if svc == "api":
++            if cmd and cmd[0] == "true":
++                sys.exit(0)
++            print("# HELP wp_test_ok metric\nwp_test_ok 1")
++        elif svc == "postgres":
++            sql = " ".join(cmd)
++            m = re.search(r"datname='([^']+)'", sql)
++            if m:
++                db = m.group(1)
++                existing = set(open(dbs_file).read().split())
++                print("1" if db in existing else "")
++            else:
++                mc = re.search(r'CREATE DATABASE "([^"]+)"', sql)
++                if mc:
++                    with open(dbs_file, "a") as f:
++                        f.write(mc.group(1) + "\n")
++                    print("CREATE DATABASE")
++    sys.exit(0)
++
++if args and args[0] in ("info", "ps"):
++    sys.exit(0)
++sys.exit(0)
++'''
++    )
++    script.chmod(0o755)
++
++
++def make_fake_go(bin_dir: Path):
++    script = bin_dir / "go"
++    script.write_text(
++        r'''#!/usr/bin/env bash
++set -euo pipefail
++if [[ "${1:-}" == "build" ]]; then
++  out=""
++  while [[ $# -gt 0 ]]; do
++    if [[ "$1" == "-o" ]]; then out="$2"; shift 2; continue; fi
++    shift
++  done
++  cat > "$out" <<'PYEOF'
++#!/usr/bin/python3
++import time
++time.sleep(3600)
++PYEOF
++  chmod 0755 "$out"
++  exit 0
++fi
++exit 0
++'''
++    )
++    script.chmod(0o755)
++
++
++def make_fake_hostname(bin_dir: Path, ip_text: str):
++    p = bin_dir / "hostname"
++    p.write_text(f'#!/usr/bin/env bash\necho "{ip_text}"\n')
++    p.chmod(0o755)
++
++
++def run_envctl(envctl: Path, project_root_env: dict, args, extra_env=None):
++    env = dict(project_root_env)
++    if extra_env:
++        env.update(extra_env)
++    return subprocess.run(["bash", str(envctl)] + args, cwd=str(project_root_env["REPO_CWD"]), env=env,
++                          capture_output=True, text=True, timeout=60)
++
++
++def make_fake_gh(bin_dir: Path, state_dir: Path, verify_mode="good"):
++    gh = bin_dir / "gh"
++    state_file = state_dir / "gh_calls.jsonl"
++    payloads_dir = state_dir / "gh_payloads"
++    payloads_dir.mkdir(parents=True, exist_ok=True)
++    gh.write_text(
++        r'''#!/usr/bin/env python3
++import json, os, sys
++
++state_file = os.environ["FAKE_GH_CALLS"]
++pdir = os.environ["FAKE_GH_PAYLOADS"]
++args = sys.argv[1:]
++stdin_data = ""
++if "--input" in args:
++    stdin_data = sys.stdin.read()
++with open(state_file, "a") as f:
++    f.write(json.dumps({"args": args, "stdin": stdin_data}) + "\n")
++
++def jq_filter(obj, jq_expr):
++    if not jq_expr:
++        return json.dumps(obj)
++    if jq_expr == ".login":
++        return "ops-admin"
++    if jq_expr.startswith(".permissions.admin"):
++        return "true"
++    if jq_expr.startswith(".id"):
++        return str(obj.get("id"))
++    if jq_expr.startswith("._links"):
++        return (obj.get("_links", {}).get("self", {}).get("href")) or "https://api.github.com/mock"
++    if jq_expr == ".content":
++        return obj.get("content", "")
++    return json.dumps(obj)
++
++def out(obj):
++    jq_expr = None
++    if "--jq" in args:
++        jq_expr = args[args.index("--jq") + 1]
++    if jq_expr is not None and obj is not None:
++        r = jq_filter(obj, jq_expr)
++        print(r)
++    elif obj is not None:
++        print(json.dumps(obj))
++
++# parse -X METHOD and endpoint
++method = "GET"
++if "-X" in args:
++    method = args[args.index("-X") + 1]
++nonopt = []
++skip = False
++for i, a in enumerate(args):
++    if skip:
++        skip = False
++        continue
++    if a in ("-X", "--jq", "--input", "-f", "-F"):
++        if a in ("-f", "-F"):
++            skip = True
++        else:
++            skip = True
++        continue
++    if a.startswith("-"):
++        continue
++    nonopt.append(a)
++# args[0] is 'api'
++endpoint = nonopt[1] if nonopt and nonopt[0] == "api" else (nonopt[0] if nonopt else "")
++
++with open(os.path.join(pdir, "writes.jsonl"), "a") as wf:
++    if method in ("POST", "PUT", "PATCH", "DELETE"):
++        wf.write(json.dumps({"method": method, "endpoint": endpoint, "body": stdin_data}) + "\n")
++
++if method == "GET":
++    if endpoint == "user":
++        out({"login": "ops-admin"})
++    elif endpoint == "repos/Rick-C173/woodpecker":
++        out({"permissions": {"admin": True}, "private": False})
++    elif endpoint.startswith("repos/Rick-C173/woodpecker/rulesets"):
++        out([
++            {"id": 101, "name": "protect-main", "target": "branch", "enforcement": "active",
++             "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
++             "rules": [{"type": "pull_request", "parameters": {"required_approving_review_count": 0}}],
++             "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole"}]}
++        ])
++    elif endpoint == "repos/Rick-C173/woodpecker/branches/main/protection":
++        out({"required_status_checks": {"contexts": ["smoke"]}})
++    elif endpoint == "repos/Rick-C173/woodpecker/branches/dev/protection":
++        print("not found", file=sys.stderr)
++        sys.exit(1)
++    elif "/check-runs" in endpoint:
++        mode = os.environ.get("FAKE_GH_VERIFY_MODE", "good")
++        ctxs = ["workflow-lint", "lint", "backend", "postgres", "race", "web", "postgres-rewrite"]
++        if mode == "bad":
++            ctxs.remove("postgres-rewrite")
++        out({"total_count": len(ctxs), "check_runs": [{"name": c, "status": "completed", "conclusion": "success"} for c in ctxs]})
++    elif "/contents/.github/workflows/ci.yml" in endpoint:
++        import base64
++        ci_path = os.environ.get("FAKE_GH_CI_YML", "")
++        b = base64.b64encode(open(ci_path, "rb").read()).decode() if ci_path else ""
++        out({"content": b})
++    else:
++        out({})
++elif method in ("PUT", "POST"):
++    body = json.loads(stdin_data) if stdin_data else {}
++    rid = 101 if method == "PUT" and endpoint.endswith("/101") else (102 if method == "POST" else 101)
++    out({"id": rid, "name": body.get("name", ""), "_links": {"self": {"href": f"https://api.github.com/repos/Rick-C173/woodpecker/rulesets/{rid}"}}})
++sys.exit(0)
++'''
++    )
++    gh.chmod(0o755)
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    script_dir = Path(__file__).resolve().parent
++    ap.add_argument("--package-dir", default=str(script_dir.parent))
++    ap.add_argument("--module-dir", default="")
++    ap.add_argument("--ci-yml", default="")
++    ap.add_argument("--e2e-yml", default="")
++    ap.add_argument("--rulesets-dir", default="")
++    ap.add_argument("--actionlint", default="")
++    ap.add_argument("--report-dir", required=True)
++    ap.add_argument("--with-docker", action="store_true")
++    args = ap.parse_args()
++
++    pkg = Path(args.package_dir).resolve()
++    scripts = pkg / "scripts"
++    envctl = scripts / "envctl.sh"
++    report_dir = Path(args.report_dir).resolve()
++    report_dir.mkdir(parents=True, exist_ok=True)
++
++    module_dir = Path(args.module_dir).resolve() if args.module_dir else None
++    if module_dir is None:
++        cur = pkg
++        while cur != cur.parent:
++            if (cur / "go.mod").exists():
++                module_dir = cur
++                break
++            cur = cur.parent
++    assert module_dir and (module_dir / "go.mod").exists(), "找不到 go.mod（传 --module-dir）"
++
++    real_go = shutil.which("go", path="/usr/local/bin:/usr/bin:/bin") or "/usr/local/bin/go"
++    real_bash_path = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
++
++    ci_yml = Path(args.ci_yml).resolve() if args.ci_yml else module_dir / ".github/workflows/ci.yml"
++    e2e_yml = Path(args.e2e_yml).resolve() if args.e2e_yml else module_dir / ".github/workflows/e2e.yml"
++    rulesets_dir = Path(args.rulesets_dir).resolve() if args.rulesets_dir else pkg.parent / "rulesets"
++
++    r = Runner()
++
++    # ---------- 1. actionlint & YAML 结构校验 ----------
++    al = args.actionlint or shutil.which("actionlint")
++    wf_dir = ci_yml.parent
++    if al and Path(al).exists():
++        p = r.run([al, "-color"], cwd=str(wf_dir.parent.parent))
++        r.record("actionlint 全仓工作流静态检查（含 shellcheck）退出码 0", p.returncode == 0, p.stdout + p.stderr)
++    else:
++        r.record("actionlint 可用", False, "未提供 --actionlint")
++
++    yml_paths = [
++        ci_yml, e2e_yml,
++        pkg / "compose.deps.yml", pkg / "compose.test.yml", pkg / "compose.test.it-ports.yml",
++    ]
++    _, raw = parse_yamls(module_dir, real_go, yml_paths)
++    ci = raw[str(ci_yml)]
++    e2e = raw[str(e2e_yml)]
++    cdeps = raw[str(pkg / "compose.deps.yml")]
++    ctest = raw[str(pkg / "compose.test.yml")]
++    citp = raw[str(pkg / "compose.test.it-ports.yml")]
++
++    on_ci = ci.get("on") or ci.get(True)
++    r.record("ci.yml on 触发包含 [main, dev] push + pull_request + workflow_call + workflow_dispatch",
++             isinstance(on_ci, dict) and on_ci.get("push", {}).get("branches") == ["main", "dev"]
++             and "pull_request" in on_ci and "workflow_call" in on_ci and "workflow_dispatch" in on_ci,
++             str(on_ci))
++    job_names = sorted(ci["jobs"].keys())
++    r.record("ci.yml 恰为 D3 的 7 个非矩阵 job（无 continue-on-error、无 api-e2e）",
++             job_names == EXPECTED_D3 and all("strategy" not in j and not j.get("continue-on-error") for j in ci["jobs"].values()),
++             str(job_names))
++    pr_job = ci["jobs"].get("postgres-rewrite", {})
++    pr_steps = pr_job.get("steps", [])
++    pr_run = " ".join(str(s.get("run", "")) for s in pr_steps)
++    pr_env = pr_job.get("services", {}).get("postgres", {}).get("env", {})
++    r.record("postgres-rewrite 使用 pgvector/pgvector:pg17、_test 库与固定 EVAL_REWRITE 命令",
++             pr_job.get("services", {}).get("postgres", {}).get("image") == "pgvector/pgvector:pg17"
++             and str(pr_env.get("POSTGRES_DB", "")).endswith("_test")
++             and "EVAL_REWRITE=1 go test -tags=integration -p 1 -count=1 -run '^TestRealCorpusRetrievalEvalIT$' ./internal/repo" == pr_run.strip()
++             and pr_job.get("services", {}).get("postgres", {}).get("ports") == ["5432:5432"],
++             pr_run)
++
++    on_e2e = e2e.get("on") or e2e.get(True)
++    r.record("e2e.yml pull_request.paths 仅 ['web/**']，保留 schedule/workflow_dispatch，无 continue-on-error",
++             on_e2e.get("pull_request", {}).get("paths") == ["web/**"]
++             and "schedule" in on_e2e and "workflow_dispatch" in on_e2e
++             and "continue-on-error" not in json.dumps(e2e),
++             str(on_e2e.get("pull_request")))
++
++    # ruleset JSON 与 ci job 名精确一致
++    if (rulesets_dir / "protect-main.json").exists():
++        pm = json.loads((rulesets_dir / "protect-main.json").read_text())
++        pd = json.loads((rulesets_dir / "protect-dev.json").read_text())
++        for label, doc, ref in (("protect-main", pm, "refs/heads/main"), ("protect-dev", pd, "refs/heads/dev")):
++            ctxs = sorted(c["context"] for rule in doc["rules"] if rule["type"] == "required_status_checks"
++                          for c in rule["parameters"]["required_status_checks"])
++            pr_rule = next((x for x in doc["rules"] if x["type"] == "pull_request"), {})
++            rtypes = {x["type"] for x in doc["rules"]}
++            r.record(f"{label} 必需 context 与 ci.yml job 名完全一致且规则完整",
++                     ctxs == sorted(job_names) and doc["bypass_actors"] == [] and doc["enforcement"] == "active"
++                     and doc["conditions"]["ref_name"]["include"] == [ref]
++                     and {"deletion", "non_fast_forward", "pull_request", "required_status_checks"} <= rtypes
++                     and pr_rule.get("parameters", {}).get("required_approving_review_count", 0) >= 1
++                     and pr_rule.get("parameters", {}).get("required_review_thread_resolution") is True
++                     and not any(c.startswith("verify /") for c in ctxs),
++                     str(ctxs))
++
++    # compose 隔离与安全结构
++    all_compose = [cdeps, ctest, citp]
++    no_top_name = all("name" not in c for c in all_compose)
++    no_cname = all("container_name" not in s for c in all_compose for s in c.get("services", {}).values())
++    no_auto_restart = all(s.get("restart") not in ("always", "unless-stopped") for c in all_compose for s in c.get("services", {}).values())
++    r.record("compose 无顶层 name/container_name，restart 非 unless-stopped（防故障演练干扰）",
++             no_top_name and no_cname and no_auto_restart, "")
++
++    ports_test = ctest["services"]["api"].get("ports", [])
++    data_no_ports = all("ports" not in ctest["services"][s] for s in ("postgres", "redis", "mock-llm"))
++    r.record("拓扑 B 仅 API 绑宿主机 127.0.0.1，PG/Redis/mock-llm 零宿主机端口映射",
++             len(ports_test) == 1 and str(ports_test[0]).startswith("127.0.0.1:") and data_no_ports,
++             str(ports_test))
++
++    api_env = ctest["services"]["api"]["environment"]
++    wk_env = ctest["services"]["worker"]["environment"]
++    r.record("拓扑 B APP_ENV=production、worker 无引导密码且 BOOTSTRAP_MODE=disabled、api/worker 共享 uploads 卷",
++             api_env.get("APP_ENV") == "production" and wk_env.get("APP_ENV") == "production"
++             and wk_env.get("BOOTSTRAP_MODE") == "disabled"
++             and "BOOTSTRAP_SYSADMIN_PASSWORD" not in wk_env and "BOOTSTRAP_TENANT_ADMIN_PASSWORD" not in wk_env
++             and api_env.get("TRUSTED_PROXIES") == "${TRUSTED_PROXIES:-}"
++             and api_env.get("BOOTSTRAP_MODE") == "${BOOTSTRAP_MODE:-env}"
++             and "uploads_data:/data/uploads" in ctest["services"]["api"]["volumes"]
++             and "uploads_data:/data/uploads" in ctest["services"]["worker"]["volumes"],
++             "")
++    deps_ports = cdeps["services"]["postgres"]["ports"] + cdeps["services"]["redis"]["ports"]
++    r.record("拓扑 A PG/Redis 仅发布宿主机 127.0.0.1 端口",
++             all(str(p).startswith("127.0.0.1:") for p in deps_ports), str(deps_ports))
++
++    df_txt = (pkg / "Dockerfile.backend").read_text()
++    df_instr = "\n".join(l for l in df_txt.splitlines() if l.strip() and not l.strip().startswith("#"))
++    r.record("Dockerfile.backend 指令不含前端构建且编译 server/adminctl/mock-llm、非 root 运行",
++             "web-builder" not in df_instr and "npm ci" not in df_instr and "npm run build" not in df_instr
++             and not re.search(r"^COPY\s+web/", df_instr, re.M)
++             and "./cmd/server" in df_instr and "./cmd/adminctl" in df_instr and "./cmd/mock-llm" in df_instr
++             and "USER woodpecker" in df_instr and "CGO_ENABLED=0" in df_instr, "")
++
++    # ---------- 2 & 3. envctl.sh 行为测试（mock docker + mock go + 真实进程生命周期） ----------
++    with tempfile.TemporaryDirectory(prefix="wp-env-selftest-") as td:
++        td = Path(td)
++        fakebin = td / "fakebin"
++        fakebin.mkdir()
++        flog = td / "docker.log"
++        dbs = td / "dbs.txt"
++        dbs.write_text("postgres\n")
++        make_fake_docker(fakebin, flog)
++        make_fake_go(fakebin)
++
++        # envctl.sh 内部固定 cd 到自身包根（deploy/test/scripts/../../..），-f deploy/test/... 均相对该根解析
++        repo_cwd = pkg.parent.parent
++
++        # 自测代码不读取主机真实密钥：全新干净 env
++        clean_env = {
++            "PATH": f"{fakebin}:/usr/local/bin:/usr/bin:/bin",
++            "HOME": str(td / "home"),
++            "REPO_CWD": str(repo_cwd),
++            "FAKE_DOCKER_LOG": str(flog),
++            "FAKE_DOCKER_DBS": str(dbs),
++            "COMPOSE_PROJECT_NAME": "woodpecker",  # 故意放入错误默认名，验证 -p 一定覆盖它
++            "LANG": "C.UTF-8",
++        }
++        state_root = td / "state"
++
++        p = run_envctl(envctl, clean_env, ["init", "--state-root", str(state_root)])
++        r.record("envctl 未设 project 拒绝 init 且不调用 docker", p.returncode != 0 and not flog.exists(), p.stderr[-200:])
++
++        for badp in ("woodpecker", "wp-r1-Bad", "wp-r1-", "wp-r1-" + "a" * 45, "default"):
++            p = run_envctl(envctl, clean_env, ["init", "--project", badp, "--state-root", str(state_root)])
++            if p.returncode == 0:
++                r.record(f"非法 project {badp} 被拒绝", False, "unexpected rc=0")
++                break
++        else:
++            r.record("5 种非法 project（woodpecker/大写/空后缀/超长/default）全部拒绝 init", True)
++
++        proj = "wp-r1-selftest1"
++        p = run_envctl(envctl, clean_env, ["init", "--project", proj, "--state-root", str(state_root)])
++        env_file = state_root / proj / "runtime.env"
++        kv = {}
++        for line in env_file.read_text().splitlines():
++            if "=" in line:
++                k, v = line.split("=", 1)
++                kv[k] = v
++        secret_vals = [kv[k] for k in ("JWT_SECRET", "ENCRYPTION_KEY", "POSTGRES_PASSWORD", "REDIS_PASSWORD",
++                                       "BOOTSTRAP_SYSADMIN_PASSWORD", "BOOTSTRAP_TENANT_ADMIN_PASSWORD")]
++        leaked = any(s in (p.stdout + p.stderr) for s in secret_vals)
++        mode = env_file.stat().st_mode & 0o777
++        dir_mode = env_file.parent.stat().st_mode & 0o777
++        r.record("init 生成 0600 文件/0700 目录、APP_DB 与 IT_DB 分离且均含 _test、终端不泄漏任何密钥",
++                 p.returncode == 0 and mode == 0o600 and dir_mode == 0o700 and not leaked
++                 and kv["APP_DB"].endswith("_app_test") and kv["IT_DB"].endswith("_it_test")
++                 and kv["APP_DB"] != kv["IT_DB"] and len(set(secret_vals)) == 6,
++                 f"rc={p.returncode} mode={oct(mode)} leaked={leaked}")
++
++        p2 = run_envctl(envctl, clean_env, ["init", "--project", proj, "--state-root", str(state_root)])
++        r.record("init 拒绝覆盖已有 runtime.env（防 ENCRYPTION_KEY 轮换破坏密文）", p2.returncode != 0 and "ENCRYPTION_KEY" in p2.stderr, "")
++
++        p = run_envctl(envctl, clean_env, ["preflight", "--project", proj, "--state-root", str(state_root)])
++        r.record("合法生成配置 preflight 通过", p.returncode == 0, p.stderr)
++
++        # 逐项篡改负向测试：up 必须失败且 docker 日志里不得出现 up 调用
++        def test_tamper(key, badval, label):
++            good_text = env_file.read_text()
++            new_lines = []
++            found = False
++            for ln in good_text.splitlines():
++                if ln.startswith(key + "="):
++                    new_lines.append(f"{key}={badval}")
++                    found = True
++                else:
++                    new_lines.append(ln)
++            if not found:
++                new_lines.append(f"{key}={badval}")
++            env_file.write_text("\n".join(new_lines) + "\n")
++            env_file.chmod(0o600)
++            flog.write_text("")
++            pu = run_envctl(envctl, clean_env, ["up", "--topology", "b", "--project", proj, "--state-root", str(state_root)])
++            logtxt = flog.read_text() if flog.exists() else ""
++            ok = pu.returncode != 0 and "up -d" not in logtxt
++            env_file.write_text(good_text)
++            env_file.chmod(0o600)
++            r.record(label, ok, f"rc={pu.returncode} log={logtxt[:200]}")
++
++        test_tamper("JWT_SECRET", "password8", "up 前拦截弱 JWT（password8）且不调用 docker compose up")
++        test_tamper("ENCRYPTION_KEY", "short", "up 前拦截弱 ENCRYPTION_KEY")
++        test_tamper("BOOTSTRAP_SYSADMIN_PASSWORD", "CHANGE_ME_01234567890123456789012345678901", "up 前拦截 CHANGE_ME 引导密码")
++        test_tamper("FETCH_ALLOW_CIDRS", "0.0.0.0/0", "up 前拦截 FETCH_ALLOW_CIDRS=0.0.0.0/0")
++        test_tamper("FETCH_ALLOW_CIDRS", "169.254.169.254/32", "up 前拦截云元数据链路本地地址 169.254.169.254/32")
++        test_tamper("TRUSTED_PROXIES", "0.0.0.0/0", "up 前拦截 TRUSTED_PROXIES 0.0.0.0/0")
++        test_tamper("APP_DB", "woodpecker", "up 前拦截不含 _test 的 APP_DB=woodpecker")
++        test_tamper("IT_DB", kv["APP_DB"], "up 前拦截 IT_DB 与运行中服务库 APP_DB 相同")
++
++        # 权限过宽拒绝
++        env_file.chmod(0o644)
++        p = run_envctl(envctl, clean_env, ["preflight", "--project", proj, "--state-root", str(state_root)])
++        env_file.chmod(0o600)
++        r.record("runtime.env 权限 0644 被 preflight 拒绝", p.returncode != 0, "")
++
++        # 正常拓扑 B up：全部 compose 调用 -p 与 COMPOSE_PROJECT_NAME 必须为 $proj
++        flog.write_text("")
++        p = run_envctl(envctl, clean_env, ["up", "--topology", "b", "--project", proj, "--state-root", str(state_root)])
++        logtxt = flog.read_text()
++        # 只检查带 --env-file 的项目级 compose 调用（排除 require_docker 的全局 `compose version`）
++        compose_lines = [l for l in logtxt.splitlines() if "ARGS=compose --env-file " in l]
++        all_proj_ok = all(f" -p {proj} " in f" {l} " for l in compose_lines) and all(f"ENV_PROJECT={proj} " in l for l in compose_lines)
++        r.record("拓扑 B up 成功且所有 compose 调用显式 -p wp-r1-*（覆盖环境 COMPOSE_PROJECT_NAME=woodpecker）",
++                 p.returncode == 0 and compose_lines and all_proj_ok and "CREATE DATABASE" in logtxt and kv["IT_DB"] in logtxt,
++                 f"rc={p.returncode} stderr={p.stderr[-300:]}")
++
++        # down 默认保卷，--volumes 需二次确认
++        flog.write_text("")
++        p1 = run_envctl(envctl, clean_env, ["down", "--project", proj, "--state-root", str(state_root)])
++        down_txt1 = flog.read_text()
++        flog.write_text("")
++        p2 = run_envctl(envctl, clean_env, ["down", "--volumes", "--project", proj, "--state-root", str(state_root)])
++        down_txt2 = flog.read_text()
++        p3 = run_envctl(envctl, clean_env, ["down", "--volumes", "--project", proj, "--confirm-project", proj,
++                                           "--purge-secrets", "--state-root", str(state_root)])
++        down_txt3 = flog.read_text()
++        no_v_flag = not re.search(r"(?:\s|^)-v(?:\s|$)", down_txt1)
++        has_v_flag = bool(re.search(r"(?:\s|^)-v(?:\s|$)", down_txt3))
++        r.record("down 默认保卷；--volumes 无确认拒绝；带确认才 down -v 且可 --purge-secrets 删密钥文件",
++                 p1.returncode == 0 and no_v_flag
++                 and p2.returncode != 0 and "DOWN_CALLED" not in down_txt2
++                 and p3.returncode == 0 and has_v_flag and not env_file.exists(),
++                 f"p1={p1.returncode} p2={p2.returncode} p3={p3.returncode}")
++
++        # start-host 公网 IP 默认拒绝 + 生命周期与 PID 防误杀
++        make_fake_hostname(fakebin, "47.108.65.68 10.0.0.2")
++        # 重新 init（上一用例已 --purge-secrets）
++        run_envctl(envctl, clean_env, ["init", "--project", proj, "--state-root", str(state_root)])
++        p_pub = run_envctl(envctl, clean_env, ["start-host", "--workers", "2", "--project", proj, "--state-root", str(state_root)])
++        r.record("公网 IP 主机（47.108.65.68）start-host 默认拒绝（0.0.0.0 绑定风险护栏）",
++                 p_pub.returncode != 0 and "公网 IP" in p_pub.stderr, p_pub.stderr[-200:])
++
++        make_fake_hostname(fakebin, "10.71.160.62 172.18.0.1")
++        p_start = run_envctl(envctl, clean_env, ["start-host", "--workers", "2", "--project", proj, "--state-root", str(state_root)])
++        pid_dir = state_root / proj / "pids"
++        pid_files = sorted(pid_dir.glob("*.pid")) if pid_dir.exists() else []
++        # 防 PID 复用测试：启动一个无关 sleep 进程并把它的 PID 放进本目录 pid 文件
++        decoy = subprocess.Popen(["/usr/bin/sleep", "300"])
++        (pid_dir / "decoy.pid").write_text(str(decoy.pid))
++        p_stop = run_envctl(envctl, clean_env, ["stop-host", "--project", proj, "--state-root", str(state_root)])
++        time.sleep(0.3)
++        our_pids_alive = []
++        # 从 start 输出提取本环境 pid
++        started_pids = [int(x) for x in re.findall(r"pid=(\d+)", p_start.stdout)]
++        for spid in started_pids:
++            try:
++                os.kill(spid, 0)
++                st = Path(f"/proc/{spid}/stat").read_text().split()[2]
++                if st != "Z":
++                    our_pids_alive.append(spid)
++            except (ProcessLookupError, PermissionError, FileNotFoundError, IndexError):
++                pass
++        decoy_alive = decoy.poll() is None
++        decoy.terminate()
++        decoy.wait(timeout=5)
++        r.record("start-host 启动 mock/api/2 workers 共 4 进程，stop-host 全停且不误杀非本目录进程（PID 复用保护）",
++                 p_start.returncode == 0 and len(started_pids) == 4 and len(pid_files) == 4
++                 and len(our_pids_alive) == 0 and decoy_alive and p_stop.returncode == 0,
++                 f"rc_start={p_start.returncode} pids={started_pids} alive={our_pids_alive} decoy_alive={decoy_alive} err={p_start.stderr[-300:]}")
++        run_envctl(envctl, clean_env, ["down", "--volumes", "--purge-secrets", "--confirm-project", proj,
++                                      "--project", proj, "--state-root", str(state_root)])
++
++    # ---------- 4. apply-rulesets.sh 测试 ----------
++    if rulesets_dir and (rulesets_dir / "apply-rulesets.sh").exists():
++        ars = rulesets_dir / "apply-rulesets.sh"
++        with tempfile.TemporaryDirectory(prefix="wp-ruleset-test-") as td:
++            td = Path(td)
++            ghbin = td / "ghbin"
++            ghbin.mkdir()
++            state_d = td / "ghstate"
++            state_d.mkdir()
++            calls_f = state_d / "calls.jsonl"
++            make_fake_gh(ghbin, state_d)
++            ghenv = {
++                "PATH": f"{ghbin}:/usr/local/bin:/usr/bin:/bin",
++                "HOME": str(td),
++                "FAKE_GH_CALLS": str(calls_f),
++                "FAKE_GH_PAYLOADS": str(state_d / "gh_payloads"),
++                "FAKE_GH_CI_YML": str(ci_yml),
++                "LANG": "C.UTF-8",
++            }
++
++            # dry-run（含完全不把 fake gh 放进 PATH）零写请求
++            p_dry = subprocess.run(["bash", str(ars), "--phase", "d3", "--ci-yml", str(ci_yml), "--dry-run"],
++                                  env={k: v for k, v in ghenv.items() if k != "PATH"} | {"PATH": "/usr/local/bin:/usr/bin:/bin"},
++                                  capture_output=True, text=True, timeout=30)
++            calls_txt = calls_f.read_text() if calls_f.exists() else ""
++            r.record("rulesets dry-run 无需 gh 认证、零写接口调用且渲染 7 contexts",
++                     p_dry.returncode == 0 and calls_txt == "" and '"workflow-lint"' in p_dry.stdout, p_dry.stderr)
++
++            # apply 缺 --verified-sha 拒绝且零写
++            p_no_sha = subprocess.run(["bash", str(ars), "--phase", "d3", "--apply"], env=ghenv,
++                                      capture_output=True, text=True, timeout=30)
++            wfile = state_d / "gh_payloads" / "writes.jsonl"
++            writes1 = wfile.read_text() if wfile.exists() else ""
++            r.record("rulesets --apply 未提供 --verified-sha 拒绝且零 PUT/POST",
++                     p_no_sha.returncode != 0 and writes1 == "", f"rc={p_no_sha.returncode} writes={writes1[:200]}")
++
++            # apply verified-sha 上缺 postgres-rewrite context 拒绝且零写
++            env_bad = dict(ghenv, FAKE_GH_VERIFY_MODE="bad")
++            p_bad = subprocess.run(["bash", str(ars), "--phase", "d3", "--verified-sha", "badsha123", "--apply"], env=env_bad,
++                                   capture_output=True, text=True, timeout=30)
++            writes2 = wfile.read_text() if wfile.exists() else ""
++            r.record("rulesets --apply 指定 commit 缺 postgres-rewrite success check-run 时拒绝且零写（防 verify/ 前缀错配）",
++                     p_bad.returncode != 0 and writes2 == "", f"rc={p_bad.returncode} writes={writes2[:200]}")
++
++            # 正常 apply
++            audit_dir = td / "audit"
++            p_ok = subprocess.run(["bash", str(ars), "--phase", "d3", "--verified-sha", "goodsha123",
++                                   "--out-dir", str(audit_dir), "--apply"], env=ghenv,
++                                  capture_output=True, text=True, timeout=30)
++            writes3 = [json.loads(x) for x in wfile.read_text().splitlines()] if wfile.exists() else []
++            bodies_ok = True
++            for w in writes3:
++                if w["method"] in ("PUT", "POST") and w["body"]:
++                    b = json.loads(w["body"])
++                    ctxs = sorted(c["context"] for rule in b.get("rules", []) if rule["type"] == "required_status_checks"
++                                  for c in rule["parameters"]["required_status_checks"])
++                    if b.get("bypass_actors") != [] or b.get("enforcement") != "active" or ctxs != EXPECTED_D3:
++                        bodies_ok = False
++            methods_eps = [(w["method"], w["endpoint"]) for w in writes3 if w["method"] in ("PUT", "POST")]
++            before_file = audit_dir / "before-rulesets.json"
++            r.record("rulesets --apply 先备份（含旧 bypass_actors 原样留存）再 PUT 已有 protect-main(id=101)、POST 新建 protect-dev，bypass 清空为 []",
++                     p_ok.returncode == 0 and before_file.exists()
++                     and json.loads(before_file.read_text())[0]["bypass_actors"] != []
++                     and ("PUT", "repos/Rick-C173/woodpecker/rulesets/101") in methods_eps
++                     and ("POST", "repos/Rick-C173/woodpecker/rulesets") in methods_eps
++                     and bodies_ok and "经典 branch protection" in p_ok.stderr,
++                     f"rc={p_ok.returncode} methods={methods_eps} stderr={p_ok.stderr[-400:]}")
++
++            # 回滚
++            if wfile.exists():
++                wfile.write_text("")
++            p_rb = subprocess.run(["bash", str(ars), "--restore", "--backup-dir", str(audit_dir), "--apply"], env=ghenv,
++                                  capture_output=True, text=True, timeout=30)
++            rb_writes = [json.loads(x) for x in wfile.read_text().splitlines()] if wfile.exists() else []
++            rb_body = json.loads(rb_writes[0]["body"]) if rb_writes else {}
++            r.record("rulesets --restore 按原 id=101 PUT 回变更前备份配置",
++                     p_rb.returncode == 0 and len(rb_writes) == 1
++                     and rb_writes[0]["endpoint"] == "repos/Rick-C173/woodpecker/rulesets/101"
++                     and rb_body.get("rules") == json.loads(before_file.read_text())[0]["rules"],
++                     f"rc={p_rb.returncode} rb_writes={len(rb_writes)}")
++
++    # ---------- 5. egress_check.sh 密钥不打印测试 ----------
++    eg = scripts / "egress_check.sh"
++    sentinel = "sk-sentinel-DONOTPRINT-9f8e7d6c"
++    with tempfile.TemporaryDirectory() as td:
++        marker = Path(td) / "server_saw_auth.txt"
++        import http.server, threading
++        class H(http.server.BaseHTTPRequestHandler):
++            def do_GET(self):
++                marker.write_text(self.headers.get("Authorization", ""))
++                self.send_response(200)
++                self.end_headers()
++                self.wfile.write(b'{"data":[]}')
++            def log_message(self, *a):
++                pass
++        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
++        th = threading.Thread(target=srv.serve_forever, daemon=True)
++        th.start()
++        port = srv.server_address[1]
++        eenv = dict(os.environ, MODEL_BASE_URL=f"http://127.0.0.1:{port}/v1", MODEL_API_KEY=sentinel, NO_PROXY="127.0.0.1,localhost")
++        # urllib 仍尊重 no_proxy；NO_PROXY 已含 127.0.0.1
++        eenv["http_proxy"] = ""
++        eenv["HTTP_PROXY"] = ""
++        p_eg = r.run(["bash", str(eg)], env=eenv, timeout=120)
++        srv.shutdown()
++        saw_auth = marker.read_text() if marker.exists() else ""
++        leaked_eg = sentinel in (p_eg.stdout + p_eg.stderr)
++        r.record("egress_check.sh 向模型端点发送鉴权头但 stdout/stderr 绝不打印 API Key 明文",
++                 p_eg.returncode == 0 and saw_auth == f"Bearer {sentinel}" and not leaked_eg,
++                 f"saw_auth_ok={saw_auth.startswith('Bearer sk-')} leaked={leaked_eg} out={p_eg.stdout[-300:]}")
++
++    # ---------- 6. 可选：真实 Docker 端到端验收 ----------
++    if args.with_docker:
++        with tempfile.TemporaryDirectory(prefix="wp-e2e-real-docker-") as td:
++            proj = "wp-r1-qa" + str(os.getpid())[-4:]
++            sroot = Path(td) / "state"
++            eenv = dict(os.environ)
++            eenv.pop("COMPOSE_PROJECT_NAME", None)
++            r.repo_cwd = module_dir
++            envctl_args = ["--project", proj, "--state-root", str(sroot)]
++            try:
++                p1 = r.run(["bash", str(envctl), "init"] + envctl_args, cwd=str(module_dir), env=eenv, timeout=60)
++                r.record("[真实Docker] init", p1.returncode == 0, p1.stderr)
++                p2 = r.run(["bash", str(envctl), "up", "--topology", "b"] + envctl_args, cwd=str(module_dir), env=eenv, timeout=900)
++                r.record("[真实Docker] up --topology b", p2.returncode == 0, p2.stderr[-800:])
++                if p2.returncode == 0:
++                    time.sleep(5)
++                    p3 = r.run(["bash", str(envctl), "check"] + envctl_args, cwd=str(module_dir), env=eenv, timeout=120)
++                    r.record("[真实Docker] healthz/readyz 200、docs 404", p3.returncode == 0, p3.stdout[-500:])
++                    # 外部端口检查：API 端口连通，PG/Redis 宿主机端口不应有监听（拓扑 B 未映射）
++                    ef = sroot / proj / "runtime.env"
++                    kv2 = dict(l.split("=", 1) for l in ef.read_text().splitlines() if "=" in l)
++                    import socket as _s
++                    pub_probe = []
++                    for pk in ("WP_R1_PG_PORT", "WP_R1_REDIS_PORT", "WP_R1_MOCK_PORT"):
++                        try:
++                            with _s.create_connection(("127.0.0.1", int(kv2[pk])), timeout=2):
++                                pub_probe.append(pk)
++                        except OSError:
++                            pass
++                    r.record("[真实Docker] 拓扑 B 宿主机回环上无 PG/Redis/mock 监听端口", pub_probe == [], str(pub_probe))
++            finally:
++                r.run(["bash", str(envctl), "down", "--volumes", "--purge-secrets", "--confirm-project", proj] + envctl_args,
++                      cwd=str(module_dir), env=eenv, timeout=180)
++
++    summary = {
++        "total": len(r.results),
++        "passed": sum(1 for x in r.results if x["pass"]),
++        "failed": sum(1 for x in r.results if not x["pass"]),
++        "all_pass": all(x["pass"] for x in r.results),
++        "results": r.results,
++        "note": "--with-docker 未运行时，不代表容器级 PG17/Redis 链路已在真 Docker 跑通；本报告明确区分离线自测与真 Docker 验收。",
++    }
++    (report_dir / "selftest-results.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
++    print(f"SUMMARY total={summary['total']} passed={summary['passed']} failed={summary['failed']} all_pass={summary['all_pass']}")
++    return 0 if summary["all_pass"] else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())

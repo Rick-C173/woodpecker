@@ -20,6 +20,13 @@ func TruncateAll(db *gorm.DB) error {
 	if db.Name() == "sqlite" {
 		return truncateSQLite(db)
 	}
+	var dbName string
+	if err := db.Raw(`SELECT current_database()`).Scan(&dbName).Error; err != nil {
+		return fmt.Errorf("读取当前数据库名: %w", err)
+	}
+	if err := validateTestDatabaseName(dbName); err != nil {
+		return err
+	}
 	// 检索测试触发的后台异步 HNSW 建索引（P2-15）在用例结束后仍可能处于 CIC 阶段，
 	// 其表锁与 TRUNCATE 互斥，实测会形成 40P01 死锁。清表前取消本库仍在执行的测试后台
 	// CIC 并等待其退出（查询走精确扫描即可，正确性不依赖索引是否已建）。

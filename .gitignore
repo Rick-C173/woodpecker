@@ -30,6 +30,8 @@ go.work.sum
 .idea
 # md/ 目录由其自身 git 仓库管理（本地版本控制，不推远程）；主仓库不纳入版本控制
 md/
+# 用户上传附件与私有交接材料（可能含私有评审报告原文）严禁提交进主仓库
+/.attachments/
 
 # web (M8 起生效)
 web/node_modules/
