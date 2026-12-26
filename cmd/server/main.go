@@ -199,14 +199,14 @@ func run(mode string, cfg *config.Config) int {
 		}()
 	}
 
-	// 队列深度指标采集（阶段一可观测性）：只读 Redis，api-only 部署也能看到积压
-	go worker.RunQueueMetrics(ctx, cfg)
+	// 队列/摄取指标采集器统一在 runAPI 内启动（仅 api/all 模式）：Worker 无 HTTP 端口，
+	// 不在纯 Worker 进程重复执行只读采集 SQL/Redis 查询（NB-4 WP-C）。
 
 	if mode == "api" || mode == "all" {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := runAPI(ctx, cfg); err != nil {
+			if err := runAPI(ctx, cfg, mode); err != nil {
 				slog.Error("api 退出", "err", err)
 				reportFatal("api", err)
 			}
@@ -238,7 +238,7 @@ func run(mode string, cfg *config.Config) int {
 	return exitCode
 }
 
-func runAPI(ctx context.Context, cfg *config.Config) error {
+func runAPI(ctx context.Context, cfg *config.Config, mode string) error {
 	db, err := database.Open(cfg.DatabaseURL, cfg.DBMaxOpenConns, cfg.DBMaxIdleConns, cfg.DBConnMaxLifetimeMinutes)
 	if err != nil {
 		return fmt.Errorf("连接数据库: %w", err)
@@ -417,6 +417,10 @@ func runAPI(ctx context.Context, cfg *config.Config) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+
+	// 队列（Redis 15s）与摄取任务（DB 30s）只读采集器：仅在 api/all 模式启动，
+	// 迁移已完成、DB 连接可用，ctx 取消时两个 goroutine 自动退出。
+	startAPIMetricsCollectors(ctx, cfg, db, mode)
 
 	// 续写占位超时清扫：与请求抢占使用同一阈值，覆盖实例崩溃后无人再次点击续写的场景。
 	go func() {

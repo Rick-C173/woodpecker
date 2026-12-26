@@ -118,31 +118,54 @@ func RunAutoSyncLoop(ctx context.Context, docSvc *service.DocumentService, inter
 	}
 }
 
-// RunQueueMetrics asynq 队列深度周期采集（阶段一可观测性）：每 15s 只读 Redis 队列统计，
-// 回填 woodpecker_asynq_queue_tasks 指标。只读操作，api/all/worker 任意模式均可启动
-// （api-only 部署也能在 /api/v1/metrics 看到队列积压）；跟随 ctx 退出。
+// queueMetricsInspector 队列只读采集依赖（*asynq.Inspector 满足，测试可注入故障替身）。
+type queueMetricsInspector interface {
+	GetQueueInfo(queue string) (*asynq.QueueInfo, error)
+	Servers() ([]*asynq.ServerInfo, error)
+}
+
+// RunQueueMetrics asynq 队列深度、在线 Worker 数与新鲜度时间戳周期采集（默认每 15s）。
+// 由 API 进程（--mode=api 或 --mode=all）启动，Worker 保持无 HTTP 端口；只读 Redis，跟随 ctx 退出。
 func RunQueueMetrics(ctx context.Context, cfg *config.Config) {
 	inspector := asynq.NewInspector(asynq.RedisClientOpt{
 		Addr: cfg.RedisAddr, Password: cfg.RedisPassword, DB: cfg.RedisDB,
 	})
 	defer func() { _ = inspector.Close() }()
-	ticker := time.NewTicker(15 * time.Second)
+	runQueueMetricsLoop(ctx, inspector, 15*time.Second, time.Now)
+}
+
+func runQueueMetricsLoop(ctx context.Context, inspector queueMetricsInspector, interval time.Duration, now func() time.Time) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	collectQueueOnce(ctx, inspector, now)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			info, err := inspector.GetQueueInfo("default")
-			if err != nil {
-				slog.Warn("asynq 队列指标采集失败", "err", err)
-				continue
-			}
-			metrics.SetQueueTasks("default", "pending", int64(info.Pending))
-			metrics.SetQueueTasks("default", "active", int64(info.Active))
-			metrics.SetQueueTasks("default", "scheduled", int64(info.Scheduled))
-			metrics.SetQueueTasks("default", "retry", int64(info.Retry))
-			metrics.SetQueueTasks("default", "archived", int64(info.Archived))
+			collectQueueOnce(ctx, inspector, now)
 		}
 	}
+}
+
+// collectQueueOnce 单轮队列采集：GetQueueInfo 与同周期 Servers() 均成功后才更新队列 gauges、
+// workers_online 与 last_success 时间戳；任一步失败全部保持上次值（不伪造 0、不刷新过期时间戳）。
+func collectQueueOnce(_ context.Context, inspector queueMetricsInspector, now func() time.Time) {
+	info, err := inspector.GetQueueInfo("default")
+	if err != nil {
+		slog.Warn("asynq 队列指标采集失败（GetQueueInfo）", "err", err)
+		return
+	}
+	servers, err := inspector.Servers()
+	if err != nil {
+		slog.Warn("asynq 队列指标采集失败（Servers）", "err", err)
+		return
+	}
+	metrics.SetQueueTasks("default", "pending", int64(info.Pending))
+	metrics.SetQueueTasks("default", "active", int64(info.Active))
+	metrics.SetQueueTasks("default", "scheduled", int64(info.Scheduled))
+	metrics.SetQueueTasks("default", "retry", int64(info.Retry))
+	metrics.SetQueueTasks("default", "archived", int64(info.Archived))
+	metrics.SetWorkersOnline(len(servers))
+	metrics.SetQueueMetricsLastSuccess(now())
 }
