@@ -236,6 +236,7 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
 		ctx, kbID, vecs[0], retrievalQuery, searchCandidates, cfg.EntryID, th,
 	)
 	metrics.ObserveStage("search_hybrid", time.Since(start))
+	metrics.StageCall(metrics.StageSearchHybrid, metrics.ClassifyStageOutcome(ctx, err))
 	if err != nil {
 		metrics.StageFailure("search_hybrid", "error")
 		return nil, false, 0, err
