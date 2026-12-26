@@ -386,12 +386,18 @@ func TestQATerminalCodeOTHERAndWhitelistScrape(t *testing.T) {
 	// expfmt 解析全部指标验证格式合法 + 新指标标签键白名单 + code 白名单 + 新增序列数 < 400 + qa_terminal ≤60。
 	fams := parsePrometheusText(t, body)
 	newNames := map[string]map[string]bool{
-		"woodpecker_stage_calls_total":            {"stage": true, "outcome": true},
-		"woodpecker_rerank_step_total":            {"outcome": true},
-		"woodpecker_retrieval_requests_total":     {"source": true, "result": true},
-		"woodpecker_qa_terminal_total":            {"operation": true, "outcome": true, "code": true},
-		"woodpecker_qa_terminal_duration_seconds": {"operation": true, "outcome": true},
-		"woodpecker_qa_citation_retry_total":      {},
+		"woodpecker_stage_calls_total":                             {"stage": true, "outcome": true},
+		"woodpecker_rerank_step_total":                             {"outcome": true},
+		"woodpecker_retrieval_requests_total":                      {"source": true, "result": true},
+		"woodpecker_qa_terminal_total":                             {"operation": true, "outcome": true, "code": true},
+		"woodpecker_qa_terminal_duration_seconds":                  {"operation": true, "outcome": true},
+		"woodpecker_qa_citation_retry_total":                       {},
+		"woodpecker_queue_metrics_last_success_timestamp_seconds":  {},
+		"woodpecker_workers_online":                                {},
+		"woodpecker_ingest_metrics_last_success_timestamp_seconds": {},
+		"woodpecker_ingest_backlog_age_seconds":                    {},
+		"woodpecker_ingest_finished_tasks_window":                  {"window": true, "result": true},
+		"woodpecker_ingest_stale_running_tasks":                    {},
 	}
 	legacy7 := map[string]bool{
 		"woodpecker_http_requests_total": true, "woodpecker_http_request_duration_seconds": true,
