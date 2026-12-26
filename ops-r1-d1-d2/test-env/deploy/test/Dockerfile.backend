@@ -1,0 +1,57 @@
+# 测试基础设施专用的轻量后端镜像（E-01 / 计划 §5.2 拓扑 B）。
+# 不构建、不打包 web/ 前端（internal/web 的 //go:embed all:dist 包含 .gitkeep，API 正常编译运行，
+# 非 /api 路径回退到 internal/web 的构建指引页，不影响 /api/v1 黑盒与故障演练）。
+# 红线：不得将本镜像 push 到 Release 或冒充正式交付镜像；正式交付链仍验证根 Dockerfile 与 release.yml。
+FROM golang:1.27-bookworm AS builder
+
+ARG GOPROXY=https://goproxy.cn,direct
+ARG GOSUMDB=sum.golang.org
+ARG VERSION=r1-test
+ARG COMMIT=unknown
+ARG BUILD_TIME=unknown
+ENV GOPROXY=${GOPROXY} GOSUMDB=${GOSUMDB}
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+
+# 与根 Dockerfile 保持相同的 Go 编译输入（唯一差异：无 web-builder 产物覆盖，使用仓库内 .gitkeep）
+COPY cmd ./cmd
+COPY internal ./internal
+COPY docs ./docs
+COPY migrations ./migrations
+
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w \
+    -X woodpecker/internal/handler.BuildVersion=${VERSION} \
+    -X woodpecker/internal/handler.BuildCommit=${COMMIT} \
+    -X woodpecker/internal/handler.BuildTime=${BUILD_TIME}" \
+    -o /out/woodpecker ./cmd/server \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" \
+    -o /out/adminctl ./cmd/adminctl \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" \
+    -o /out/mock-llm ./cmd/mock-llm
+
+# 与正式镜像一致的 alpine 运行基线、uid/gid=10001 非 root 用户、CA 证书与 wget 健康检查
+FROM alpine:3.21
+
+RUN addgroup -g 10001 woodpecker \
+ && adduser -u 10001 -G woodpecker -D -H woodpecker \
+ && apk add --no-cache ca-certificates tzdata wget
+
+COPY --from=builder /out/woodpecker /usr/local/bin/woodpecker
+COPY --from=builder /out/adminctl /usr/local/bin/adminctl
+COPY --from=builder /out/mock-llm /usr/local/bin/mock-llm
+
+RUN mkdir -p /data/uploads && chown -R woodpecker:woodpecker /data
+USER woodpecker
+
+WORKDIR /data
+ENV UPLOAD_DIR=/data/uploads \
+    APP_ENV=production
+
+EXPOSE 8080
+HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=20 \
+  CMD wget -qO- http://127.0.0.1:${APP_PORT:-8080}/api/v1/healthz >/dev/null 2>&1 || exit 1
+
+ENTRYPOINT ["woodpecker"]
+CMD ["--mode=all"]

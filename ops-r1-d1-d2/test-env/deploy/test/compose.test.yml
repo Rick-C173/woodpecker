@@ -1,0 +1,141 @@
+# E-01 拓扑 B：容器化拆分 API / Worker / PG / Redis / mock-llm（独立故障单元，API 与 Worker 必须分容器）。
+# 安全边界（G-02 / E-01 验收口径）：
+#   - 无顶层 name:、无固定 container_name；project 由 envctl.sh 强制为 ^wp-r1-... 并经 -p 传入；
+#   - postgres / redis / mock-llm 零宿主机端口映射（不公网、也不对宿主机开放，仅 compose 内网可达）；
+#   - api 仅发布到宿主机 127.0.0.1:${WP_R1_API_PORT}:8080（即使进程在容器内监听 :8080，宿主机侧也只绑回环）；
+#     生产代码 cmd/server/main.go:408 固定 Addr=":<port>"（绑 0.0.0.0），因此公网/共享云机必须使用本拓扑 B，
+#     不要在公网主机上用宿主机直跑二进制的方式替代（除非另有主机防火墙且外部机器实测端口不可达）；
+#   - mock-llm 在容器网内监听 0.0.0.0:9999 供 api/worker 访问，因无 host ports 映射所以外部不可达；
+#   - APP_ENV=production 写死；TRUSTED_PROXIES 默认空串（直连不信任 X-Forwarded-For）；
+#     api 用 BOOTSTRAP_MODE=env 初始化双管理员，worker 强制 disabled 且不注入引导密码（避免并发首启竞态）；
+#   - api 与 worker 共享同一个 project 内 uploads 卷（跨进程文件摄取一致性要求），不与其他 project 共享；
+#   - restart: "no"：保证 docker kill/pause 故障演练不被 restart 策略掩盖；worker healthcheck 显式 disable（对齐 P2-16）。
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg17}
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${APP_DB:?}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7.2-alpine}
+    restart: "no"
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  mock-llm:
+    build:
+      context: ../..
+      dockerfile: deploy/test/Dockerfile.backend
+    restart: "no"
+    entrypoint: ["mock-llm"]
+    command: ["-addr", "0.0.0.0:9999"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9999/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/test/Dockerfile.backend
+    restart: "no"
+    command: ["--mode=api"]
+    environment:
+      APP_ENV: production
+      APP_PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${APP_DB}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDIS_DB: "0"
+      JWT_SECRET: ${JWT_SECRET:?}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+      UPLOAD_DIR: /data/uploads
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-}"
+      METRICS_ALLOW_CIDRS: "${METRICS_ALLOW_CIDRS:-127.0.0.1/32,::1/128}"
+      FETCH_ALLOW_CIDRS: "${FETCH_ALLOW_CIDRS:-}"
+      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-100}"
+      PUBLIC_RATE_LIMIT_PER_MIN: "${PUBLIC_RATE_LIMIT_PER_MIN:-60}"
+      QUERY_REWRITE_ENABLED: "${QUERY_REWRITE_ENABLED:-false}"
+      BOOTSTRAP_MODE: "${BOOTSTRAP_MODE:-env}"
+      BOOTSTRAP_FORCE_PASSWORD_CHANGE: "true"
+      BOOTSTRAP_SYSADMIN_USERNAME: ${BOOTSTRAP_SYSADMIN_USERNAME:?}
+      BOOTSTRAP_SYSADMIN_PASSWORD: ${BOOTSTRAP_SYSADMIN_PASSWORD:?}
+      BOOTSTRAP_TENANT_ADMIN_USERNAME: ${BOOTSTRAP_TENANT_ADMIN_USERNAME:?}
+      BOOTSTRAP_TENANT_ADMIN_PASSWORD: ${BOOTSTRAP_TENANT_ADMIN_PASSWORD:?}
+      WORKER_ZOMBIE_TIMEOUT_MINUTES: "${WORKER_ZOMBIE_TIMEOUT_MINUTES:-}"
+      WORKER_ZOMBIE_SWEEP_MINUTES: "${WORKER_ZOMBIE_SWEEP_MINUTES:-}"
+      WORKER_QUEUED_TIMEOUT_MINUTES: "${WORKER_QUEUED_TIMEOUT_MINUTES:-}"
+    ports:
+      - "127.0.0.1:${WP_R1_API_PORT:?}:8080"
+    volumes:
+      - uploads_data:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-llm:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/test/Dockerfile.backend
+    restart: "no"
+    command: ["--mode=worker"]
+    healthcheck:
+      disable: true
+    environment:
+      APP_ENV: production
+      APP_PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${APP_DB}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDIS_DB: "0"
+      JWT_SECRET: ${JWT_SECRET:?}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+      UPLOAD_DIR: /data/uploads
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      METRICS_ALLOW_CIDRS: "${METRICS_ALLOW_CIDRS:-127.0.0.1/32,::1/128}"
+      FETCH_ALLOW_CIDRS: "${FETCH_ALLOW_CIDRS:-}"
+      WORKER_ID: "${WORKER_ID:-}"
+      BOOTSTRAP_MODE: "disabled"
+      QUERY_REWRITE_ENABLED: "${QUERY_REWRITE_ENABLED:-false}"
+      WORKER_ZOMBIE_TIMEOUT_MINUTES: "${WORKER_ZOMBIE_TIMEOUT_MINUTES:-}"
+      WORKER_ZOMBIE_SWEEP_MINUTES: "${WORKER_ZOMBIE_SWEEP_MINUTES:-}"
+      WORKER_QUEUED_TIMEOUT_MINUTES: "${WORKER_QUEUED_TIMEOUT_MINUTES:-}"
+    volumes:
+      - uploads_data:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-llm:
+        condition: service_healthy
+
+volumes:
+  pg_data:
+  redis_data:
+  uploads_data:

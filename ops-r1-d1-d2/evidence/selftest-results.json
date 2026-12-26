@@ -1,0 +1,189 @@
+{
+  "total": 36,
+  "passed": 36,
+  "failed": 0,
+  "all_pass": true,
+  "results": [
+    {
+      "name": "actionlint 全仓工作流静态检查（含 shellcheck）退出码 0",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ci.yml on 触发包含 [main, dev] push + pull_request + workflow_call + workflow_dispatch",
+      "pass": true,
+      "detail": "{'pull_request': None, 'push': {'branches': ['main', 'dev']}, 'workflow_call': None, 'workflow_dispatch': None}"
+    },
+    {
+      "name": "ci.yml 恰为 D3 的 7 个非矩阵 job（无 continue-on-error、无 api-e2e）",
+      "pass": true,
+      "detail": "['backend', 'lint', 'postgres', 'postgres-rewrite', 'race', 'web', 'workflow-lint']"
+    },
+    {
+      "name": "postgres-rewrite 使用 pgvector/pgvector:pg17、_test 库与固定 EVAL_REWRITE 命令",
+      "pass": true,
+      "detail": "  EVAL_REWRITE=1 go test -tags=integration -p 1 -count=1 -run '^TestRealCorpusRetrievalEvalIT$' ./internal/repo"
+    },
+    {
+      "name": "e2e.yml pull_request.paths 仅 ['web/**']，保留 schedule/workflow_dispatch，无 continue-on-error",
+      "pass": true,
+      "detail": "{'paths': ['web/**']}"
+    },
+    {
+      "name": "protect-main 必需 context 与 ci.yml job 名完全一致且规则完整",
+      "pass": true,
+      "detail": "['backend', 'lint', 'postgres', 'postgres-rewrite', 'race', 'web', 'workflow-lint']"
+    },
+    {
+      "name": "protect-dev 必需 context 与 ci.yml job 名完全一致且规则完整",
+      "pass": true,
+      "detail": "['backend', 'lint', 'postgres', 'postgres-rewrite', 'race', 'web', 'workflow-lint']"
+    },
+    {
+      "name": "compose 无顶层 name/container_name，restart 非 unless-stopped（防故障演练干扰）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "拓扑 B 仅 API 绑宿主机 127.0.0.1，PG/Redis/mock-llm 零宿主机端口映射",
+      "pass": true,
+      "detail": "['127.0.0.1:${WP_R1_API_PORT:?}:8080']"
+    },
+    {
+      "name": "拓扑 B APP_ENV=production、worker 无引导密码且 BOOTSTRAP_MODE=disabled、api/worker 共享 uploads 卷",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "拓扑 A PG/Redis 仅发布宿主机 127.0.0.1 端口",
+      "pass": true,
+      "detail": "['127.0.0.1:${WP_R1_PG_PORT:?}:5432', '127.0.0.1:${WP_R1_REDIS_PORT:?}:6379']"
+    },
+    {
+      "name": "Dockerfile.backend 指令不含前端构建且编译 server/adminctl/mock-llm、非 root 运行",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "envctl 未设 project 拒绝 init 且不调用 docker",
+      "pass": true,
+      "detail": "拒绝执行：未设置 WP_R1_PROJECT（必须形如 wp-r1-team1 / wp-r1-run42，绝不回退默认 project）\n"
+    },
+    {
+      "name": "5 种非法 project（woodpecker/大写/空后缀/超长/default）全部拒绝 init",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "init 生成 0600 文件/0700 目录、APP_DB 与 IT_DB 分离且均含 _test、终端不泄漏任何密钥",
+      "pass": true,
+      "detail": "rc=0 mode=0o600 leaked=False"
+    },
+    {
+      "name": "init 拒绝覆盖已有 runtime.env（防 ENCRYPTION_KEY 轮换破坏密文）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "合法生成配置 preflight 通过",
+      "pass": true,
+      "detail": "提示：环境变量 COMPOSE_PROJECT_NAME=woodpecker 已被显式 -p wp-r1-selftest1 覆盖。\n"
+    },
+    {
+      "name": "up 前拦截弱 JWT（password8）且不调用 docker compose up",
+      "pass": true,
+      "detail": "rc=4 log="
+    },
+    {
+      "name": "up 前拦截弱 ENCRYPTION_KEY",
+      "pass": true,
+      "detail": "rc=4 log="
+    },
+    {
+      "name": "up 前拦截 CHANGE_ME 引导密码",
+      "pass": true,
+      "detail": "rc=4 log="
+    },
+    {
+      "name": "up 前拦截 FETCH_ALLOW_CIDRS=0.0.0.0/0",
+      "pass": true,
+      "detail": "rc=1 log="
+    },
+    {
+      "name": "up 前拦截云元数据链路本地地址 169.254.169.254/32",
+      "pass": true,
+      "detail": "rc=1 log="
+    },
+    {
+      "name": "up 前拦截 TRUSTED_PROXIES 0.0.0.0/0",
+      "pass": true,
+      "detail": "rc=1 log="
+    },
+    {
+      "name": "up 前拦截不含 _test 的 APP_DB=woodpecker",
+      "pass": true,
+      "detail": "rc=4 log="
+    },
+    {
+      "name": "up 前拦截 IT_DB 与运行中服务库 APP_DB 相同",
+      "pass": true,
+      "detail": "rc=4 log="
+    },
+    {
+      "name": "runtime.env 权限 0644 被 preflight 拒绝",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "拓扑 B up 成功且所有 compose 调用显式 -p wp-r1-*（覆盖环境 COMPOSE_PROJECT_NAME=woodpecker）",
+      "pass": true,
+      "detail": "rc=0 stderr=提示：环境变量 COMPOSE_PROJECT_NAME=woodpecker 已被显式 -p wp-r1-selftest1 覆盖。\n"
+    },
+    {
+      "name": "down 默认保卷；--volumes 无确认拒绝；带确认才 down -v 且可 --purge-secrets 删密钥文件",
+      "pass": true,
+      "detail": "p1=0 p2=2 p3=0"
+    },
+    {
+      "name": "公网 IP 主机（47.108.65.68）start-host 默认拒绝（0.0.0.0 绑定风险护栏）",
+      "pass": true,
+      "detail": "_PROJECT_NAME=woodpecker 已被显式 -p wp-r1-selftest1 覆盖。\n主机存在公网 IP ['47.108.65.68']，而宿主机 server 固定监听 0.0.0.0（main.go:408）。拒绝 start-host；请改用拓扑 B（Docker 回环发布），或确认主机防火墙/安全组外部不可达后显式设 WP_R1_HOST_PUBLIC_ACK=1。\n"
+    },
+    {
+      "name": "start-host 启动 mock/api/2 workers 共 4 进程，stop-host 全停且不误杀非本目录进程（PID 复用保护）",
+      "pass": true,
+      "detail": "rc_start=0 pids=[27243, 27247, 27252, 27257] alive=[] decoy_alive=True err=提示：环境变量 COMPOSE_PROJECT_NAME=woodpecker 已被显式 -p wp-r1-selftest1 覆盖。\n"
+    },
+    {
+      "name": "rulesets dry-run 无需 gh 认证、零写接口调用且渲染 7 contexts",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "rulesets --apply 未提供 --verified-sha 拒绝且零 PUT/POST",
+      "pass": true,
+      "detail": "rc=6 writes="
+    },
+    {
+      "name": "rulesets --apply 指定 commit 缺 postgres-rewrite success check-run 时拒绝且零写（防 verify/ 前缀错配）",
+      "pass": true,
+      "detail": "rc=6 writes="
+    },
+    {
+      "name": "rulesets --apply 先备份（含旧 bypass_actors 原样留存）再 PUT 已有 protect-main(id=101)、POST 新建 protect-dev，bypass 清空为 []",
+      "pass": true,
+      "detail": "rc=0 methods=[('PUT', 'repos/Rick-C173/woodpecker/rulesets/101'), ('POST', 'repos/Rick-C173/woodpecker/rulesets')] stderr=注意：main 同时存在经典 branch protection（/tmp/wp-ruleset-test-q36kem3r/audit/before-classic-main.json），请核对其 required_status_checks 是否与本 ruleset 冲突（如旧 smoke）\n"
+    },
+    {
+      "name": "rulesets --restore 按原 id=101 PUT 回变更前备份配置",
+      "pass": true,
+      "detail": "rc=0 rb_writes=1"
+    },
+    {
+      "name": "egress_check.sh 向模型端点发送鉴权头但 stdout/stderr 绝不打印 API Key 明文",
+      "pass": true,
+      "detail": "saw_auth_ok=True leaked=False out= /models                 url=http://127.0.0.1:40567/v1/models           http_code=200 OK \nEGRESS_SUMMARY {\"hard_ok_github_and_goproxy\": true, \"any_container_registry_reachable\": true, \"note\": \"若 docker_hub=False 而 ghcr=True：GitHub 代码/包源可用但 Docker Hub 被出口策略拦截；依赖镜像需离线 docker load 或获准的镜像加速（核 digest）\"}\n"
+    }
+  ],
+  "note": "--with-docker 未运行时，不代表容器级 PG17/Redis 链路已在真 Docker 跑通；本报告明确区分离线自测与真 Docker 验收。"
+}

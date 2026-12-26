@@ -1,0 +1,6 @@
+# 可选覆盖：拓扑 B 下若需在宿主机执行 go test（TEST_DSN）直连 PG，叠加本文件把 PG 仅发布到宿主机回环。
+# 用法由 envctl.sh up-it 封装；TEST_DSN 必须指向 *_it_test 库（IT_DB），绝不能指向运行中 API 使用的 APP_DB（*_app_test）。
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${WP_R1_PG_PORT:?}:5432"
