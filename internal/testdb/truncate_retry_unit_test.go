@@ -1,7 +1,6 @@
 package testdb
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -47,7 +46,7 @@ func TestTruncateAllDeadlockRetryPolicy(t *testing.T) {
 		err := TruncateAll(db)
 		require.Error(t, err, "持续死锁最终仍失败时必须返回错误")
 		var pgErr *pgconn.PgError
-		require.True(t, errors.As(err, &pgErr), "最终错误应保留底层 pgconn.PgError 供 errors.As 判定")
+		require.ErrorAs(t, err, &pgErr, "最终错误应保留底层 pgconn.PgError 供 errors.As 判定")
 		require.Equal(t, "40P01", pgErr.Code)
 		require.Greater(t, st.truncateCount(), 1, "40P01 至少应触发一次重试")
 		require.LessOrEqual(t, st.truncateCount(), 10, "重试次数必须有上界，不能无限重试")
