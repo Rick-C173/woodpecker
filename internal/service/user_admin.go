@@ -208,7 +208,7 @@ func (s *UserAdminService) SetAdmin(ctx context.Context, actorID, targetID int64
 		return err
 	}
 	var guardRole int16
-	if !makeAdmin && target.IsAdmin {
+	if !makeAdmin && target.IsAdmin && target.Status == model.UserStatusActive {
 		guardRole = target.EffectiveAdminRole()
 	}
 	role := model.UserRoleUser
@@ -258,14 +258,14 @@ func (s *UserAdminService) ResetPassword(ctx context.Context, actorID, targetID 
 	if err != nil {
 		return "", err
 	}
-	target.PasswordHash = hash
-	target.MustChangePassword = true
-	target.TokenVersion++
-	target.FailedAttempts = 0
-	target.LockedUntil = nil
-	target.UpdatedAt = s.now()
-	if err := s.users.Save(ctx, target); err != nil {
+	// 只写密码相关列并做 token_version CAS：绝不整行 Save 覆盖并发的禁用/撤权/资料修改。
+	applied, err := s.users.UpdatePasswordCAS(ctx, target.ID, target.TokenVersion, hash, true)
+	if err != nil {
 		return "", err
+	}
+	if !applied {
+		// 非 401：管理员操作失败不应把管理员的会话踢下线；前端提示刷新后重试。
+		return "", NewServiceError(CodeValidation, "账号状态已并发变更，请刷新后重试重置")
 	}
 	s.audit.Record(ctx, &actorID, "user.reset_password", "user", &targetID,
 		map[string]any{"username": target.Username}, ip)

@@ -106,7 +106,12 @@ func Register(srv *mcp.Server, resolve ClientResolver) {
 		if len(res.Citations) > 0 {
 			b.WriteString("\n\n引用：")
 			for _, ct := range res.Citations {
-				fmt.Fprintf(&b, "\n[%d] %s", ct.Seq, citeRef(ct.FilePath, ct.LineStart, ct.LineEnd, ct.HeadingPath))
+				// 正文保留原始 [n]（SourceIndex），尾部引用清单必须用同一编号，不能用按出现顺序重排的 Seq。
+				label := ct.SourceIndex
+				if label <= 0 {
+					label = ct.Seq // 兼容缺 source_index 的旧响应
+				}
+				fmt.Fprintf(&b, "\n[%d] %s", label, citeRef(ct.FilePath, ct.LineStart, ct.LineEnd, ct.HeadingPath))
 			}
 		}
 		return textResult(b.String()), nil, nil
