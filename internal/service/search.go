@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"math"
 	"sort"
 	"strings"
@@ -135,7 +136,7 @@ func (s *SearchService) SearchTopNWithHistory(
 	if n <= 0 {
 		n = 5
 	}
-	items, _, _, err := s.searchAll(ctx, kbID, q, history)
+	items, _, _, err := s.searchAll(ctx, metrics.RetrievalSourceChat, kbID, q, history)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +148,7 @@ func (s *SearchService) SearchTopNWithHistory(
 
 // Search 检索页。
 func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, perPage int) (*SearchResult, error) {
-	items, reranked, rawCandidates, err := s.searchAll(ctx, kbID, q, nil)
+	items, reranked, rawCandidates, err := s.searchAll(ctx, metrics.RetrievalSourceSearchPage, kbID, q, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +184,21 @@ func (s *SearchService) Search(ctx context.Context, kbID int64, q string, page, 
 }
 
 // searchAll 公共管道：校验 → 查询改写 → 向量化 → 混合检索 → rerank 精排；返回结果集与「是否经过精排」。
-func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, history []ChatTurn) (items []SearchItem, reranked bool, rawCandidates int, err error) {
+// source 由调用入口显式传入（search_page / chat），返回时按互斥四结果计一次 retrieval_requests_total。
+func (s *SearchService) searchAll(ctx context.Context, source string, kbID int64, q string, history []ChatTurn) (items []SearchItem, reranked bool, rawCandidates int, err error) {
+	defer func() {
+		result := metrics.RetrievalNonzero
+		switch {
+		case err != nil:
+			result = metrics.RetrievalError
+		case rawCandidates == 0:
+			result = metrics.RetrievalZeroRawCandidates
+		case len(items) == 0:
+			result = metrics.RetrievalZeroAfterRerankFilter
+		}
+		metrics.RetrievalRequest(source, result)
+	}()
+
 	q = strings.TrimSpace(q)
 	if q == "" {
 		return nil, false, 0, NewServiceError(CodeValidation, "查询词 q 不能为空")
@@ -281,6 +296,7 @@ func (s *SearchService) tryRerank(
 ) ([]repo.SearchHit, bool) {
 	if s.reranker == nil {
 		metrics.StageFailure("search_rerank", "unconfigured")
+		metrics.RerankStep(metrics.RerankUnconfigured)
 		return hits, false
 	}
 	var cfg llm.ResolvedConfig
@@ -291,7 +307,13 @@ func (s *SearchService) tryRerank(
 		cfg, err = s.resolver.GetDefault(ctx, model.ModelPurposeRerank)
 	}
 	if err != nil {
-		metrics.StageFailure("search_rerank", "unconfigured") // 未配置默认 rerank：降级
+		metrics.StageFailure("search_rerank", "unconfigured") // 保持既有指标标签口径不变
+		if isRerankUnconfiguredErr(err) {
+			metrics.RerankStep(metrics.RerankUnconfigured)
+		} else {
+			// 配置读取 DB/系统异常或非“未配置”业务错误：新指标归入 failed，但业务仍按原逻辑回退 RRF。
+			metrics.RerankStep(metrics.RerankFailed)
+		}
 		return hits, false
 	}
 	docs := make([]string, len(hits))
@@ -301,6 +323,7 @@ func (s *SearchService) tryRerank(
 	scores, err := s.reranker.Rerank(ctx, cfg, q, docs)
 	if err != nil || len(scores) != len(hits) {
 		metrics.StageFailure("search_rerank", "failed") // 精排失败：降级
+		metrics.RerankStep(metrics.RerankFailed)
 		return hits, false
 	}
 	// 稳定排序：按 rerank 分数降序，同分保持 RRF 顺序（hits 与 scores 打包后排序）
@@ -319,6 +342,7 @@ func (s *SearchService) tryRerank(
 	}
 	if len(pairs) == 0 {
 		metrics.StageFailure("search_rerank", "failed") // 未返回任何有效候选：降级 RRF，不误报空结果
+		metrics.RerankStep(metrics.RerankFailed)
 		return hits, false
 	}
 	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].score > pairs[j].score })
@@ -337,5 +361,14 @@ func (s *SearchService) tryRerank(
 	for i, p := range pairs {
 		hits[i] = p.hit
 	}
+	// 已返回有效分数即记 applied；即使随后 min_relevance 把结果截为 0 条也不改判 failed。
+	metrics.RerankStep(metrics.RerankApplied)
 	return hits, true
+}
+
+// isRerankUnconfiguredErr 判断配置解析错误是否为明确的“未配置默认 rerank”业务码（MODEL_001）。
+// repo.ErrNotFound 或通用 DB/系统异常不属于该业务码（真实 ModelConfigService.GetDefault 已将缺省包装为 MODEL_001）。
+func isRerankUnconfiguredErr(err error) bool {
+	var se *ServiceError
+	return errors.As(err, &se) && se.Code == CodeModelNoDefault
 }
