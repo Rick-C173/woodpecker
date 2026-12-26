@@ -23,6 +23,7 @@ func isolateMetricsTest(t *testing.T) {
 		httpInFlight.Set(0)
 		stageDuration.Reset()
 		stageFailuresTotal.Reset()
+		stageCallsTotal.Reset()
 		asynqQueueTasks.Reset()
 	}
 	reset()

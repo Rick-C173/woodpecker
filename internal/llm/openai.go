@@ -194,7 +194,7 @@ func classifyErr(err error, action string) error {
 	if errors.As(err, &apiErr) {
 		return fmt.Errorf("%w（%s）: %s", ErrBadResponse, action, apiErr.Error())
 	}
-	return fmt.Errorf("%w（%s）: %s", ErrUnavailable, action, err.Error())
+	return fmt.Errorf("%w（%s）: %w", ErrUnavailable, action, err)
 }
 
 // ChatStream 流式对话（Provider 接口实现）。
@@ -219,28 +219,44 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 	if params.TopP != nil {
 		creq.TopP = *params.TopP
 	}
+	ownedByCaller := stageCallOwnedByCaller(ctx)
 	start := time.Now()
 	stream, err := p.streamClient(cfg).CreateChatCompletionStream(ctx, creq)
 	if err != nil {
+		if !ownedByCaller {
+			metrics.StageCall(metrics.StageLLMChat, metrics.ClassifyStageOutcome(ctx, err))
+		}
 		metrics.StageFailure("llm_chat", "error")
 		return nil, classifyErr(err, "对话")
 	}
 	ch := make(chan ChatDelta, 16)
 	go func() {
+		callOutcome := metrics.StageOutcomeSuccess
 		defer close(ch)
-		defer func() { metrics.ObserveStage("llm_chat", time.Since(start)) }()
+		defer func() {
+			metrics.ObserveStage("llm_chat", time.Since(start))
+			if !ownedByCaller {
+				metrics.StageCall(metrics.StageLLMChat, callOutcome)
+			}
+		}()
 		defer func() { _ = stream.Close() }()
 		firstSeen := false
 		for {
 			resp, err := stream.Recv()
 			if err != nil {
-				if !errors.Is(err, io.EOF) && ctx.Err() == nil {
-					// 上游异常：以 Err 增量告知消费方（消费方发 error 事件并保留已生成部分）。
-					// 以前是把「[生成中断] …」拼进内容通道，错误文案会落库成回答的一部分。
-					metrics.StageFailure("llm_chat", "error")
-					select {
-					case ch <- ChatDelta{Err: classifyErr(err, "对话")}:
-					case <-ctx.Done():
+				if !errors.Is(err, io.EOF) {
+					if ctx.Err() != nil {
+						callOutcome = metrics.ClassifyStageOutcome(ctx, ctx.Err())
+					} else {
+						callOutcome = metrics.ClassifyStageOutcome(ctx, err)
+						// 上游异常：以 Err 增量告知消费方（消费方发 error 事件并保留已生成部分）。
+						// 以前是把「[生成中断] …」拼进内容通道，错误文案会落库成回答的一部分。
+						metrics.StageFailure("llm_chat", "error")
+						select {
+						case ch <- ChatDelta{Err: classifyErr(err, "对话")}:
+						case <-ctx.Done():
+							callOutcome = metrics.ClassifyStageOutcome(ctx, ctx.Err())
+						}
 					}
 				}
 				return
@@ -254,6 +270,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 					select {
 					case ch <- ChatDelta{Usage: usage}:
 					case <-ctx.Done():
+						callOutcome = metrics.ClassifyStageOutcome(ctx, ctx.Err())
 						return
 					}
 				}
@@ -272,6 +289,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 			select {
 			case ch <- ChatDelta{Content: delta, Usage: usage, FinishReason: finish}:
 			case <-ctx.Done():
+				callOutcome = metrics.ClassifyStageOutcome(ctx, ctx.Err())
 				return
 			}
 		}
@@ -294,6 +312,7 @@ func (p *OpenAIProvider) Embed(ctx context.Context, cfg ResolvedConfig, texts []
 		if err != nil {
 			metrics.StageFailure("llm_embed", "error")
 		}
+		metrics.StageCall(metrics.StageLLMEmbed, metrics.ClassifyStageOutcome(ctx, err))
 	}()
 	expectDims, hasExplicit := embeddingDims(cfg.Params)
 	req := openai.EmbeddingRequest{
@@ -370,11 +389,16 @@ func (p *OpenAIProvider) Rerank(ctx context.Context, cfg ResolvedConfig, query s
 		return nil, nil
 	}
 	start := time.Now()
+	callOutcome := ""
 	defer func() {
 		metrics.ObserveStage("llm_rerank", time.Since(start))
 		if err != nil {
 			metrics.StageFailure("llm_rerank", "error")
 		}
+		if callOutcome == "" {
+			callOutcome = metrics.ClassifyStageOutcome(ctx, err)
+		}
+		metrics.StageCall(metrics.StageLLMRerank, callOutcome)
 	}()
 	payload, _ := json.Marshal(rerankRequest{
 		Model: cfg.ModelName, Query: query, Documents: docs, TopN: rerankTopN(cfg.Params, len(docs)),
@@ -402,6 +426,15 @@ func (p *OpenAIProvider) Rerank(ctx context.Context, cfg ResolvedConfig, query s
 	var rr rerankResponse
 	if err := json.NewDecoder(httpResp.Body).Decode(&rr); err != nil {
 		return nil, fmt.Errorf("%w（重排）: %s", ErrBadResponse, err.Error())
+	}
+	// 指标口径：返回条数与期望 top_n 不符属于上游响应异常（top_n 截断时以 min(top_n, len(docs)) 为准）。
+	// 仅标记 stage_calls_total 为 error；非法/重复下标由下方逻辑返回 error 后由 defer 统一归类。
+	expectCount := rerankTopN(cfg.Params, len(docs))
+	if expectCount > len(docs) {
+		expectCount = len(docs)
+	}
+	if len(rr.Results) != expectCount {
+		callOutcome = metrics.StageOutcomeError
 	}
 	out := make([]float64, len(docs))
 	seen := make([]bool, len(docs))
