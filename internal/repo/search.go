@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/pgvector/pgvector-go"
 	"gorm.io/gorm"
@@ -44,9 +45,23 @@ func (t SearchThresholds) maxDistance() float64 {
 }
 
 // SearchRepo 手写检索 SQL（数据库设计.md：不走 GORM 条件构造）。
-type SearchRepo struct{ db *gorm.DB }
+type SearchRepo struct {
+	db         *gorm.DB
+	vecIdxOnce sync.Once
+	vecIdx     *vectorIndexCache
+}
 
 func NewSearchRepo(db *gorm.DB) *SearchRepo { return &SearchRepo{db: db} }
+
+// indexCache 惰性初始化向量索引缓存（生产同一 SearchRepo 实例跨请求共享）。
+func (r *SearchRepo) indexCache() *vectorIndexCache {
+	r.vecIdxOnce.Do(func() {
+		if r.vecIdx == nil {
+			r.vecIdx = newVectorIndexCache(r.db)
+		}
+	})
+	return r.vecIdx
+}
 
 // hybridSearchSQL 混合检索：向量 HNSW + 关键词（拆项子串命中 ∪ trigram 词相似度），RRF 融合
 // （k=60），Top-50 送 rerank。两支的阈值见 md/调参笔记.md §1、§5。
@@ -70,7 +85,7 @@ WITH vec_top AS (
     ORDER BY distance
     LIMIT @candidate
 ), vec AS (
-    SELECT id, row_number() OVER (ORDER BY distance) AS rank
+    SELECT id, row_number() OVER (ORDER BY distance, id) AS rank
     FROM vec_top
 ), kw AS (
     SELECT c.id,
@@ -94,7 +109,7 @@ LEFT JOIN vec ON vec.id = c.id
 LEFT JOIN kw  ON kw.id  = c.id
 JOIN documents d ON d.id = c.document_id
 WHERE vec.id IS NOT NULL OR kw.id IS NOT NULL
-ORDER BY score DESC
+ORDER BY score DESC, c.id
 LIMIT @candidate`
 
 // HybridSearch 执行混合检索，返回按 RRF 分数降序的候选集（≤50 条）。

@@ -234,6 +234,33 @@ func (f *FakeUserRepo) CreateUsers(_ context.Context, users []*model.User) error
 	return nil
 }
 
+// CreateUsersIfEmpty 原子空库创建替身：互斥锁内检查并插入，与 UserRepo 的单事务语义一致。
+func (f *FakeUserRepo) CreateUsersIfEmpty(_ context.Context, users []*model.User) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.byName) > 0 {
+		return false, nil
+	}
+	if f.ErrOnCreate != nil {
+		return false, f.ErrOnCreate
+	}
+	seen := make(map[string]bool, len(users))
+	for _, u := range users {
+		if _, ok := f.byName[u.Username]; ok || seen[u.Username] {
+			return false, &repo.UniqueConflictError{Constraint: repo.UniqueUsername}
+		}
+		seen[u.Username] = true
+	}
+	for _, u := range users {
+		u.ID = f.nextID
+		f.nextID++
+		cp := *u
+		f.byName[u.Username] = &cp
+		u.ID = cp.ID
+	}
+	return true, nil
+}
+
 func (f *FakeUserRepo) Save(_ context.Context, u *model.User) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -306,3 +306,16 @@ func TestEmbedNegativeIndex(t *testing.T) {
 	_, err := provider().Embed(context.Background(), cfgOf(ts.URL), []string{"a"})
 	require.ErrorIs(t, err, llm.ErrBadResponse)
 }
+
+// TestEmbedDuplicateIndex 数量相符但 index 重复（如两条 index=0）：必须报 ErrBadResponse，
+// 不能带着 nil 向量槽位返回 nil 错误（否则到入库/检索阶段才失败）。
+func TestEmbedDuplicateIndex(t *testing.T) {
+	ts := mockOpenAI(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"data":[{"index":0,"embedding":%s},{"index":0,"embedding":%s}],"model":"test-model"}`,
+			vecJSON(4, 1), vecJSON(4, 2))
+	})
+	vecs, err := provider().Embed(context.Background(), cfgOf(ts.URL), []string{"a", "b"})
+	require.ErrorIs(t, err, llm.ErrBadResponse)
+	assert.Nil(t, vecs)
+}

@@ -230,6 +230,42 @@ func (r *UserRepo) CreateUsers(ctx context.Context, users []*model.User) error {
 	}))
 }
 
+// bootstrapUsersLockKey Web 首次引导串行化用的 PG 事务级 advisory lock key（"wpsetup1"）。
+const bootstrapUsersLockKey int64 = 0x7770736574757031
+
+// CreateUsersIfEmpty 在单事务内原子完成「零用户校验 + 批量创建」：仅当 users 表当前为空时插入
+// 并返回 (true, nil)；表已非空时不插入并返回 (false, nil)。
+// PostgreSQL 用事务级 advisory lock 串行化并发引导请求——表为空时行锁/SELECT FOR UPDATE 锁不到
+// 任何行，仅靠「先 SELECT COUNT 再 INSERT」在 READ COMMITTED 下挡不住两个并发事务同时读到 0。
+func (r *UserRepo) CreateUsersIfEmpty(ctx context.Context, users []*model.User) (bool, error) {
+	created := false
+	err := asUniqueConflict(r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		if !isSQLiteDB(tx) {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", bootstrapUsersLockKey).Error; err != nil {
+				return err
+			}
+		}
+		var n int64
+		if err := tx.Model(&model.User{}).Count(&n).Error; err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		for _, u := range users {
+			if err := tx.Create(u).Error; err != nil {
+				return err
+			}
+		}
+		created = true
+		return nil
+	}))
+	if err != nil {
+		return false, err
+	}
+	return created, nil
+}
+
 func (r *UserRepo) Save(ctx context.Context, u *model.User) error {
 	return asUniqueConflict(r.dbx(ctx).Save(u).Error)
 }

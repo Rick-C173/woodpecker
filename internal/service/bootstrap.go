@@ -65,6 +65,8 @@ type BootstrapRepo interface {
 	GetByUsername(ctx context.Context, username string) (*model.User, error)
 	CountByEmail(ctx context.Context, email string) (int64, error)
 	CreateUsers(ctx context.Context, users []*model.User) error
+	// CreateUsersIfEmpty 原子校验零用户后创建整批账号；非空返回 (false, nil)。
+	CreateUsersIfEmpty(ctx context.Context, users []*model.User) (bool, error)
 }
 
 // BootstrapStatus 引导状态（公开接口，不泄露 token/账号）。
@@ -223,8 +225,17 @@ func (s *BootstrapService) BootstrapWeb(ctx context.Context, token string, sys, 
 	if sysUser.Username == tenantUser.Username {
 		return NewServiceError(CodeValidation, "后台管理员与平台管理员不能使用同一登录名")
 	}
-	if err := s.users.CreateUsers(ctx, []*model.User{sysUser, tenantUser}); err != nil {
-		return err
+	if sysUser.Email != nil && tenantUser.Email != nil && *sysUser.Email == *tenantUser.Email {
+		return NewServiceError(CodeValidation, "后台管理员与平台管理员不能使用同一邮箱")
+	}
+	// 空库判断必须和插入在同一事务内原子完成：上面事务外的 Count 只是快速失败路径，
+	// 并发下两个携带合法 token 的请求可能同时读到 0，由 CreateUsersIfEmpty 兜底串行化。
+	created, err := s.users.CreateUsersIfEmpty(ctx, []*model.User{sysUser, tenantUser})
+	if err != nil {
+		return userUniqueError(err)
+	}
+	if !created {
+		return NewServiceError(CodeForbidden, "系统已初始化，引导入口已关闭")
 	}
 	s.record(ctx, []*model.User{sysUser, tenantUser}, ip)
 	return nil

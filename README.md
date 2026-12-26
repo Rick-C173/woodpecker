@@ -9,7 +9,7 @@ AI 驱动的代码/技术文档知识库：把仓库、文档与网页摄取为�
 - **混合检索**：pgvector HNSW 向量检索 + trigram 关键词兜底，RRF 融合（k=60）+ 可选 rerank
 - **流式问答**：SSE（delta → citations → done），回答带 `[n]` 引用标注，引用明细与落库一致；多轮上下文；重新生成
 - **反馈闭环**：点踩原因（1-4）+ 说明，管理端可查
-- **用户管理**：自助注册（首管理员引导）、强制改密、锁定/禁用、审计日志
+- **用户管理**：自助注册（默认关闭、功能开关控制）与首次管理员引导、强制改密、锁定/禁用、审计日志
 - **个人资料**：登录名创建后不可改（全局唯一），可自维护昵称与头像（未上传回退首字母头像）；登录名 / 邮箱 / 手机号任一可登录，手机号更换需当前密码确认，邮箱改绑走验证码（10 分钟有效、5 次上限、60 秒冷却）
 - **模型配置**：管理端配置 OpenAI 兼容服务（embeddings/chat/rerank），支持本机 Ollama
 
@@ -49,7 +49,7 @@ curl http://127.0.0.1:8080/api/v1/readyz   # {"db":"up","redis":"up"}
 
 由旧版 runner 建的库（迁移记录没有校验和）默认同样拒绝启动：基线在此之后变更过且没有增量文件，请重建数据库。仅在确认库结构与当前迁移文件一致时，设置 `MIGRATIONS_TRUST_UNCHECKSUMMED=true` 启动一次，回填校验和后即可移除该变量。
 
-> **2026-12-11 更新**：已兼容开发期 `5b92a1e`、`48b776d` 两代旧基线——检测到对应校验和会自动回填，并由 `schema_0001_upgrade_20261210.up.sql` 幂等补齐多向量维度、功能开关与任务字段，无需手工改库。更早基线（`a385bd8`/`720a93c`/`45e421e`）及未知校验和仍会拒绝启动，请重建数据库或先人工核对升级路径。升级前仍应先备份。详见 [审查报告 §7](./md/后端审查与文档校准-2026-12-09.md) D1。
+> **2026-12-11 更新**：已兼容开发期 `5b92a1e`、`48b776d` 两代旧基线——检测到对应校验和会自动回填，并由 `schema_0001_upgrade_20261210.up.sql` 幂等补齐多向量维度、功能开关与任务字段，无需手工改库。更早基线（`a385bd8`/`720a93c`/`45e421e`）及未知校验和仍会拒绝启动，请重建数据库或先人工核对升级路径。升级前仍应先备份。
 
 ### 摄取出站策略
 
@@ -72,7 +72,7 @@ FETCH_ALLOW_CIDRS=10.0.0.0/8,192.168.1.0/24
 
 后端默认**不信任任何代理**：客户端 IP 取 TCP 对端地址，请求里的 `X-Forwarded-For` / `X-Real-IP` 一律忽略。这样可以防止伪造请求头绕过按 IP 的限流、污染审计记录。
 
-经 nginx / 网关访问时必须配置可信代理，否则所有客户端都会被识别成代理自己的地址（一个用户登录失败几次就可能让全员被限流）：
+经 nginx / 网关访问时必须配置可信代理，否则所有客户端都会被识别成代理自己的地址（一个用户登录失败几次就可能让全员被限流）。Compose 生产编排（`docker-compose.yml`）已为 `api` 默认注入 `TRUSTED_PROXIES=172.16.0.0/12`（可在 `.env` 覆盖或显式置空关闭）；同机裸机 nginx 反代则在 `.env` 配置：
 
 ```env
 TRUSTED_PROXIES=127.0.0.1
@@ -138,7 +138,7 @@ make api-docs      # swag init 生成 docs/swagger.json（OpenAPI 事实源）
 ## API 文档
 
 - 在线接口列表：`APP_ENV=development` 启动后访问 `/api/v1/docs/index.html`；`production`/`prod` 等非开发环境不注册该路由（返回 404）
-- OpenAPI 事实源：`docs/swagger.json`（由 handler 注解 `make api-docs` 生成）
+- OpenAPI 契约事实源：handler 的 swaggo 注解；`make api-docs` 本地生成 `docs/swagger.json`（被 `.gitignore` 忽略、不入库），仓库入库并由 CI 校验无漂移的是 `docs/docs.go` 与前端 `web/src/api/openapi.json`、`web/src/api/schema.d.ts`
 - 接口契约同步 Apifox：`make api-sync`（只新增）/ `make api-sync-overwrite`（全量覆盖），同步前自动备份
 - 统一响应：成功直接返回数据对象/分页信封；失败 `{"code","message","request_id"}`，错误码见 `internal/httpx/errcode.go`
 - 路径约定：全部后端端点（含健康探针与 MCP）统一在 `/api/v1` 下，根路径只服务前端页面；`docs/swagger.json` 的 paths 写完整路径（不使用 basePath），新增接口的 swag `@Router` 注解须自带 `/api/v1` 前缀
@@ -156,7 +156,11 @@ go build -o woodpecker-mcp.exe ./cmd/mcp-server
 woodpecker-mcp -server http://localhost:8080 -token wpk_xxx   # token 在网页端个人 API Token 页生成
 ```
 
-四工具：`list_kbs` / `search` / `ask` / `get_document`；鉴权与权限沿用个人 API Token（M15）。接入配置与排障见 [md/MCP接入指南.md](./md/MCP接入指南.md)。
+四工具：`list_kbs` / `search` / `ask` / `get_document`；鉴权与权限沿用个人 API Token（M15）。
+
+- 远程 MCP 客户端配置示例：`{"mcpServers":{"woodpecker":{"url":"http://wp.corp:8080/api/v1/mcp","headers":{"Authorization":"Bearer wpk_xxx"}}}}`（`wpk_` token 在网页端「个人 API Token」页生成，明文仅展示一次）。
+- 工具回环地址：MCP 工具在本进程内回环调用 REST API，默认走 `http://127.0.0.1:{APP_PORT}`；容器内以非本机服务名回环时可用 `MCP_SELF_URL` 指定（如 `http://api:8080`）。
+- 常见排障：同机 Nginx 以 `proxy_pass http://127.0.0.1:8080` 转发且 `proxy_set_header Host $host`（把 Host 改为非 loopback 域名）时，MCP SDK 默认的 DNS rebinding 防护会返回 403——仅该部署形态设 `MCP_DISABLE_LOCALHOST_PROTECTION=true`；功能开关 `mcp` 关闭时 `/api/v1/mcp` 也不可用（管理端「功能开关」开启）。
 
 ## 目录结构
 
@@ -166,7 +170,7 @@ cmd/mcp-server/        MCP Server 入口（stdio，独立进程）
 internal/config        环境配置（.env + .env.{APP_ENV} 分环境加载）
 internal/handler       HTTP 层（swaggo 注解）
 internal/service       业务层
-internal/repo          存储层（检索 SQL 手写，见 md/数据库设计.md）
+internal/repo          存储层（检索 SQL 手写，表结构见 migrations/schema.up.sql）
 internal/worker        摄取流水线（asynq worker）
 internal/llm           Provider（OpenAI 兼容 embeddings/chat/rerank）
 internal/rag           分块
@@ -180,7 +184,7 @@ docs/                  swag 生成的 OpenAPI spec
 - 集成/探针测试默认使用临时 SQLite（纯 Go 驱动，每个包/用例独立库，无需 PostgreSQL）；设置 `TEST_DSN` 可切回 PostgreSQL 对拍。生产/开发服务仍强制 PostgreSQL + pgvector
 - 模型连通性测试接口对 embedding+chat 双模型串行冷启动可能超过客户端超时
 - 引用事件在生成完成落库后才发送；客户端中途断开时正文仍带 `[n]` 标记可自行解析
-- **实现状态（2026-12-13）**：审查报告中的 P0/P1、P2（D6–D18、D23）与 P3（D19–D22）已修复；D18 保留「最多 50 条混合检索候选」的设计上限，但会通过 `truncated` 明确提示，不提供全量深分页。邮件可靠性为“先落库后发送”，不含 outbox 自动重试；其余历史说明见 [后端审查与文档校准-2026-12-09.md](./md/后端审查与文档校准-2026-12-09.md)。
+- **实现状态（2026-12-13）**：审查报告中的 P0/P1、P2（D6–D18、D23）与 P3（D19–D22）已修复；D18 保留「最多 50 条混合检索候选」的设计上限，但会通过 `truncated` 明确提示，不提供全量深分页。邮件可靠性为“先落库后发送”，不含 outbox 自动重试。
 
 ## 开源协议（License）
 
