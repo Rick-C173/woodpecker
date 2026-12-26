@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"woodpecker/internal/llm"
+	"woodpecker/internal/metrics"
 	"woodpecker/internal/model"
 	"woodpecker/internal/repo"
 )
@@ -243,9 +244,13 @@ func (s *ChatService) continueCore(
 	ctx context.Context, c *model.Conversation, userID int64, question string, m *model.Message,
 	cfg *llm.ResolvedConfig, recordedModelID *int64, genVersion int64,
 ) <-chan ChatEvent {
+	start := time.Now()
 	ch := make(chan ChatEvent, 16)
 	go func() {
 		defer close(ch)
+		// 终态观察挂在 service 内部执行出口（close(ch) 之前完成记录），不依赖 HTTP 侧消费 channel。
+		tracker := newQATerminalTracker(ctx, start, metrics.QAOpContinue)
+		defer tracker.observe()
 		emit := func(e ChatEvent) bool {
 			select {
 			case ch <- e:
@@ -262,6 +267,7 @@ func (s *ChatService) continueCore(
 		if cfg == nil {
 			resolved, rerr := s.resolveChatConfig(ctx, userID, nil, recordedModelID)
 			if rerr != nil {
+				tracker.setFailure(codeOfModel(rerr), rerr)
 				emit(ChatEvent{Type: "error", Code: codeOfModel(rerr), Message: rerr.Error()})
 				return
 			}
@@ -273,6 +279,7 @@ func (s *ChatService) continueCore(
 		if s.search != nil {
 			h, serr := s.search.SearchTopN(ctx, c.KBID, question, chatTopN)
 			if serr != nil {
+				tracker.setFailure(retrievalErrorCode(serr), serr)
 				emit(ChatEvent{Type: "error", Code: retrievalErrorCode(serr), Message: "检索服务暂时不可用：" + serr.Error()})
 				return
 			}
@@ -290,6 +297,7 @@ func (s *ChatService) continueCore(
 
 		stream, serr := s.streamer.ChatStream(ctx, curCfg, llm.ChatRequest{System: sys, Prompt: prompt})
 		if serr != nil {
+			tracker.setFailure(streamFailureCode(ctx, serr), serr)
 			emit(ChatEvent{Type: "error", Code: "LLM_001", Message: serr.Error()})
 			return
 		}
@@ -315,6 +323,11 @@ func (s *ChatService) continueCore(
 		if strings.TrimSpace(sb.String()) == "" {
 			// 一个字都没续出来（含首 token 前停止/断连）：不改写原消息，释放占位即可再次重试（P2-8）。
 			slog.Warn("续写未产出内容，保留原消息不动", "conversation_id", c.ID, "message_id", m.ID, "interrupted_err", streamErr, "ctx_err", ctx.Err())
+			if streamErr != nil {
+				tracker.setFailure(streamFailureCode(ctx, streamErr), streamErr)
+			} else {
+				tracker.setFailure(codeFromCtx(ctx, metrics.QACodeLLM002), ctx.Err())
+			}
 			if ctx.Err() == nil {
 				if streamErr != nil {
 					emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error()})
@@ -346,14 +359,18 @@ func (s *ChatService) continueCore(
 		m.ModelEntryID = modelEntryID(curCfg)
 		pv := chatContinuationPromptVersion
 		m.PromptVersion = &pv
+		tracker.partialCode = partialCodeOf(ctx, streamErr)
+		tracker.setFailure(codeFromCtx(ctx, metrics.QACodeInternal), ctx.Err())
 		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 		applied, gerr := s.store.SaveGeneratedMessage(persistCtx, m, genVersion, citationModels(m.ID, cites), false)
 		cancelPersist()
 		if gerr != nil {
+			tracker.setFailure(metrics.QACodeInternal, gerr)
 			emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
 			return
 		}
 		if !applied {
+			tracker.setFailure(metrics.QACodeInternal, nil)
 			// 代际已被更新的生成接管：迟到结果直接丢弃，不覆盖新内容也不发 done（P2-9）；
 			// 若客户端仍在线则补发终态 error，避免前端收到无终态 EOF 后一直停留在 streaming。
 			slog.Warn("续写落库被代际守卫拒绝（已有更新生成），丢弃本次迟到结果", "message_id", m.ID, "gen_version", genVersion)
@@ -363,6 +380,7 @@ func (s *ChatService) continueCore(
 			return
 		}
 		finalized = true
+		tracker.recordPersist(true, combined, cites, interrupted, false)
 		if streamErr != nil {
 			// 先完成落库再发 error：前端收到 message_id 后立即刷新，不会读到保存前的旧内容。
 			emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error(), MessageID: m.ID})
@@ -371,6 +389,7 @@ func (s *ChatService) continueCore(
 		if len(cites) > 0 {
 			emit(ChatEvent{Type: "citations", Items: cites})
 		}
+		tracker.notifyDone = true
 		emit(ChatEvent{Type: "done", MessageID: m.ID, PromptTokens: promptTokens, CompletionTokens: completionTokens})
 	}()
 	return ch
@@ -382,9 +401,17 @@ func (s *ChatService) askCore(
 	ctx context.Context, c *model.Conversation, userID int64, question string, replaceMsgID int64,
 	cfg *llm.ResolvedConfig, recordedModelID *int64, genVersion int64,
 ) <-chan ChatEvent {
+	start := time.Now()
 	ch := make(chan ChatEvent, 16)
 	go func() {
 		defer close(ch)
+		// 终态观察挂在 service 内部执行出口（close(ch) 之前完成记录），不依赖 HTTP 侧消费 channel。
+		op := metrics.QAOpAsk
+		if replaceMsgID > 0 {
+			op = metrics.QAOpRegenerate
+		}
+		tracker := newQATerminalTracker(ctx, start, op)
+		defer tracker.observe()
 		emit := func(e ChatEvent) bool {
 			select {
 			case ch <- e:
@@ -407,6 +434,7 @@ func (s *ChatService) askCore(
 		if cfg == nil {
 			resolved, rerr := s.resolveChatConfig(ctx, userID, nil, recordedModelID)
 			if rerr != nil {
+				tracker.setFailure(codeOfModel(rerr), rerr)
 				emit(ChatEvent{Type: "error", Code: codeOfModel(rerr), Message: rerr.Error()})
 				return
 			}
@@ -432,6 +460,7 @@ func (s *ChatService) askCore(
 				h, serr = s.search.SearchTopN(ctx, c.KBID, question, chatTopN)
 			}
 			if serr != nil {
+				tracker.setFailure(retrievalErrorCode(serr), serr)
 				emit(ChatEvent{Type: "error", Code: retrievalErrorCode(serr), Message: "检索服务暂时不可用：" + serr.Error()})
 				return
 			}
@@ -455,10 +484,12 @@ func (s *ChatService) askCore(
 				}
 				applied, gerr := s.store.SaveGeneratedMessage(persistCtx, m, genVersion, citationModels(replaceMsgID, cites), true)
 				if gerr != nil {
+					tracker.setFailure(metrics.QACodeInternal, gerr)
 					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
 					return 0
 				}
 				if !applied {
+					tracker.setFailure(metrics.QACodeInternal, nil)
 					slog.Warn("重生成落库被代际守卫拒绝（已有更新生成），保留新内容", "message_id", replaceMsgID, "gen_version", genVersion)
 					if ctx.Err() == nil {
 						emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: "生成状态已变更，本次生成结果未保存，请刷新会话查看最新内容", MessageID: replaceMsgID})
@@ -474,11 +505,13 @@ func (s *ChatService) askCore(
 					ModelEntryID: modelEntryID(curCfg), PromptVersion: &pv, CreatedAt: now,
 				}
 				if _, gerr := s.store.SaveGeneratedMessage(persistCtx, m, 0, citationModels(0, cites), false); gerr != nil {
+					tracker.setFailure(metrics.QACodeInternal, gerr)
 					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
 					return 0
 				}
 				savedMsgID = m.ID
 			}
+			tracker.recordPersist(savedMsgID > 0, answer, cites, interrupted, notifyDone)
 			if notifyDone {
 				if len(cites) > 0 {
 					emit(ChatEvent{Type: "citations", Items: cites})
@@ -490,6 +523,8 @@ func (s *ChatService) askCore(
 
 		// 检索零命中：知识库里没有可作依据的内容，直接给固定回答，不调用模型。
 		if s.search != nil && len(hits) == 0 {
+			tracker.zeroHit = true
+			tracker.partialCode = partialCodeOf(ctx, nil)
 			emit(ChatEvent{Type: "delta", Content: noRetrievalAnswer})
 			persist(noRetrievalAnswer, nil, 0, utf8.RuneCountInString(noRetrievalAnswer), ctx.Err() != nil, ctx.Err() == nil)
 			return
@@ -508,11 +543,13 @@ func (s *ChatService) askCore(
 			if attempt > 0 {
 				// 重新生成：先让前端清空已展示的上一版增量（Web 与 MCP 均处理 reset）。
 				if !emit(ChatEvent{Type: "reset"}) {
+					tracker.setFailure(codeFromCtx(ctx, metrics.QACodeLLM001), ctx.Err())
 					return
 				}
 			}
 			stream, serr := s.streamer.ChatStream(ctx, curCfg, llm.ChatRequest{System: sys, Prompt: prompt})
 			if serr != nil {
+				tracker.setFailure(streamFailureCode(ctx, serr), serr)
 				emit(ChatEvent{Type: "error", Code: "LLM_001", Message: serr.Error()})
 				return
 			}
@@ -539,12 +576,15 @@ func (s *ChatService) askCore(
 			// P2-8：首 token 前取消/断连（ctx 已取消且未产出任何非空文本）时绝不落库：
 			// 不新建「（未生成内容）」空消息；重生成场景原好答案、旧引用保持原样不动。
 			if ctx.Err() != nil && partial == "" {
+				tracker.setFailure(codeFromCtx(ctx, metrics.QACodeLLM001), ctx.Err())
 				slog.Info("首 token 前取消生成，保留原状态不落占位文案", "conversation_id", c.ID, "replace_msg_id", replaceMsgID)
 				return
 			}
 			if streamErr != nil {
 				// 非空部分保留并标记 interrupted=true；空文本（非取消的上游秒断）不落占位（D4 / Q5=A）。
 				slog.Warn("模型流中断", "conversation_id", c.ID, "generated_runes", utf8.RuneCountInString(partial), "err", streamErr)
+				tracker.partialCode = partialCodeOf(ctx, streamErr)
+				tracker.setFailure(streamFailureCode(ctx, streamErr), streamErr)
 				var savedID int64
 				if partial != "" {
 					pt, ct := tokenCounts(prompt, sys, partial, usage)
@@ -557,15 +597,18 @@ func (s *ChatService) askCore(
 			}
 			if partial == "" {
 				// 模型返回空内容/纯空白：按无有效响应处理，不写入占位文案污染历史。
+				tracker.setFailure(metrics.QACodeLLM002, nil)
 				emit(ChatEvent{Type: "error", Code: "LLM_002", Message: "模型服务无有效响应"})
 				return
 			}
 			answer := partial
 			if ctx.Err() == nil && attempt < chatMaxAttempts-1 && hasOutOfBoundsCitation(answer, len(hits)) {
-				// 回答引用了超出资料范围的编号 → 发 reset 后重新生成一次
+				// 回答引用了超出资料范围的编号 → 发 reset 后重新生成一次；内部决策点直接计数，不依赖客户端读帧
+				metrics.ObserveCitationRetry()
 				continue
 			}
 			pt, ct := tokenCounts(prompt, sys, answer, usage)
+			tracker.partialCode = partialCodeOf(ctx, nil)
 			persist(answer, citationsOf(answer, hits), pt, ct, ctx.Err() != nil, ctx.Err() == nil)
 			return
 		}
