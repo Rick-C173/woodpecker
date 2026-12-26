@@ -24,6 +24,8 @@ func isolateMetricsTest(t *testing.T) {
 		stageDuration.Reset()
 		stageFailuresTotal.Reset()
 		stageCallsTotal.Reset()
+		rerankStepTotal.Reset()
+		retrievalRequestsTotal.Reset()
 		asynqQueueTasks.Reset()
 	}
 	reset()
