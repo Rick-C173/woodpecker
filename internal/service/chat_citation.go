@@ -197,3 +197,77 @@ func hasOutOfBoundsCitation(answer string, n int) bool {
 	}
 	return len(distinct) != len(parseCitationRefs(answer, n))
 }
+
+// mergeContinueSources 构造续写专用稳定资料表：
+// 旧正文里的 [n] 与原 message_citations.source_index 绑定，新检索命中与旧引用快照按 ChunkID 去重后填入剩余槽位；
+// 返回稠密切片使【资料】prompt 编号、续写模型看到的编号与 citationsOf(combined, sources) 三者下标严格一致。
+func mergeContinueSources(oldCites []repo.CitationRow, newHits []SearchItem) []SearchItem {
+	if len(oldCites) == 0 {
+		return newHits
+	}
+	items := make([]SearchItem, 0, len(oldCites)+len(newHits))
+	chunkIdx := map[int64]int{}
+	prefPos := map[int]int{}  // 1 基期望槽位 → items 下标
+	itemPref := map[int]int{} // items 下标 → 已分配的优先槽位（保证一个条目只占一个优先槽）
+
+	addItem := func(h SearchItem) int {
+		if h.ChunkID != 0 {
+			if idx, ok := chunkIdx[h.ChunkID]; ok {
+				return idx
+			}
+		}
+		idx := len(items)
+		items = append(items, h)
+		if h.ChunkID != 0 {
+			chunkIdx[h.ChunkID] = idx
+		}
+		return idx
+	}
+
+	for _, c := range oldCites {
+		h := SearchItem{
+			DocumentID: c.DocumentID, ChunkID: c.ChunkID, FilePath: c.FilePath,
+			LineStart: c.LineStart, LineEnd: c.LineEnd, HeadingPath: c.HeadingPath, SourceURL: c.SourceURL,
+		}
+		if c.Snippet != nil {
+			h.Content = *c.Snippet
+		}
+		idx := addItem(h)
+		if c.SourceIndex >= 1 && c.SourceIndex <= 200 {
+			_, posTaken := prefPos[c.SourceIndex]
+			_, itemHasPref := itemPref[idx]
+			if !posTaken && !itemHasPref {
+				prefPos[c.SourceIndex] = idx
+				itemPref[idx] = c.SourceIndex
+			}
+		}
+	}
+
+	for _, nh := range newHits {
+		addItem(nh)
+	}
+
+	// 两遍分配避免「补空槽抢走后面预留槽位的条目」：先落所有可容纳入数组的优先槽，再用单调指针填补剩余空槽。
+	out := make([]SearchItem, len(items))
+	used := make([]bool, len(items))
+	filled := make([]bool, len(items))
+	for pos, pi := range prefPos {
+		if pos >= 1 && pos <= len(items) && !used[pi] {
+			out[pos-1] = items[pi]
+			used[pi] = true
+			filled[pos-1] = true
+		}
+	}
+	next := 0
+	for pos := 0; pos < len(items); pos++ {
+		if filled[pos] {
+			continue
+		}
+		for next < len(items) && used[next] {
+			next++
+		}
+		out[pos] = items[next]
+		used[next] = true
+	}
+	return out
+}

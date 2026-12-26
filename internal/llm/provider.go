@@ -32,10 +32,12 @@ type TokenUsage struct {
 // ChatDelta 流式增量：正常内容用 Content，上游中断用 Err（消费方据此发 error 事件，
 // 不再把错误文案拼进回答正文——那会落库成"回答的一部分"，并被引用提取与统计当成内容）。
 // Usage 非空表示上游在本帧返回了累计/最终 token 用量。
+// FinishReason 非空表示上游给出的结束原因（如 stop / length）；length 表示达到输出 token 上限截断。
 type ChatDelta struct {
-	Content string
-	Err     error
-	Usage   *TokenUsage
+	Content      string
+	Err          error
+	Usage        *TokenUsage
+	FinishReason string
 }
 
 // ChatRequest 对话请求。

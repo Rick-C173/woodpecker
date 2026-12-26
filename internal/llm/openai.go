@@ -260,7 +260,9 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 				continue
 			}
 			delta := resp.Choices[0].Delta.Content
-			if delta == "" && usage == nil {
+			finish := string(resp.Choices[0].FinishReason)
+			// finish_reason 帧通常 Content 为空（如 length 截断帧）：也要透传，不能当空帧跳过。
+			if delta == "" && usage == nil && finish == "" {
 				continue
 			}
 			if delta != "" && !firstSeen {
@@ -268,7 +270,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 				firstSeen = true
 			}
 			select {
-			case ch <- ChatDelta{Content: delta, Usage: usage}:
+			case ch <- ChatDelta{Content: delta, Usage: usage, FinishReason: finish}:
 			case <-ctx.Done():
 				return
 			}
