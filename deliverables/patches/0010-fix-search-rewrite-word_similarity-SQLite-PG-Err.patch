@@ -1,0 +1,220 @@
+From 06a367e8ec01d0a0e059bcbbe45edaa563c81a9d Mon Sep 17 00:00:00 2001
+From: Cold-Backend <cold-backend@localhost>
+Date: Sat, 26 Dec 2026 15:36:02 +0800
+Subject: [PATCH 10/14] =?UTF-8?q?fix(search,rewrite):=20=E6=A8=A1=E7=B3=8A?=
+ =?UTF-8?q?=E6=94=AF=E6=94=B9=E7=94=A8=20word=5Fsimilarity=20=E6=98=BE?=
+ =?UTF-8?q?=E5=BC=8F=E9=98=88=E5=80=BC=E4=BF=AE=E5=A4=8D=E8=AF=8D=E5=BD=A2?=
+ =?UTF-8?q?=E6=BC=8F=E5=8F=AC=E5=9B=9E=EF=BC=8CSQLite=20=E5=85=B3=E9=94=AE?=
+ =?UTF-8?q?=E8=AF=8D=E8=85=BF=E4=B8=8E=20PG=20=E5=AF=B9=E9=BD=90=E4=B8=8D?=
+ =?UTF-8?q?=E6=8C=89=E6=A8=A1=E5=9E=8B=E8=BF=87=E6=BB=A4=EF=BC=8C=E6=94=B9?=
+ =?UTF-8?q?=E5=86=99=E6=B5=81=20Err=20=E4=B8=8D=E7=BC=93=E5=AD=98=E5=B9=B6?=
+ =?UTF-8?q?=E5=8E=BB=E9=87=8D=E8=B6=85=E6=97=B6=E6=8C=87=E6=A0=87?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ internal/repo/search_sqlite.go    | 49 ++++++++++++++++---------------
+ internal/repo/trgm.go             | 12 ++++----
+ internal/repo/trgm_test.go        |  5 ++--
+ internal/service/query_rewrite.go | 18 ++++++++++--
+ 4 files changed, 52 insertions(+), 32 deletions(-)
+
+diff --git a/internal/repo/search_sqlite.go b/internal/repo/search_sqlite.go
+index 90c8213..d565edb 100644
+--- a/internal/repo/search_sqlite.go
++++ b/internal/repo/search_sqlite.go
+@@ -10,16 +10,17 @@ import (
+ 
+ // searchChunkRow SQLite 检索候选行（embedding 为 BLOB）。
+ type searchChunkRow struct {
+-	ID           int64
+-	DocumentID   int64
+-	FilePath     *string
+-	LineStart    *int
+-	LineEnd      *int
+-	HeadingPath  *string
+-	SourceURL    *string
+-	Content      string
+-	Embedding    []byte
+-	EmbeddingDim int
++	ID               int64
++	DocumentID       int64
++	FilePath         *string
++	LineStart        *int
++	LineEnd          *int
++	HeadingPath      *string
++	SourceURL        *string
++	Content          string
++	Embedding        []byte
++	EmbeddingDim     *int
++	EmbeddingEntryID *int64
+ }
+ 
+ // hybridSearchSQLite SQLite 下的混合检索近似实现：
+@@ -30,17 +31,13 @@ func (r *SearchRepo) hybridSearchSQLite(
+ 	th SearchThresholds,
+ ) ([]SearchHit, error) {
+ 	q := r.db.WithContext(ctx).Table("chunks").
+-		Select("chunks.id, chunks.document_id, chunks.file_path, chunks.line_start, chunks.line_end, chunks.heading_path, documents.source_url, chunks.content, chunks.embedding, chunks.embedding_dim").
++		Select("chunks.id, chunks.document_id, chunks.file_path, chunks.line_start, chunks.line_end, chunks.heading_path, documents.source_url, chunks.content, chunks.embedding, chunks.embedding_dim, chunks.embedding_entry_id").
+ 		Joins("JOIN documents ON documents.id = chunks.document_id").
+ 		Where("chunks.kb_id = ?", kbID)
+ 	if len(queryVec) == 0 {
+ 		return nil, nil
+ 	}
+-	// 与 PostgreSQL 一致：只在同维度、同模型（若指定）的向量集合中计算距离。
+-	q = q.Where("chunks.embedding_dim = ?", len(queryVec))
+-	if embeddingEntryID != 0 {
+-		q = q.Where("chunks.embedding_entry_id = ?", embeddingEntryID)
+-	}
++	// 与 PostgreSQL 一致：维度/模型过滤只作用于向量腿（vec_top CTE），不能加在底层查询上把关键词一路的同库分块也筛掉。
+ 	var rows []searchChunkRow
+ 	if err := q.Scan(&rows).Error; err != nil {
+ 		return nil, err
+@@ -61,10 +58,6 @@ func (r *SearchRepo) hybridSearchSQLite(
+ 	kwHits := make([]rankedHit, 0, len(rows))
+ 	for i := range rows {
+ 		row := &rows[i]
+-		emb, err := model.DecodeVector(row.Embedding)
+-		if err != nil {
+-			return nil, err
+-		}
+ 		hit := SearchHit{
+ 			ChunkID:     row.ID,
+ 			DocumentID:  row.DocumentID,
+@@ -75,9 +68,19 @@ func (r *SearchRepo) hybridSearchSQLite(
+ 			SourceURL:   row.SourceURL,
+ 			Content:     row.Content,
+ 		}
+-		r := rankedHit{hit: hit, dist: 1 - cosineSimilarity(queryVec, emb)}
+-		if r.dist <= maxDist {
+-			vecHits = append(vecHits, r)
++		r := rankedHit{hit: hit, dist: 1}
++		// 只在同维度、同模型（若指定）的向量集合中计算距离；无向量/异维度分块仍参与关键词腿。
++		dimOK := row.EmbeddingDim != nil && *row.EmbeddingDim == len(queryVec) && len(row.Embedding) > 0
++		entryOK := embeddingEntryID == 0 || (row.EmbeddingEntryID != nil && *row.EmbeddingEntryID == embeddingEntryID)
++		if dimOK && entryOK {
++			emb, err := model.DecodeVector(row.Embedding)
++			if err != nil {
++				return nil, err
++			}
++			r.dist = 1 - cosineSimilarity(queryVec, emb)
++			if r.dist <= maxDist {
++				vecHits = append(vecHits, r)
++			}
+ 		}
+ 		// 关键词一路与 PostgreSQL 同口径（keywordQuery）：向量未通过阈值不影响文本命中
+ 		r.hitKw, r.coord, r.ws = kq.assess(keyword, row.Content)
+diff --git a/internal/repo/trgm.go b/internal/repo/trgm.go
+index b77aeb7..4f8d6ba 100644
+--- a/internal/repo/trgm.go
++++ b/internal/repo/trgm.go
+@@ -24,7 +24,8 @@ import (
+ //     就整条漏掉。
+ //   - 模糊支：word_similarity(关键词, 内容) > keywordFuzzyFloor，兜住拼写误差与不连续片段。
+ //
+-// PostgreSQL 上，3 个字符以上的探针（标识符、汉字三字组）与模糊支都能走 idx_chunks_trgm（GIN），
++// PostgreSQL 上，3 个字符以上的探针（标识符、汉字三字组 ILIKE）走 idx_chunks_trgm（GIN）；
++// 模糊支采用显式 word_similarity 阈值复核（与 SQLite assess 同口径，避免运算符预筛漏召回），
+ // 20 万行实测 3ms 量级；旧写法 similarity(content, q) 是函数条件，只能按库扫描（同数据 5~8s）。
+ // 局限：2 个字符的短项生成不了 trigram。OR 条件里只要有一根这样的探针，整个条件就用不上索引，
+ // 退回按库扫描（与旧实现同一量级，不退化）。没有为了索引把短项排除——改写后的关键词串大量是
+@@ -40,8 +41,9 @@ const (
+ 	// 0.6 时"固定窗口计数器实现"查不到内容为"固定窗口…计数器…实现"的分块（3/7 个三字组命中），
+ 	// 降到 0.4 后该用例命中，真实语料 34 题的 recall@5 不变（0.41），噪声没有挤掉正确结果。
+ 	cjkTrigramKeep = 0.4
+-	// keywordFuzzyFloor 模糊支下限，与 pg_trgm.word_similarity_threshold 的缺省值一致：
+-	// 运算符 <<% 先按该 GUC 预筛，再由本值显式复核，GUC 被调高也不会漏。
++	// keywordFuzzyFloor 模糊支下限（显式 word_similarity 阈值）：
++	// 不用 <<%（实为 strict_word_similarity，要求整词边界且受 strict_word_similarity_threshold 控制），
++	// 也不用 <% 预筛（PG17 默认 word_similarity_threshold=0.6 会剪掉 0.5~0.6 区间），直接按本阈值函数条件判定。
+ 	keywordFuzzyFloor = 0.5
+ )
+ 
+@@ -146,9 +148,9 @@ func (q keywordQuery) postgres(keyword string, params map[string]any) pgKeyword
+ 		out.score = strings.Join(scores, " + ")
+ 	}
+ 	if q.fuzzy {
+-		// <<% 按 pg_trgm.word_similarity_threshold 预筛（缺省 0.5），复核保证 GUC 被调高时不漏
++		// 直接使用 word_similarity 显式阈值：避免 <<%（strict_word_similarity）的词边界约束或 GUC 阈值变化截断候选。
+ 		params["kw_fuzzy"] = keyword
+-		fuzzy := fmt.Sprintf("(@kw_fuzzy <<%% c.content AND word_similarity(@kw_fuzzy, c.content) > %g)", keywordFuzzyFloor)
++		fuzzy := fmt.Sprintf("word_similarity(@kw_fuzzy, c.content) > %g", keywordFuzzyFloor)
+ 		if out.filter == "" {
+ 			out.filter, out.keep, out.score = fuzzy, fuzzy, "0"
+ 		} else {
+diff --git a/internal/repo/trgm_test.go b/internal/repo/trgm_test.go
+index dff9ae1..7b2536e 100644
+--- a/internal/repo/trgm_test.go
++++ b/internal/repo/trgm_test.go
+@@ -74,7 +74,7 @@ func TestExactTermAssess(t *testing.T) {
+ }
+ 
+ // PostgreSQL 片段：全部探针进粗筛（含 2 字短项——中文关键词以 2 字词为主，不能为索引丢掉），
+-// 汉字项带命中数复核，下划线转义，模糊支用 <<% 运算符。
++// 汉字项带命中数复核，下划线转义，模糊支按显式 word_similarity 阈值判定（不用 <<% 严格词边界运算符）。
+ func TestKeywordQueryPostgres(t *testing.T) {
+ 	params := map[string]any{}
+ 	raw := "部署 DOC_003 管理员越权审计"
+@@ -82,7 +82,8 @@ func TestKeywordQueryPostgres(t *testing.T) {
+ 
+ 	assert.Contains(t, kw.filter, "c.content ILIKE @kw_term_0 ESCAPE", "2 字短项：ILIKE 探针")
+ 	assert.Contains(t, kw.filter, "c.content ILIKE @kw_term_1 ESCAPE", "标识符项：ILIKE 探针")
+-	assert.Contains(t, kw.filter, "@kw_fuzzy <<% c.content", "模糊支：可走索引的运算符")
++	assert.Contains(t, kw.filter, "word_similarity(@kw_fuzzy, c.content) > 0.5", "模糊支：按 word_similarity 显式阈值判定")
++	assert.NotContains(t, kw.filter, "<<%", "模糊支不得用 <<%（strict_word_similarity）提前剪掉非整词边界命中")
+ 	// 两个子串项 + 汉字项的 5 根三字组探针 + 模糊支 = 8 段，7 个 OR
+ 	assert.Equal(t, 7, strings.Count(kw.filter, " OR "), kw.filter)
+ 	assert.Contains(t, kw.keep, ">= 2)", "汉字项：三字组命中数达到阈值才保留")
+diff --git a/internal/service/query_rewrite.go b/internal/service/query_rewrite.go
+index 4dab71e..ee8560f 100644
+--- a/internal/service/query_rewrite.go
++++ b/internal/service/query_rewrite.go
+@@ -199,7 +199,7 @@ func (s *QueryRewriteService) RewriteWithContext(ctx context.Context, q string,
+ 	}
+ 	out, err := s.drain(rctx, cancel, ch)
+ 	if err != nil {
+-		metrics.StageFailure("query_rewrite", "timeout")
++		// drain 内部已按 timeout/error 精确计量一次，这里不再重复计 timeout。
+ 		return q, err
+ 	}
+ 	metrics.ObserveStage("query_rewrite", time.Since(start))
+@@ -253,10 +253,12 @@ func (s *QueryRewriteService) Rewrite(ctx context.Context, q string) (string, er
+ 	return out, nil
+ }
+ 
+-// drain 读完改写输出：超时或超过长度上限时提前收尾（已读到的内容照常使用）。
++// drain 读完改写输出：上游通过 ChatDelta.Err 报错、超时按失败返回（调用方据此回退原查询且不写缓存）；
++// 超过输出长度上限时截断提前收尾（已读到的内容照常使用）。
+ func (s *QueryRewriteService) drain(rctx context.Context, cancel context.CancelFunc, ch <-chan llm.ChatDelta) (string, error) {
+ 	var sb strings.Builder
+ 	runes := 0
++	var streamErr error
+ 	for {
+ 		select {
+ 		case <-rctx.Done():
+@@ -264,8 +266,20 @@ func (s *QueryRewriteService) drain(rctx context.Context, cancel context.CancelF
+ 			return sb.String(), rctx.Err()
+ 		case d, ok := <-ch:
+ 			if !ok {
++				if streamErr != nil {
++					metrics.StageFailure("query_rewrite", "error")
++					return sb.String(), streamErr
++				}
+ 				return sb.String(), nil
+ 			}
++			if streamErr != nil {
++				continue // 出错后继续排空通道至关闭，避免上游发送方阻塞；错误后的片段不再拼接
++			}
++			if d.Err != nil {
++				// 契约（llm/provider.go）：ChatDelta.Err 表示上游流中断，不能当正常 EOF 处理半截内容。
++				streamErr = d.Err
++				continue
++			}
+ 			runes += utf8.RuneCountInString(d.Content)
+ 			sb.WriteString(d.Content)
+ 			if runes > queryRewriteMaxOutputRunes {
+-- 
+2.47.3
+

@@ -1,0 +1,328 @@
+From 0d9da49248edeec0db76e87270c8bc0667993bf3 Mon Sep 17 00:00:00 2001
+From: Cold-Backend <cold-backend@localhost>
+Date: Sat, 26 Dec 2026 14:06:51 +0800
+Subject: [PATCH 04/14] =?UTF-8?q?test(worker,repo):=20=E5=A4=8D=E7=8E=B0?=
+ =?UTF-8?q?=E6=91=84=E5=8F=96=E8=A1=A5=E5=81=BF=E3=80=81=E6=96=87=E4=BB=B6?=
+ =?UTF-8?q?=20upsert=E3=80=81=E6=B8=85=E6=89=AB=E4=B8=8E=E9=94=81=E5=BA=8F?=
+ =?UTF-8?q?=E5=8F=8A=E5=81=9C=E6=9C=BA=E5=8F=96=E6=B6=88=E7=BC=BA=E9=99=B7?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ internal/repo/ingest_compensation_it_test.go | 240 +++++++++++++++++++
+ internal/worker/pipeline_cancel_test.go      |  55 +++++
+ 2 files changed, 295 insertions(+)
+ create mode 100644 internal/repo/ingest_compensation_it_test.go
+ create mode 100644 internal/worker/pipeline_cancel_test.go
+
+diff --git a/internal/repo/ingest_compensation_it_test.go b/internal/repo/ingest_compensation_it_test.go
+new file mode 100644
+index 0000000..22b69d8
+--- /dev/null
++++ b/internal/repo/ingest_compensation_it_test.go
+@@ -0,0 +1,240 @@
++//go:build integration
++
++package repo
++
++import (
++	"context"
++	"errors"
++	"fmt"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"woodpecker/internal/model"
++)
++
++func strPtrForIT(s string) *string { return &s }
++func int64PtrForIT(n int64) *int64 { return &n }
++
++func loadFileByPath(t *testing.T, docID int64, path string) model.DocumentFile {
++	t.Helper()
++	var f model.DocumentFile
++	require.NoError(t, itDB.Where("document_id = ? AND path = ?", docID, path).First(&f).Error)
++	return f
++}
++
++// TestFinishTaskIfQueuedResolvesDocumentFromTaskIT 调用方尚未读到任务/文档（如 GetTaskByID 临时故障后补偿，
++// 传入 documentID=0）时，FinishTaskIfQueued 也必须按任务行自身的 document_id 同步终结所属文档。
++func TestFinishTaskIfQueuedResolvesDocumentFromTaskIT(t *testing.T) {
++	itTruncate(t)
++	ctx := context.Background()
++	r, _, docs := itSeedDocKB(t, "comp.md")
++	doc := docs[0]
++
++	task := &model.IngestTask{DocumentID: doc.ID, Type: model.TaskTypeFull, Status: model.TaskStatusQueued}
++	require.NoError(t, r.CreateTask(ctx, task))
++
++	applied, err := r.FinishTaskIfQueued(ctx, task.ID, 0,
++		map[string]any{"status": model.TaskStatusFailed, "finished_at": time.Now(), "error": "infra enqueue failed"},
++		map[string]any{"status": model.DocStatusFailed, "error": "infra enqueue failed"})
++	require.NoError(t, err)
++	require.True(t, applied)
++
++	gotTask, err := r.GetTaskByID(ctx, task.ID)
++	require.NoError(t, err)
++	assert.Equal(t, model.TaskStatusFailed, gotTask.Status)
++	gotDoc, err := r.GetDocumentByID(ctx, doc.ID)
++	require.NoError(t, err)
++	assert.Equal(t, model.DocStatusFailed, gotDoc.Status, "补偿不能只改任务而把文档留在 pending/processing（否则 Retry 永远 422）")
++}
++
++// TestUpsertFileClearsNilFieldsIT GORM Assign(struct) 会跳过 nil 指针，必须用显式 map 才能把 Error/ContentHash 清成 NULL。
++func TestUpsertFileClearsNilFieldsIT(t *testing.T) {
++	itTruncate(t)
++	ctx := context.Background()
++	r, _, docs := itSeedDocKB(t, "clear.md")
++	doc := docs[0]
++
++	require.NoError(t, r.UpsertFile(ctx, &model.DocumentFile{
++		DocumentID: doc.ID, Path: "clear.md", Status: model.FileStatusFailed,
++		Size: int64PtrForIT(6 << 20), Error: strPtrForIT("超过单文件 5MB 上限"),
++	}))
++	require.NotNil(t, loadFileByPath(t, doc.ID, "clear.md").Error)
++
++	// 文件恢复正常后 Error=nil 必须落库清除。
++	require.NoError(t, r.UpsertFile(ctx, &model.DocumentFile{
++		DocumentID: doc.ID, Path: "clear.md", Status: model.FileStatusIndexed,
++		Size: int64PtrForIT(100), ContentHash: strPtrForIT("hash-1"),
++	}))
++	got := loadFileByPath(t, doc.ID, "clear.md")
++	assert.Equal(t, model.FileStatusIndexed, got.Status)
++	assert.Nil(t, got.Error, "文件已恢复索引，历史 error 不得残留")
++
++	// 全量排除标记 ContentHash=nil 必须清掉旧 hash，否则取消排除后增量同步按旧 hash 误判未变更永久跳过。
++	task := &model.IngestTask{DocumentID: doc.ID, Type: model.TaskTypeFull, Status: model.TaskStatusQueued}
++	require.NoError(t, r.CreateTask(ctx, task))
++	require.NoError(t, itDB.Model(&model.Document{}).Where("id = ?", doc.ID).Update("status", model.DocStatusProcessing).Error)
++	require.NoError(t, itDB.Model(&model.IngestTask{}).Where("id = ?", task.ID).Update("status", model.TaskStatusRunning).Error)
++	ok, err := r.MaintainFilesIfTaskRunning(ctx, task.ID, doc.ID, nil, []*model.DocumentFile{{
++		DocumentID: doc.ID, Path: "clear.md", Status: model.FileStatusExcluded,
++	}})
++	require.NoError(t, err)
++	require.True(t, ok)
++	got = loadFileByPath(t, doc.ID, "clear.md")
++	assert.Equal(t, model.FileStatusExcluded, got.Status)
++	assert.Nil(t, got.ContentHash, "排除标记不得保留旧 content_hash 导致取消排除后同步跳过")
++
++	// UpsertFile 入口同样要清理 nil ContentHash（先恢复 hash 再走 UpsertFile 写 nil）。
++	require.NoError(t, r.UpsertFile(ctx, &model.DocumentFile{
++		DocumentID: doc.ID, Path: "clear.md", Status: model.FileStatusIndexed, ContentHash: strPtrForIT("hash-2"),
++	}))
++	require.NoError(t, r.UpsertFile(ctx, &model.DocumentFile{
++		DocumentID: doc.ID, Path: "clear.md", Status: model.FileStatusExcluded,
++	}))
++	assert.Nil(t, loadFileByPath(t, doc.ID, "clear.md").ContentHash, "UpsertFile 的 ContentHash=nil 也必须写入 NULL")
++}
++
++// TestFailStaleQueuedTasksKeepsRequeuedDocIT Stmt1 收集候选 docIDs 后、Stmt2 更新前，某文档的 queued 任务已被 worker
++// 取走又因失败重新排队（任务重新为 queued、queued_at 已刷新）：清扫不得把任务仍为 queued 的文档误置 failed。
++func TestFailStaleQueuedTasksKeepsRequeuedDocIT(t *testing.T) {
++	if isSQLiteDB(itDB) {
++		t.Skip("PG 触发器对齐 UPDATE 语句内行间时序测试")
++	}
++	itTruncate(t)
++	ctx := context.Background()
++
++	// 文档 B 先建、任务 B 先插（物理扫描顺序在前，Stmt2 先命中 B 的触发器睡眠；随后才轮到 A）。
++	r, _, docs := itSeedDocKB(t, "docB.md", "docA.md")
++	docB, docA := docs[0], docs[1]
++	require.NoError(t, itDB.Model(&model.Document{}).Where("id IN ?", []int64{docA.ID, docB.ID}).Update("status", model.DocStatusProcessing).Error)
++
++	stale := time.Now().Add(-180 * time.Minute)
++	taskB := &model.IngestTask{DocumentID: docB.ID, Type: model.TaskTypeFull, Status: model.TaskStatusQueued, QueuedAt: &stale}
++	taskA := &model.IngestTask{DocumentID: docA.ID, Type: model.TaskTypeFull, Status: model.TaskStatusQueued, QueuedAt: &stale}
++	require.NoError(t, itDB.Create(taskB).Error)
++	require.NoError(t, itDB.Create(taskA).Error)
++
++	const fnName = "test_stale_queued_hook_fn"
++	const trigName = "test_stale_queued_hook_trg"
++	cleanupTrigger := func() {
++		_ = itDB.Exec("DROP TRIGGER IF EXISTS " + trigName + " ON ingest_tasks").Error
++		_ = itDB.Exec("DROP FUNCTION IF EXISTS " + fnName + "()").Error
++	}
++	cleanupTrigger()
++	t.Cleanup(cleanupTrigger)
++
++	// Stmt2 UPDATE 到 B 行时睡眠 1.5s：A 行尚未被 Stmt2 加锁，并发 worker 可在窗口内完成 A 的重新排队提交，
++	// Stmt2 随后处理到 A 时经 EvalPlanQual 复核发现 queued_at 已刷新而跳过 A。
++	require.NoError(t, itDB.Exec(fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger AS $$
++BEGIN
++	PERFORM pg_sleep(1.5);
++	RETURN NEW;
++END;
++$$ LANGUAGE plpgsql`, fnName)).Error)
++	require.NoError(t, itDB.Exec(fmt.Sprintf(`CREATE TRIGGER %s BEFORE UPDATE ON ingest_tasks
++FOR EACH ROW WHEN (OLD.id = %d AND NEW.status = 4) EXECUTE FUNCTION %s()`, trigName, taskB.ID, fnName)).Error)
++
++	requeueDone := make(chan error, 1)
++	go func() {
++		// 给主协程进入清扫事务并执行到 Stmt2 触发器留出余量；失败时轮询等待。
++		time.Sleep(300 * time.Millisecond)
++		cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		claimed, err := r.ClaimQueuedTask(cctx, taskA.ID, "worker-race", time.Now())
++		if err != nil || !claimed {
++			requeueDone <- fmt.Errorf("claim failed: claimed=%v err=%v", claimed, err)
++			return
++		}
++		_, err = r.TransitionTaskIfRunning(cctx, taskA.ID, map[string]any{
++			"status": model.TaskStatusQueued, "queued_at": time.Now(), "retries": 1,
++		})
++		requeueDone <- err
++	}()
++
++	_, _, err := r.FailStaleQueuedTasks(ctx, 120)
++	require.NoError(t, err)
++	require.NoError(t, <-requeueDone, "并发重新排队必须在触发器窗口内完成")
++
++	gotA, err := r.GetTaskByID(ctx, taskA.ID)
++	require.NoError(t, err)
++	assert.Equal(t, model.TaskStatusQueued, gotA.Status, "A 已重新排队，清扫不应终结 A")
++	gotDocA, err := r.GetDocumentByID(ctx, docA.ID)
++	require.NoError(t, err)
++	assert.NotEqual(t, model.DocStatusFailed, gotDocA.Status, "文档下仍有 queued 活跃任务时不得把文档置为 failed")
++}
++
++// TestWorkerFencingVsDeleteNoDeadlockIT 生产默认 deadlock_timeout=1s 下，worker fencing 事务与 DeleteDocument
++// 并发执行不得出现 40P01 死锁（统一 documents → ingest_tasks 加锁顺序）。
++func TestWorkerFencingVsDeleteNoDeadlockIT(t *testing.T) {
++	if isSQLiteDB(itDB) {
++		t.Skip("PostgreSQL 锁序并发测试")
++	}
++	itTruncate(t)
++	ctx := context.Background()
++
++	kbs := NewKBRepo(itDB)
++	owner := itSeedUser(t, NewUserRepo(itDB), "deadlockowner", true)
++	kb := &model.KnowledgeBase{Name: "锁序测试库", CreatedBy: owner.ID}
++	require.NoError(t, kbs.Create(ctx, kb))
++
++	r := NewDocumentRepo(itDB)
++	const rounds = 24
++	deadlocks := 0
++	var otherErrs []string
++	var mu sync.Mutex
++
++	for i := 0; i < rounds; i++ {
++		doc := &model.Document{KBID: kb.ID, Type: model.DocTypeUpload, Name: fmt.Sprintf("race-%d.md", i),
++			Status: model.DocStatusProcessing, CreatedBy: owner.ID}
++		require.NoError(t, r.CreateDocument(ctx, doc))
++		task := &model.IngestTask{DocumentID: doc.ID, Type: model.TaskTypeFull, Status: model.TaskStatusQueued}
++		require.NoError(t, r.CreateTask(ctx, task))
++		require.NoError(t, itDB.Exec("UPDATE ingest_tasks SET status = 2, worker_id = ? WHERE id = ?", "w-lock", task.ID).Error)
++
++		start := make(chan struct{})
++		var wg sync.WaitGroup
++		wg.Add(2)
++		go func(round int) {
++			defer wg.Done()
++			<-start
++			var err error
++			if round%2 == 0 {
++				_, err = r.FinishTaskIfRunning(ctx, task.ID, doc.ID,
++					map[string]any{"status": model.TaskStatusSuccess, "finished_at": time.Now()},
++					map[string]any{"status": model.DocStatusReady})
++			} else {
++				_, err = r.UpdateDocumentIfTaskRunning(ctx, task.ID, doc.ID, map[string]any{"stage": model.DocStageEmbed})
++			}
++			mu.Lock()
++			var pgErr *pgconn.PgError
++			if errors.As(err, &pgErr) && pgErr.Code == "40P01" {
++				deadlocks++
++			} else if err != nil {
++				otherErrs = append(otherErrs, err.Error())
++			}
++			mu.Unlock()
++		}(i)
++		go func() {
++			defer wg.Done()
++			<-start
++			err := r.DeleteDocument(ctx, doc.ID)
++			mu.Lock()
++			var pgErr *pgconn.PgError
++			if errors.As(err, &pgErr) && pgErr.Code == "40P01" {
++				deadlocks++
++			} else if err != nil {
++				otherErrs = append(otherErrs, err.Error())
++			}
++			mu.Unlock()
++		}()
++		close(start)
++		wg.Wait()
++	}
++
++	assert.Empty(t, otherErrs, "除死锁外不应出现其他 SQL 错误")
++	assert.Zero(t, deadlocks, "默认 deadlock_timeout 下 %d 轮并发出现 %d 次 40P01 死锁（期望 0）", rounds, deadlocks)
++}
+diff --git a/internal/worker/pipeline_cancel_test.go b/internal/worker/pipeline_cancel_test.go
+new file mode 100644
+index 0000000..460c908
+--- /dev/null
++++ b/internal/worker/pipeline_cancel_test.go
+@@ -0,0 +1,55 @@
++package worker_test
++
++import (
++	"context"
++	"errors"
++	"os"
++	"path/filepath"
++	"strconv"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"woodpecker/internal/llm"
++	"woodpecker/internal/model"
++	"woodpecker/internal/testutil"
++	"woodpecker/internal/worker"
++)
++
++type cancelingEmbedder struct {
++	cancel context.CancelFunc
++}
++
++func (e *cancelingEmbedder) Embed(_ context.Context, _ llm.ResolvedConfig, _ []string) ([][]float32, error) {
++	e.cancel()
++	return nil, errors.New("context canceled")
++}
++
++// TestProcessContextCanceledRequeuesWithoutRetryPenalty 停机/asynq 超时导致任务 ctx 取消时，
++// 本次取消不是业务处理失败：必须恢复 queued 延迟重投，不得消耗 retries 配额或在达到配额时把任务/文档置 failed。
++func TestProcessContextCanceledRequeuesWithoutRetryPenalty(t *testing.T) {
++	base := testutil.NewFakeDocs()
++	q := &fakeQueue{}
++	ctx, cancel := context.WithCancel(context.Background())
++	p := worker.NewPipeline(base, &testutil.FakeSettingRepo{}, &testutil.FakeCipher{},
++		&fakeResolver{}, &cancelingEmbedder{cancel: cancel}, q)
++	dir := t.TempDir()
++	p.SetUploadDir(dir)
++
++	d := base.SeedDoc(10, model.DocTypeUpload, model.DocStatusProcessing)
++	docDir := filepath.Join(dir, strconv.Itoa(int(d.KBID)), strconv.Itoa(int(d.ID)))
++	require.NoError(t, os.MkdirAll(docDir, 0o750))
++	require.NoError(t, os.WriteFile(filepath.Join(docDir, "a.md"), []byte("# title\n\ncontent"), 0o600))
++
++	task := base.SeedTask(d.ID, model.TaskTypeFull)
++	task.Retries = 2 // 已重试 2 次，仅剩最后 1 次业务重试预算
++
++	err := p.Process(ctx, task.ID)
++	require.NoError(t, err, "任务已恢复 queued 并重新投递后应返回 nil 消费当前 asynq 消息")
++	got := base.TaskByID(task.ID)
++	assert.Equal(t, model.TaskStatusQueued, got.Status, "停机取消必须恢复 queued 而非终态失败")
++	assert.Equal(t, 2, got.Retries, "外部停机取消不得扣减业务重试次数 retries")
++	assert.Equal(t, model.DocStatusProcessing, base.DocByID(d.ID).Status, "停机取消不得把文档标记为业务失败")
++	assert.Len(t, q.tasks, 1, "应投递一条延迟重试消息")
++}
+-- 
+2.47.3
+

@@ -1,0 +1,235 @@
+From 0d43e806e02fd643fdc116478eee442574bcdd64 Mon Sep 17 00:00:00 2001
+From: Cold-Backend <cold-backend@localhost>
+Date: Sat, 26 Dec 2026 15:44:38 +0800
+Subject: [PATCH 11/14] =?UTF-8?q?fix(migrate,creds):=20=E8=BF=81=E7=A7=BB?=
+ =?UTF-8?q?=E4=BA=8B=E5=8A=A1=E8=AE=BE=E7=BD=AE=2015s=20lock=5Ftimeout=20?=
+ =?UTF-8?q?=E4=B8=8E=E7=A6=81=20CONCURRENTLY=20=E9=9D=99=E6=80=81=E9=97=A8?=
+ =?UTF-8?q?=E7=A6=81=EF=BC=8C=E6=96=B0=E5=A2=9E=200006=20=E6=B8=85?=
+ =?UTF-8?q?=E6=B4=97=20source=5Furl/=E5=9B=9E=E5=A1=AB=20auth=5Fsource=20?=
+ =?UTF-8?q?=E5=B9=B6=E5=9C=A8=E5=87=BA=E5=8F=A3=E8=84=B1=E6=95=8F=20URL=20?=
+ =?UTF-8?q?=E5=87=AD=E6=8D=AE=EF=BC=88=E8=B4=AA=E5=A9=AA=E5=8E=BB=E5=88=B0?=
+ =?UTF-8?q?=E6=9C=80=E5=90=8E=20@=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ internal/database/database.go                 | 11 ++++++
+ internal/rag/fetch.go                         |  3 +-
+ internal/rag/text_encoding_test.go            |  6 ++++
+ internal/service/chat_citation.go             |  4 +--
+ internal/service/document.go                  | 14 ++++++--
+ internal/service/search.go                    |  2 +-
+ migrations/migrations_test.go                 | 36 +++++++++++++++++++
+ ...ema_0006_source_url_and_auth_source.up.sql | 15 ++++++++
+ 8 files changed, 85 insertions(+), 6 deletions(-)
+ create mode 100644 migrations/schema_0006_source_url_and_auth_source.up.sql
+
+diff --git a/internal/database/database.go b/internal/database/database.go
+index 4b87f92..2d01073 100644
+--- a/internal/database/database.go
++++ b/internal/database/database.go
+@@ -121,6 +121,10 @@ func migrate(dsn string, fsys fs.FS, opts Options) error {
+ 	return nil
+ }
+ 
++// migrationLockTimeoutSQL 限制单条迁移事务等待锁的最长时间；超时以 55P03 快速失败回滚并释放连接，由编排层重启重试。
++// 不设置过短的 statement_timeout，避免大表正常数据清洗 DDL/DML 被误杀。
++const migrationLockTimeoutSQL = "SET LOCAL lock_timeout = '15s'"
++
+ // ensureMigrationsTable 建迁移记录表并补 checksum 列。记录表独立于业务 schema（不进业务基线文件）；
+ // 建表与加列都必须在 advisory lock 内：并发的 CREATE TABLE IF NOT EXISTS 各自按快照判定，会撞 pg_type 唯一键。
+ func ensureMigrationsTable(ctx context.Context, db *sql.DB) error {
+@@ -130,6 +134,10 @@ func ensureMigrationsTable(ctx context.Context, db *sql.DB) error {
+ 	}
+ 	defer func() { _ = tx.Rollback() }() // Commit 后 Rollback 返回 ErrTxDone，无害
+ 
++	// 拿 advisory lock 之前设置会话级锁超时（对后续 advisory 锁与 DDL 表锁同时生效），避免持锁进程/长事务把全部启动副本无限拖死。
++	if _, err := tx.ExecContext(ctx, migrationLockTimeoutSQL); err != nil {
++		return err
++	}
+ 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext(current_database()))"); err != nil {
+ 		return err
+ 	}
+@@ -156,6 +164,9 @@ func applyMigration(ctx context.Context, db *sql.DB, name, content string, opts
+ 	}
+ 	defer func() { _ = tx.Rollback() }() // Commit 后 Rollback 返回 ErrTxDone，无害
+ 
++	if _, err := tx.ExecContext(ctx, migrationLockTimeoutSQL); err != nil {
++		return false, err
++	}
+ 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext(current_database()))"); err != nil {
+ 		return false, err
+ 	}
+diff --git a/internal/rag/fetch.go b/internal/rag/fetch.go
+index d6ffe54..5d3cb4f 100644
+--- a/internal/rag/fetch.go
++++ b/internal/rag/fetch.go
+@@ -336,7 +336,8 @@ func ValidateGitURLUserInfo(repoURL string) error {
+ }
+ 
+ // userInfoRe 匹配 URL 内嵌 userinfo（用于日志/错误信息脱敏）。
+-var userInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@?#\s]+@`)
++// 字符类不排除 @ 使其贪婪吃到路径/查询/片段分隔符前的最后一个 @：密码内含未编码 @ 时也不残留 ss@ 尾段。
++var userInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#\s]+@`)
+ 
+ // RedactURLUserInfo 去除字符串中 URL 的 userinfo 部分，避免凭据写入日志、错误信息或接口响应。
+ func RedactURLUserInfo(raw string) string {
+diff --git a/internal/rag/text_encoding_test.go b/internal/rag/text_encoding_test.go
+index e5980c5..3f5b7fb 100644
+--- a/internal/rag/text_encoding_test.go
++++ b/internal/rag/text_encoding_test.go
+@@ -24,3 +24,9 @@ func TestToUTF8TextGBKUTF16AndNUL(t *testing.T) {
+ 	// 纯 UTF-8 原文保持字节不变，只去 BOM。
+ 	assert.Equal(t, "plain 中文", ToUTF8Text(append([]byte{0xEF, 0xBB, 0xBF}, []byte("plain 中文")...)))
+ }
++
++func TestRedactURLUserInfoUnencodedAtInPassword(t *testing.T) {
++	got := RedactURLUserInfo("https://alice:p@ssword99@example.com/page2")
++	assert.Equal(t, "https://example.com/page2", got)
++	assert.Equal(t, "https://example.com/a?b=1", RedactURLUserInfo("https://u:p@w@example.com/a?b=1"))
++}
+diff --git a/internal/service/chat_citation.go b/internal/service/chat_citation.go
+index 91d56fd..5c471cc 100644
+--- a/internal/service/chat_citation.go
++++ b/internal/service/chat_citation.go
+@@ -49,7 +49,7 @@ func citationsOf(answer string, hits []SearchItem) []CitationItem {
+ 		items = append(items, CitationItem{
+ 			Seq: i + 1, SourceIndex: ref, DocumentID: h.DocumentID, ChunkID: h.ChunkID,
+ 			FilePath: h.FilePath, LineStart: h.LineStart, LineEnd: h.LineEnd,
+-			HeadingPath: h.HeadingPath, SourceURL: h.SourceURL, Snippet: h.Content,
++			HeadingPath: h.HeadingPath, SourceURL: redactSourceURL(h.SourceURL), Snippet: h.Content,
+ 		})
+ 	}
+ 	return items
+@@ -75,7 +75,7 @@ func citationItem(r repo.CitationRow) CitationItem {
+ 	it := CitationItem{
+ 		Seq: r.Seq, SourceIndex: r.SourceIndex, DocumentID: r.DocumentID, ChunkID: r.ChunkID,
+ 		FilePath: r.FilePath, LineStart: r.LineStart, LineEnd: r.LineEnd,
+-		HeadingPath: r.HeadingPath, SourceURL: r.SourceURL,
++		HeadingPath: r.HeadingPath, SourceURL: redactSourceURL(r.SourceURL),
+ 	}
+ 	if r.Snippet != nil {
+ 		it.Snippet = *r.Snippet
+diff --git a/internal/service/document.go b/internal/service/document.go
+index 8d52f02..ae91d86 100644
+--- a/internal/service/document.go
++++ b/internal/service/document.go
+@@ -382,9 +382,18 @@ func (s *DocumentService) Get(ctx context.Context, kbID, docID int64, role int16
+ 	return detail, nil
+ }
+ 
++// redactSourceURL URL 出参脱敏指针：去除历史 userinfo 明文凭据（仅在响应 DTO 调用，不影响磁盘预览路径查找）。
++func redactSourceURL(p *string) *string {
++	if p == nil {
++		return nil
++	}
++	s := rag.RedactURLUserInfo(*p)
++	return &s
++}
++
+ // toDocumentFileItem 文件记录 → API 条目。
+ func toDocumentFileItem(f model.DocumentFile) DocumentFileItem {
+-	item := DocumentFileItem{ID: f.ID, Path: f.Path, Status: fileStatusName(f.Status)}
++	item := DocumentFileItem{ID: f.ID, Path: rag.RedactURLUserInfo(f.Path), Status: fileStatusName(f.Status)}
+ 	if f.Language != nil {
+ 		item.Language = *f.Language
+ 	}
+@@ -557,7 +566,8 @@ func (s *DocumentService) rowToItem(r repo.DocumentRow, role int16) DocumentItem
+ 		item.GitRef = *r.GitRef
+ 	}
+ 	if r.SourceURL != nil {
+-		item.SourceURL = *r.SourceURL
++		// 防御性脱敏：历史存量 source_url 若仍含 userinfo，接口层也不回显明文凭据。
++		item.SourceURL = rag.RedactURLUserInfo(*r.SourceURL)
+ 	}
+ 	// 操作字段同时按请求者角色与文档状态收敛：0=管理员；owner=1；editor=2。
+ 	canEdit := role == 0 || role <= model.KBRoleEditor
+diff --git a/internal/service/search.go b/internal/service/search.go
+index 960e324..e5e0287 100644
+--- a/internal/service/search.go
++++ b/internal/service/search.go
+@@ -258,7 +258,7 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
+ 			LineStart:   h.LineStart,
+ 			LineEnd:     h.LineEnd,
+ 			HeadingPath: h.HeadingPath,
+-			SourceURL:   h.SourceURL,
++			SourceURL:   redactSourceURL(h.SourceURL),
+ 			Content:     h.Content,
+ 			Score:       h.Score,
+ 		})
+diff --git a/migrations/migrations_test.go b/migrations/migrations_test.go
+index def8fa0..9a6b60d 100644
+--- a/migrations/migrations_test.go
++++ b/migrations/migrations_test.go
+@@ -3,6 +3,7 @@ package migrations
+ import (
+ 	"io/fs"
+ 	"regexp"
++	"strings"
+ 	"testing"
+ )
+ 
+@@ -47,3 +48,38 @@ func TestMigrationNaming(t *testing.T) {
+ 		seen[m[1]] = name
+ 	}
+ }
++
++// migrationLockTimeout 与 runner 事务模型约束：runner 在事务内执行文件内容，不能包含 CREATE/DROP INDEX CONCURRENTLY
++// 等必须在事务外执行的语句（否则合入后每次启动才在 SQLSTATE 25001 处失败、拒绝启动）。
++var concurrentDDLPat = regexp.MustCompile(`(?i)\bCONCURRENTLY\b`)
++
++func TestMigrationSQLNoConcurrentlyOutsideComments(t *testing.T) {
++	// 校验规则本身对正反样例有效。
++	if !concurrentDDLPat.MatchString(strings.TrimSpace("CREATE INDEX CONCURRENTLY idx ON t(a);")) {
++		t.Fatal("规则应识别 CREATE INDEX CONCURRENTLY")
++	}
++	commentOnly := stripSQLLineComments("-- CREATE INDEX CONCURRENTLY idx ON t(a);\nCREATE INDEX idx ON t(a);")
++	if concurrentDDLPat.MatchString(commentOnly) {
++		t.Fatal("剥离注释后不应误报普通 CREATE INDEX")
++	}
++
++	for _, name := range migrationNames(t) {
++		raw, err := fs.ReadFile(FS, name)
++		if err != nil {
++			t.Fatalf("读取 %s: %v", name, err)
++		}
++		if concurrentDDLPat.MatchString(stripSQLLineComments(string(raw))) {
++			t.Errorf("迁移 %s 含 CONCURRENTLY：runner 在事务内执行必报 25001；在线建索引请沿用 vector_index 后台 autocommit 模式", name)
++		}
++	}
++}
++
++func stripSQLLineComments(sqlText string) string {
++	lines := strings.Split(sqlText, "\n")
++	for i, line := range lines {
++		if idx := strings.Index(line, "--"); idx >= 0 {
++			lines[i] = line[:idx]
++		}
++	}
++	return strings.Join(lines, "\n")
++}
+diff --git a/migrations/schema_0006_source_url_and_auth_source.up.sql b/migrations/schema_0006_source_url_and_auth_source.up.sql
+new file mode 100644
+index 0000000..6d6dc3e
+--- /dev/null
++++ b/migrations/schema_0006_source_url_and_auth_source.up.sql
+@@ -0,0 +1,15 @@
++-- 增量 0006：清洗 0005 遗漏的 documents.source_url 与 message_citations.source_url 内嵌 userinfo，并回填本地账号 auth_source=0。
++-- 纪律：只增不改；schema.up.sql 与 schema_0001~0005 均已冻结，本文件可随迁移 runner 事务原子执行且幂等。
++
++-- 1) 本地密码账号 auth_source 应为 1（早期 GORM Create 写全字段把零值 0 写库覆盖了 DB DEFAULT 1）。
++UPDATE users SET auth_source = 1 WHERE auth_source = 0;
++
++-- 2) userinfo 清洗正则贪婪匹配到路径/查询/片段前最后一个 @（密码内未编码的 @ 也不残留 ss@ 尾段）；
++--    只作用于无唯一索引约束的 source_url 文本列，UPDATE 不会触发唯一键冲突。
++UPDATE documents
++   SET source_url = regexp_replace(source_url, '([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#[:space:]]+@', '\1', 'g')
++ WHERE source_url ~ '[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#[:space:]]+@';
++
++UPDATE message_citations
++   SET source_url = regexp_replace(source_url, '([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#[:space:]]+@', '\1', 'g')
++ WHERE source_url ~ '[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#[:space:]]+@';
+-- 
+2.47.3
+

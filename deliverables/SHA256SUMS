@@ -1,0 +1,17 @@
+7b25587a59d03e0491da4bc272be917c8b7241e1761538e2a850782819a875bd  defect-scan-report.md
+9b0a24098f3862be3cba6a2561c8ae3c6abfaf3110c8c53098e21f47501f8eb2  backend-defect-scan.patch
+d45cd3677b7d25bfa4a3e8344bc9c7a60a5bc23a3fb87f72d4cebb1887e03718  backend-defect-scan.bundle
+252d8c4ec94fe1174214eda93a89bacd9337bfe3e98c27ec3f3a7329ffa3ea40  patches/0001-test-search-rerank-top_n-0.patch
+665b247598512ec94715d8038e0c620716daa22db40655e1a7854e61bea74861  patches/0002-fix-search-rerank-top_n.patch
+107e95412f88c6e0f791646348acc3482c8462915e71e70497495867a05d275c  patches/0003-test-worker-nil-panic.patch
+a25d8ab24e0e66f1c5fd24832783837d6c60ab1e8ac93e2de44571009dd98b86  patches/0004-test-worker-repo-upsert.patch
+f821b4424035cd025f4a26078e2e7870b2dd377a70c87b8efceabc23219514ab  patches/0005-fix-worker-nil-upsert-NULL.patch
+6707eea4300ae2c720905b1ab4aab737a9cc9c84b8b7a449f7adddc2b1561465  patches/0006-test-auth-token-oidc-AUTH_007.patch
+24ac15672a8cd92512c60b020d454f8677541176a409413c024e6b2fd95014bf  patches/0007-fix-auth-token-oidc-CAS-JWT-Token-OIDC-sub-AUTH_007-.patch
+4c1714b54512473f7ff0fa5689ccda3dd481c441d73d6ca470ace7200bba45ac  patches/0008-test-search-sse-url-migrate-error-FK-SQL-DNS-0006.patch
+01ca9057662c085cd60b4f9da1acd7bd8d70de555988011f1282dfbb065b4a27  patches/0009-fix-url-worker-DNS-ErrBlocked-UTF-8-SQLSTATE-22-5400.patch
+d1b4e358d758afc8b9660ae11bd78599ed0f0c6ea7f48a07044dd01e8f2472b5  patches/0010-fix-search-rewrite-word_similarity-SQLite-PG-Err.patch
+9052aa0935ede088fdc0e8fa28924245eabbfeeea1096d9653bfe6120490e93f  patches/0011-fix-migrate-creds-15s-lock_timeout-CONCURRENTLY-0006.patch
+1f7ef487a84079f5197a41d40b87904b04717c0259a77606661d4aab997a70a4  patches/0012-fix-sse-mcp-chat-error-SQL-length-interrupted-FK-MCP.patch
+84be0f5d5112797c3f093547534d571645ebf50a37c25cfaaf666cf7b6d2c6b6  patches/0013-test-chat-Ask.patch
+1a87a01ce6a0bb636723b6506372e76e8e5ee0b97ad41875e204ab27e2e2b87e  patches/0014-fix-chat-Ask-Regenerate.patch

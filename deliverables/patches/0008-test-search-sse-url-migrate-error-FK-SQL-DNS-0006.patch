@@ -1,0 +1,966 @@
+From c9c6d85bbdec189df40514bf7ca8f2157e4fc4b8 Mon Sep 17 00:00:00 2001
+From: Cold-Backend <cold-backend@localhost>
+Date: Sat, 26 Dec 2026 15:13:46 +0800
+Subject: [PATCH 08/14] =?UTF-8?q?test(search,sse,url,migrate):=20=E5=A4=8D?=
+ =?UTF-8?q?=E7=8E=B0=E6=A8=A1=E7=B3=8A=E6=94=AF=E8=BF=90=E7=AE=97=E7=AC=A6?=
+ =?UTF-8?q?=E3=80=81=E5=85=B3=E9=94=AE=E8=AF=8D=E6=96=B9=E8=A8=80=E3=80=81?=
+ =?UTF-8?q?=E6=94=B9=E5=86=99=E5=90=9E=E9=94=99=E3=80=81=E7=BB=AD=E5=86=99?=
+ =?UTF-8?q?=E5=BC=95=E7=94=A8/=E7=A9=BA=E7=99=BD=E3=80=81error=20=E7=A7=9F?=
+ =?UTF-8?q?=E7=BA=A6=E6=97=B6=E5=BA=8F=E3=80=81=E6=88=AA=E6=96=AD=E6=A0=87?=
+ =?UTF-8?q?=E8=AE=B0=E3=80=81FK=20=E7=AB=9E=E6=80=81=E3=80=81SQL=20?=
+ =?UTF-8?q?=E6=B3=84=E9=9C=B2=E3=80=81DNS/=E7=BC=96=E7=A0=81=E3=80=81?=
+ =?UTF-8?q?=E8=BF=81=E7=A7=BB=E9=94=81=E8=B6=85=E6=97=B6=E4=B8=8E=200006?=
+ =?UTF-8?q?=20=E6=B8=85=E6=B4=97=E7=BC=BA=E9=99=B7?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ internal/database/migrate_0006_it_test.go     | 103 +++++++++
+ .../database/migrate_lock_timeout_it_test.go  |  69 ++++++
+ .../mcpserver/citation_regression_test.go     | 100 ++++++++
+ internal/rag/fetch_url_regression_test.go     |  74 ++++++
+ internal/repo/conversation_fk_it_test.go      |  39 ++++
+ internal/repo/search_fuzzy_model_it_test.go   | 102 +++++++++
+ internal/service/chat_sse_regression_test.go  | 215 ++++++++++++++++++
+ .../query_rewrite_err_regression_test.go      |  65 ++++++
+ .../service/source_redact_internal_test.go    |  35 +++
+ .../service/source_redact_regression_test.go  |  28 +++
+ internal/worker/pipeline_sqlstate_test.go     |  25 ++
+ 11 files changed, 855 insertions(+)
+ create mode 100644 internal/database/migrate_0006_it_test.go
+ create mode 100644 internal/database/migrate_lock_timeout_it_test.go
+ create mode 100644 internal/mcpserver/citation_regression_test.go
+ create mode 100644 internal/rag/fetch_url_regression_test.go
+ create mode 100644 internal/repo/conversation_fk_it_test.go
+ create mode 100644 internal/repo/search_fuzzy_model_it_test.go
+ create mode 100644 internal/service/chat_sse_regression_test.go
+ create mode 100644 internal/service/query_rewrite_err_regression_test.go
+ create mode 100644 internal/service/source_redact_internal_test.go
+ create mode 100644 internal/service/source_redact_regression_test.go
+ create mode 100644 internal/worker/pipeline_sqlstate_test.go
+
+diff --git a/internal/database/migrate_0006_it_test.go b/internal/database/migrate_0006_it_test.go
+new file mode 100644
+index 0000000..14256ec
+--- /dev/null
++++ b/internal/database/migrate_0006_it_test.go
+@@ -0,0 +1,103 @@
++//go:build integration
++
++package database
++
++import (
++	"context"
++	"database/sql"
++	"io/fs"
++	"strings"
++	"testing"
++
++	_ "github.com/jackc/pgx/v5/stdlib"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"woodpecker/migrations"
++)
++
++// TestMigrate0006ScrubsLegacySourceURLAndAuthSourceIT 升级到含 0006 的版本后：
++// 历史 documents.source_url、message_citations.source_url 中的明文 userinfo（含密码内未编码 @）被清洗，
++// 本地账号历史 auth_source=0 回填为 1。
++func TestMigrate0006ScrubsLegacySourceURLAndAuthSourceIT(t *testing.T) {
++	dsn := scratchDSN(t)
++	db, err := sql.Open("pgx", dsn)
++	require.NoError(t, err)
++	defer db.Close()
++	db.SetMaxOpenConns(1)
++	ctx := context.Background()
++
++	// 仅应用到 schema_0005（不含待新增的 0006），并登记已应用 checksum，模拟升级前真实库。
++	entries, err := fs.ReadDir(migrations.FS, ".")
++	require.NoError(t, err)
++	require.NoError(t, func() error {
++		_, e := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS applied_migrations (
++			name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), checksum TEXT)`)
++		return e
++	}())
++	for _, e := range entries {
++		name := e.Name()
++		if e.IsDir() || !strings.HasSuffix(name, ".up.sql") || strings.Compare(name, "schema_0006") >= 0 {
++			continue
++		}
++		content, rerr := fs.ReadFile(migrations.FS, name)
++		require.NoError(t, rerr)
++		_, eerr := db.ExecContext(ctx, string(content))
++		require.NoError(t, eerr, "预执行迁移 %s", name)
++		_, ierr := db.ExecContext(ctx, `INSERT INTO applied_migrations (name, checksum) VALUES ($1, $2)`, name, migrationChecksum(string(content)))
++		require.NoError(t, ierr)
++	}
++
++	_, err = db.ExecContext(ctx, `INSERT INTO users (username, password_hash, auth_source) VALUES ('legacyu', 'h', 0)`)
++	require.NoError(t, err)
++	_, err = db.ExecContext(ctx, `INSERT INTO knowledge_bases (name, created_by, visibility)
++		VALUES ('kb1', (SELECT id FROM users WHERE username='legacyu'), 1)`)
++	require.NoError(t, err)
++
++	dirtyURL := "https://alice:s3cr3tToken@example.com/page"
++	dirtyURLAt := "https://alice:p@ssword99@example.com/page2"
++	_, err = db.ExecContext(ctx, `INSERT INTO documents (kb_id, type, name, source_url, created_by)
++		VALUES ((SELECT id FROM knowledge_bases WHERE name='kb1'), 3, 'p1', $1, (SELECT id FROM users WHERE username='legacyu'))`, dirtyURL)
++	require.NoError(t, err)
++	_, err = db.ExecContext(ctx, `INSERT INTO documents (kb_id, type, name, source_url, created_by)
++		VALUES ((SELECT id FROM knowledge_bases WHERE name='kb1'), 3, 'p2', $1, (SELECT id FROM users WHERE username='legacyu'))`, dirtyURLAt)
++	require.NoError(t, err)
++	_, err = db.ExecContext(ctx, `INSERT INTO conversations (kb_id, user_id)
++		VALUES ((SELECT id FROM knowledge_bases WHERE name='kb1'), (SELECT id FROM users WHERE username='legacyu'))`)
++	require.NoError(t, err)
++	_, err = db.ExecContext(ctx, `INSERT INTO messages (conversation_id, role, content)
++		VALUES ((SELECT id FROM conversations LIMIT 1), 2, '正文 [1]')`)
++	require.NoError(t, err)
++	_, err = db.ExecContext(ctx, `INSERT INTO message_citations (message_id, document_id, seq, source_index, source_url)
++		VALUES ((SELECT id FROM messages LIMIT 1), (SELECT id FROM documents LIMIT 1), 1, 1, $1)`, dirtyURL)
++	require.NoError(t, err)
++
++	require.NoError(t, Migrate(dsn), "升级执行 0006 清洗迁移")
++
++	var authSource int
++	require.NoError(t, db.QueryRowContext(ctx, `SELECT auth_source FROM users WHERE username='legacyu'`).Scan(&authSource))
++	assert.Equal(t, 1, authSource, "历史 auth_source=0 本地账号应回填为 1")
++
++	rows, err := db.QueryContext(ctx, `SELECT source_url FROM documents WHERE source_url IS NOT NULL`)
++	require.NoError(t, err)
++	defer rows.Close()
++	var gotURLs []string
++	for rows.Next() {
++		var s string
++		require.NoError(t, rows.Scan(&s))
++		gotURLs = append(gotURLs, s)
++	}
++	require.NoError(t, rows.Err())
++	require.Len(t, gotURLs, 2)
++	for _, u := range gotURLs {
++		assert.NotContains(t, u, "s3cr3tToken")
++		assert.NotContains(t, u, "ssword99")
++		assert.NotContains(t, u, "alice:", "清洗后不得残留 userinfo 用户名/残余密码段（含密码内带 @ 的情况）")
++		assert.Contains(t, u, "https://example.com/page")
++	}
++
++	var citeURL string
++	require.NoError(t, db.QueryRowContext(ctx, `SELECT source_url FROM message_citations LIMIT 1`).Scan(&citeURL))
++	assert.NotContains(t, citeURL, "s3cr3tToken")
++	assert.Equal(t, "https://example.com/page", citeURL)
++}
+diff --git a/internal/database/migrate_lock_timeout_it_test.go b/internal/database/migrate_lock_timeout_it_test.go
+new file mode 100644
+index 0000000..48eb9cb
+--- /dev/null
++++ b/internal/database/migrate_lock_timeout_it_test.go
+@@ -0,0 +1,69 @@
++//go:build integration
++
++package database
++
++import (
++	"context"
++	"database/sql"
++	"errors"
++	"os"
++	"testing"
++	"time"
++
++	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++// TestMigrateLockTimeoutOnAdvisoryLockIT 另一会话长期持有迁移 advisory lock 时，
++// Migrate 不得无限期堆积等待，必须在有界时间因 lock_timeout（SQLSTATE 55P03）失败回滚且不留下半拉子迁移表。
++func TestMigrateLockTimeoutOnAdvisoryLockIT(t *testing.T) {
++	dsn := scratchDSN(t)
++	raw := os.Getenv("TEST_DSN")
++	admin, err := sql.Open("pgx", raw)
++	require.NoError(t, err)
++	defer admin.Close()
++
++	ctx := context.Background()
++	lockConn, err := admin.Conn(ctx)
++	require.NoError(t, err)
++	_, err = lockConn.ExecContext(ctx, "SELECT pg_advisory_lock(hashtext(current_database()))")
++	require.NoError(t, err)
++
++	errCh := make(chan error, 1)
++	done := make(chan struct{})
++	defer func() {
++		// 无论成败/超时（t.Fatal 也会执行 defer）：先释放会话锁，再等在途迁移退出，避免残留锁与泄漏协程。
++		_, _ = lockConn.ExecContext(context.Background(), "SELECT pg_advisory_unlock(hashtext(current_database()))")
++		_ = lockConn.Close()
++		<-done
++	}()
++
++	start := time.Now()
++	go func() {
++		defer close(done)
++		errCh <- Migrate(dsn)
++	}()
++
++	select {
++	case err = <-errCh:
++	case <-time.After(24 * time.Second):
++		t.Fatal("Migrate 在持锁超过 24s 后仍未返回：迁移会话缺少 lock_timeout 保护")
++	}
++	elapsed := time.Since(start)
++
++	require.Error(t, err, "锁被外部持有时应在 lock_timeout 到期后报错退出，不能无限阻塞")
++	var pgErr *pgconn.PgError
++	require.True(t, errors.As(err, &pgErr), "应返回 PG 错误，实际 %T: %v", err, err)
++	assert.Equal(t, "55P03", pgErr.Code, "期望 lock_not_available (55P03)，实际 SQLSTATE=%s msg=%s", pgErr.Code, pgErr.Message)
++	assert.Less(t, elapsed, 22*time.Second)
++
++	// 迁移整体回滚，不得在当前 schema 留下只有部分记录或空的 applied_migrations 表。
++	// dsn 带 search_path=schema,public，在独立 schema 上检查。
++	sdb, err := sql.Open("pgx", dsn)
++	require.NoError(t, err)
++	defer sdb.Close()
++	var reg *string
++	require.NoError(t, sdb.QueryRowContext(context.Background(), "SELECT to_regclass('applied_migrations')::text").Scan(&reg))
++	assert.Nil(t, reg, "迁移失败回滚后不应留下已建但未完成迁移的 applied_migrations 表")
++}
+diff --git a/internal/mcpserver/citation_regression_test.go b/internal/mcpserver/citation_regression_test.go
+new file mode 100644
+index 0000000..0da0cb1
+--- /dev/null
++++ b/internal/mcpserver/citation_regression_test.go
+@@ -0,0 +1,100 @@
++package mcpserver
++
++import (
++	"context"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/modelcontextprotocol/go-sdk/mcp"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++type mcpCiteBearerRT struct{}
++
++func (mcpCiteBearerRT) RoundTrip(req *http.Request) (*http.Response, error) {
++	r := req.Clone(req.Context())
++	r.Header.Set("Authorization", "Bearer wpk_cite_test")
++	return http.DefaultTransport.RoundTrip(r)
++}
++
++func TestMCPAskCitationLabelUsesSourceIndex(t *testing.T) {
++	t.Run("out of order citations match body numbers", func(t *testing.T) {
++		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/conversations") {
++				w.Header().Set("Content-Type", "application/json")
++				w.WriteHeader(http.StatusCreated)
++				_, _ = w.Write([]byte(`{"id":10,"kb_id":1,"title":""}`))
++				return
++			}
++			w.Header().Set("Content-Type", "text/event-stream")
++			fmt.Fprint(w, "event: delta\ndata: {\"content\":\"方案B更好 [2]，方案A见 [1]。\"}\n\n")
++			fmt.Fprint(w, "event: citations\ndata: {\"items\":[{\"seq\":1,\"source_index\":2,\"document_id\":22,\"chunk_id\":202,\"file_path\":\"b.go\"},{\"seq\":2,\"source_index\":1,\"document_id\":11,\"chunk_id\":101,\"file_path\":\"a.go\"}]}\n\n")
++			fmt.Fprint(w, "event: done\ndata: {\"message_id\":99}\n\n")
++		}))
++		defer backend.Close()
++
++		mcpSrv := httptest.NewServer(NewHTTPHandlerWithTimeout(backend.URL, false, 0))
++		defer mcpSrv.Close()
++		ctx := context.Background()
++		cli := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
++		conn, err := cli.Connect(ctx, &mcp.StreamableClientTransport{
++			Endpoint: mcpSrv.URL, HTTPClient: &http.Client{Transport: mcpCiteBearerRT{}},
++		}, nil)
++		require.NoError(t, err)
++		defer func() { _ = conn.Close() }()
++
++		res, err := conn.CallTool(ctx, &mcp.CallToolParams{Name: "ask", Arguments: map[string]any{"kb_id": 1, "question": "哪个方案好"}})
++		require.NoError(t, err)
++		var sb strings.Builder
++		for _, c := range res.Content {
++			if tc, ok := c.(*mcp.TextContent); ok {
++				sb.WriteString(tc.Text)
++			}
++		}
++		out := sb.String()
++		assert.Contains(t, out, "\n[2] b.go", "正文 [2] 必须对应引用列表里的 [2] b.go（source_index=2）")
++		assert.Contains(t, out, "\n[1] a.go", "正文 [1] 必须对应引用列表里的 [1] a.go（source_index=1）")
++		assert.NotContains(t, out, "\n[1] b.go")
++	})
++
++	t.Run("single non-first citation keeps its number", func(t *testing.T) {
++		backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/conversations") {
++				w.Header().Set("Content-Type", "application/json")
++				w.WriteHeader(http.StatusCreated)
++				_, _ = w.Write([]byte(`{"id":11,"kb_id":1,"title":""}`))
++				return
++			}
++			w.Header().Set("Content-Type", "text/event-stream")
++			fmt.Fprint(w, "event: delta\ndata: {\"content\":\"详见 [2]。\"}\n\n")
++			fmt.Fprint(w, "event: citations\ndata: {\"items\":[{\"seq\":1,\"source_index\":2,\"document_id\":22,\"chunk_id\":202,\"file_path\":\"b.go\"}]}\n\n")
++			fmt.Fprint(w, "event: done\ndata: {\"message_id\":100}\n\n")
++		}))
++		defer backend.Close()
++		mcpSrv := httptest.NewServer(NewHTTPHandlerWithTimeout(backend.URL, false, 0))
++		defer mcpSrv.Close()
++
++		ctx := context.Background()
++		cli := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
++		conn, err := cli.Connect(ctx, &mcp.StreamableClientTransport{
++			Endpoint: mcpSrv.URL, HTTPClient: &http.Client{Transport: mcpCiteBearerRT{}},
++		}, nil)
++		require.NoError(t, err)
++		defer func() { _ = conn.Close() }()
++
++		res, err := conn.CallTool(ctx, &mcp.CallToolParams{Name: "ask", Arguments: map[string]any{"kb_id": 1, "question": "在哪"}})
++		require.NoError(t, err)
++		var sb strings.Builder
++		for _, c := range res.Content {
++			if tc, ok := c.(*mcp.TextContent); ok {
++				sb.WriteString(tc.Text)
++			}
++		}
++		assert.Contains(t, sb.String(), "\n[2] b.go", "只引用 [2] 时引用列表也应标 [2] 而非重排后的 [1]")
++		assert.NotContains(t, sb.String(), "\n[1] b.go")
++	})
++}
+diff --git a/internal/rag/fetch_url_regression_test.go b/internal/rag/fetch_url_regression_test.go
+new file mode 100644
+index 0000000..5eae947
+--- /dev/null
++++ b/internal/rag/fetch_url_regression_test.go
+@@ -0,0 +1,74 @@
++package rag
++
++import (
++	"context"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++	"unicode/utf8"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++	"golang.org/x/text/encoding/simplifiedchinese"
++
++	"woodpecker/internal/netguard"
++)
++
++// TestFetchURLGBKCharsetNormalizedToUTF8 GBK/GB2312 网页必须解码为合法 UTF-8，不能把原始字节写进后续 PG TEXT。
++func TestFetchURLGBKCharsetNormalizedToUTF8(t *testing.T) {
++	utf8HTML := `<html><head><meta charset="gb2312"><title>测试标题</title></head><body><p>中文正文</p><p>第二段</p></body></html>`
++	gbkBytes, err := simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(utf8HTML))
++	require.NoError(t, err)
++
++	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++		w.Header().Set("Content-Type", "text/html; charset=gb2312")
++		_, _ = w.Write(gbkBytes)
++	}))
++	defer ts.Close()
++
++	policy, err := netguard.NewPolicy("127.0.0.1")
++	require.NoError(t, err)
++	body, title, err := FetchURL(context.Background(), ts.URL, policy)
++	require.NoError(t, err)
++	assert.True(t, utf8.ValidString(title), "title 必须是合法 UTF-8，实际 %q", title)
++	assert.True(t, utf8.Valid(body), "body 必须是合法 UTF-8，实际 %q", string(body))
++	assert.Equal(t, "测试标题", title)
++	assert.Contains(t, string(body), "中文正文")
++	assert.True(t, strings.Contains(string(body), "中文正文\n第二段") || strings.Contains(string(body), "中文正文\n\n第二段"),
++		"HTML 块级段落之间必须保留分隔，不能粘成 中文正文第二段（实际 %q）", string(body))
++}
++
++func TestFetchURLBlockTagsSeparated(t *testing.T) {
++	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++		w.Header().Set("Content-Type", "text/html; charset=utf-8")
++		_, _ = w.Write([]byte("<html><body><p>Hello</p><p>World</p></body></html>"))
++	}))
++	defer ts.Close()
++
++	policy, err := netguard.NewPolicy("127.0.0.1")
++	require.NoError(t, err)
++	body, _, err := FetchURL(context.Background(), ts.URL, policy)
++	require.NoError(t, err)
++	assert.NotContains(t, string(body), "HelloWorld", "相邻块级标签文本不得直接粘连")
++	assert.Contains(t, string(body), "World")
++}
++
++func TestFetchURLDNSFailureIsNotPolicyBlocked(t *testing.T) {
++	// .invalid 为 RFC 2606 保留域，稳定返回解析失败；DNS 抖动/解析失败属可重试网络错误而非 SSRF 策略拒绝。
++	policy, err := netguard.NewPolicy("")
++	require.NoError(t, err)
++	_, _, err = FetchURL(context.Background(), "http://woodpecker-dns-probe-nonexistent.invalid/page", policy)
++	require.Error(t, err)
++	require.NotErrorIs(t, err, ErrURLBlocked, "DNS 解析失败不能归类为 ErrURLBlocked（会触发不可重试与错误的 FETCH_ALLOW_CIDRS 指引）")
++	assert.ErrorIs(t, err, ErrURLUnreachable, "DNS 解析失败应归为可达性类错误以便走递增重试，实际 err=%v", err)
++}
++
++func TestFetchGitDNSFailureIsNotPolicyBlocked(t *testing.T) {
++	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++	defer cancel()
++	_, err := FetchGit(ctx, "https://woodpecker-dns-probe-nonexistent.invalid/repo.git", "", Credential{}, 1<<20, 100, nil, ExclusionRules{}, nil)
++	require.Error(t, err)
++	require.NotErrorIs(t, err, ErrRepoBlocked, "Git 域名解析失败不得归为 ErrRepoBlocked，实际 err=%v", err)
++}
+diff --git a/internal/repo/conversation_fk_it_test.go b/internal/repo/conversation_fk_it_test.go
+new file mode 100644
+index 0000000..3678d5d
+--- /dev/null
++++ b/internal/repo/conversation_fk_it_test.go
+@@ -0,0 +1,39 @@
++//go:build integration
++
++package repo
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"woodpecker/internal/model"
++)
++
++// TestSaveGeneratedMessageMissingModelEntryIT 生成期间所用模型条目被管理员删除（ON DELETE SET NULL 只处理已存在行），
++// 收尾写入不得因 model_entry_id 外键失败丢掉整篇回答，应降级为 model_entry_id=NULL 保住正文。
++func TestSaveGeneratedMessageMissingModelEntryIT(t *testing.T) {
++	itTruncate(t)
++	ctx := context.Background()
++	_, kb, docs := itSeedDocKB(t, "doc.md")
++	cr := NewConversationRepo(itDB)
++
++	conv := &model.Conversation{KBID: kb.ID, UserID: docs[0].CreatedBy}
++	require.NoError(t, cr.CreateConversation(ctx, conv))
++
++	missingEntryID := int64(987654321) // 模拟生成期间已被删除的条目 ID（库中不存在）
++	m := &model.Message{
++		ConversationID: conv.ID, Role: model.MsgRoleAssistant, Content: "完整回答正文不能丢",
++		ModelEntryID: &missingEntryID,
++	}
++	applied, err := cr.SaveGeneratedMessage(ctx, m, 0, nil, false)
++	require.NoError(t, err, "溯源模型条目已被删除不应导致整篇回答外键失败")
++	assert.True(t, applied)
++
++	got, err := cr.GetMessageByID(ctx, m.ID)
++	require.NoError(t, err)
++	assert.Equal(t, "完整回答正文不能丢", got.Content)
++	assert.Nil(t, got.ModelEntryID, "已不存在的模型条目应落 NULL")
++}
+diff --git a/internal/repo/search_fuzzy_model_it_test.go b/internal/repo/search_fuzzy_model_it_test.go
+new file mode 100644
+index 0000000..d5e9be6
+--- /dev/null
++++ b/internal/repo/search_fuzzy_model_it_test.go
+@@ -0,0 +1,102 @@
++//go:build integration
++
++package repo
++
++import (
++	"context"
++	"fmt"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"woodpecker/internal/model"
++)
++
++// TestHybridSearchFuzzyWordSimilarityIT 模糊支设计口径是 word_similarity > 0.5（词形/非整词边界片段），
++// 不能被 strict_word_similarity（<<%）的词边界约束提前剪掉。
++func TestHybridSearchFuzzyWordSimilarityIT(t *testing.T) {
++	itTruncate(t)
++	ctx := context.Background()
++	owner := itSeedUser(t, NewUserRepo(itDB), "fuzzowner", true)
++	kb := &model.KnowledgeBase{Name: "模糊检索库", CreatedBy: owner.ID}
++	require.NoError(t, NewKBRepo(itDB).Create(ctx, kb))
++	docs := NewDocumentRepo(itDB)
++	doc := &model.Document{KBID: kb.ID, Type: model.DocTypeUpload, Name: "fuzzy", Status: model.DocStatusReady, CreatedBy: owner.ID}
++	require.NoError(t, docs.CreateDocument(ctx, doc))
++
++	for idx, p := range [][2]string{
++		{"deployment guide", "deploy-guide.md"},
++		{"configuration file", "config-file.md"},
++		{"unrelated text about cooking recipes", "cook.md"},
++	} {
++		vec := make([]float32, 16)
++		vec[0] = 1
++		path := p[1]
++		itInsertChunk(t, itDB, &model.Chunk{
++			DocumentID: doc.ID, KBID: kb.ID, Content: p[0], ChunkIndex: idx, FilePath: &path, Embedding: vec,
++		})
++	}
++
++	far := make([]float32, 16)
++	far[7] = 1 // 与所有分块正交，向量腿零命中
++	search := NewSearchRepo(itDB)
++	for _, tc := range []struct{ q, wantPath string }{
++		{"deploys", "deploy-guide.md"}, // word_similarity=0.75 > 0.5，但 strict_word_similarity≈0.46
++		{"configs", "config-file.md"},  // word_similarity=0.75 > 0.5，strict_word_similarity≈0.375
++	} {
++		hits, err := search.HybridSearch(ctx, kb.ID, far, tc.q, 50, 0, SearchThresholds{})
++		require.NoError(t, err, tc.q)
++		found := false
++		for _, h := range hits {
++			if h.FilePath != nil && *h.FilePath == tc.wantPath {
++				found = true
++			}
++		}
++		assert.True(t, found, "查询 %q 应通过模糊支召回 %s，实际命中 %d 条", tc.q, tc.wantPath, len(hits))
++	}
++}
++
++// TestHybridSearchKeywordLegModelFilterParityIT 关键词腿不过滤向量模型/维度（PG 既有设计：重建索引期间仍可文本检索），
++// SQLite 测试方言必须与 PG 一致。
++func TestHybridSearchKeywordLegModelFilterParityIT(t *testing.T) {
++	itTruncate(t)
++	ctx := context.Background()
++	owner := itSeedUser(t, NewUserRepo(itDB), "kmentowner", true)
++	kb := &model.KnowledgeBase{Name: "模型过滤关键词库", CreatedBy: owner.ID}
++	require.NoError(t, NewKBRepo(itDB).Create(ctx, kb))
++	docs := NewDocumentRepo(itDB)
++	doc := &model.Document{KBID: kb.ID, Type: model.DocTypeUpload, Name: "km", Status: model.DocStatusReady, CreatedBy: owner.ID}
++	require.NoError(t, docs.CreateDocument(ctx, doc))
++
++	svc := &model.ModelService{Name: "emb-svc", BaseURL: "http://x/v1", APIKeyEnc: []byte("k"), Enabled: true}
++	require.NoError(t, itDB.Create(svc).Error)
++	e1 := &model.ModelEntry{ServiceID: svc.ID, Purpose: model.ModelPurposeEmbedding, ModelName: "e1", Params: []byte("{}")}
++	e2 := &model.ModelEntry{ServiceID: svc.ID, Purpose: model.ModelPurposeEmbedding, ModelName: "e2", Params: []byte("{}")}
++	require.NoError(t, itDB.Create(e1).Error)
++	require.NoError(t, itDB.Create(e2).Error)
++
++	seed := func(idx int, path, content string, entryID *int64, dims int) {
++		vec := make([]float32, dims)
++		vec[1] = 1 // 与查询 [1,0,...] 正交（距离 1.0 > 默认阈值 0.85），向量腿零命中
++		itInsertChunk(t, itDB, &model.Chunk{
++			DocumentID: doc.ID, KBID: kb.ID, Content: content, ChunkIndex: idx, FilePath: &path,
++			Embedding: vec, EmbeddingEntryID: entryID,
++		})
++	}
++	seed(0, "cur.md", "rebuildtokenxyz current", &e1.ID, 4)
++	seed(1, "oldentry.md", "rebuildtokenxyz old entry", &e2.ID, 4)
++	seed(2, "legacydim.md", "rebuildtokenxyz legacy null entry", nil, 3)
++
++	queryVec := []float32{1, 0, 0, 0}
++	hits, err := NewSearchRepo(itDB).HybridSearch(ctx, kb.ID, queryVec, "rebuildtokenxyz", 50, e1.ID, SearchThresholds{})
++	require.NoError(t, err)
++	got := map[string]bool{}
++	for _, h := range hits {
++		if h.FilePath != nil {
++			got[*h.FilePath] = true
++		}
++	}
++	assert.Len(t, hits, 3, fmt.Sprintf("关键词腿应召回全部 3 条命中，实际只召回 %d 条: %v", len(hits), got))
++	assert.True(t, got["cur.md"] && got["oldentry.md"] && got["legacydim.md"], "旧 entry / NULL entry / 异维度分块不应被关键词腿过滤掉: %v", got)
++}
+diff --git a/internal/service/chat_sse_regression_test.go b/internal/service/chat_sse_regression_test.go
+new file mode 100644
+index 0000000..9fd4210
+--- /dev/null
++++ b/internal/service/chat_sse_regression_test.go
+@@ -0,0 +1,215 @@
++package service_test
++
++import (
++	"context"
++	"errors"
++	"net/http"
++	"net/http/httptest"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"woodpecker/internal/llm"
++	"woodpecker/internal/model"
++	"woodpecker/internal/service"
++)
++
++type sseRStoreHook struct {
++	service.ConvStore
++	saveFn    func(ctx context.Context, m *model.Message, genVersion int64, cs []model.MessageCitation, clearFeedbacks bool) (bool, error)
++	releaseFn func(ctx context.Context, messageID, genVersion int64) error
++}
++
++func (w *sseRStoreHook) SaveGeneratedMessage(ctx context.Context, m *model.Message, genVersion int64, cs []model.MessageCitation, clearFeedbacks bool) (bool, error) {
++	if w.saveFn != nil {
++		return w.saveFn(ctx, m, genVersion, cs, clearFeedbacks)
++	}
++	return w.ConvStore.SaveGeneratedMessage(ctx, m, genVersion, cs, clearFeedbacks)
++}
++
++func (w *sseRStoreHook) ReleaseGeneration(ctx context.Context, messageID, genVersion int64) error {
++	if w.releaseFn != nil {
++		return w.releaseFn(ctx, messageID, genVersion)
++	}
++	return w.ConvStore.ReleaseGeneration(ctx, messageID, genVersion)
++}
++
++type sseRStaticResolver struct {
++	cfg llm.ResolvedConfig
++}
++
++func (r sseRStaticResolver) GetDefault(context.Context, int16) (llm.ResolvedConfig, error) {
++	return r.cfg, nil
++}
++
++func seedInterruptedAnswer(t *testing.T, store *fakeConvStore, content string, cites []model.MessageCitation) *model.Message {
++	t.Helper()
++	ctx := context.Background()
++	conv := &model.Conversation{KBID: 1, UserID: 100}
++	require.NoError(t, store.CreateConversation(ctx, conv))
++	require.NoError(t, store.CreateMessage(ctx, &model.Message{ConversationID: conv.ID, Role: model.MsgRoleUser, Content: "原问题", CreatedAt: time.Now()}))
++	m := &model.Message{
++		ConversationID: conv.ID, Role: model.MsgRoleAssistant, Content: content, Interrupted: true, CreatedAt: time.Now(),
++	}
++	require.NoError(t, store.CreateMessage(ctx, m))
++	for i := range cites {
++		cites[i].MessageID = m.ID
++	}
++	store.cites[m.ID] = append([]model.MessageCitation(nil), cites...)
++	return m
++}
++
++func TestContinuePreservesSpaceAndOldCitation(t *testing.T) {
++	snippet := "old source snippet"
++	oldFile := "old.md"
++	oldCites := []model.MessageCitation{{
++		Seq: 1, SourceIndex: 1, DocumentID: 111, ChunkID: 1111,
++		FilePath: &oldFile, Snippet: &snippet,
++	}}
++
++	t.Run("new hit order changed keeps old [1] bound to original chunk and keeps leading space", func(t *testing.T) {
++		store := newFakeConvStore()
++		m := seedInterruptedAnswer(t, store, "见 [1]，步骤是", oldCites)
++		search := &fakeChatSearch{hits: []service.SearchItem{
++			{ChunkID: 2222, DocumentID: 222, FilePath: strPtr6("new.md"), Content: "完全不同的新资料"},
++		}}
++		stream := &fakeChatStream{deltas: []string{" return true"}}
++		svc := service.NewChatService(store, &fakeChatMembers{role: 1}, &fakeChatResolver{}, stream, search)
++		ctx := context.Background()
++
++		ch, err := svc.Continue(ctx, m.ID, 100, false)
++		require.NoError(t, err)
++		_ = drainEvents(t, ch)
++
++		got, err := store.GetMessageByID(ctx, m.ID)
++		require.NoError(t, err)
++		assert.Equal(t, "见 [1]，步骤是 return true", got.Content, "续写前导空格不得被 TrimLeft 删掉（SSE delta 已原样发给客户端）")
++		assert.False(t, got.Interrupted)
++		require.NotEmpty(t, store.cites[m.ID])
++		assert.Equal(t, int64(1111), store.cites[m.ID][0].ChunkID, "旧正文 [1] 必须继续指向原资料 chunk 1111，不能错绑到新检索第 1 条 chunk 2222")
++	})
++
++	t.Run("zero new search hits does not wipe old citations referenced by text", func(t *testing.T) {
++		store := newFakeConvStore()
++		m := seedInterruptedAnswer(t, store, "见 [1]，步骤是", oldCites)
++		search := &fakeChatSearch{empty: true}
++		stream := &fakeChatStream{deltas: []string{"，后续补充完成"}}
++		svc := service.NewChatService(store, &fakeChatMembers{role: 1}, &fakeChatResolver{}, stream, search)
++		ctx := context.Background()
++
++		ch, err := svc.Continue(ctx, m.ID, 100, false)
++		require.NoError(t, err)
++		_ = drainEvents(t, ch)
++
++		got, err := store.GetMessageByID(ctx, m.ID)
++		require.NoError(t, err)
++		require.NotNil(t, got)
++		assert.Contains(t, got.Content, "[1]", "旧前缀的 [1] 标注保留在正文中")
++		require.NotEmpty(t, store.cites[m.ID], "正文仍含 [1] 且续写正常完成，旧引用不得被本次零命中清空")
++		assert.Equal(t, int64(1111), store.cites[m.ID][0].ChunkID)
++	})
++}
++
++func TestContinueCitationFakeStoreKeepsSourceIndex(t *testing.T) {
++	store := newFakeConvStore()
++	m := seedInterruptedAnswer(t, store, "见 [1]，未完", []model.MessageCitation{{
++		Seq: 1, SourceIndex: 1, DocumentID: 111, ChunkID: 1111,
++	}})
++	rows, err := store.ListMessages(context.Background(), m.ConversationID)
++	require.NoError(t, err)
++	require.Len(t, rows, 2)
++	require.Len(t, rows[1].Citations, 1)
++	assert.Equal(t, 1, rows[1].Citations[0].SourceIndex, "fakeConvStore.ListMessages 必须与真 repo 一致回填 SourceIndex")
++}
++
++func TestContinueErrorFrameAfterLeaseReleased(t *testing.T) {
++	store := newFakeConvStore()
++	m := seedInterruptedAnswer(t, store, "半截 [1]", nil)
++	search := &fakeChatSearch{err: errors.New("retrieval backend down")}
++
++	var released atomic.Bool
++	hook := &sseRStoreHook{ConvStore: store}
++	hook.releaseFn = func(ctx context.Context, messageID, genVersion int64) error {
++		err := store.ReleaseGeneration(ctx, messageID, genVersion)
++		released.Store(true)
++		return err
++	}
++	svc := service.NewChatService(hook, &fakeChatMembers{role: 1}, &fakeChatResolver{}, &fakeChatStream{}, search)
++
++	ch, err := svc.Continue(context.Background(), m.ID, 100, false)
++	require.NoError(t, err)
++	releasedAtErrorEvent := false
++	sawError := false
++	for e := range ch {
++		if e.Type == "error" {
++			sawError = true
++			releasedAtErrorEvent = released.Load()
++		}
++	}
++	require.True(t, sawError, "检索失败应发 error 终态帧")
++	assert.True(t, releasedAtErrorEvent, "客户端收到终态 error 时本次生成占位必须已经释放，否则立即重试会撞 422")
++}
++
++func TestAskSaveErrorDoesNotLeakSQLState(t *testing.T) {
++	store := newFakeConvStore()
++	conv := &model.Conversation{KBID: 1, UserID: 100}
++	require.NoError(t, store.CreateConversation(context.Background(), conv))
++	hook := &sseRStoreHook{ConvStore: store, saveFn: func(context.Context, *model.Message, int64, []model.MessageCitation, bool) (bool, error) {
++		return false, errors.New(`ERROR: insert or update on table "messages" violates foreign key constraint "fk_x" (SQLSTATE 23503)`)
++	}}
++	svc := service.NewChatService(hook, &fakeChatMembers{role: 1}, &fakeChatResolver{},
++		&fakeChatStream{deltas: []string{"正常回答内容"}}, &fakeChatSearch{})
++
++	ch, err := svc.Ask(context.Background(), conv.ID, 100, false, "测试问题")
++	require.NoError(t, err)
++	var internalErr *service.ChatEvent
++	for _, e := range drainEvents(t, ch) {
++		if e.Type == "error" && e.Code == "INTERNAL" {
++			cp := e
++			internalErr = &cp
++		}
++	}
++	require.NotNil(t, internalErr, "落库异常应发 INTERNAL 错误帧")
++	assert.NotContains(t, internalErr.Message, "SQLSTATE", "SSE 不得向客户端泄露原始 SQL 报错/SQLSTATE")
++	assert.NotContains(t, internalErr.Message, "23503")
++	assert.NotContains(t, internalErr.Message, "violates")
++}
++
++func TestAskFinishReasonLengthPersistedAsInterrupted(t *testing.T) {
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
++		w.Header().Set("Content-Type", "text/event-stream")
++		_, _ = w.Write([]byte("data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"回答写到一半突然截断\"}}]}\n\n"))
++		_, _ = w.Write([]byte("data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n"))
++		_, _ = w.Write([]byte("data: [DONE]\n\n"))
++	}))
++	defer upstream.Close()
++
++	store := newFakeConvStore()
++	conv := &model.Conversation{KBID: 1, UserID: 100}
++	require.NoError(t, store.CreateConversation(context.Background(), conv))
++
++	provider := llm.NewOpenAIProvider()
++	provider.HTTPClient = upstream.Client()
++	resolver := sseRStaticResolver{cfg: llm.ResolvedConfig{BaseURL: upstream.URL, APIKey: "k", ModelName: "m", Params: `{"temperature":0.3}`}}
++	svc := service.NewChatService(store, &fakeChatMembers{role: 1}, resolver, provider, &fakeChatSearch{})
++
++	ch, err := svc.Ask(context.Background(), conv.ID, 100, false, "写一份很长的总结")
++	require.NoError(t, err)
++	var sawDone bool
++	for e := range ch {
++		if e.Type == "done" {
++			sawDone = true
++		}
++	}
++	assert.True(t, sawDone, "截断落库后应发 done 让前端刷新权威历史并展示 Continue 入口")
++
++	rows, err := store.ListMessages(context.Background(), conv.ID)
++	require.NoError(t, err)
++	require.Len(t, rows, 2)
++	assistant := rows[1]
++	assert.Contains(t, assistant.Content, "回答写到一半突然截断")
++	assert.True(t, assistant.Interrupted, "finish_reason=length 是输出上限截断，必须落 interrupted=true 使用户可以继续生成，不能标完整封死 Continue")
++}
+diff --git a/internal/service/query_rewrite_err_regression_test.go b/internal/service/query_rewrite_err_regression_test.go
+new file mode 100644
+index 0000000..2275b97
+--- /dev/null
++++ b/internal/service/query_rewrite_err_regression_test.go
+@@ -0,0 +1,65 @@
++package service_test
++
++import (
++	"context"
++	"errors"
++	"testing"
++	"time"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"woodpecker/internal/llm"
++	"woodpecker/internal/service"
++)
++
++// TestQueryRewriteStreamErrNotTreatedAsSuccessOrCached 上游流中途通过 ChatDelta.Err 报错时，
++// 半截改写不能当成功结果返回，更不能写入缓存让后续请求持续使用坏检索词。
++func TestQueryRewriteStreamErrNotTreatedAsSuccessOrCached(t *testing.T) {
++	q := "数据库连接池的默认参数是多少"
++	turns := []service.ChatTurn{{Question: "连接池是什么", Answer: "一种复用连接的机制"}}
++
++	t.Run("Rewrite", func(t *testing.T) {
++		calls := 0
++		chat := func(context.Context, llm.ResolvedConfig, llm.ChatRequest) (<-chan llm.ChatDelta, error) {
++			calls++
++			ch := make(chan llm.ChatDelta, 2)
++			ch <- llm.ChatDelta{Content: "半截改写词"}
++			ch <- llm.ChatDelta{Err: errors.New("upstream connection reset")}
++			close(ch)
++			return ch, nil
++		}
++		svc := newRewriteSvc(service.QueryRewriteOptions{
++			Enabled: true, Timeout: time.Second, MinRunes: 10, CacheTTL: time.Minute,
++		}, &fakeRewriteResolver{}, chat)
++
++		out, err := svc.Rewrite(context.Background(), q)
++		require.Error(t, err, "流内 ChatDelta.Err 必须作为改写失败返回错误")
++		assert.Equal(t, q, out, "失败必须回退原查询 q")
++
++		_, _ = svc.Rewrite(context.Background(), q)
++		assert.Equal(t, 2, calls, "失败结果不得写入缓存（第二次应重新调用上游而非命中坏缓存）")
++	})
++
++	t.Run("RewriteWithContext", func(t *testing.T) {
++		calls := 0
++		chat := func(context.Context, llm.ResolvedConfig, llm.ChatRequest) (<-chan llm.ChatDelta, error) {
++			calls++
++			ch := make(chan llm.ChatDelta, 2)
++			ch <- llm.ChatDelta{Content: "半截独立问题"}
++			ch <- llm.ChatDelta{Err: errors.New("upstream timeout")}
++			close(ch)
++			return ch, nil
++		}
++		svc := newRewriteSvc(service.QueryRewriteOptions{
++			Enabled: true, Timeout: time.Second, MinRunes: 10, CacheTTL: time.Minute,
++		}, &fakeRewriteResolver{}, chat)
++
++		out, err := svc.RewriteWithContext(context.Background(), q, turns)
++		require.Error(t, err)
++		assert.Equal(t, q, out)
++
++		_, _ = svc.RewriteWithContext(context.Background(), q, turns)
++		assert.Equal(t, 2, calls)
++	})
++}
+diff --git a/internal/service/source_redact_internal_test.go b/internal/service/source_redact_internal_test.go
+new file mode 100644
+index 0000000..f64c4e3
+--- /dev/null
++++ b/internal/service/source_redact_internal_test.go
+@@ -0,0 +1,35 @@
++package service
++
++import (
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"woodpecker/internal/model"
++	"woodpecker/internal/repo"
++)
++
++// TestDocumentAndCitationDTOsRedactUserInfo 文档/文件清单/引用快照的 SourceURL 与 URL 文件 Path 在出口统一脱敏。
++func TestDocumentAndCitationDTOsRedactUserInfo(t *testing.T) {
++	dirty := "https://alice:s3cr3tToken@example.com/page"
++
++	item := toDocumentFileItem(model.DocumentFile{ID: 1, Path: dirty, Status: model.FileStatusIndexed})
++	assert.NotContains(t, item.Path, "s3cr3tToken", "文件清单 DTO 的 URL 路径不得泄露内嵌密码")
++
++	dSvc := &DocumentService{}
++	docRow := repo.DocumentRow{ID: 1, Type: model.DocTypeURL, Name: "page", Status: model.DocStatusReady, SourceURL: &dirty}
++	di := dSvc.rowToItem(docRow, model.KBRoleMember)
++	assert.NotEmpty(t, di.SourceURL)
++	assert.NotContains(t, di.SourceURL, "s3cr3tToken", "文档 SourceURL 出口必须脱敏")
++
++	hits := []SearchItem{{DocumentID: 1, ChunkID: 2, Content: "snippet", SourceURL: &dirty}}
++	cites := citationsOf("见 [1]", hits)
++	require.Len(t, cites, 1)
++	require.NotNil(t, cites[0].SourceURL)
++	assert.NotContains(t, *cites[0].SourceURL, "s3cr3tToken", "问答引用快照 SourceURL 不得写明文密码")
++
++	ci := citationItem(repo.CitationRow{Seq: 1, SourceIndex: 1, DocumentID: 1, SourceURL: &dirty})
++	require.NotNil(t, ci.SourceURL)
++	assert.NotContains(t, *ci.SourceURL, "s3cr3tToken", "历史引用行读取出口同样要脱敏")
++}
+diff --git a/internal/service/source_redact_regression_test.go b/internal/service/source_redact_regression_test.go
+new file mode 100644
+index 0000000..7dc53a7
+--- /dev/null
++++ b/internal/service/source_redact_regression_test.go
+@@ -0,0 +1,28 @@
++package service_test
++
++import (
++	"context"
++	"testing"
++
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++
++	"woodpecker/internal/repo"
++	"woodpecker/internal/service"
++)
++
++// TestSearchResultSourceURLRedactsUserInfo 检索命中来自历史遗留带 userinfo 的 source_url 时，API 返回不得回显密码。
++func TestSearchResultSourceURLRedactsUserInfo(t *testing.T) {
++	dirty := "https://alice:s3cr3tToken@example.com/page"
++	store := &fakeSearchStore{hits: []repo.SearchHit{{
++		ChunkID: 1, DocumentID: 10, Content: "正文", SourceURL: &dirty, Score: 0.02,
++	}}}
++	svc := service.NewSearchService(store, &fakeSearchResolver{}, &fakeSearchEmbedder{}, nil)
++
++	res, err := svc.Search(context.Background(), 1, "正文", 1, 20)
++	require.NoError(t, err)
++	require.Len(t, res.Items, 1)
++	require.NotNil(t, res.Items[0].SourceURL)
++	assert.NotContains(t, *res.Items[0].SourceURL, "s3cr3tToken")
++	assert.NotContains(t, *res.Items[0].SourceURL, "alice:")
++}
+diff --git a/internal/worker/pipeline_sqlstate_test.go b/internal/worker/pipeline_sqlstate_test.go
+new file mode 100644
+index 0000000..4f56a3e
+--- /dev/null
++++ b/internal/worker/pipeline_sqlstate_test.go
+@@ -0,0 +1,25 @@
++package worker
++
++import (
++	"fmt"
++	"testing"
++
++	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/stretchr/testify/assert"
++
++	"woodpecker/internal/rag"
++)
++
++func TestSQLDataExceptionsAreNonRetryableAndSanitized(t *testing.T) {
++	for _, code := range []string{"22001", "22021", "54000"} {
++		err := fmt.Errorf("写入分块: %w", &pgconn.PgError{Code: code, Message: "raw db detail secret constraint"})
++		assert.True(t, isNonRetryable(err), "SQLSTATE %s 属确定性数据异常，重试 3 次也必败，不应白调 embedding 重试", code)
++		msg := classifyFail(err)
++		assert.NotContains(t, msg, "SQLSTATE", "写入用户可见失败摘要不得暴露 SQLSTATE/原始 SQL 细节: %s", msg)
++		assert.NotContains(t, msg, "raw db detail", "不得把底层 PG 错误原文写进文档/任务 error 展示给用户: %s", msg)
++	}
++
++	// DNS/连接超时等网络可达性错误仍可重试。
++	netErr := fmt.Errorf("%w: 域名解析失败", rag.ErrURLUnreachable)
++	assert.False(t, isNonRetryable(netErr), "URL 网络/DNS 可达性故障必须保留递增重试")
++}
+-- 
+2.47.3
+
