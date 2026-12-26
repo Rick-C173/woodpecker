@@ -1,0 +1,341 @@
+# NB-4 AC-10 第二层（隔离 Docker L2）Compose override。
+# 配套使用（必须经 run_ac10_l2.sh / cleanup.sh 调用，自动注入安全 env 与 -p）：
+#   docker compose -p wp-r1-obs-<id> \
+#     -f docker-compose.yml -f docker-compose.monitoring.yml \
+#     -f tests/obs/compose.obs.yml up -d ...
+#
+# 安全设计：
+#   1) 不写顶层 name:、不写任何 container_name；项目名完全由 -p / COMPOSE_PROJECT_NAME 决定，
+#      且调用脚本强制匹配 ^wp-r1-obs-[a-z0-9-]+$。
+#   2) 所有服务、网络、卷都带自定义标签 io.woodpecker.test="nb-4-obs"，
+#      叠加 Compose 自带的 com.docker.compose.project=<project>，清理时双重校验，绝不误删。
+#   3) 宿主机端口一律只绑 127.0.0.1 且使用随机空闲端口（"127.0.0.1::<容器端口>"），
+#      避免共享云机上 9090/3000/9093/8080/5432/6379 端口冲突或绑到 0.0.0.0；
+#      脚本用 `docker compose -p <project> port <svc> <port>` 解析实际回环端口。
+#   4) worker / api-target-b 不映射任何宿主机端口（Worker 无 HTTP 端口红线不变）。
+#   5) 使用 `!override`（Compose v2.24.4+）重置 env_file / ports / volumes，
+#      避免根 docker-compose.yml 默认引用不存在的 `.env` 或合并出 0.0.0.0 端口映射。
+#   6) 测试专用参数：DB 名默认 woodpecker_obs_test、独立 PG17+pgvector 与独立 Redis 8 实例；
+#      WORKER_ZOMBIE_SWEEP_MINUTES=0 防止周期清扫器在夹具测量窗口内把 stale running 行改成 failed；
+#      测试编排脚本保证在夹具存活期间绝不重启 worker（避免 RecoverStartup 启动清扫夹具）。
+#      如做“清扫功能本身”的专项测试，须用单独预设并显式开启清扫器，不与本夹具混跑。
+
+services:
+  postgres:
+    image: ${OBS_POSTGRES_IMAGE:-pgvector/pgvector:pg17}
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${POSTGRES_DB:-woodpecker_obs_test}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    ports: !override
+      - "127.0.0.1::5432"
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  redis:
+    # 按 NB-4 验收环境要求默认 Redis 8（仓库基础 docker-compose.yml 当前为 redis:7.2-alpine，矩阵中已单列差异）。
+    # 可用 OBS_REDIS_IMAGE 显式覆盖（如需要额外对拍 Redis 7.2 兼容性）。
+    image: ${OBS_REDIS_IMAGE:-redis:8-alpine}
+    restart: "no"
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    ports: !override
+      - "127.0.0.1::6379"
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  llm-stub:
+    image: ${OBS_PYTHON_IMAGE:-python:3.12-alpine}
+    restart: "no"
+    entrypoint: ["python3", "/opt/obs/llm_stub.py"]
+    command: ["--host", "0.0.0.0", "--port", "9999", "--slow-seconds", "20", "--dims", "1024"]
+    volumes:
+      - ${OBS_REPO_ROOT:?}/tests/obs/llm_stub.py:/opt/obs/llm_stub.py:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:9999/healthz',timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    ports: !override
+      - "127.0.0.1::9999"
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  webhook-receiver:
+    image: ${OBS_PYTHON_IMAGE:-python:3.12-alpine}
+    restart: "no"
+    entrypoint: ["python3", "/opt/obs/webhook_receiver.py"]
+    command:
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "--log-file"
+      - "/tmp/obs-webhook-events.jsonl"
+      - "--expected-bearer-token-file"
+      - "/run/obs-secrets/token"
+    volumes:
+      - ${OBS_REPO_ROOT:?}/tests/obs/webhook_receiver.py:/opt/obs/webhook_receiver.py:ro
+      - ${OBS_TOKEN_FILE:?}:/run/obs-secrets/token:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/healthz',timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    ports: !override
+      - "127.0.0.1::8080"
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  api:
+    build:
+      context: ${OBS_REPO_ROOT:?}
+      dockerfile: tests/obs/obs-backend.Dockerfile
+      args:
+        VERSION: nb4-obs-test
+    image: woodpecker-obs-test:${OBS_IMAGE_TAG:-nb-4-obs}
+    restart: "no"
+    command: ["--mode=${OBS_API_MODE:-api}"]
+    env_file: !override
+      - ${OBS_APP_ENV_FILE:?}
+    environment:
+      APP_ENV: production
+      APP_PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-woodpecker_obs_test}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDIS_DB: "0"
+      JWT_SECRET: ${JWT_SECRET:?}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+      METRICS_ALLOW_CIDRS: ${METRICS_ALLOW_CIDRS:-127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      TRUSTED_PROXIES: ""
+      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-100000}"
+      PUBLIC_RATE_LIMIT_PER_MIN: "${PUBLIC_RATE_LIMIT_PER_MIN:-100000}"
+      WORKER_ZOMBIE_TIMEOUT_MINUTES: "${WORKER_ZOMBIE_TIMEOUT_MINUTES:-5}"
+      BOOTSTRAP_MODE: env
+      BOOTSTRAP_FORCE_PASSWORD_CHANGE: "false"
+      BOOTSTRAP_SYSADMIN_USERNAME: ${BOOTSTRAP_SYSADMIN_USERNAME:?}
+      BOOTSTRAP_SYSADMIN_PASSWORD: ${BOOTSTRAP_SYSADMIN_PASSWORD:?}
+      BOOTSTRAP_TENANT_ADMIN_USERNAME: ${BOOTSTRAP_TENANT_ADMIN_USERNAME:?}
+      BOOTSTRAP_TENANT_ADMIN_PASSWORD: ${BOOTSTRAP_TENANT_ADMIN_PASSWORD:?}
+    ports: !override
+      - "127.0.0.1::8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      llm-stub:
+        condition: service_healthy
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  postgres-b:
+    # api-target-b 专用独立 DB（空库，由 api-target-b 启动自迁移）：用于受控暂停以单独制造
+    # api-target-b 的「DB 采集器 stale」而不影响主 api 的业务检索/问答/夹具采集。
+    image: ${OBS_POSTGRES_IMAGE:-pgvector/pgvector:pg17}
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: woodpecker_obs_b_test
+    volumes:
+      - pg_b_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d woodpecker_obs_b_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    ports: !override []
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  api-target-b:
+    # 双重角色：
+    #   1) 代表规则 A：停止本容器使它的 up{job="woodpecker"} 变 0，主 api 与 webhook-receiver 不受影响。
+    #   2) Phase C：暂停其专属 postgres-b 使其 ingest DB last_success 停滞（HTTP /api/v1/metrics 仍 200、up 仍为 1），
+    #      同时请求它的 /api/v1/readyz 得到真实 HTTP 503 → HTTP5xx。主 api 全程不被 pause、业务流量零中断。
+    build:
+      context: ${OBS_REPO_ROOT:?}
+      dockerfile: tests/obs/obs-backend.Dockerfile
+      args:
+        VERSION: nb4-obs-test
+    image: woodpecker-obs-test:${OBS_IMAGE_TAG:-nb-4-obs}
+    restart: "no"
+    command: ["--mode=api"]
+    env_file: !override
+      - ${OBS_APP_ENV_FILE:?}
+    environment:
+      APP_ENV: production
+      APP_PORT: "8080"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres-b:5432/woodpecker_obs_b_test?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDIS_DB: "0"
+      JWT_SECRET: ${JWT_SECRET:?}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+      METRICS_ALLOW_CIDRS: ${METRICS_ALLOW_CIDRS:-127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      TRUSTED_PROXIES: ""
+      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-100000}"
+      PUBLIC_RATE_LIMIT_PER_MIN: "${PUBLIC_RATE_LIMIT_PER_MIN:-100000}"
+      BOOTSTRAP_MODE: disabled
+    ports: !override
+      - "127.0.0.1::8080"
+    depends_on:
+      postgres-b:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/v1/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  worker:
+    build:
+      context: ${OBS_REPO_ROOT:?}
+      dockerfile: tests/obs/obs-backend.Dockerfile
+      args:
+        VERSION: nb4-obs-test
+    image: woodpecker-obs-test:${OBS_IMAGE_TAG:-nb-4-obs}
+    restart: "no"
+    command: ["--mode=worker"]
+    env_file: !override
+      - ${OBS_APP_ENV_FILE:?}
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-woodpecker_obs_test}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDIS_DB: "0"
+      JWT_SECRET: ${JWT_SECRET:?}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+      TRUSTED_PROXIES: ""
+      WORKER_ID: ""
+      BOOTSTRAP_MODE: disabled
+      WORKER_ZOMBIE_TIMEOUT_MINUTES: "${WORKER_ZOMBIE_TIMEOUT_MINUTES:-5}"
+      WORKER_ZOMBIE_SWEEP_MINUTES: "0"
+      WORKER_QUEUED_TIMEOUT_MINUTES: "120"
+    ports: !override []
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      llm-stub:
+        condition: service_healthy
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  prometheus:
+    image: ${OBS_PROMETHEUS_IMAGE:-prom/prometheus:v2.55.1}
+    restart: "no"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=6h"
+      - "--web.enable-lifecycle"
+    volumes: !override
+      - ${OBS_PROMETHEUS_CONFIG:?}:/etc/prometheus/prometheus.yml:ro
+      - ${OBS_ALERTS_FILE:?}:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports: !override
+      - "127.0.0.1::9090"
+    depends_on:
+      api:
+        condition: service_healthy
+      alertmanager:
+        condition: service_started
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  alertmanager:
+    image: ${OBS_ALERTMANAGER_IMAGE:-prom/alertmanager:v0.27.0}
+    restart: "no"
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+      - "--web.listen-address=:9093"
+    volumes: !override
+      - ${OBS_AM_CONFIG:?}:/etc/alertmanager/alertmanager.yml:ro
+      - ${OBS_TOKEN_FILE:?}:/etc/alertmanager/secrets/token:ro
+      - alertmanager_data:/alertmanager
+    ports: !override
+      - "127.0.0.1::9093"
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+  grafana:
+    image: ${OBS_GRAFANA_IMAGE:-grafana/grafana:11.3.0}
+    restart: "no"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports: !override
+      - "127.0.0.1::3000"
+    depends_on:
+      - prometheus
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+networks:
+  default:
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+      io.woodpecker.test.suite: "ac10-l2"
+
+volumes:
+  pg_data:
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+  pg_b_data:
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+  redis_data:
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+  uploads_data:
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+  prometheus_data:
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+  grafana_data:
+    labels:
+      io.woodpecker.test: "nb-4-obs"
+  alertmanager_data:
+    labels:
+      io.woodpecker.test: "nb-4-obs"
