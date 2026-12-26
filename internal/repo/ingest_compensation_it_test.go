@@ -20,10 +20,10 @@ import (
 func strPtrForIT(s string) *string { return &s }
 func int64PtrForIT(n int64) *int64 { return &n }
 
-func loadFileByPath(t *testing.T, docID int64, path string) model.DocumentFile {
+func loadClearFileByID(t *testing.T, docID int64) model.DocumentFile {
 	t.Helper()
 	var f model.DocumentFile
-	require.NoError(t, itDB.Where("document_id = ? AND path = ?", docID, path).First(&f).Error)
+	require.NoError(t, itDB.Where("document_id = ? AND path = ?", docID, "clear.md").First(&f).Error)
 	return f
 }
 
@@ -63,14 +63,14 @@ func TestUpsertFileClearsNilFieldsIT(t *testing.T) {
 		DocumentID: doc.ID, Path: "clear.md", Status: model.FileStatusFailed,
 		Size: int64PtrForIT(6 << 20), Error: strPtrForIT("超过单文件 5MB 上限"),
 	}))
-	require.NotNil(t, loadFileByPath(t, doc.ID, "clear.md").Error)
+	require.NotNil(t, loadClearFileByID(t, doc.ID).Error)
 
 	// 文件恢复正常后 Error=nil 必须落库清除。
 	require.NoError(t, r.UpsertFile(ctx, &model.DocumentFile{
 		DocumentID: doc.ID, Path: "clear.md", Status: model.FileStatusIndexed,
 		Size: int64PtrForIT(100), ContentHash: strPtrForIT("hash-1"),
 	}))
-	got := loadFileByPath(t, doc.ID, "clear.md")
+	got := loadClearFileByID(t, doc.ID)
 	assert.Equal(t, model.FileStatusIndexed, got.Status)
 	assert.Nil(t, got.Error, "文件已恢复索引，历史 error 不得残留")
 
@@ -84,7 +84,7 @@ func TestUpsertFileClearsNilFieldsIT(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.True(t, ok)
-	got = loadFileByPath(t, doc.ID, "clear.md")
+	got = loadClearFileByID(t, doc.ID)
 	assert.Equal(t, model.FileStatusExcluded, got.Status)
 	assert.Nil(t, got.ContentHash, "排除标记不得保留旧 content_hash 导致取消排除后同步跳过")
 
@@ -95,7 +95,7 @@ func TestUpsertFileClearsNilFieldsIT(t *testing.T) {
 	require.NoError(t, r.UpsertFile(ctx, &model.DocumentFile{
 		DocumentID: doc.ID, Path: "clear.md", Status: model.FileStatusExcluded,
 	}))
-	assert.Nil(t, loadFileByPath(t, doc.ID, "clear.md").ContentHash, "UpsertFile 的 ContentHash=nil 也必须写入 NULL")
+	assert.Nil(t, loadClearFileByID(t, doc.ID).ContentHash, "UpsertFile 的 ContentHash=nil 也必须写入 NULL")
 }
 
 // TestFailStaleQueuedTasksKeepsRequeuedDocIT Stmt1 收集候选 docIDs 后、Stmt2 更新前，某文档的 queued 任务已被 worker
@@ -146,7 +146,7 @@ FOR EACH ROW WHEN (OLD.id = %d AND NEW.status = 4) EXECUTE FUNCTION %s()`, trigN
 		defer cancel()
 		claimed, err := r.ClaimQueuedTask(cctx, taskA.ID, "worker-race", time.Now())
 		if err != nil || !claimed {
-			requeueDone <- fmt.Errorf("claim failed: claimed=%v err=%v", claimed, err)
+			requeueDone <- fmt.Errorf("claim failed (claimed=%v): %w", claimed, err)
 			return
 		}
 		_, err = r.TransitionTaskIfRunning(cctx, taskA.ID, map[string]any{
