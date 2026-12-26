@@ -26,6 +26,29 @@ type fakePGState struct {
 	mu     sync.Mutex
 	dbName string
 	execs  []string
+	execFn func(query string) error
+}
+
+func (s *fakePGState) runExecHook(query string) error {
+	s.mu.Lock()
+	fn := s.execFn
+	s.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(query)
+}
+
+func (s *fakePGState) truncateCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, q := range s.execs {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(q)), "TRUNCATE") {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *fakePGState) recordExec(q string) {
@@ -66,6 +89,9 @@ func (c *fakePGConn) Ping(context.Context) error { return nil }
 
 func (c *fakePGConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
 	c.state.recordExec(query)
+	if err := c.state.runExecHook(query); err != nil {
+		return nil, err
+	}
 	return driver.RowsAffected(1), nil
 }
 
