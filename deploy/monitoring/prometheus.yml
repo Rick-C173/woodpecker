@@ -1,8 +1,17 @@
-# Prometheus 抓取配置（P1-C）：/api/v1/metrics 为 Prometheus 文本格式。
-# 若 API 配置了 METRICS_ALLOW_CIDRS，需放行 compose 网络网段（通常 172.16.0.0/12）。
+# Prometheus 抓取与告警求值配置（P1-C 引入，NB-4 接入 Alertmanager 外发）。
+# /api/v1/metrics 为 Prometheus 文本格式；告警由本进程统一求值并通过 alerting 发往唯一接收方 Alertmanager。
+# 若 API 配置了 METRICS_ALLOW_CIDRS（APP_ENV=production 默认仅 127.0.0.1/32,::1/128），
+# 必须放行 compose 内网网段或 Prometheus 容器的固定出口 IP（如 172.20.0.10/32），否则抓取返回 403、up 变为 0。
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
+
+# 唯一外部告警接收方为 compose 内网的 Alertmanager（Prometheus -> alertmanager:9093 -> Webhook 接收端）。
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - "alertmanager:9093"
 
 rule_files:
   - /etc/prometheus/alerts.yml
