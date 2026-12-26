@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -501,7 +502,11 @@ func FetchGit(ctx context.Context, repoURL, gitRef string, cred Credential, maxR
 	ips, err := policy.ResolveHost(checkCtx, originalHost)
 	cancelCheck()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrRepoBlocked, err)
+		if errors.Is(err, netguard.ErrBlocked) {
+			return nil, fmt.Errorf("%w: %w", ErrRepoBlocked, err)
+		}
+		// DNS 解析失败（超时/SERVFAIL/临时解析异常）属可达性故障，不能归为策略拒绝导致 0 重试。
+		return nil, fmt.Errorf("%w: %w", ErrRepoUnreachable, err)
 	}
 	cloneURL := repoURL
 	if IsSSHURL(repoURL) {
@@ -688,7 +693,11 @@ func FetchURL(ctx context.Context, rawURL string, policy *netguard.Policy) (body
 	reqCtx, cancel := context.WithTimeout(ctx, urlTimeout)
 	defer cancel()
 	if err := policy.CheckHost(reqCtx, u.Hostname()); err != nil {
-		return nil, "", fmt.Errorf("%w: %w", ErrURLBlocked, err)
+		if errors.Is(err, netguard.ErrBlocked) {
+			return nil, "", fmt.Errorf("%w: %w", ErrURLBlocked, err)
+		}
+		// DNS 解析失败不是地址被策略拦截：归入可达性错误走递增重试，并避免误导配置 FETCH_ALLOW_CIDRS。
+		return nil, "", fmt.Errorf("%w: %w", ErrURLUnreachable, err)
 	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, http.NoBody)
 	if err != nil {
@@ -726,13 +735,20 @@ func FetchURL(ctx context.Context, rawURL string, policy *netguard.Policy) (body
 	if rerr != nil {
 		return nil, "", fmt.Errorf("%w: %s", ErrURLUnreachable, rerr.Error())
 	}
-	doc, derr := goquery.NewDocumentFromReader(strings.NewReader(string(raw)))
+	_, params, _ := mime.ParseMediaType(ct)
+	htmlText := decodeTextToUTF8(raw, params["charset"])
+	doc, derr := goquery.NewDocumentFromReader(strings.NewReader(htmlText))
 	if derr != nil {
 		return nil, "", fmt.Errorf("%w: HTML 解析失败", ErrURLNotHTML)
 	}
 	title = strings.TrimSpace(doc.Find("title").First().Text())
 	doc.Find("script,style,nav,header,footer,aside,noscript").Each(func(_ int, s *goquery.Selection) { _ = s.Remove() })
-	text := strings.TrimSpace(doc.Find("body").Text())
+	// goquery 的 .Text() 直接拼接文本节点，块级标签/换行必须先补换行，否则段落、列表项首尾粘连（HelloWorld）。
+	doc.Find("br").Each(func(_ int, s *goquery.Selection) { s.BeforeHtml("\n").AfterHtml("\n") })
+	doc.Find("p, div, li, tr, h1, h2, h3, h4, h5, h6, pre, blockquote, section, article").Each(func(_ int, s *goquery.Selection) {
+		s.BeforeHtml("\n").AfterHtml("\n")
+	})
+	text := normalizeExtractedLines(doc.Find("body").Text())
 	if text == "" {
 		return nil, title, ErrURLNotHTML
 	}

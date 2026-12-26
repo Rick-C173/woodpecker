@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"woodpecker/internal/blobstore"
 	"woodpecker/internal/config"
@@ -505,6 +506,12 @@ func isNonRetryable(err error) bool {
 		errors.Is(err, rag.ErrRepoURLUserInfo), errors.Is(err, rag.ErrGitRefNotFound):
 		return true
 	}
+	// SQLSTATE 22 类（data_exception：22001 超长、22021 非法 UTF-8 等）与 54000（program_limit_exceeded：索引项过大）
+	// 是确定性数据/输入异常，重抓+重嵌入再重试 3 次也必败，应直接判为不可重试失败。
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || pgErr.Code == "54000") {
+		return true
+	}
 	if errors.Is(err, rag.ErrRepoUnreachable) {
 		msg := strings.ToLower(err.Error())
 		for _, marker := range []string{
@@ -538,6 +545,11 @@ func classifyFail(err error) string {
 	case errors.Is(err, rag.ErrRepoURLUserInfo):
 		return "仓库地址不能包含用户名或密码，请重新接入并使用 credential 字段传入凭据（DOC_003）"
 	default:
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			// 不把原始 SQL / SQLSTATE / 约束名写进任务与文档 error 展示给终端用户；明细只留在服务端日志。
+			return "文档数据写入数据库失败（请检查文本编码、字段大小或路径长度是否符合限制）（DOC_003）"
+		}
 		return strings.TrimSpace(err.Error())
 	}
 }
