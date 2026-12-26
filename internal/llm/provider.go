@@ -51,7 +51,7 @@ type ChatStream func(ctx context.Context, cfg ResolvedConfig, req ChatRequest) (
 // Embed 批量向量化，返回与 texts 等长的向量切片。
 type Embed func(ctx context.Context, cfg ResolvedConfig, texts []string) ([][]float32, error)
 
-// Rerank 按相关度重排：返回与 docs 等长的分数切片。
+// Rerank 按相关度重排：返回与 docs 等长的分数切片；服务端因 top_n 截断未返回的下标以 -Inf 标记（分数本身可为负，不能用 0 占位）。
 type Rerank func(ctx context.Context, cfg ResolvedConfig, query string, docs []string) ([]float64, error)
 
 // Provider 三能力聚合。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -199,7 +200,7 @@ func TestRerank(t *testing.T) {
 	assert.Equal(t, "Bearer sk-test", auth)
 	require.Len(t, scores, 3)
 	assert.InDelta(t, 0.5, scores[0], 0.001)
-	assert.InDelta(t, 0.0, scores[1], 0.001)
+	assert.True(t, math.IsInf(scores[1], -1), "index 1 未返回应以 -Inf 标记而非 0 分占位")
 	assert.InDelta(t, 0.9, scores[2], 0.001)
 
 	// 非 200 → ErrBadResponse

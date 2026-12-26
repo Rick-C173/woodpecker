@@ -402,10 +402,19 @@ func (p *OpenAIProvider) Rerank(ctx context.Context, cfg ResolvedConfig, query s
 		return nil, fmt.Errorf("%w（重排）: %s", ErrBadResponse, err.Error())
 	}
 	out := make([]float64, len(docs))
+	seen := make([]bool, len(docs))
+	for i := range out {
+		out[i] = math.Inf(-1)
+	}
 	for _, r := range rr.Results {
-		if r.Index >= 0 && r.Index < len(docs) {
-			out[r.Index] = r.RelevanceScore
+		if r.Index < 0 || r.Index >= len(docs) {
+			return nil, fmt.Errorf("%w（重排）: 非法索引 %d", ErrBadResponse, r.Index)
 		}
+		if seen[r.Index] {
+			return nil, fmt.Errorf("%w（重排）: 索引 %d 重复返回", ErrBadResponse, r.Index)
+		}
+		seen[r.Index] = true
+		out[r.Index] = r.RelevanceScore
 	}
 	return out, nil
 }
