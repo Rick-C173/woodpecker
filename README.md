@@ -72,7 +72,7 @@ FETCH_ALLOW_CIDRS=10.0.0.0/8,192.168.1.0/24
 
 后端默认**不信任任何代理**：客户端 IP 取 TCP 对端地址，请求里的 `X-Forwarded-For` / `X-Real-IP` 一律忽略。这样可以防止伪造请求头绕过按 IP 的限流、污染审计记录。
 
-经 nginx / 网关访问时必须配置可信代理，否则所有客户端都会被识别成代理自己的地址（一个用户登录失败几次就可能让全员被限流）。Compose 生产编排（`docker-compose.yml`）已为 `api` 默认注入 `TRUSTED_PROXIES=172.16.0.0/12`（可在 `.env` 覆盖或显式置空关闭）；同机裸机 nginx 反代则在 `.env` 配置：
+经 nginx / 网关访问时必须配置可信代理，否则所有客户端都会被识别成代理自己的地址（一个用户登录失败几次就可能让全员被限流）。Compose 生产编排（`docker-compose.yml`）已为 `api` 默认注入 `TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1`（可在 `.env` 覆盖或显式置空关闭）；同机裸机 nginx 反代则在 `.env` 配置：
 
 ```env
 TRUSTED_PROXIES=127.0.0.1
@@ -122,6 +122,52 @@ curl -X POST http://127.0.0.1:8080/api/v1/admin/platform/model-entries -H "Autho
 
 > 支持不同维度的 embedding 模型（如 768/1024/1536）。建议在模型条目 `params.dimensions` 显式声明实际输出维度；未声明时以首批返回向量长度为准。切换模型后需按知识库重建索引，检索按模型条目与维度隔离。
 
+## 监控与告警（可选监控栈）
+
+监控栈由独立文件 [docker-compose.monitoring.yml](docker-compose.monitoring.yml) 提供，不影响默认 `docker compose up -d` 行为：
+
+- **Prometheus**：定时抓取 API 的 `/api/v1/metrics`（compose 内网地址 `api:8080`），也是**唯一告警求值引擎**（加载 [deploy/monitoring/alerts.yml](deploy/monitoring/alerts.yml) 的 11 条规则，通过 `alerting` 推送给 Alertmanager）。
+- **Alertmanager**：分组、去重并外发 Webhook（`send_resolved: true`，同时发送 `firing` 与 `resolved`）。接收端为**标准 Alertmanager Webhook JSON**，不内置飞书/企业微信/钉钉群机器人的 `msg_type` 专有报文适配器（群机器人需前置已有适配网关或转发器）。
+- **Grafana**：只展示看板（预置 `uid` 为 `woodpecker-overview` 的 `Woodpecker Overview` 看板与 Prometheus 数据源），不配置同名 Grafana 告警规则，避免双引擎重复告警。
+
+### 前置条件与启动步骤
+
+1. **Grafana 管理员密码**：在 `.env` 或环境中设置 `GRAFANA_ADMIN_PASSWORD`，必须非空且不能含 `CHANGE_ME` 占位（否则 `make monitoring-up` 前置检查拒绝启动）。
+2. **外部告警接收端**：在 `.env` 或环境中设置 `ALERT_WEBHOOK_URL`（标准 Alertmanager Webhook 地址，`http`/`https`）；若接收端需要鉴权，另设 `ALERT_WEBHOOK_BEARER_TOKEN`（可选）。如只想在本机查看不外发，必须显式设置 `ALERT_WEBHOOK_DISABLED=1`（stdout 会打印含“未配置外部告警通知”的警示）。不设 URL 又不显式禁用时，`make monitoring-up` 在渲染阶段非零退出，不会拉起任何监控容器。
+3. **指标来源白名单配合**：`/api/v1/metrics` 不需要登录鉴权，但受 `METRICS_ALLOW_CIDRS`（基于 TCP 对端 IP，不信任 `X-Forwarded-For`）限制：
+   - 生产环境（`APP_ENV=production`）代码默认白名单是 `127.0.0.1/32,::1/128`（仅本机回环），**跨容器 Prometheus 抓取会被 403 拒绝**。
+   - 使用 Compose Prometheus 抓取时，请在 `.env` 把 `METRICS_ALLOW_CIDRS` 显式设为包含回环与 **Prometheus 容器内网 IP/32（或最小 compose 子网）** 的列表，例如 `METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128,172.20.0.10/32`（具体 IP/网段用 `docker inspect` 或 `docker network inspect` 查询），然后执行 `docker compose -f docker-compose.yml up -d api` 重建 API 生效（仅 `restart` 不会重读 `.env` 环境变量）。
+   - 仓库 [nginx 模板](scripts/deploy/nginx/woodpecker.conf.template) 对公网路径 `/api/v1/metrics` 固定返回 `404`，Prometheus 请直接抓取 API 端口而非经 nginx 抓取。
+
+### 命令与访问入口（默认仅绑回环，BREAKING）
+
+```bash
+make monitoring-test   # 离线自检：渲染脚本单测 + 与 compose 同镜像 promtool check config / rules 及 test rules
+make monitoring-up     # 先渲染并预检配置到 .runtime/monitoring，再 up -d prometheus alertmanager grafana
+make monitoring-down   # 停止监控三件套（保留数据卷与配置）
+```
+
+- `make monitoring-up` 会先用标准库 Python 脚本 [scripts/deploy/render_alertmanager_config.py](scripts/deploy/render_alertmanager_config.py) 把 Alertmanager 配置渲染到 `.runtime/monitoring/`（目录 `0700`、`alertmanager.yml` 与 `token` 文件 `0600`）。根 `.gitignore` 已忽略 `/.runtime/`；Bearer token 只写入独立的 `0600` token 文件并由 YAML 的 `credentials_file` 引用，不内联进 YAML。
+- **默认宿主机端口只绑定 `127.0.0.1`**：`3000`（Grafana）、`9090`（Prometheus）、`9093`（Alertmanager）。从其它机器远程访问优先使用 SSH 隧道：
+
+```bash
+ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 user@<服务器>
+# 本地浏览器访问 http://127.0.0.1:3000 、http://127.0.0.1:9090 、http://127.0.0.1:9093
+```
+
+- 确需跨机器直接访问时才显式设置 `PROMETHEUS_BIND` / `GRAFANA_BIND` / `ALERTMANAGER_BIND`（如 `0.0.0.0`），并自行加防火墙白名单或前置鉴权（Prometheus 与 Alertmanager 本身无登录鉴权）。
+- 完整配置说明、指标字典、11 条告警排查 PromQL、手动测试告警 firing/resolved 步骤与回滚步骤见运行手册：[docs/runbook/observability-and-alerts.md](docs/runbook/observability-and-alerts.md)。
+
+### `/api/v1/metrics` 指标类别
+
+- **既有基础指标（7 族，名称与 label 键保持兼容）**：HTTP 请求与耗时与在途数（`woodpecker_http_requests_total`、`woodpecker_http_request_duration_seconds`、`woodpecker_http_in_flight`）、阶段耗时与失败计数（`woodpecker_stage_duration_seconds`、`woodpecker_stage_failures_total`）、首 token 延迟（`woodpecker_llm_first_token_seconds`）、asynq 队列任务深度（`woodpecker_asynq_queue_tasks`）。
+- **NB-4 新增指标（随 NB-4 PR-1～PR-4 引入；PR-5 提供告警规则、Alertmanager 与看板）**：
+  - 阶段调用结果计数：`woodpecker_stage_calls_total`（`stage` × 互斥 `outcome=success/timeout/error/cancelled`；`query_rewrite` 仅统计真实发起模型调用的次数，缓存命中与开关关闭不计入）；
+  - 检索与 rerank：`woodpecker_retrieval_requests_total`（四结果桶，区分原始零候选与 rerank 截空）、`woodpecker_rerank_step_total`（`applied`/`unconfigured`/`failed`）；
+  - 问答终态与引用：`woodpecker_qa_terminal_total`、`woodpecker_qa_terminal_duration_seconds`、`woodpecker_qa_citation_retry_total`（仅统计进入生成执行流程的请求，前置 422/403/404/429 由 HTTP 指标统计）；
+  - 队列与摄取采集器：`woodpecker_queue_metrics_last_success_timestamp_seconds`、`woodpecker_workers_online`、`woodpecker_ingest_metrics_last_success_timestamp_seconds`、`woodpecker_ingest_backlog_age_seconds`、`woodpecker_ingest_finished_tasks_window`、`woodpecker_ingest_stale_running_tasks`。
+- 所有指标 label 仅使用受控枚举标签，不包含 `kb_id`、`user_id`、模型名或问题/答案/错误原文；Worker 进程不监听 HTTP 端口，其队列与任务健康指标由 API 侧采集器统一暴露。
+
 ## 开发命令
 
 ```bash
@@ -133,6 +179,9 @@ make lint          # golangci-lint run
 make vet / fmt     # 静态检查 / 格式化
 make clean         # 清理编译与运行产物（白名单制，不动 docs/ 与 md/）
 make api-docs      # swag init 生成 docs/swagger.json（OpenAPI 事实源）
+make monitoring-test   # 监控离线自检（promtool + 渲染脚本单测）
+make monitoring-up     # 渲染配置并启动监控栈（Prometheus + Alertmanager + Grafana，默认仅绑 127.0.0.1）
+make monitoring-down   # 停止监控栈
 ```
 
 ## API 文档
@@ -185,6 +234,12 @@ docs/                  swag 生成的 OpenAPI spec
 - 模型连通性测试接口对 embedding+chat 双模型串行冷启动可能超过客户端超时
 - 引用事件在生成完成落库后才发送；客户端中途断开时正文仍带 `[n]` 标记可自行解析
 - **实现状态（2026-12-13）**：审查报告中的 P0/P1、P2（D6–D18、D23）与 P3（D19–D22）已修复；D18 保留「最多 50 条混合检索候选」的设计上限，但会通过 `truncated` 明确提示，不提供全量深分页。邮件可靠性为“先落库后发送”，不含 outbox 自动重试。
+- **告警阈值仍为试点初值**：11 条告警中的 `0.2`（20%）、`0.5`（50%）、`0.02`（2%）比例阈值与计数/时长下限均为未经过真实业务标定的初始值，不作为生产 SLA；上线后需按实际基线噪声调整 `deploy/monitoring/alerts.yml` 中的数值并重跑 `make monitoring-test`。
+- **Worker 无独立 HTTP 指标端口**：`--mode=worker` 进程不启动 HTTP 监听、不暴露指标端点；队列深度、在线 Worker 数与摄取任务聚合指标由 API 进程内的周期只读采集器采集后统一从 API `/api/v1/metrics` 暴露，采集故障时需结合“最后成功采集时间戳”新鲜度指标/告警判断 gauge 是否为旧值。
+- **窗口 gauge 语义边界**：`woodpecker_ingest_finished_tasks_window` 是“近 15m 内完成且当前状态为 success/failed 的行数”窗口快照，重试改变状态会在桶间移动，**禁止对其使用 `rate()`**；多 API 副本查询同一共享数据库得到相同数值，不能跨副本 `sum` 当作独立任务完成数。
+- **阶段与问答指标分母口径差异**：`woodpecker_stage_duration_seconds` 在部分阶段仅记录成功完成路径的耗时（不含失败/取消提前返回），其 P95 不等于覆盖全部终态的严格 SLA；`woodpecker_stage_calls_total{stage="query_rewrite"}` 不含本地缓存命中与开关关闭未调用模型的请求；`woodpecker_qa_terminal_total` 分母不含进入生成前的 422/403/404/429。
+- **Alertmanager v0.27.0 Webhook 超时口径**：该版本 `webhook_configs` 无 per-webhook `timeout` 字段，单次出站通知超时由路由 `group_interval`（当前默认 `1m`，Alertmanager 下限 `10s`）决定；`ALERT_WEBHOOK_TIMEOUT`（默认 `10s`）仅由渲染脚本做格式校验，不写入 YAML。
+- **外部群机器人直连限制**：告警外发只支持标准 Alertmanager Webhook JSON 接收端；飞书/企业微信/钉钉自定义群机器人需在前面放置协议适配网关/转发器，不支持把 `ALERT_WEBHOOK_URL` 直接填为群自定义机器人地址。
 
 ## 开源协议（License）
 

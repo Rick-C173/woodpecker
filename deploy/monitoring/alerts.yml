@@ -1,46 +1,104 @@
-# 告警规则（P1-C）：源自 md/运行手册.md §7 的建议表达式，落成可加载文件。
+# Woodpecker 告警规则（NB-4 / WP-D）：唯一告警求值引擎为 Prometheus（由 prometheus.yml rule_files 加载）。
+# 阈值为试点初值（尚未经真实业务标定），可按部署业务规模在此调整数值，并同步运行 promtool test rules。
+# 外部通知统一由 Alertmanager 发送（本文件不配置接收方）；不要在 Grafana provisioning 配置同名告警规则。
 groups:
   - name: woodpecker
     rules:
+      - alert: WoodpeckerAPITargetDown
+        expr: up{job="woodpecker"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Woodpecker API 指标抓取目标不可用"
+          description: "Prometheus 连续抓取 woodpecker job 失败，检查 API 进程、容器网络与 METRICS_ALLOW_CIDRS。"
+
+      - alert: WoodpeckerQueueMetricsStale
+        expr: time() - woodpecker_queue_metrics_last_success_timestamp_seconds > 60
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "队列指标采集超时未更新"
+          description: "队列深度 gauge 超过 60 秒未刷新，检查 Redis 连通与采集器状态，勿把当前展示值当成实时积压。"
+
+      - alert: WoodpeckerIngestMetricsStale
+        expr: time() - woodpecker_ingest_metrics_last_success_timestamp_seconds > 90
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "摄取任务指标采集超时未更新"
+          description: "摄取窗口指标超过 90 秒未刷新，检查数据库查询超时与采集器运行状态。"
+
       - alert: WoodpeckerIngestQueueBacklog
-        expr: woodpecker_asynq_queue_tasks{state="pending"} > 50
+        expr: max(woodpecker_asynq_queue_tasks{state="pending"}) > 50 or max(woodpecker_ingest_backlog_age_seconds) > 600
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "摄取队列积压"
-          description: "pending 任务超过 50 且持续 10 分钟，检查 embedding 配额/worker 状态。"
+          summary: "摄取队列积压或任务长时间排队"
+          description: "pending 超过 50 持续 10 分钟，或最老排队任务超过 600 秒，检查 Worker 在线数与 embedding 配额。"
 
-      - alert: WoodpeckerIngestRetriesPiling
-        expr: woodpecker_asynq_queue_tasks{state="retry"} > 10
+      - alert: WoodpeckerIngestFailureBurst
+        expr: ((sum(woodpecker_ingest_finished_tasks_window{window="15m",result="failed"}) / clamp_min(sum(woodpecker_ingest_finished_tasks_window{window="15m",result=~"failed|success"}), 1)) > 0.5) and (sum(woodpecker_ingest_finished_tasks_window{window="15m",result="failed"}) >= 3)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "摄取任务近期失败占比突增"
+          description: "近 15 分钟完成且当前失败的摄取任务不少于 3 个且占比过半，检查认证、仓库超限、出站拒绝与模型向量化错误。"
+
+      - alert: WoodpeckerIngestTasksStuck
+        expr: woodpecker_ingest_stale_running_tasks > 0
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "摄取重试堆积"
-          description: "retry 任务超过 10 且持续 10 分钟，检查模型服务与失败原因。"
+          summary: "存在超时的运行中摄取任务未被回收"
+          description: "running 任务心跳时间已超僵尸阈值且持续 10 分钟未被清扫，检查 Worker 心跳与僵尸清扫器。"
 
-      - alert: WoodpeckerLLMErrors
-        expr: rate(woodpecker_stage_failures_total{stage=~"llm_.*"}[10m]) > 0.1
+      - alert: WoodpeckerLLMStageFailureRatio
+        expr: ((sum by (stage) (rate(woodpecker_stage_calls_total{stage=~"llm_chat|llm_embed",outcome=~"error|timeout"}[10m])) / on(stage) clamp_min(sum by (stage) (rate(woodpecker_stage_calls_total{stage=~"llm_chat|llm_embed"}[10m])), 0.001)) > 0.2) and on(stage) (sum by (stage) (increase(woodpecker_stage_calls_total{stage=~"llm_chat|llm_embed"}[10m])) >= 20)
+        for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "模型调用失败率突增"
-          description: "chat/embed/rerank 失败速率超过 0.1/s，检查供应商状态与默认配置。"
+          summary: "模型调用错误与超时占比超过 20%"
+          description: "llm_chat 或 llm_embed 阶段近 10 分钟错误加超时比例超过 20% 且调用量达标，检查供应商状态、限流与密钥。"
 
-      - alert: WoodpeckerHighLatency
-        expr: histogram_quantile(0.95, rate(woodpecker_llm_first_token_seconds_bucket[10m])) > 10
+      - alert: WoodpeckerRerankDegraded
+        expr: ((sum(rate(woodpecker_rerank_step_total{outcome="failed"}[10m])) / clamp_min(sum(rate(woodpecker_rerank_step_total{outcome=~"applied|failed"}[10m])), 0.001)) > 0.2) and (sum(increase(woodpecker_rerank_step_total{outcome=~"applied|failed"}[10m])) >= 10)
+        for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "问答首 token P95 超过 10s"
-          description: "模型响应明显变慢，检查供应商/网络/模型负载。"
+          summary: "Rerank 失败降级比例超过 20%"
+          description: "已配置 rerank 的检索中超过 20% 降级回 RRF 序，回答引用质量可能下降；未配置 rerank 不计入本告警。"
+
+      - alert: WoodpeckerQABusinessFailure
+        expr: ((sum(rate(woodpecker_qa_terminal_total{outcome="failed"}[10m])) / clamp_min(sum(rate(woodpecker_qa_terminal_total{outcome!="cancelled"}[10m])), 0.001)) > 0.2) and (sum(increase(woodpecker_qa_terminal_total{outcome!="cancelled"}[10m])) >= 20)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "问答业务失败比例超过 20%"
+          description: "排除客户端主动取消后的问答终态中失败比例超过 20%（含 HTTP 200 SSE 内的 error 终态），结合 code 标签排查。"
+
+      - alert: WoodpeckerRetrievalZeroHitSpike
+        expr: ((sum(rate(woodpecker_retrieval_requests_total{result=~"zero_raw_candidates|zero_after_rerank_filter"}[30m])) / clamp_min(sum(rate(woodpecker_retrieval_requests_total{result!="error"}[30m])), 0.001)) > 0.5) and (sum(increase(woodpecker_retrieval_requests_total{result!="error"}[30m])) >= 20)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "检索零命中率超过 50%"
+          description: "非错误检索中零命中超过一半并持续 15 分钟，查看检索结果分布区分原始候选为零还是被 rerank 阈值截空。"
 
       - alert: WoodpeckerHTTP5xx
-        expr: rate(woodpecker_http_requests_total{status=~"5.."}[5m]) / rate(woodpecker_http_requests_total[5m]) > 0.02
+        expr: ((sum(rate(woodpecker_http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(woodpecker_http_requests_total[5m])), 0.001)) > 0.02) and (sum(increase(woodpecker_http_requests_total[5m])) >= 10)
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: "HTTP 5xx 比例超过 2%"
-          description: "服务端错误率异常，检查 api 日志与依赖状态。"
+          description: "5xx 比例超过 2% 且 5 分钟内请求量不少于 10，检查 API 日志与依赖服务；SSE 内业务错误另看问答业务失败告警。"

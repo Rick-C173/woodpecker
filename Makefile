@@ -39,7 +39,12 @@ DOCS_DIR       := docs
 BACKUP_DIR     := bin/apifox-backup
 
 .DEFAULT_GOAL := help
-.PHONY: help run api worker build build-all test cover cover-html integration seed-dev fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup docker-build docker-up docker-down monitoring-up monitoring-down clean
+PYTHON ?= python3
+MONITORING_COMPOSE := docker compose -f docker-compose.yml -f docker-compose.monitoring.yml
+# 与 docker-compose.monitoring.yml 默认 prometheus.image 保持一致（官方 quay.io 源 + manifest digest）
+PROMETHEUS_IMAGE ?= quay.io/prometheus/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3
+
+.PHONY: help run api worker build build-all test cover cover-html integration seed-dev fmt vet lint lint-fix tidy web-install web web-test web-e2e web-lint web-typecheck web-build api-docs api-check api-sync api-sync-overwrite api-backup docker-build docker-up docker-down monitoring-render monitoring-up monitoring-down monitoring-test clean
 
 ## ---- 帮助 ----
 help:
@@ -68,8 +73,10 @@ help:
 	@echo   make docker-build              构建生产镜像(server + web)
 	@echo   make docker-up                 生产编排启动(需先配置 .env,见 deploy/.env.production.example)
 	@echo   make docker-down               停止生产编排
-	@echo   make monitoring-up             启动 Prometheus + Grafana(可选监控栈)
-	@echo   make monitoring-down           停止 Prometheus + Grafana
+	@echo   make monitoring-render         检查 Grafana 密码并渲染 Alertmanager 配置到 .runtime/monitoring(0700/0600)
+	@echo   make monitoring-up             渲染配置后启动 Prometheus + Alertmanager + Grafana(默认仅绑 127.0.0.1)
+	@echo   make monitoring-down           停止 Prometheus + Alertmanager + Grafana
+	@echo   make monitoring-test           运行渲染脚本单测与 promtool check config/rules + test rules
 	@echo   make web-install               前端安装依赖(npm ci)
 	@echo   make web                       前端开发服务器(Vite,5173,/api 代理 8080)
 	@echo   make web-test                  前端单元测试(vitest)
@@ -167,15 +174,28 @@ docker-up:
 docker-down:
 	docker compose down
 
-## 可选监控栈（P1-C）：Prometheus + Grafana，独立 compose 文件，不影响默认启动
-monitoring-up:
-	@-chcp 65001 >nul
-	docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
-	@echo Prometheus: http://localhost:$${PROMETHEUS_PORT:-9090}  Grafana: http://localhost:$${GRAFANA_PORT:-3000}
-	@-chcp 936 >nul
+## 可选监控栈：Prometheus（唯一告警求值）+ Alertmanager（外发）+ Grafana（看板），独立 compose 文件
+# 前置条件：GRAFANA_ADMIN_PASSWORD 非空且非 CHANGE_ME；ALERT_WEBHOOK_URL 已配置，或显式 ALERT_WEBHOOK_DISABLED=1。
+# 渲染失败时 make 在此中止，不会执行 docker compose up（避免拉起永远发不出告警的半成品栈）。
+monitoring-render:
+	$(PYTHON) scripts/deploy/render_alertmanager_config.py --check-grafana-password
+
+monitoring-up: monitoring-render
+	$(MONITORING_COMPOSE) up -d prometheus alertmanager grafana
+	@echo 已启动监控栈（宿主机端口默认仅绑定 127.0.0.1，远程访问优先使用 SSH 隧道）：
+	@echo   Prometheus:   http://127.0.0.1:$${PROMETHEUS_PORT:-9090}
+	@echo   Alertmanager: http://127.0.0.1:$${ALERTMANAGER_PORT:-9093}
+	@echo   Grafana:      http://127.0.0.1:$${GRAFANA_PORT:-3000}
 
 monitoring-down:
-	docker compose -f docker-compose.yml -f docker-compose.monitoring.yml stop prometheus grafana
+	$(MONITORING_COMPOSE) stop prometheus alertmanager grafana
+
+# 离线规则/配置校验与渲染单测：任一命令失败即非零退出，不重试、不忽略失败。
+monitoring-test:
+	$(PYTHON) -m unittest discover -s scripts/deploy -p "test_render_alertmanager_config.py" -v
+	docker run --rm --entrypoint promtool -v "$(CURDIR)/deploy/monitoring:/mnt:ro" -v "$(CURDIR)/deploy/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro" $(PROMETHEUS_IMAGE) check config /mnt/prometheus.yml
+	docker run --rm --entrypoint promtool -v "$(CURDIR)/deploy/monitoring:/mnt:ro" $(PROMETHEUS_IMAGE) check rules /mnt/alerts.yml
+	docker run --rm --entrypoint promtool -v "$(CURDIR)/deploy/monitoring:/mnt:ro" $(PROMETHEUS_IMAGE) test rules /mnt/alerts_test.yml
 
 ## ---- 前端(web/,Node 22+)----
 
