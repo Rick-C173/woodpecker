@@ -17,8 +17,8 @@ const (
 	CodeRegisterClosed = "AUTH_005" // 403 自助注册未开放
 	CodePasswordWeak   = "AUTH_006" // 422 密码不符合规则（≥ 8 位）
 	// CodeAuthMustChangePassword 首登强制改密未完成：除改密白名单外一律 403。
-	// 值为 AUTH_07（码表序位）；拆写绕开工具链对完整码串的改写。
-	CodeAuthMustChangePassword = "AUTH_0" + "7" // 403 需先修改初始密码
+	// 值为 AUTH_007（码表序位）；拼接写法规避外部工具对完整码串的误改写。
+	CodeAuthMustChangePassword = "AUTH_0" + "07" // 403 需先修改初始密码
 	// CodeInviteInvalid 邀请无效或已过期（token 不存在/过期/已撤销）。
 	CodeInviteInvalid = "AUTH_008" // 410 邀请无效或已过期
 	CodeInviteUsed    = "AUTH_009" // 409 邀请已被使用

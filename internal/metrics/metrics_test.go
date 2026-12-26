@@ -12,6 +12,36 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// isolateMetricsTest 在用例前后重置包级 Prometheus 指标子序列与数值，实现跨用例与 -count 多轮隔离。
+// Reset() 只清空 MetricVec 的子序列，不解除 DefaultRegisterer 注册关系；生产指标定义与语义不变。
+// llmFirstToken 用例仅断言指标族存在性（族数恒为 1），无跨轮绝对值依赖。
+func isolateMetricsTest(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		httpRequestsTotal.Reset()
+		httpRequestDuration.Reset()
+		httpInFlight.Set(0)
+		stageDuration.Reset()
+		stageFailuresTotal.Reset()
+		stageCallsTotal.Reset()
+		rerankStepTotal.Reset()
+		retrievalRequestsTotal.Reset()
+		qaTerminalTotal.Reset()
+		qaTerminalDuration.Reset()
+		asynqQueueTasks.Reset()
+		queueMetricsLastSuccess.Set(0)
+		workersOnline.Set(0)
+		ingestMetricsLastSuccess.Set(0)
+		ingestBacklogAge.Set(0)
+		ingestStaleRunning.Set(0)
+		ingestFinishedWindow.Reset()
+		ingestFinishedWindow.WithLabelValues("15m", "success").Set(0)
+		ingestFinishedWindow.WithLabelValues("15m", "failed").Set(0)
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
 func testRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -23,6 +53,7 @@ func testRouter() *gin.Engine {
 // TestMiddlewareCountsRequests 命中路由按模板计数；未匹配路径计为 unmatched；
 // 在途请求数在请求结束后归零。
 func TestMiddlewareCountsRequests(t *testing.T) {
+	isolateMetricsTest(t)
 	r := testRouter()
 
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil))
@@ -37,12 +68,17 @@ func TestMiddlewareCountsRequests(t *testing.T) {
 
 // TestHandler 指标端点输出 Prometheus 文本格式且包含本包指标族。
 func TestHandler(t *testing.T) {
+	isolateMetricsTest(t)
 	StageFailure("search_rerank", "unconfigured")
 	SetQueueTasks("default", "pending", 1) // GaugeVec 无子序列时不输出，先造一个子序列
 
-	rec := httptest.NewRecorder()
 	r := testRouter()
 	r.GET("/api/v1/metrics", Handler())
+	// 先自行产生一次 HTTP 样本：Middleware 在 c.Next() 后才计数，且空 MetricVec 不导出指标族，
+	// 不能依赖排在前面的用例残留样本（否则 Reset 后或 shuffle 先跑时抓不到指标族）。
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/ping", nil))
+
+	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/metrics", nil))
 
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -60,6 +96,7 @@ func TestHandler(t *testing.T) {
 
 // TestHelpers StageFailure / ObserveStage / ObserveFirstToken / SetQueueTasks 均落到对应指标。
 func TestHelpers(t *testing.T) {
+	isolateMetricsTest(t)
 	StageFailure("llm_embed", "error")
 	assert.InDelta(t, 1.0, testutil.ToFloat64(stageFailuresTotal.WithLabelValues("llm_embed", "error")), 0)
 

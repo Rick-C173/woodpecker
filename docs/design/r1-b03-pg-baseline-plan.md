@@ -8,6 +8,14 @@
 
 ## 1. 当前 `postgres` CI 基线状态（实测核验）
 
+> **后续动态更新（2026-12-26 12:50 CST 复核）**：上一节的时点快照（截至 00:26 CST，`postgres` 最近绿 run #42）之后，仓库发生基线收敛：`main` 合入 PR #15 到 `ce4dc4f`，`origin/dev` 合入 PR #15、本分支 D1–D2 提交（`7beb66e` 含 `0e53f74`）及多个团队分支后到 `e4ff1d8`。最新公开 CI 显示**当前 `postgres` 已转红**：
+> - run **#43**（`push main` `ce4dc4f`，2026-12-26 04:19:05Z）：整流 failure，`postgres` job `160447509090` 的 `go test -tags=integration -p 1 -count=1 ./...` 步骤 failure（其余 5 个 job 步骤均 success）：https://github.com/Rick-C173/woodpecker/actions/runs/51895785946
+> - run **#45**（`origin/dev` tip `e4ff1d8`，PR #17 `release: dev→main`，2026-12-26 04:42:06Z）：整流 failure，**仅 `postgres`** job `160455248772` 的 `go test` 步骤 failure（其余 5 个 job 步骤均 success）：https://github.com/Rick-C173/woodpecker/actions/runs/51898211854
+> - run #44（`docs/r1-d1-d2-archive` PR #16 中间提交 `ca7a3d0`）`lint`/`backend`/`postgres`/`race` 失败（后续归档分支又继续推进，非最新 `dev` tip）：https://github.com/Rick-C173/woodpecker/actions/runs/51897882173
+>
+> 公开页面 annotation 只给出 `Process completed with exit code 1`（未登录无法下载原始 job 日志），故具体失败测试名须由有权限账号读取上述 run 日志确认，不臆测。B-03 正式测量若选在最新 `origin/dev` 上执行，应先确认上述 `postgres` `-count=1` 红灯已恢复或由测量 PR 一并携带对应修复。
+
+
 ### 1.1 触发规则与分支现状决定了 `dev` tip 没有 CI 运行
 
 核对 `origin/dev:.github/workflows/ci.yml` 与 GitHub 公开 Actions 页面 / job 步骤页（首次查询 `2026-12-25 23:38–23:58 CST`，并于 `2026-12-26 00:26 CST` 复核 `origin/dev`/`origin/main` 头 SHA 与 `ci.yml` 最新 run 列表均无变化）：
