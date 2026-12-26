@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,4 +53,71 @@ func TestProcessContextCanceledRequeuesWithoutRetryPenalty(t *testing.T) {
 	assert.Equal(t, 2, got.Retries, "外部停机取消不得扣减业务重试次数 retries")
 	assert.Equal(t, model.DocStatusProcessing, base.DocByID(d.ID).Status, "停机取消不得把文档标记为业务失败")
 	assert.Len(t, q.tasks, 1, "应投递一条延迟重试消息")
+}
+
+// TestPipelineWaitInflight 验证 WaitInflight 阻塞到在途 Process 完整收尾后才返回，防止关闭 DB 池后仍有协程写库。
+func TestPipelineWaitInflight(t *testing.T) {
+	base := testutil.NewFakeDocs()
+	emb := &blockingEmbedderInPackage{entered: make(chan struct{}), release: make(chan struct{})}
+	p := worker.NewPipeline(base, &testutil.FakeSettingRepo{}, &testutil.FakeCipher{},
+		&fakeResolver{}, emb, &fakeQueue{})
+	dir := t.TempDir()
+	p.SetUploadDir(dir)
+
+	d := base.SeedDoc(10, model.DocTypeUpload, model.DocStatusPending)
+	docDir := filepath.Join(dir, strconv.Itoa(int(d.KBID)), strconv.Itoa(int(d.ID)))
+	require.NoError(t, os.MkdirAll(docDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(docDir, "a.md"), []byte("# title\n\ncontent"), 0o600))
+	task := base.SeedTask(d.ID, model.TaskTypeFull)
+
+	processDone := make(chan struct{})
+	go func() {
+		defer close(processDone)
+		_ = p.Process(context.Background(), task.ID)
+	}()
+
+	select {
+	case <-emb.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Process 未进入向量化")
+	}
+
+	waitDone := make(chan struct{})
+	go func() {
+		p.WaitInflight()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+		t.Fatal("Process 仍在运行时 WaitInflight 不得提前返回")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(emb.release)
+	select {
+	case <-waitDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Process 结束后 WaitInflight 必须返回")
+	}
+	<-processDone
+	assert.Equal(t, model.TaskStatusSuccess, base.TaskByID(task.ID).Status)
+}
+
+type blockingEmbedderInPackage struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingEmbedderInPackage) Embed(_ context.Context, _ llm.ResolvedConfig, texts []string) ([][]float32, error) {
+	select {
+	case <-b.entered:
+	default:
+		close(b.entered)
+	}
+	<-b.release
+	out := make([][]float32, len(texts))
+	for i := range out {
+		out[i] = []float32{0.1, 0.2}
+	}
+	return out, nil
 }

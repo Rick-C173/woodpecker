@@ -126,7 +126,12 @@ type Pipeline struct {
 	// fetchPolicy 网页/Git 拉取的出站策略（防 SSRF）；nil 时 rag 层使用默认策略。
 	fetchPolicy *netguard.Policy
 	now         func() time.Time
+	// processWG 跟踪在途 Process 调用：优雅停机时 asynq 超时放弃等待后仍须等 Process 完成补偿落库，才能关闭 DB/退出。
+	processWG sync.WaitGroup
 }
+
+// WaitInflight 阻塞直到当前在途的 Process 调用全部返回（须在停止接收新任务后调用）。
+func (p *Pipeline) WaitInflight() { p.processWG.Wait() }
 
 // SetFetchPolicy 注入网页/Git 拉取的出站策略（FETCH_ALLOW_CIDRS）；nil = 默认策略（仅公网地址）。
 func (p *Pipeline) SetFetchPolicy(policy *netguard.Policy) { p.fetchPolicy = policy }
@@ -211,6 +216,9 @@ func (p *Pipeline) WorkerID() string { return p.workerID }
 // 返回 error：置 running 前后的 DB 等临时故障。asynq 入队为 MaxRetry(0)，不会自动重投；
 // running 由心跳僵尸清扫兜底，仍为 queued 的由排队超时清扫兜底。
 func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
+	p.processWG.Add(1)
+	defer p.processWG.Done()
+
 	t, err := p.docs.GetTaskByID(ctx, taskID)
 	if err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
@@ -262,7 +270,8 @@ func (p *Pipeline) Process(ctx context.Context, taskID int64) error {
 		if errors.Is(err, repo.ErrNotFound) {
 			return p.finishTask(ctx, t, model.TaskStatusFailed, "文档已删除") // 删除处理中文档即中止任务
 		}
-		return p.requeueInfra(ctx, t.ID, d.ID, err, true)
+		// d 在 err != nil 时为 nil（GetDocumentByID 失败返回 nil），文档 ID 必须取任务行的 DocumentID。
+		return p.requeueInfra(ctx, t.ID, t.DocumentID, err, true)
 	}
 
 	// ---- 解析（stage 1）----
@@ -359,7 +368,7 @@ func (p *Pipeline) requeueInfra(ctx context.Context, taskID, docID int64, cause 
 	defer cancel()
 	if restoreQueued {
 		ok, err := p.docs.TransitionTaskIfRunning(cctx, taskID, map[string]any{
-			"status": model.TaskStatusQueued, "queued_at": p.now(),
+			"status": model.TaskStatusQueued, "queued_at": p.now(), "error": nil,
 		})
 		if err != nil {
 			slog.Error("基础设施错误恢复 queued 状态失败，留待心跳/僵尸清扫接管", "task", taskID, "err", err)
@@ -394,6 +403,10 @@ func (p *Pipeline) requeueInfra(ctx context.Context, taskID, docID int64, cause 
 // 确定性失败不重试：出站策略拒绝（改配置才有变化）、仓库超限、地址不可达/凭证无效、
 // 非 HTML 页面。后者在 Git 场景多为仓库不存在或凭证错误，重试只会重复克隆并放大限流。
 func (p *Pipeline) fail(ctx context.Context, t *model.IngestTask, d *model.Document, cause error) error {
+	if ctx.Err() != nil {
+		// 停机 / asynq 超时取消不是业务处理失败：不扣业务 retries、不把任务/文档置 failed，恢复 queued 延迟重投。
+		return p.requeueInfra(context.WithoutCancel(ctx), t.ID, t.DocumentID, cause, true)
+	}
 	msg := classifyFail(cause)
 	noRetry := isNonRetryable(cause)
 	// isQueuedState 记录当前任务行是否已被本方法流转回 queued（重排后投递失败时必须按 queued 收尾）。
