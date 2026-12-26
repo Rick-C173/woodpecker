@@ -199,7 +199,7 @@ func (s *QueryRewriteService) RewriteWithContext(ctx context.Context, q string, 
 	}
 	out, err := s.drain(rctx, cancel, ch)
 	if err != nil {
-		metrics.StageFailure("query_rewrite", "timeout")
+		// drain 内部已按 timeout/error 精确计量一次，这里不再重复计 timeout。
 		return q, err
 	}
 	metrics.ObserveStage("query_rewrite", time.Since(start))
@@ -253,10 +253,12 @@ func (s *QueryRewriteService) Rewrite(ctx context.Context, q string) (string, er
 	return out, nil
 }
 
-// drain 读完改写输出：超时或超过长度上限时提前收尾（已读到的内容照常使用）。
+// drain 读完改写输出：上游通过 ChatDelta.Err 报错、超时按失败返回（调用方据此回退原查询且不写缓存）；
+// 超过输出长度上限时截断提前收尾（已读到的内容照常使用）。
 func (s *QueryRewriteService) drain(rctx context.Context, cancel context.CancelFunc, ch <-chan llm.ChatDelta) (string, error) {
 	var sb strings.Builder
 	runes := 0
+	var streamErr error
 	for {
 		select {
 		case <-rctx.Done():
@@ -264,7 +266,19 @@ func (s *QueryRewriteService) drain(rctx context.Context, cancel context.CancelF
 			return sb.String(), rctx.Err()
 		case d, ok := <-ch:
 			if !ok {
+				if streamErr != nil {
+					metrics.StageFailure("query_rewrite", "error")
+					return sb.String(), streamErr
+				}
 				return sb.String(), nil
+			}
+			if streamErr != nil {
+				continue // 出错后继续排空通道至关闭，避免上游发送方阻塞；错误后的片段不再拼接
+			}
+			if d.Err != nil {
+				// 契约（llm/provider.go）：ChatDelta.Err 表示上游流中断，不能当正常 EOF 处理半截内容。
+				streamErr = d.Err
+				continue
 			}
 			runes += utf8.RuneCountInString(d.Content)
 			sb.WriteString(d.Content)

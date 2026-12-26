@@ -211,6 +211,12 @@ func (s *OIDCService) HandleCallback(ctx context.Context, code, verifier, nonce,
 	if err != nil {
 		return "", err
 	}
+	// OIDC Core §5.3.2：客户端必须校验 UserInfo 的 sub 与已验签 id_token 的 sub 一致，
+	// 防止 userinfo 串号/缓存污染/代理误缓存把他人 email 映射到当前登录主体。
+	uiSub, _ := claims.Raw["sub"].(string)
+	if idToken.Subject == "" || uiSub == "" || uiSub != idToken.Subject {
+		return "", NewServiceError(CodeOIDCLoginFail, "SSO 身份声明不一致，请重新登录")
+	}
 	if err := validateEmailVerified(idRaw, claims.Raw, cfg.AllowMissingEmailVerified); err != nil {
 		return "", err
 	}
