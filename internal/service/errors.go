@@ -20,6 +20,7 @@ const (
 	CodeAuthLocked     = httpx.CodeAuthLocked     // 401 账号已锁定
 	CodeAuthDisabled   = httpx.CodeAuthDisabled   // 401 账号被禁用
 	CodeAuthStaleToken = httpx.CodeAuthStaleToken // 401 token 失效（版本号不符）
+	CodeDBUnreachable  = httpx.CodeDBUnreachable  // 503 数据库不可用（区分存储故障与 401 凭证错误）
 	CodeRegisterClosed = httpx.CodeRegisterClosed // 403 自助注册未开放
 	CodePasswordWeak   = httpx.CodePasswordWeak   // 422 密码不符合规则
 	CodeInviteInvalid  = httpx.CodeInviteInvalid  // 410 邀请无效或已过期

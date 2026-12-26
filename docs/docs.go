@@ -2524,7 +2524,7 @@ const docTemplate = `{
         },
         "/api/v1/auth/login": {
             "post": {
-                "description": "登录，返回 JWT token 与 must_change_password / is_admin 标记。\n\n连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /api/v1/healthz 外所有接口返回 403 AUTH_07。\n\n权限：公开。",
+                "description": "登录，返回 JWT token 与 must_change_password / is_admin 标记。\n\n连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /api/v1/healthz 外所有接口返回 403 AUTH_007。\n\n权限：公开。",
                 "consumes": [
                     "application/json"
                 ],
@@ -2909,7 +2909,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "修改自己密码（含首登强制改密）。成功后 token_version+1，**所有旧 token 立即失效**，需重新登录。\n\nmust_change_password=true 时仅本接口可用（其余接口 403 AUTH_07）。\n\n错误：401 原密码错误（AUTH_001）；422 AUTH_006 新密码不符合规则（至少 8 位）。\n\n权限：登录。",
+                "description": "修改自己密码（含首登强制改密）。成功后 token_version+1，**所有旧 token 立即失效**，需重新登录。\n\nmust_change_password=true 时仅本接口可用（其余接口 403 AUTH_007）。\n\n错误：401 原密码错误（AUTH_001）；422 AUTH_006 新密码不符合规则（至少 8 位）。\n\n权限：登录。",
                 "consumes": [
                     "application/json"
                 ],
@@ -7744,7 +7744,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "must_change_password": {
-                    "description": "首登强制改密标记：true 时除改密接口外一律 403 AUTH_07",
+                    "description": "首登强制改密标记：true 时除改密接口外一律 403 AUTH_007",
                     "type": "boolean"
                 },
                 "role": {

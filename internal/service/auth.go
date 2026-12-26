@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -42,10 +43,13 @@ type UserRepo interface {
 	List(ctx context.Context, q repo.UserListQuery) ([]model.User, int64, error)
 	Create(ctx context.Context, u *model.User) error
 	Save(ctx context.Context, u *model.User) error
-	// UpdateLoginState 登录链路只写回失败计数与锁定时间（不整行覆盖资料）。
+	// UpdateLoginState 登录成功时只写回失败计数与锁定时间（不整行覆盖资料）。
 	UpdateLoginState(ctx context.Context, userID int64, failedAttempts int, lockedUntil *time.Time) error
-	// UpdatePassword 改密只写密码哈希与版本号（清除首登强制改密标记由版本号语义保证）。
-	UpdatePassword(ctx context.Context, userID int64, passwordHash string, tokenVersion int) error
+	// RecordLoginFailure 原子记录一次登录失败（行锁/单语句内自增与阈值锁定，防并发丢计数），返回新的锁定截止时间（未锁定为 nil）。
+	RecordLoginFailure(ctx context.Context, userID int64, threshold int, lockDuration time.Duration, now time.Time) (*time.Time, error)
+	// UpdatePasswordCAS 带版本前置条件的原子密码写入：仅当 token_version == expectedVersion 时更新密码哈希并 token_version+1（条件由 DAO 原子保证）。
+	// mustChange=true 用于管理员重置（同时清零失败计数与锁定）；false 用于自助改密（清除首登标记）。
+	UpdatePasswordCAS(ctx context.Context, userID int64, expectedVersion int, passwordHash string, mustChange bool) (bool, error)
 	// SaveWithAdminGuard 原子更新用户列：guardRole > 0 时校验该角色活跃管理员数仍 >1 再写入（P3-1）。
 	SaveWithAdminGuard(ctx context.Context, userID int64, cols map[string]any, guardRole int16) (bool, error)
 }
@@ -102,7 +106,7 @@ func (s *AuthService) SetPolicy(p PasswordPolicy) { s.policy = p }
 
 type AuthResult struct {
 	Token              string `json:"token"`                // JWT，后续请求以 Authorization: Bearer <token> 携带
-	MustChangePassword bool   `json:"must_change_password"` // 首登强制改密标记：true 时除改密接口外一律 403 AUTH_07
+	MustChangePassword bool   `json:"must_change_password"` // 首登强制改密标记：true 时除改密接口外一律 403 AUTH_007
 	IsAdmin            bool   `json:"is_admin"`             // 兼容字段：role != 0
 	AdminRole          int16  `json:"role"`                 // 0=普通用户 1=后台管理员 2=平台管理员
 	UserID             int64  `json:"user_id"`              // 用户 ID
@@ -145,6 +149,11 @@ func (s *AuthService) lookupLogin(ctx context.Context, identifier string) (*mode
 func (s *AuthService) Login(ctx context.Context, identifier, password, ip string) (*AuthResult, error) {
 	u, err := s.lookupLogin(ctx, identifier)
 	if err != nil {
+		if !errors.Is(err, repo.ErrNotFound) {
+			// 存储/DB 故障不是用户密码输错：返回 503 SYS_001 且不污染撞库审计。
+			slog.WarnContext(ctx, "登录身份查询存储失败", "err", err)
+			return nil, NewServiceError(CodeDBUnreachable, "数据库暂时不可用，请稍后重试")
+		}
 		s.audit.Record(ctx, nil, "auth.login_failed", "user", nil,
 			map[string]any{"identifier": maskIdentifier(identifier), "reason": "unknown_user"}, ip)
 		return nil, NewServiceError(CodeAuthInvalid, "用户名或密码错误")
@@ -163,26 +172,15 @@ func (s *AuthService) Login(ctx context.Context, identifier, password, ip string
 		remaining := int(time.Until(*u.LockedUntil).Minutes()) + 1
 		return nil, NewServiceError(CodeAuthLocked, fmt.Sprintf("账号已锁定，请 %d 分钟后重试", remaining))
 	}
-	// 锁定窗口已过：先把上一轮计数/锁定时间清零，再处理本次认证。
-	// 否则旧的 FailedAttempts 会让窗口结束后的第一次输错立刻再次锁定（D12）。
-	failedAttempts := u.FailedAttempts
-	if u.LockedUntil != nil && !u.LockedUntil.After(s.now()) {
-		failedAttempts = 0
-	}
-
 	ok, verr := crypto.VerifyPassword(password, u.PasswordHash)
 	if verr != nil || !ok {
-		failed := failedAttempts + 1
-		// 未达到新阈值时 locked=nil 会清空已过期的 locked_until；
-		// 达到阈值则写入新的锁定时间。
-		var locked *time.Time
-		if failed >= s.policy.LockThreshold {
-			l := s.now().Add(s.policy.LockDuration)
-			locked = &l
-			s.audit.Record(ctx, &u.ID, "auth.locked", "user", &u.ID, map[string]any{"user_id": u.ID}, ip)
-		}
-		if err := s.users.UpdateLoginState(ctx, u.ID, failed, locked); err != nil {
+		// 计数递增与阈值锁定在 DB 行锁内原子完成（含过期锁定窗口归零语义 D12），避免并发错密码互相覆盖计数。
+		locked, err := s.users.RecordLoginFailure(ctx, u.ID, s.policy.LockThreshold, s.policy.LockDuration, s.now())
+		if err != nil {
 			return nil, err
+		}
+		if locked != nil {
+			s.audit.Record(ctx, &u.ID, "auth.locked", "user", &u.ID, map[string]any{"user_id": u.ID}, ip)
 		}
 		s.audit.Record(ctx, &u.ID, "auth.login_failed", "user", &u.ID, map[string]any{"user_id": u.ID}, ip)
 		return nil, NewServiceError(CodeAuthInvalid, "用户名或密码错误")
@@ -374,11 +372,16 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID int64, oldPassw
 	if err != nil {
 		return nil, err
 	}
-	// 只更新密码相关列（不整行写回，避免覆盖并发修改的昵称/手机号等资料）
-	u.PasswordHash, u.MustChangePassword, u.TokenVersion = hash, false, u.TokenVersion+1
-	if err := s.users.UpdatePassword(ctx, u.ID, hash, u.TokenVersion); err != nil {
+	// 条件更新：仅当 token_version 仍为读快照时的版本才写入并原子 +1。
+	// 若期间发生管理员重置/并发改密/禁用/撤权 bump，CAS 失败并拒绝签发 JWT。
+	applied, err := s.users.UpdatePasswordCAS(ctx, u.ID, u.TokenVersion, hash, false)
+	if err != nil {
 		return nil, err
 	}
+	if !applied {
+		return nil, NewServiceError(CodeAuthStaleToken, "账号凭证已变更，请重新登录后再试")
+	}
+	u.PasswordHash, u.MustChangePassword, u.TokenVersion = hash, false, u.TokenVersion+1
 	s.audit.Record(ctx, &u.ID, "user.change_password", "user", &u.ID, nil, ip)
 	return s.result(u)
 }

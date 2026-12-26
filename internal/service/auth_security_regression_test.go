@@ -205,6 +205,10 @@ func TestSetAdminDemoteAlreadyDisabledAdminAllowed(t *testing.T) {
 	actor := env.SeedUser(t, "root", "rootpass99", true)
 	_, bUser, err := env.AdminSvc.Create(ctx, actor.ID, "tenantB", "password8", true, "ip")
 	require.NoError(t, err)
+	// 与 actor 同属可计入保护集合的角色：禁用 B 后仍剩 1 名活跃管理员，可正常禁用；随后撤 B 的角色也不影响 A。
+	bUser.AdminRole = model.UserRoleSysAdmin
+	bUser.IsAdmin = true
+	require.NoError(t, env.Users.Save(ctx, bUser))
 	require.NoError(t, env.AdminSvc.SetStatus(ctx, actor.ID, bUser.ID, true, "ip"))
 
 	require.NoError(t, env.AdminSvc.SetAdmin(ctx, actor.ID, bUser.ID, false, "ip"),

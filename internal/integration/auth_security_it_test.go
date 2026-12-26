@@ -130,8 +130,7 @@ func TestOIDCUserInfoSubjectMismatchRejectedIT(t *testing.T) {
 	scOK, bodyOK, oneTimeOK := e.oidcLogin(t, map[string]any{
 		"sub": "user-sub-1", "email": "victim@corp.com", "email_verified": true,
 	}, idp)
-	require.Equal(t, http.StatusFound, scOK, bodyOK)
+	require.Equal(t, http.StatusOK, scOK, "%v", bodyOK)
 	assert.NotEmpty(t, oneTimeOK)
-	assert.Equal(t, http.StatusOK, scOK)
 	assert.NotEmpty(t, bodyOK["token"])
 }
