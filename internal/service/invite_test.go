@@ -133,21 +133,44 @@ func (f *fakeInviteRepo) MarkAccepted(_ context.Context, id, userID int64) error
 	defer f.mu.Unlock()
 	now := time.Now()
 	for _, m := range f.byEmail {
-		if m.ID == id {
+		if m.ID == id && m.Status == model.InviteStatusPending {
 			m.Status = model.InviteStatusAccepted
 			m.AcceptedAt = &now
 			m.AcceptedBy = &userID
+			m.UpdatedAt = now
 		}
 	}
 	return nil
+}
+
+// markPendingAccepted 供 FakeUserRepo.CreateUserWithInvite 原子回调使用：仅 pending 可置 accepted。
+func (f *fakeInviteRepo) markPendingAccepted(id, userID int64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := time.Now()
+	for _, m := range f.byEmail {
+		if m.ID == id {
+			if m.Status != model.InviteStatusPending || now.After(m.ExpiresAt) {
+				return false
+			}
+			m.Status = model.InviteStatusAccepted
+			m.AcceptedAt = &now
+			uid := userID
+			m.AcceptedBy = &uid
+			m.UpdatedAt = now
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeInviteRepo) Revoke(_ context.Context, id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, m := range f.byEmail {
-		if m.ID == id {
+		if m.ID == id && m.Status == model.InviteStatusPending {
 			m.Status = model.InviteStatusRevoked
+			m.UpdatedAt = time.Now()
 		}
 	}
 	return nil
@@ -265,6 +288,7 @@ func newInviteEnv(t *testing.T) *inviteEnv {
 		`{"host":"smtp.test","port":587,"from":"noreply@test.com","base_url":"https://wp.test"}`), 0))
 	svc := service.NewInviteService(invites, base.Users, sender, smtpStore, "https://wp.test", base.AuditSvc)
 	base.AuthSvc.SetInvites(invites) // 持邀注册
+	base.Users.AcceptInviteHook = invites.markPendingAccepted
 	return &inviteEnv{TestEnv: base, invites: invites, sender: sender, store: store, svc: svc}
 }
 

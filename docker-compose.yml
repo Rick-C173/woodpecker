@@ -60,6 +60,10 @@ services:
       APP_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER:-woodpecker}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-woodpecker}?sslmode=disable
       REDIS_ADDR: redis:6379
+      # 默认可信 compose 内网段中的 nginx 反代，使真实客户端 IP 与 X-Forwarded-Proto 生效（P2-3）；
+      # 若前置还有一层公司 LB/CDN 终结 HTTPS，可在 .env 覆盖 TRUSTED_PROXIES 或显式 COOKIE_SECURE=true。
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # 容器内访问宿主机模型服务（Ollama 等）
     volumes:
@@ -81,6 +85,10 @@ services:
     image: woodpecker-server:latest
     restart: unless-stopped
     command: ["--mode=worker"]
+    # P2-16：worker 模式不启动 HTTP 服务，不能继承镜像内 /healthz 的 HTTP HEALTHCHECK（否则永远 unhealthy）。
+    # 进程存活与重启由 restart: unless-stopped / Docker 运行时管理；任务执行健康由队列与心跳指标监控。
+    healthcheck:
+      disable: true
     env_file: .env
     environment:
       APP_ENV: production

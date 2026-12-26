@@ -36,9 +36,13 @@ func TestIngestTaskWorkerScopeIT(t *testing.T) {
 	assert.Equal(t, int64(1), n, "只清理 A 自己的运行中任务")
 	assert.Equal(t, []int64{docA.ID}, docIDs)
 
+	// P2-12：FailZombieTasks 已在单事务内同步终结 A 的文档，无需二次补偿。
+	gotDocA, err := r.GetDocumentByID(ctx, docA.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusFailed, gotDocA.Status, "A 的文档已在清扫事务内同步置失败")
 	docsFailed, err := r.FailProcessingDocs(ctx, docIDs)
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), docsFailed, "只影响 A 的文档")
+	assert.Zero(t, docsFailed, "幂等兜底不再重复命中已失败文档")
 
 	gotA, err := r.GetTaskByID(ctx, taskA.ID)
 	require.NoError(t, err)
@@ -85,7 +89,10 @@ func TestIngestTaskLegacyNullWorkerIT(t *testing.T) {
 
 	docsFailed, err := r.FailProcessingDocs(ctx, docIDs)
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), docsFailed)
+	assert.Zero(t, docsFailed, "文档已在 FailZombieTasks 同一事务内置失败（P2-12）")
+	gotDocRunning, err := r.GetDocumentByID(ctx, docRunning.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.DocStatusFailed, gotDocRunning.Status, "运行中僵尸文档已同事务置失败")
 
 	gotQueued, err := r.GetTaskByID(ctx, queued.ID)
 	require.NoError(t, err)
@@ -226,7 +233,7 @@ func TestIngestTaskCrossWorkerStaleIT(t *testing.T) {
 
 	docsFailed, err := r.FailProcessingDocs(ctx, docIDs)
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), docsFailed)
+	assert.Zero(t, docsFailed, "文档已在 FailZombieTasks 同一事务内置失败（P2-12）")
 
 	got, err := r.GetTaskByID(ctx, task.ID)
 	require.NoError(t, err)
@@ -377,16 +384,17 @@ func TestFailStaleTasksReclaimsStaleTaskIT(t *testing.T) {
 	assert.Equal(t, int64(1), n, "心跳超时的运行中任务必须被回收")
 	assert.Equal(t, []int64{doc.ID}, docIDs)
 
+	// P2-12：FailStaleTasks 已在单事务内同步终结文档，无需事后二次补偿。
 	docsFailed, err := r.FailProcessingDocs(ctx, docIDs)
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), docsFailed)
+	assert.Zero(t, docsFailed, "文档已在清扫事务内终结，兜底更新不应再命中")
 
 	got, err := r.GetTaskByID(ctx, task.ID)
 	require.NoError(t, err)
 	assert.Equal(t, model.TaskStatusFailed, got.Status)
 	gotDoc, err := r.GetDocumentByID(ctx, doc.ID)
 	require.NoError(t, err)
-	assert.Equal(t, model.DocStatusFailed, gotDoc.Status, "文档必须从处理中转为失败")
+	assert.Equal(t, model.DocStatusFailed, gotDoc.Status, "文档必须在清扫同一事务内转为失败")
 
 	running, err := r.HasRunningTask(ctx, doc.ID)
 	require.NoError(t, err)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"woodpecker/internal/model"
 )
@@ -293,25 +294,176 @@ func (r *ConversationRepo) LastMessages(ctx context.Context, conversationID int6
 		Order("id DESC").Limit(n).Find(&msgs).Error; err != nil {
 		return nil, err
 	}
-	// 反转成正序
+	reverseMessages(msgs)
+	return msgs, nil
+}
+
+// UserMessageBefore 目标消息（回答）之前最近的一条 user 消息（P1-2）：
+// 严格 `id < beforeID`，绝不因目标回答不在最近 N 条内而误取后续提问。
+func (r *ConversationRepo) UserMessageBefore(ctx context.Context, convID, beforeID int64) (*model.Message, error) {
+	var m model.Message
+	if err := r.dbx(ctx).
+		Where("conversation_id = ? AND role = ? AND id < ?", convID, model.MsgRoleUser, beforeID).
+		Order("id DESC").First(&m).Error; err != nil {
+		return nil, mapNotFound(err)
+	}
+	return &m, nil
+}
+
+// LastMessagesBefore beforeID 之前（严格 id < beforeID）的最近 n 条消息（正序返回，P1-2）。
+// 重生成/续写只使用目标回答之前的上下文，不把后续轮次混入提示词或查询改写。
+func (r *ConversationRepo) LastMessagesBefore(ctx context.Context, conversationID, beforeID int64, n int) ([]model.Message, error) {
+	var msgs []model.Message
+	if err := r.dbx(ctx).Where("conversation_id = ? AND id < ?", conversationID, beforeID).
+		Order("id DESC").Limit(n).Find(&msgs).Error; err != nil {
+		return nil, err
+	}
+	reverseMessages(msgs)
+	return msgs, nil
+}
+
+func reverseMessages(msgs []model.Message) {
 	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
-	return msgs, nil
+}
+
+// ClaimMessageForGeneration 统一的「生成/重生成/续写」消息级条件抢占（P2-9）：
+// 事务内行锁校验 `continuing` 互斥（复用 continuing_at 超时清理），成功后 gen_version+1、
+// 置 continuing=true 并刷新心跳时间；requireInterrupted=true（续写）时额外要求 interrupted=true。
+// 返回本次持有代际的 genVersion，供心跳、释放与落库做版本 fencing。
+func (r *ConversationRepo) ClaimMessageForGeneration(ctx context.Context, messageID int64, timeoutMinutes int, requireInterrupted bool) (version int64, claimed bool, err error) {
+	var newVer int64
+	err = r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		var m model.Message
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", messageID).Take(&m).Error; err != nil {
+			if isNoRows(err) {
+				return nil
+			}
+			return err
+		}
+		if m.Role != model.MsgRoleAssistant || (requireInterrupted && !m.Interrupted) {
+			return nil
+		}
+		if m.Continuing {
+			if timeoutMinutes <= 0 {
+				return nil
+			}
+			base := m.CreatedAt
+			if m.ContinuingAt != nil {
+				base = *m.ContinuingAt
+			}
+			if time.Since(base) < time.Duration(timeoutMinutes)*time.Minute {
+				return nil
+			}
+		}
+		now := time.Now()
+		newVer = m.GenVersion + 1
+		res := tx.Model(&model.Message{}).Where("id = ?", messageID).Updates(map[string]any{
+			"continuing": true, "continuing_at": now, "gen_version": newVer,
+		})
+		if res.Error != nil {
+			return res.Error
+		}
+		claimed = res.RowsAffected == 1
+		return nil
+	})
+	return newVer, claimed, err
+}
+
+// HeartbeatGeneration 按代际版本刷新生成占位心跳；旧版本请求不会续命新持有者（P2-9）。
+func (r *ConversationRepo) HeartbeatGeneration(ctx context.Context, messageID, genVersion int64) error {
+	return r.dbx(ctx).Model(&model.Message{}).
+		Where("id = ? AND gen_version = ? AND continuing = ?", messageID, genVersion, true).
+		Update("continuing_at", time.Now()).Error
+}
+
+// ReleaseGeneration 按代际版本释放占位（只释放自己持有的版本，不影响抢占者的新版本）。
+func (r *ConversationRepo) ReleaseGeneration(ctx context.Context, messageID, genVersion int64) error {
+	return r.dbx(ctx).Model(&model.Message{}).
+		Where("id = ? AND gen_version = ? AND continuing = ?", messageID, genVersion, true).
+		Updates(map[string]any{"continuing": false, "continuing_at": nil}).Error
+}
+
+// SaveGeneratedMessage 单事务保存生成结果（P2-10）：
+//   - m.ID > 0（重生成/续写）：锁行校验 gen_version 仍为本次持有版本（genVersion>0 时）后，
+//     同事务更新正文/状态/token 字段并清除占位、替换引用；clearFeedbacks=true（重生成）时同事务清理旧点踩（P3-4）；
+//   - m.ID == 0（新回答）：同事务插入 assistant 消息与引用。
+//
+// 若返回 applied=false（占位已被新版本抢占或消息已删除），调用方不得把本次结果视为已落库或发 done。
+func (r *ConversationRepo) SaveGeneratedMessage(ctx context.Context, m *model.Message, genVersion int64, cs []model.MessageCitation, clearFeedbacks bool) (bool, error) {
+	applied := false
+	err := r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		if m.ID > 0 {
+			var cur model.Message
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("id", "gen_version", "continuing").Where("id = ?", m.ID).Take(&cur).Error; err != nil {
+				if isNoRows(err) {
+					return nil
+				}
+				return err
+			}
+			if genVersion > 0 && (cur.GenVersion != genVersion || !cur.Continuing) {
+				return nil // 已被新代际抢占/超时复位：拒绝迟到写入覆盖新答案
+			}
+			cols := map[string]any{
+				"content":           m.Content,
+				"interrupted":       m.Interrupted,
+				"continuing":        false,
+				"continuing_at":     nil,
+				"prompt_tokens":     m.PromptTokens,
+				"completion_tokens": m.CompletionTokens,
+				"model_entry_id":    m.ModelEntryID,
+				"prompt_version":    m.PromptVersion,
+			}
+			if err := tx.Model(&model.Message{}).Where("id = ?", m.ID).Updates(cols).Error; err != nil {
+				return err
+			}
+			msgID := m.ID
+			if err := replaceCitationsTx(tx, msgID, cs); err != nil {
+				return err
+			}
+			if clearFeedbacks {
+				if err := tx.Where("message_id = ?", msgID).Delete(&model.Feedback{}).Error; err != nil {
+					return err
+				}
+			}
+			applied = true
+			return nil
+		}
+		if err := tx.Create(m).Error; err != nil {
+			return err
+		}
+		for i := range cs {
+			cs[i].MessageID = m.ID
+		}
+		if err := replaceCitationsTx(tx, m.ID, cs); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	})
+	return applied, err
 }
 
 // ---- citations ----
 
+// replaceCitationsTx 事务内替换引用（供 ReplaceCitations 与 SaveGeneratedMessage 共用同一事务）。
+func replaceCitationsTx(tx *gorm.DB, messageID int64, cs []model.MessageCitation) error {
+	if err := tx.Where("message_id = ?", messageID).Delete(&model.MessageCitation{}).Error; err != nil {
+		return err
+	}
+	if len(cs) == 0 {
+		return nil
+	}
+	return tx.CreateInBatches(cs, 100).Error
+}
+
 // ReplaceCitations 整体替换某消息的引用（事务：先删后插）。
 func (r *ConversationRepo) ReplaceCitations(ctx context.Context, messageID int64, cs []model.MessageCitation) error {
 	return r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("message_id = ?", messageID).Delete(&model.MessageCitation{}).Error; err != nil {
-			return err
-		}
-		if len(cs) == 0 {
-			return nil
-		}
-		return tx.CreateInBatches(cs, 100).Error
+		return replaceCitationsTx(tx, messageID, cs)
 	})
 }
 
@@ -336,6 +488,24 @@ func (r *ConversationRepo) DeleteFeedback(ctx context.Context, messageID, userID
 		return ErrNotFound
 	}
 	return nil
+}
+
+// ListFeedbacksByUser 批量查询某用户在多条消息上的点踩（P3-4：消除会话详情逐条查询的 N+1）。
+func (r *ConversationRepo) ListFeedbacksByUser(ctx context.Context, messageIDs []int64, userID int64) ([]FeedbackRow, error) {
+	rows := make([]FeedbackRow, 0)
+	if len(messageIDs) == 0 {
+		return rows, nil
+	}
+	var fs []model.Feedback
+	if err := r.dbx(ctx).Where("message_id IN ? AND user_id = ?", messageIDs, userID).Find(&fs).Error; err != nil {
+		return nil, err
+	}
+	for _, f := range fs {
+		rows = append(rows, FeedbackRow{
+			MessageID: f.MessageID, UserID: f.UserID, Reason: f.Reason, Comment: f.Comment, CreatedAt: f.CreatedAt,
+		})
+	}
+	return rows, nil
 }
 
 // GetFeedbackByUser 我的点踩（消息历史装配）。

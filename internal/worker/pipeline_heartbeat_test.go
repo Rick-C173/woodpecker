@@ -19,6 +19,7 @@ import (
 
 	"woodpecker/internal/llm"
 	"woodpecker/internal/model"
+	"woodpecker/internal/rag"
 	"woodpecker/internal/testutil"
 )
 
@@ -138,4 +139,11 @@ func waitHeartbeat(t *testing.T, docs *testutil.FakeDocRepo, taskID int64) time.
 	}
 	t.Fatalf("任务 %d 未在超时前写入心跳", taskID)
 	return time.Time{}
+}
+
+func TestGitRefNotFoundIsNonRetryable(t *testing.T) {
+	err := fmt.Errorf("%w: %w: 分支或标签 %q 不存在", rag.ErrRepoUnreachable, rag.ErrGitRefNotFound, "missing-branch")
+	assert.True(t, isNonRetryable(err), "分支/标签不存在属配置错误，不应空重试 3 次")
+	assert.Contains(t, classifyFail(err), "分支或标签")
+	assert.NotContains(t, classifyFail(err), "凭证无效")
 }

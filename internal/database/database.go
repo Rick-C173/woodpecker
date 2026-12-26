@@ -30,15 +30,18 @@ var (
 
 // legacyBaselineChecksums 是开发期曾经写入过 applied_migrations 的 schema.up.sql 校验和。
 // 2026-12-10 之前项目允许功能开发期把 patch 合并回基线，导致同一文件名的内容多次变化。
-// 这里只保留最近两代、且差异可以由 schema_0001_upgrade_20261210 幂等补齐的基线：
-//   - 5b92a1e（2026-12-04，合并 user_profile/admin_roles/... 等早期 patch）
-//   - 48b776d（2026-12-05，多向量维度版本；两个独立 patch 尚未合并）
+// 白名单内只保留结构已与当前基线一致（或可立即由幂等增量补齐）的历史版本：
+//   - 5b92a1e（2026-12-04，合并 user_profile/admin_roles/... 等早期 patch；结构差异由 schema_0001 补齐）
+//   - 48b776d（2026-12-05，多向量维度版本；结构差异由 schema_0001 补齐）
+//   - 0fdfa65（2026-12-21 提交 35c8a6c～d62da30 之间短暂存在约 6 分钟的基线；与当前冻结基线仅注释差异、
+//     表结构完全一致，无需结构补齐，但必须放行以免该窗口内启动过的库升级后报 ErrMigrationMismatch，P3-7）
 //
 // 更早的基线（a385bd8/720a93c/45e421e）缺少完整的增量链，不在兼容范围；
 // 未知校验和仍按 ErrMigrationMismatch 拒绝启动，防止误把结构不明的库放行。
 var legacyBaselineChecksums = map[string]string{
 	"51df58632a1a294f1d1bb8686db6e3d7617d8beef9d64aaa59f072991748d881": "5b92a1e",
 	"65e76991e13bee98b7147258fd1a72208b88dce36aa064156c0a7bf725312076": "48b776d",
+	"0fdfa65aa29c3c6ddb4322e7b7ffe5eeaca194e825fdbefb25a3d09f2674c026": "0fdfa65(35c8a6c)",
 }
 
 // Open 建立 GORM 连接；连接池参数来自配置（数据库设计 §6，默认 20/5/30min）。
@@ -197,8 +200,8 @@ func verifyApplied(ctx context.Context, tx *sql.Tx, name, sum string, opts Optio
 		return tx.Commit()
 	}
 	if recorded.String != sum {
-		// 仅对开发期允许合并基线的两代历史内容放行。这里只回填 checksum，
-		// 不重跑基线；结构差异由紧随其后的 schema_0001_upgrade_20261210 幂等补齐。
+		// 仅对白名单内的历史基线内容放行。这里只回填 checksum，不重跑基线；
+		// 结构差异（如有）由紧随其后的增量迁移（schema_0001 等）幂等补齐。
 		if legacy, ok := legacyBaselineChecksums[recorded.String]; ok && name == "schema.up.sql" {
 			slog.Warn("检测到开发期旧基线校验和，按兼容升级处理；结构差异由增量迁移补齐",
 				"file", name, "baseline", legacy, "recorded", shortChecksum(recorded.String))

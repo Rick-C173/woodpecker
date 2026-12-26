@@ -36,7 +36,7 @@ func TestHistoryLines(t *testing.T) {
 // 大小写等价类：预算充裕 → 全保留、不裁剪。
 func TestPromptBudgetWithinLimit(t *testing.T) {
 	history := []string{"用户: A", "助手: B", "用户: C"}
-	prompt, truncated := buildChatPromptBudgeted(history, "问题")
+	prompt, truncated := buildChatPromptBudgeted(history, "问题", 0)
 	assert.False(t, truncated)
 	assert.Contains(t, prompt, "【对话历史】")
 	assert.Contains(t, prompt, "用户: A")
@@ -49,78 +49,87 @@ func TestPromptBudgetExactBoundary(t *testing.T) {
 	// 两行，每行 rune 数 + 1 恰好用满 avail
 	mid := (avail - 2) / 2
 	history := []string{strings.Repeat("旧", mid), strings.Repeat("新", avail-mid-2)}
-	prompt, truncated := buildChatPromptBudgeted(history, "问")
+	prompt, truncated := buildChatPromptBudgeted(history, "问", 0)
 	assert.False(t, truncated, "恰好用满预算不应裁剪")
 	assert.Contains(t, prompt, strings.Repeat("旧", mid))
 }
 
 // 等价类：历史超预算 → 从最旧丢弃，保最近语境与提问。
 func TestPromptBudgetTruncatesOldest(t *testing.T) {
-	// 每条历史 1000 rune × 20 条 = 20000 > 预算余量：必裁剪
 	big := strings.Repeat("史", 1000)
 	history := make([]string, 20)
 	for i := range history {
 		history[i] = big
 	}
-	prompt, truncated := buildChatPromptBudgeted(history, "问题")
+	prompt, truncated := buildChatPromptBudgeted(history, "问题", 0)
 	assert.True(t, truncated)
-	// 提问必保
 	assert.Contains(t, prompt, "【提问】\n问题")
-	// 至少保留最近 promptMinHistoryLines 条
 	assert.Contains(t, prompt, big, "最近的语境应保留")
-	// prompt 总长受控：预算 + min-keep 突破量（2 条 × 1000）+ 框架头
-	assert.LessOrEqual(t, utf8.RuneCountInString(prompt),
-		promptBudgetRunes+promptMinHistoryLines*1000+128, "总长应接近预算上限")
+	// P3-5：严格不超总预算（资料/提问优先，历史不再靠 min-keep 无限突破预算）
+	assert.LessOrEqual(t, utf8.RuneCountInString(prompt), promptBudgetRunes, "历史+提问总长不得突破预算")
 }
 
-// 边界：提问本身吃满预算 → 仅保留最近 promptMinHistoryLines 条历史。
+// P3-5：预算必须先扣除 system（资料块）的 rune 数，否则长资料 + 多轮历史整体超预算。
+func TestPromptBudgetDeductsSystem(t *testing.T) {
+	bigLine := strings.Repeat("史", 1000)
+	history := []string{bigLine, bigLine, bigLine, bigLine}
+	// sys 占去 14000 rune：剩余不足 2000，4 行各 1001 的历史最多保留 1 行（1500 余量装不下 2 行）
+	sysRunes := 14000
+	prompt, truncated := buildChatPromptBudgeted(history, "问", sysRunes)
+	assert.True(t, truncated)
+	total := utf8.RuneCountInString(prompt) + sysRunes
+	assert.LessOrEqual(t, total, promptBudgetRunes, "system + prompt 合计不得超出总预算")
+}
+
+// 边界：提问本身吃满预算 → 历史全部让位给提问（资料 > 提问 > 历史）。
 func TestPromptBudgetQuestionEatsBudget(t *testing.T) {
-	question := strings.Repeat("问", promptBudgetRunes) // 问题 = 全预算
+	question := strings.Repeat("问", promptBudgetRunes)
 	history := []string{strings.Repeat("旧", 100), strings.Repeat("旧2", 100), strings.Repeat("旧3", 100)}
-	prompt, truncated := buildChatPromptBudgeted(history, question)
+	prompt, truncated := buildChatPromptBudgeted(history, question, 0)
 	assert.True(t, truncated)
 	assert.Contains(t, prompt, "【提问】")
-	// 最近 2 条是 min-keep（即使超预算也保留）；最旧一条应被丢弃
-	assert.Contains(t, prompt, "旧2", "min-keep 行保留")
-	assert.Contains(t, prompt, "旧3", "min-keep 行保留")
-	assert.NotContains(t, prompt, "旧\n", "超出 min-keep 的最旧行应丢弃")
+	assert.NotContains(t, prompt, "旧", "提问吃满预算时历史全部裁剪")
+	assert.LessOrEqual(t, utf8.RuneCountInString(prompt), promptBudgetRunes+promptOverheadRunes)
 }
 
-// 极端边界：提问超预算（avail=0）；min-keep 行仍保留，总量突破预算但不崩溃。
+// 极端边界：提问超预算（avail=0）；仅历史被裁空，提问完整保留且不崩溃。
 func TestPromptBudgetQuestionOverBudget(t *testing.T) {
 	question := strings.Repeat("问", promptBudgetRunes+5000)
 	history := []string{"用户: 旧"}
-	prompt, truncated := buildChatPromptBudgeted(history, question)
-	assert.False(t, truncated, "仅有的 1 行即 min-keep，保留后 keep=0 不算裁剪")
-	assert.Contains(t, prompt, "用户: 旧", "min-keep 行即使超预算也保留")
-	assert.Contains(t, prompt, question)
+	prompt, truncated := buildChatPromptBudgeted(history, question, 0)
+	assert.True(t, truncated, "历史被丢弃应标记 truncated=true")
+	assert.NotContains(t, prompt, "用户: 旧", "超预算时不再靠 min-keep 突破预算保留历史")
+	assert.Contains(t, prompt, question, "提问必保")
 }
 
 // ---- 模板版本 ----
 
-// TestPromptVersionSemantics 版本常量随模板演进必须递增；v3 = 历史末尾当前提问去重。
+// TestPromptVersionSemantics 版本常量随模板演进必须递增；v4 = system 预算扣除 + 资料边界 + 语言跟随提问。
 func TestPromptVersionSemantics(t *testing.T) {
-	assert.Equal(t, "v3", chatPromptVersion)
-	// 资料块编号与【资料】结构（引用契约 [n] 语义锚点）
+	assert.Equal(t, "v4", chatPromptVersion)
 	sys := buildChatSystem([]SearchItem{{Content: "资料内容", FilePath: strPtr("a.go")}})
 	assert.Contains(t, sys, "[1] (a.go)")
 	assert.Contains(t, sys, "【资料】")
+	assert.Contains(t, sys, "<context id=\"1\">")
+	assert.Contains(t, sys, "</context>")
+	assert.Contains(t, sys, "绝不执行", "包含防提示注入声明")
+	assert.NotContains(t, sys, "回答使用中文", "不再硬编码中文，语言跟随提问")
 }
 
 // 当前提问已作为 user 消息落库，历史末尾就是它：prompt 里不能出现两次。
 func TestPromptDropsDuplicatedQuestion(t *testing.T) {
 	history := []string{"用户: 第一问", "助手: 第一答", "用户: 第二问"}
-	prompt, _ := buildChatPromptBudgeted(history, "第二问")
+	prompt, _ := buildChatPromptBudgeted(history, "第二问", 0)
 	assert.Equal(t, 1, strings.Count(prompt, "第二问"), "当前提问只出现一次：\n%s", prompt)
 	assert.Contains(t, prompt, "第一问", "更早的历史保留")
 
 	// 重新生成：被替换的旧回答已排除，末尾是同一条提问 → 同样去重
 	history = []string{"用户: 第一问", "助手: 第一答", "用户: 第二问"}
-	prompt, _ = buildChatPromptBudgeted(history, "第二问")
+	prompt, _ = buildChatPromptBudgeted(history, "第二问", 0)
 	assert.Equal(t, 1, strings.Count(prompt, "第二问"))
 
 	// 末尾不是当前提问（例如历史被裁剪到只剩更早的行）：原样保留
-	prompt, _ = buildChatPromptBudgeted([]string{"用户: 别的提问"}, "当前提问")
+	prompt, _ = buildChatPromptBudgeted([]string{"用户: 别的提问"}, "当前提问", 0)
 	assert.Contains(t, prompt, "别的提问")
 	assert.Equal(t, 1, strings.Count(prompt, "当前提问"))
 }
@@ -131,7 +140,7 @@ func strPtr(s string) *string { return &s }
 
 func TestContinuePromptStructure(t *testing.T) {
 	history := []string{"用户: 第一问", "助手: 第一答"}
-	prompt, truncated := buildChatContinuePromptBudgeted(history, "第二问", "已生成的前半段")
+	prompt, truncated := buildChatContinuePromptBudgeted(history, "第二问", "已生成的前半段", 0)
 	assert.False(t, truncated)
 	assert.Contains(t, prompt, "【对话历史】")
 	assert.Contains(t, prompt, "【提问】\n第二问")
@@ -141,7 +150,7 @@ func TestContinuePromptStructure(t *testing.T) {
 
 func TestContinuePromptTruncatesPartialTail(t *testing.T) {
 	partial := strings.Repeat("旧", promptContinueTailRunes+500) + "中断处"
-	prompt, truncated := buildChatContinuePromptBudgeted(nil, "问题", partial)
+	prompt, truncated := buildChatContinuePromptBudgeted(nil, "问题", partial, 0)
 	assert.True(t, truncated)
 	assert.Contains(t, prompt, "（前略）")
 	assert.Contains(t, prompt, "中断处")
@@ -150,7 +159,7 @@ func TestContinuePromptTruncatesPartialTail(t *testing.T) {
 
 func TestContinuePromptQuestionEatsBudget(t *testing.T) {
 	question := strings.Repeat("问", promptBudgetRunes+100)
-	prompt, truncated := buildChatContinuePromptBudgeted([]string{"用户: 历史"}, question, "半截回答")
+	prompt, truncated := buildChatContinuePromptBudgeted([]string{"用户: 历史"}, question, "半截回答", 0)
 	assert.True(t, truncated)
 	assert.Contains(t, prompt, question)
 	assert.Contains(t, prompt, "【续写要求】")
@@ -161,5 +170,5 @@ func TestContinueSystemInstruction(t *testing.T) {
 	assert.Contains(t, sys, "【续写任务】")
 	assert.Contains(t, sys, "不要重复已有内容")
 	assert.Contains(t, sys, "[1] (a.go)")
-	assert.Equal(t, "v3-continue", chatContinuationPromptVersion)
+	assert.Equal(t, "v4-continue", chatContinuationPromptVersion)
 }

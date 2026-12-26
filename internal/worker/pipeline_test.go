@@ -171,6 +171,28 @@ func TestPipelineFullReplaceRemovesDisappearedFiles(t *testing.T) {
 	assert.NotContains(t, paths, "old.go")
 }
 
+// claimBarrierDocs 在原子领取完成后汇合两个并发执行者，防止先完成领取的一方在另一方
+// 尚未执行条件 UPDATE 前就已失败并把任务重置回 queued（那样另一方会再次领取成功）。
+// 只有配合测试中的前置 ClaimHook 汇合保证两方都会进入本方法时，该后置栅栏才不会死锁。
+type claimBarrierDocs struct {
+	*testutil.FakeDocRepo
+	mu      sync.Mutex
+	claimed int
+	allDone chan struct{}
+}
+
+func (d *claimBarrierDocs) ClaimQueuedTask(ctx context.Context, taskID int64, workerID string, startedAt time.Time) (bool, error) {
+	ok, err := d.FakeDocRepo.ClaimQueuedTask(ctx, taskID, workerID, startedAt)
+	d.mu.Lock()
+	d.claimed++
+	if d.claimed == 2 {
+		close(d.allDone)
+	}
+	d.mu.Unlock()
+	<-d.allDone
+	return ok, err
+}
+
 func TestPipelineClaimQueuedOnlyOneDuplicateDeliveryRuns(t *testing.T) {
 	e := newPipeEnv(t)
 	d := e.docs.SeedDoc(10, model.DocTypeURL, model.DocStatusPending)
@@ -179,16 +201,22 @@ func TestPipelineClaimQueuedOnlyOneDuplicateDeliveryRuns(t *testing.T) {
 	require.NoError(t, e.docs.SaveDocument(context.Background(), d))
 	task := e.docs.SeedTask(d.ID, model.TaskTypeFull)
 
-	// 两个执行者都已读到 queued，并在条件更新前汇合，确保不是靠先后顺序偶然跳过。
+	// 前置汇合保证两个执行者都已读到 queued 并进入 ClaimQueuedTask；
+	// 后置汇合保证只有领取成功者继续抓取前，双方的领取条件 UPDATE 都已完成。
 	arrived := make(chan struct{}, 2)
 	release := make(chan struct{})
 	e.docs.ClaimHook = func(int64) {
 		arrived <- struct{}{}
 		<-release
 	}
+	docs := &claimBarrierDocs{FakeDocRepo: e.docs, allDone: make(chan struct{})}
+	p := worker.NewPipeline(docs, &testutil.FakeSettingRepo{}, &testutil.FakeCipher{}, e.resolver, e.embed, e.queue)
+	p.SetUploadDir(e.upload)
+	p.SetFetchPolicy(loopbackPolicy(t))
+
 	results := make(chan error, 2)
 	for i := 0; i < 2; i++ {
-		go func() { results <- e.pipeline.Process(context.Background(), task.ID) }()
+		go func() { results <- p.Process(context.Background(), task.ID) }()
 	}
 	for i := 0; i < 2; i++ {
 		select {

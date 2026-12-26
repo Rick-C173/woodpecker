@@ -23,11 +23,19 @@ type ResolvedConfig struct {
 	PublicEgressOnly bool
 }
 
+// TokenUsage 上游模型返回的真实 token 用量（P3-5：统计优先使用真实 usage，缺失再回退估算）。
+type TokenUsage struct {
+	PromptTokens     int
+	CompletionTokens int
+}
+
 // ChatDelta 流式增量：正常内容用 Content，上游中断用 Err（消费方据此发 error 事件，
 // 不再把错误文案拼进回答正文——那会落库成"回答的一部分"，并被引用提取与统计当成内容）。
+// Usage 非空表示上游在本帧返回了累计/最终 token 用量。
 type ChatDelta struct {
 	Content string
 	Err     error
+	Usage   *TokenUsage
 }
 
 // ChatRequest 对话请求。

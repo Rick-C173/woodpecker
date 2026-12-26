@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -66,7 +67,7 @@ func (s *ChatService) AskWithModel(ctx context.Context, convID, userID int64, is
 	if err := s.store.SaveConversation(ctx, c); err != nil {
 		return nil, err
 	}
-	return s.askCore(ctx, c, userID, content, 0, cfg, nil), nil
+	return s.askCore(ctx, c, userID, content, 0, cfg, nil, 0), nil
 }
 
 // Regenerate 重新生成（FR-07 例外）：替换指定回答内容（保留原提问）。
@@ -75,6 +76,7 @@ func (s *ChatService) Regenerate(ctx context.Context, messageID, userID int64, i
 }
 
 // RegenerateWithModel 重新生成并可选指定模型；未指定时优先沿用原回答记录的模型。
+// 与 Continue 共用消息级互斥与代际版本（P2-9）：抢占不到说明已有生成/重生成/续写在跑。
 func (s *ChatService) RegenerateWithModel(ctx context.Context, messageID, userID int64, isAdmin bool, modelEntryID *int64) (<-chan ChatEvent, error) {
 	m, err := s.store.GetMessageByID(ctx, messageID)
 	if err != nil {
@@ -93,6 +95,7 @@ func (s *ChatService) RegenerateWithModel(ctx context.Context, messageID, userID
 	if c.UserID != userID {
 		return nil, NewServiceError(CodeNotFound, "会话不存在")
 	}
+	// P1-2：按 id < messageID 精确定位目标回答前的提问（而非最近 10 条里的最后一条 user 消息）。
 	question, err := s.questionBeforeMessage(ctx, m.ConversationID, messageID)
 	if err != nil {
 		return nil, err
@@ -105,11 +108,17 @@ func (s *ChatService) RegenerateWithModel(ctx context.Context, messageID, userID
 		}
 		cfg = &resolved
 	}
-	return s.askCore(ctx, c, userID, question, messageID, cfg, m.ModelEntryID), nil
+	genVersion, claimed, err := s.store.ClaimMessageForGeneration(ctx, messageID, s.continuingTimeoutMinutes, false)
+	if err != nil {
+		return nil, err
+	}
+	if !claimed {
+		return nil, NewServiceError(CodeValidation, "该回答正在生成或续写中，请稍后重试")
+	}
+	return s.askCore(ctx, c, userID, question, messageID, cfg, m.ModelEntryID, genVersion), nil
 }
 
 // Continue 继续生成（P2-A）：对 interrupted=true 的回答，从中断处续写并更新同一条消息。
-// 不做 SSE 字节级续传（服务端无 delta 日志）；只支持「基于已落库半截回答继续生成」。
 func (s *ChatService) Continue(ctx context.Context, messageID, userID int64, isAdmin bool) (<-chan ChatEvent, error) {
 	return s.ContinueWithModel(ctx, messageID, userID, isAdmin, nil)
 }
@@ -148,38 +157,91 @@ func (s *ChatService) ContinueWithModel(ctx context.Context, messageID, userID i
 		}
 		cfg = &resolved
 	}
-	claimed, err := s.store.ClaimMessageForContinuation(ctx, messageID, s.continuingTimeoutMinutes)
+	genVersion, claimed, err := s.store.ClaimMessageForGeneration(ctx, messageID, s.continuingTimeoutMinutes, true)
 	if err != nil {
 		return nil, err
 	}
 	if !claimed {
 		return nil, NewServiceError(CodeValidation, "该回答正在继续生成，请稍后重试")
 	}
-	return s.continueCore(ctx, c, userID, question, m, cfg, m.ModelEntryID), nil
+	// 抢占前读取的 m.Content 可能是旧快照（另一轮续写/重生成在抢占前刚提交并释放占位）；
+	// 占位已由本请求持有，重新读取当前正文作为续写基底，避免旧内容拼回覆盖新内容。
+	fresh, err := s.store.GetMessageByID(ctx, messageID)
+	if err != nil {
+		_ = s.store.ReleaseGeneration(context.WithoutCancel(ctx), messageID, genVersion)
+		return nil, err
+	}
+	return s.continueCore(ctx, c, userID, question, fresh, cfg, fresh.ModelEntryID, genVersion), nil
 }
 
-// questionBeforeMessage 取某条回答之前最近一条 user 消息作为原提问。
+// questionBeforeMessage 取目标回答 id 之前最近一条 user 消息作为原提问（P1-2）。
 func (s *ChatService) questionBeforeMessage(ctx context.Context, convID, messageID int64) (string, error) {
-	history, err := s.store.LastMessages(ctx, convID, chatHistoryTurns+2)
+	m, err := s.store.UserMessageBefore(ctx, convID, messageID)
 	if err != nil {
+		if errors.Is(err, repo.ErrNotFound) {
+			return "", NewServiceError(CodeValidation, "未找到原提问")
+		}
 		return "", err
 	}
-	for i := len(history) - 1; i >= 0; i-- {
-		if history[i].ID == messageID {
-			continue // 跳过回答本身
+	return m.Content, nil
+}
+
+// startGenerationLease 为已抢占的消息启动周期心跳（防止长生成超过占位超时被别人抢占），
+// 返回幂等的收尾函数：close 心跳 goroutine 并等待退出；finalized=false 时按版本释放占位（P2-9）。
+func (s *ChatService) startGenerationLease(parent context.Context, messageID, genVersion int64) (stop func(finalized bool)) {
+	stopCh := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		interval := 5 * time.Minute
+		if s.continuingTimeoutMinutes > 0 {
+			interval = time.Duration(s.continuingTimeoutMinutes) * time.Minute / 3
+			if interval < 30*time.Second {
+				interval = 30 * time.Second
+			}
 		}
-		if history[i].Role == model.MsgRoleUser {
-			return history[i].Content, nil
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				hctx, hcancel := context.WithTimeout(context.WithoutCancel(parent), persistTimeout)
+				_ = s.store.HeartbeatGeneration(hctx, messageID, genVersion)
+				hcancel()
+			case <-stopCh:
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	return func(finalized bool) {
+		once.Do(func() {
+			close(stopCh)
+			wg.Wait()
+		})
+		if !finalized {
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(parent), persistTimeout)
+			defer rcancel()
+			_ = s.store.ReleaseGeneration(rctx, messageID, genVersion)
 		}
 	}
-	return "", NewServiceError(CodeValidation, "未找到原提问")
+}
+
+// tokenCounts 优先使用上游真实 token usage；未提供时回退 rune 粗估（P3-5）。
+func tokenCounts(prompt, sys, completion string, usage *llm.TokenUsage) (promptTokens, completionTokens int) {
+	if usage != nil && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
+		return usage.PromptTokens, usage.CompletionTokens
+	}
+	return utf8.RuneCountInString(prompt) + utf8.RuneCountInString(sys), utf8.RuneCountInString(completion)
 }
 
 // continueCore 续写编排：检索 → 续写 prompt → 流式生成 → 合并落库（同一条消息）。
-// 任何失败/断连都保留已生成部分并保持 interrupted=true，可再次继续。
+// 任何失败/断连都保留原回答内容，保持 interrupted=true 并释放占位，可再次继续；
+// 首 token 前取消或空响应绝不写入占位文案（P2-8）。
 func (s *ChatService) continueCore(
 	ctx context.Context, c *model.Conversation, userID int64, question string, m *model.Message,
-	cfg *llm.ResolvedConfig, recordedModelID *int64,
+	cfg *llm.ResolvedConfig, recordedModelID *int64, genVersion int64,
 ) <-chan ChatEvent {
 	ch := make(chan ChatEvent, 16)
 	go func() {
@@ -193,43 +255,9 @@ func (s *ChatService) continueCore(
 			}
 		}
 
-		// 落库/释放使用独立的短超时 ctx，且必须在真正写库时创建：
-		// 不能在检索和流式生成之前创建，否则长回答结束后 5s 预算早已耗尽。
 		finalized := false
-		release := func() {
-			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
-			defer rcancel()
-			_ = s.store.ReleaseContinuation(rctx, m.ID)
-		}
-		defer func() {
-			if !finalized {
-				release()
-			}
-		}()
-		// 长回答可能超过占位超时：生成期间周期续心跳，避免被其他请求误抢占。
-		stopHeartbeat := make(chan struct{})
-		go func() {
-			interval := 5 * time.Minute
-			if s.continuingTimeoutMinutes > 0 {
-				interval = time.Duration(s.continuingTimeoutMinutes) * time.Minute / 3
-				if interval < 30*time.Second {
-					interval = 30 * time.Second
-				}
-			}
-			ticker := time.NewTicker(interval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					hctx, hcancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
-					_ = s.store.HeartbeatContinuation(hctx, m.ID)
-					hcancel()
-				case <-stopHeartbeat:
-					return
-				}
-			}
-		}()
-		defer close(stopHeartbeat)
+		stopLease := s.startGenerationLease(ctx, m.ID, genVersion)
+		defer func() { stopLease(finalized) }()
 
 		if cfg == nil {
 			resolved, rerr := s.resolveChatConfig(ctx, userID, nil, recordedModelID)
@@ -251,9 +279,10 @@ func (s *ChatService) continueCore(
 			hits = h
 		}
 
-		history, _ := s.store.LastMessages(ctx, c.ID, chatHistoryTurns+2)
+		// P1-2：续写上下文严格只取目标回答之前的消息，不把后续轮次混入提示词。
+		history, _ := s.store.LastMessagesBefore(ctx, c.ID, m.ID, chatHistoryTurns+2)
 		sys := buildChatContinueSystem(hits)
-		prompt, truncated := buildChatContinuePromptBudgeted(historyLines(history, m.ID), question, m.Content)
+		prompt, truncated := buildChatContinuePromptBudgeted(historyLines(history, m.ID), question, m.Content, utf8.RuneCountInString(sys))
 		if truncated {
 			slog.Warn("续写 prompt 超出预算，已裁剪历史/回答尾部", "conversation_id", c.ID,
 				"message_id", m.ID, "budget_runes", promptBudgetRunes, "prompt_version", chatContinuationPromptVersion)
@@ -265,62 +294,72 @@ func (s *ChatService) continueCore(
 			return
 		}
 		var sb strings.Builder
-		generated := false
 		var streamErr error
+		var usage *llm.TokenUsage
 		for delta := range stream {
 			if delta.Err != nil {
 				streamErr = delta.Err
 				break
 			}
-			sb.WriteString(delta.Content)
-			generated = true
-			if !emit(ChatEvent{Type: "delta", Content: delta.Content}) {
-				break // 客户端断开：保留半截续写，interrupted=true
+			if delta.Usage != nil {
+				usage = delta.Usage
 			}
-		}
-		if streamErr != nil {
-			slog.Warn("模型流中断（续写）", "conversation_id", c.ID, "err", streamErr)
-			if strings.TrimSpace(sb.String()) == "" {
-				// 一个字都没续出来：不改写原消息，释放 continuing 占位即可再次重试。
-				emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error()})
-				return
+			if delta.Content != "" {
+				sb.WriteString(delta.Content)
+				if !emit(ChatEvent{Type: "delta", Content: delta.Content}) {
+					break // 客户端断开：若已有续写文本则落库半截，否则保留原文不动
+				}
 			}
 		}
 
-		continuation := strings.TrimLeft(sb.String(), " \t\r\n")
-		if !generated && ctx.Err() == nil {
-			emit(ChatEvent{Type: "error", Code: "LLM_002", Message: "模型服务无有效响应"})
+		if strings.TrimSpace(sb.String()) == "" {
+			// 一个字都没续出来（含首 token 前停止/断连）：不改写原消息，释放占位即可再次重试（P2-8）。
+			slog.Warn("续写未产出内容，保留原消息不动", "conversation_id", c.ID, "message_id", m.ID, "interrupted_err", streamErr, "ctx_err", ctx.Err())
+			if ctx.Err() == nil {
+				if streamErr != nil {
+					emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error()})
+				} else {
+					emit(ChatEvent{Type: "error", Code: "LLM_002", Message: "模型服务无有效响应"})
+				}
+			}
 			return
 		}
+		if streamErr != nil {
+			slog.Warn("模型流中断（续写）", "conversation_id", c.ID, "err", streamErr)
+		}
+
+		continuation := strings.TrimLeft(sb.String(), " \t\r\n")
 		combined := m.Content + continuation
 		if strings.TrimSpace(continuation) == "" {
 			combined = m.Content
 		}
-		if strings.TrimSpace(combined) == "" {
-			combined = "（未生成内容）"
-		}
 		cites := citationsOf(combined, hits)
-		promptTokens := utf8.RuneCountInString(prompt) + utf8.RuneCountInString(sys)
-		completionTokens := utf8.RuneCountInString(combined)
+		promptTokens, completionTokens := tokenCounts(prompt, sys, combined, usage)
 		interrupted := ctx.Err() != nil || streamErr != nil || strings.TrimSpace(continuation) == ""
 
 		m.Content = combined
 		m.Interrupted = interrupted
 		m.Continuing = false
-		m.ContinuingAt = nil // 完整 SaveMessage 也必须清空心跳时间（D9）
+		m.ContinuingAt = nil
 		m.PromptTokens = &promptTokens
 		m.CompletionTokens = &completionTokens
 		m.ModelEntryID = modelEntryID(curCfg)
 		pv := chatContinuationPromptVersion
 		m.PromptVersion = &pv
 		persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
-		gerr := s.store.SaveMessage(persistCtx, m)
-		if gerr == nil {
-			gerr = s.store.ReplaceCitations(persistCtx, m.ID, citationModels(m.ID, cites))
-		}
+		applied, gerr := s.store.SaveGeneratedMessage(persistCtx, m, genVersion, citationModels(m.ID, cites), false)
 		cancelPersist()
 		if gerr != nil {
 			emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
+			return
+		}
+		if !applied {
+			// 代际已被更新的生成接管：迟到结果直接丢弃，不覆盖新内容也不发 done（P2-9）；
+			// 若客户端仍在线则补发终态 error，避免前端收到无终态 EOF 后一直停留在 streaming。
+			slog.Warn("续写落库被代际守卫拒绝（已有更新生成），丢弃本次迟到结果", "message_id", m.ID, "gen_version", genVersion)
+			if ctx.Err() == nil {
+				emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: "生成状态已变更，本次续写结果未保存，请刷新会话查看最新内容", MessageID: m.ID})
+			}
 			return
 		}
 		finalized = true
@@ -338,10 +377,10 @@ func (s *ChatService) continueCore(
 }
 
 // askCore 问答编排核心（SSE 事件流后台推进）。
-// replaceMsgID > 0 表示重新生成：更新该消息而非新建。
+// replaceMsgID > 0 表示重新生成：更新该消息（须携带本次抢占的 genVersion）而非新建。
 func (s *ChatService) askCore(
 	ctx context.Context, c *model.Conversation, userID int64, question string, replaceMsgID int64,
-	cfg *llm.ResolvedConfig, recordedModelID *int64,
+	cfg *llm.ResolvedConfig, recordedModelID *int64, genVersion int64,
 ) <-chan ChatEvent {
 	ch := make(chan ChatEvent, 16)
 	go func() {
@@ -355,6 +394,15 @@ func (s *ChatService) askCore(
 			}
 		}
 
+		// 重生成持有消息级占位：任何提前返回（模型解析失败、检索失败、首 token 前取消、迟到被拒）
+		// 都由 defer 释放占位且不触碰原消息正文/引用（P2-8、P2-9）。
+		finalized := false
+		var stopLease func(bool)
+		if replaceMsgID > 0 && genVersion > 0 {
+			stopLease = s.startGenerationLease(ctx, replaceMsgID, genVersion)
+			defer func() { stopLease(finalized) }()
+		}
+
 		// 对话模型：显式选择 > 原回答记录 > 全局默认（缺省 → MODEL_001）
 		if cfg == nil {
 			resolved, rerr := s.resolveChatConfig(ctx, userID, nil, recordedModelID)
@@ -366,13 +414,14 @@ func (s *ChatService) askCore(
 		}
 		curCfg := *cfg
 
-		// 多轮上下文（最近 N 条；重新生成时排除被替换的旧回答）：先取历史，检索与提示词组装共用。
-		history, _ := s.store.LastMessages(ctx, c.ID, chatHistoryTurns+2)
+		// 多轮上下文（P1-2）：重生成严格只取目标回答之前的最近 N 条，排除目标之后的全部对话。
+		var history []model.Message
+		if replaceMsgID > 0 {
+			history, _ = s.store.LastMessagesBefore(ctx, c.ID, replaceMsgID, chatHistoryTurns+2)
+		} else {
+			history, _ = s.store.LastMessages(ctx, c.ID, chatHistoryTurns+2)
+		}
 
-		// 检索 Top-5 引用（PRD R5）。基础设施失败（embedding 未配置/模型不可达/DB 错误）
-		// 显式报错终止本次回答（阶段一可观测性：不再静默无引用直答）。零命中（库内无相关内容）
-		// 直接给固定回答，不再调用模型（见下方 noRetrievalAnswer）。
-		// 带上最近几轮问答：追问先改写成独立问题再检索（改写器支持且已启用时生效）。
 		var hits []SearchItem
 		if s.search != nil {
 			var h []SearchItem
@@ -389,37 +438,34 @@ func (s *ChatService) askCore(
 			hits = h
 		}
 
-		// persist 落库并发送引用 / done 事件；落库失败时已发 error 事件，调用方直接结束。
-		// done 时才写库（API设计.md §4）；中断标记 interrupted。
-		// 客户端断开后入参 ctx 已被取消，若沿用同一个 ctx 落库，database/sql 会立即返回
-		// context canceled，「已生成部分保留 + interrupted=true」就永远不成立（P0-2）。
-		// 故落库走脱离取消信号的 persistCtx（保留 ctx 的 value/trace，仅去掉取消与超时）。
+		// persist 单事务落库「消息正文/状态 + 引用列表」（重生成同事务清理旧点踩反馈，P2-10/P3-4），
+		// 落库成功后（且代际仍由本请求持有）再发送引用与 done 事件。
+		// 客户端断开后沿用已取消的 ctx 写库会立即失败，故统一走 WithoutCancel 的 persistCtx（P0-2）。
 		persist := func(answer string, cites []CitationItem, promptTokens, completionTokens int, interrupted, notifyDone bool) int64 {
 			persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 			defer cancelPersist()
 			now := s.now()
-			pv := chatPromptVersion // prompt 模板版本溯源（messages.prompt_version，阶段二）
+			pv := chatPromptVersion
 			var savedMsgID int64
 			if replaceMsgID > 0 {
-				m, gerr := s.store.GetMessageByID(persistCtx, replaceMsgID)
+				m := &model.Message{
+					ID: replaceMsgID, Content: answer, Interrupted: interrupted,
+					PromptTokens: &promptTokens, CompletionTokens: &completionTokens,
+					ModelEntryID: modelEntryID(curCfg), PromptVersion: &pv,
+				}
+				applied, gerr := s.store.SaveGeneratedMessage(persistCtx, m, genVersion, citationModels(replaceMsgID, cites), true)
 				if gerr != nil {
 					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
 					return 0
 				}
-				m.Content = answer
-				m.Interrupted = interrupted
-				m.PromptTokens = &promptTokens
-				m.CompletionTokens = &completionTokens
-				m.ModelEntryID = modelEntryID(curCfg)
-				m.PromptVersion = &pv
-				if gerr := s.store.SaveMessage(persistCtx, m); gerr != nil {
-					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
+				if !applied {
+					slog.Warn("重生成落库被代际守卫拒绝（已有更新生成），保留新内容", "message_id", replaceMsgID, "gen_version", genVersion)
+					if ctx.Err() == nil {
+						emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: "生成状态已变更，本次生成结果未保存，请刷新会话查看最新内容", MessageID: replaceMsgID})
+					}
 					return 0
 				}
-				if gerr := s.store.ReplaceCitations(persistCtx, replaceMsgID, citationModels(replaceMsgID, cites)); gerr != nil {
-					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
-					return 0
-				}
+				finalized = true
 				savedMsgID = replaceMsgID
 			} else {
 				m := &model.Message{
@@ -427,11 +473,7 @@ func (s *ChatService) askCore(
 					Interrupted: interrupted, PromptTokens: &promptTokens, CompletionTokens: &completionTokens,
 					ModelEntryID: modelEntryID(curCfg), PromptVersion: &pv, CreatedAt: now,
 				}
-				if gerr := s.store.CreateMessage(persistCtx, m); gerr != nil {
-					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
-					return 0
-				}
-				if gerr := s.store.ReplaceCitations(persistCtx, m.ID, citationModels(m.ID, cites)); gerr != nil {
+				if _, gerr := s.store.SaveGeneratedMessage(persistCtx, m, 0, citationModels(0, cites), false); gerr != nil {
 					emit(ChatEvent{Type: "error", Code: "INTERNAL", Message: gerr.Error()})
 					return 0
 				}
@@ -446,29 +488,25 @@ func (s *ChatService) askCore(
 			return savedMsgID
 		}
 
-		// 检索零命中：知识库里没有可作依据的内容，直接给固定回答——省一次模型调用，
-		// 也不会被提示词质量左右。阈值按模型校准（params.min_similarity / min_relevance）后
-		// 这个状态才真正会出现。
+		// 检索零命中：知识库里没有可作依据的内容，直接给固定回答，不调用模型。
 		if s.search != nil && len(hits) == 0 {
 			emit(ChatEvent{Type: "delta", Content: noRetrievalAnswer})
-			persist(noRetrievalAnswer, nil, 0, utf8.RuneCountInString(noRetrievalAnswer), ctx.Err() != nil, true)
+			persist(noRetrievalAnswer, nil, 0, utf8.RuneCountInString(noRetrievalAnswer), ctx.Err() != nil, ctx.Err() == nil)
 			return
 		}
 
-		// 提示词组装：资料与提问必保，token 超预算时从最旧丢弃历史行（prompt.go buildChatPromptBudgeted）。
+		// 提示词组装：资料与提问必保，预算先扣 system 长度，超预算时从最旧丢弃历史行（prompt.go）。
 		sys := buildChatSystem(hits)
-		prompt, truncated := buildChatPromptBudgeted(historyLines(history, replaceMsgID), question)
+		prompt, truncated := buildChatPromptBudgeted(historyLines(history, replaceMsgID), question, utf8.RuneCountInString(sys))
 		if truncated {
 			slog.Warn("prompt 超出预算，已从最旧丢弃历史", "conversation_id", c.ID,
 				"budget_runes", promptBudgetRunes, "prompt_version", chatPromptVersion)
 		}
 
 		// 生成回答（引用编号越界时重试一次，FR-07 输出校验）
-		var answer string
 		for attempt := 0; attempt < chatMaxAttempts; attempt++ {
 			if attempt > 0 {
-				// 重新生成：先让前端清空已展示的上一版增量。前端是纯追加，
-				// 不清空时用户看到两份答案拼接，结束时再闪成最终版。
+				// 重新生成：先让前端清空已展示的上一版增量（Web 与 MCP 均处理 reset）。
 				if !emit(ChatEvent{Type: "reset"}) {
 					return
 				}
@@ -479,56 +517,58 @@ func (s *ChatService) askCore(
 				return
 			}
 			var sb strings.Builder
-			generated := false
 			var streamErr error
+			var usage *llm.TokenUsage
 			for delta := range stream {
 				if delta.Err != nil {
 					streamErr = delta.Err // 上游中断：已生成的照常保留，另发 error 事件
 					break
 				}
-				sb.WriteString(delta.Content)
-				generated = true
-				if !emit(ChatEvent{Type: "delta", Content: delta.Content}) {
-					break // 客户端断开：中断生成，走下方落库（保留已生成部分）
+				if delta.Usage != nil {
+					usage = delta.Usage
+				}
+				if delta.Content != "" {
+					sb.WriteString(delta.Content)
+					if !emit(ChatEvent{Type: "delta", Content: delta.Content}) {
+						break // 客户端断开：中断生成，下方按是否已有非空文本决定落库或放弃
+					}
 				}
 			}
+
+			partial := strings.TrimSpace(sb.String())
+			// P2-8：首 token 前取消/断连（ctx 已取消且未产出任何非空文本）时绝不落库：
+			// 不新建「（未生成内容）」空消息；重生成场景原好答案、旧引用保持原样不动。
+			if ctx.Err() != nil && partial == "" {
+				slog.Info("首 token 前取消生成，保留原状态不落占位文案", "conversation_id", c.ID, "replace_msg_id", replaceMsgID)
+				return
+			}
 			if streamErr != nil {
-				// 与「停止生成」一致：已产出的非空部分必须落库并标记 interrupted。
-				// error 帧携带 message_id，前端据此转 interrupted 并刷新权威历史；
-				// 空文本不保存，重新生成时也就不会覆盖上一版可用回答（Q5=A）。
-				partial := strings.TrimSpace(sb.String())
+				// 非空部分保留并标记 interrupted=true；空文本（非取消的上游秒断）不落占位（D4 / Q5=A）。
 				slog.Warn("模型流中断", "conversation_id", c.ID, "generated_runes", utf8.RuneCountInString(partial), "err", streamErr)
 				var savedID int64
 				if partial != "" {
-					promptTokens := utf8.RuneCountInString(prompt) + utf8.RuneCountInString(sys)
-					savedID = persist(partial, citationsOf(partial, hits), promptTokens,
-						utf8.RuneCountInString(partial), true, false)
+					pt, ct := tokenCounts(prompt, sys, partial, usage)
+					savedID = persist(partial, citationsOf(partial, hits), pt, ct, true, false)
 				}
 				if savedID > 0 || partial == "" {
 					emit(ChatEvent{Type: "error", Code: "LLM_001", Message: streamErr.Error(), MessageID: savedID})
 				}
 				return
 			}
-			if !generated && ctx.Err() == nil {
+			if partial == "" {
+				// 模型返回空内容/纯空白：按无有效响应处理，不写入占位文案污染历史。
 				emit(ChatEvent{Type: "error", Code: "LLM_002", Message: "模型服务无有效响应"})
 				return
 			}
-			answer = strings.TrimSpace(sb.String())
-			if answer == "" {
-				answer = "（未生成内容）"
+			answer := partial
+			if ctx.Err() == nil && attempt < chatMaxAttempts-1 && hasOutOfBoundsCitation(answer, len(hits)) {
+				// 回答引用了超出资料范围的编号 → 发 reset 后重新生成一次
+				continue
 			}
-			if ctx.Err() != nil || attempt == chatMaxAttempts-1 || !hasOutOfBoundsCitation(answer, len(hits)) {
-				break
-			}
-			// 回答引用了超出资料范围的编号 → 重新生成一次
+			pt, ct := tokenCounts(prompt, sys, answer, usage)
+			persist(answer, citationsOf(answer, hits), pt, ct, ctx.Err() != nil, ctx.Err() == nil)
+			return
 		}
-
-		// 引用事件：只发回答里真正标注过的 [n]（审计 P1-16）。
-		// 回答未引用任何命中（含「未找到足够依据」自述）→ cites 为空 → 不发明细帧；
-		// 落库与 SSE 使用同一份 cites，避免「库里 5 条、前端 1 条」的不一致。
-		persist(answer, citationsOf(answer, hits),
-			utf8.RuneCountInString(prompt)+utf8.RuneCountInString(sys), utf8.RuneCountInString(answer),
-			ctx.Err() != nil, true)
 	}()
 	return ch
 }

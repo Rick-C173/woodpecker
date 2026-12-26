@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"unicode/utf8"
 
 	"woodpecker/internal/llm"
@@ -255,15 +254,10 @@ func (p *Pipeline) embedAndStore(ctx context.Context, taskID int64, d *model.Doc
 }
 
 // markStage 带 fencing 的阶段推进（审查 #5）。
-// 任务已被回收时中止处理；其它数据库错误只记日志、不中断，与既有行为一致。
+// 返回错误交调用方分流：ErrTaskFenced 中止本次处理；其它临时 DB 错误必须向上返回走重投，
+// 不得吞错继续跑（否则任务已 running 而文档仍 pending，僵尸回收后会漏收，P2-12）。
 func (p *Pipeline) markStage(ctx context.Context, t *model.IngestTask, d *model.Document, stage int16) error {
-	if err := p.setStage(ctx, t.ID, d, stage); err != nil {
-		if errors.Is(err, ErrTaskFenced) {
-			return p.abandonFenced(t, d)
-		}
-		slog.Error("更新文档阶段失败", "doc", d.ID, "stage", stage, "err", err)
-	}
-	return nil
+	return p.setStage(ctx, t.ID, d, stage)
 }
 
 // setStage 更新处理阶段（事务内校验任务仍 running）。

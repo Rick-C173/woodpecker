@@ -94,10 +94,14 @@ func Register(srv *mcp.Server, resolve ClientResolver) {
 			return nil, nil, err
 		}
 		res, err := c.Ask(ctx, in.KBID, in.Question)
-		if err != nil {
+		if err != nil && (res == nil || res.Answer == "" || !res.Partial) {
 			return nil, nil, err
 		}
 		var b strings.Builder
+		if res.Partial {
+			// P3-6：超时/中断时把已生成部分答案返回给调用方并明确标注不完整，不静默冒充完整答案。
+			b.WriteString("[提示] 本次回答未完整结束（超时或连接中断，partial=true），以下仅为已生成的部分答案：\n\n")
+		}
 		b.WriteString(res.Answer)
 		if len(res.Citations) > 0 {
 			b.WriteString("\n\n引用：")

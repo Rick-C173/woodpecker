@@ -20,7 +20,7 @@ while [[ $# -gt 0 ]]; do
     --repo)       REPO_DIR="$2"; shift 2 ;;
     --install-dir) INSTALL_DIR="$2"; shift 2 ;;
     --data-dir)   DATA_DIR="$2"; shift 2 ;;
-    *) echo "未知参数: $1"; exit 2 ，
+    *) echo "未知参数: $1"; exit 2 ;;
   esac
 done
 
@@ -50,13 +50,17 @@ BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 LDFLAGS="-s -w -X woodpecker/internal/handler.BuildVersion=$VERSION -X woodpecker/internal/handler.BuildCommit=$COMMIT -X woodpecker/internal/handler.BuildTime=$BUILD_TIME"
 (cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o "$BIN_SRC" ./cmd/server)
 [[ -x "$BIN_SRC" ]] || die "构建失败：未生成 $BIN_SRC"
-say "构建完成：$BIN_SRC"
+# 应急密码重置工具 adminctl 同步安装到安装目录（P2-18：裸机部署不再缺应急工具）
+(cd "$REPO_DIR" && CGO_ENABLED=0 go build -trimpath -o "$REPO_DIR/bin/adminctl" ./cmd/adminctl)
+say "构建完成：$BIN_SRC / bin/adminctl"
 
 # ---- 系统用户与目录 ----
 id -u "$APP_USER" &>/dev/null || useradd --system --home "$INSTALL_DIR" --shell /usr/sbin/nologin "$APP_USER"
 mkdir -p "$INSTALL_DIR" "$DATA_DIR/uploads"
 cp "$BIN_SRC" "$INSTALL_DIR/woodpecker"
 chmod 750 "$INSTALL_DIR/woodpecker"
+cp "$REPO_DIR/bin/adminctl" "$INSTALL_DIR/adminctl"
+chmod 750 "$INSTALL_DIR/adminctl"
 
 # ---- .env 就绪检查（godotenv 从工作目录读取）----
 if [[ ! -f "$INSTALL_DIR/.env" ]]; then
@@ -66,6 +70,11 @@ if [[ ! -f "$INSTALL_DIR/.env" ]]; then
     cp "$REPO_DIR/deploy/.env.production.example" "$INSTALL_DIR/.env"
     warn "已放置模板 $INSTALL_DIR/.env —— 必须编辑替换全部 CHANGE_ME（JWT_SECRET/ENCRYPTION_KEY/数据库），"
     warn "否则 APP_ENV=production 下启动会被配置校验拒绝。编辑后重新运行本脚本或 systemctl restart woodpecker。"
+  fi
+  # 同机 Nginx 反代（scripts/deploy/nginx 模板）默认在 127.0.0.1：默认写入 TRUSTED_PROXIES 使
+  # 真实客户端 IP 与 X-Forwarded-Proto（HTTPS 下 OIDC Cookie Secure）生效（P2-3）。
+  if [[ -f "$INSTALL_DIR/.env" ]] && ! grep -qE '^TRUSTED_PROXIES=' "$INSTALL_DIR/.env"; then
+    echo "TRUSTED_PROXIES=127.0.0.1" >> "$INSTALL_DIR/.env"
   fi
 fi
 chown -R "$APP_USER:$APP_USER" "$INSTALL_DIR" "$DATA_DIR"

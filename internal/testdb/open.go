@@ -22,8 +22,8 @@ import (
 //go:embed schema_sqlite.sql
 var sqliteSchema string
 
-// Open 创建包级测试库：TEST_DSN 为空走临时 SQLite（默认）；
-// 非空走 PostgreSQL（保留手工对拍能力，CI 不再注入）。
+// Open 创建包级测试库：TEST_DSN 为空走临时 SQLite（本地默认）；
+// 非空走 PostgreSQL（CI postgres job 注入 TEST_DSN 跑真库集成测试，亦支持本地手工对拍）。
 // 返回的 cleanup 必须在 m.Run 之后调用（TestMain 不能依赖 defer）。
 func Open() (*gorm.DB, func(), error) {
 	if dsn := os.Getenv("TEST_DSN"); dsn != "" {

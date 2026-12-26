@@ -5,13 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	"woodpecker/internal/httpx"
 	"woodpecker/internal/middleware"
+	"woodpecker/internal/netguard"
 	"woodpecker/internal/oidc"
 	"woodpecker/internal/service"
 )
@@ -34,10 +37,62 @@ func randomToken64() string {
 // OIDCHandler 企业单点登录：公开登录流 + 管理端配置。
 type OIDCHandler struct {
 	svc *service.OIDCService
+	// cookieSecure 强制 Secure（COOKIE_SECURE=true）；trustedProxies 为采信 X-Forwarded-Proto 的对端网段。
+	cookieSecure   bool
+	trustedProxies []*net.IPNet
 }
 
 func NewOIDCHandler(svc *service.OIDCService) *OIDCHandler {
 	return &OIDCHandler{svc: svc}
+}
+
+// configureCookiePolicy 由 NewRouter 注入 Cookie 安全策略（与 SetTrustedProxies 同源配置）。
+func (h *OIDCHandler) configureCookiePolicy(forceSecure bool, trustedProxiesRaw string) {
+	h.cookieSecure = forceSecure
+	nets, err := netguard.ParseCIDRList(trustedProxiesRaw)
+	if err != nil {
+		nets = nil // config.Validate 已拦截非法网段；兜底不信任任何代理
+	}
+	h.trustedProxies = nets
+}
+
+// secureCookie HTTPS 部署下启用 Secure：直连 TLS、显式 COOKIE_SECURE=true，
+// 或对端属于受信代理且其 X-Forwarded-Proto=https 时启用（P2-3）。
+func (h *OIDCHandler) secureCookie(c *gin.Context) bool {
+	if h.cookieSecure || c.Request.TLS != nil {
+		return true
+	}
+	if len(h.trustedProxies) == 0 {
+		return false
+	}
+	xfProto := strings.TrimSpace(strings.Split(c.GetHeader("X-Forwarded-Proto"), ",")[0])
+	if !strings.EqualFold(xfProto, "https") {
+		return false
+	}
+	ip := net.ParseIP(c.RemoteIP())
+	if ip == nil {
+		return false
+	}
+	for _, n := range h.trustedProxies {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// writeFlowCookie 写入或清除 oidc_flow Cookie，显式设置 SameSite=Lax（OAuth 顶层 GET 跳转可携带，
+// 跨站 POST 不携带）与 HttpOnly，并按部署协议设置 Secure。
+func (h *OIDCHandler) writeFlowCookie(c *gin.Context, value string, maxAge int) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     oidcFlowCookie,
+		Value:    value,
+		Path:     "/api/v1/auth/oidc",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   h.secureCookie(c),
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 // Status GET /api/v1/auth/oidc/status（公开）。
@@ -79,13 +134,9 @@ func (h *OIDCHandler) Login(c *gin.Context) {
 		return
 	}
 	raw, _ := json.Marshal(oidcFlowState{State: state, Nonce: nonce, Verifier: verifier})
-	c.SetCookie(oidcFlowCookie, base64.RawURLEncoding.EncodeToString(raw),
-		600, "/api/v1/auth/oidc", "", secureCookie(c), true)
+	h.writeFlowCookie(c, base64.RawURLEncoding.EncodeToString(raw), 600)
 	c.Redirect(http.StatusFound, authURL)
 }
-
-// secureCookie HTTPS 部署下启用 Secure（本地 http 联调不启用）。
-func secureCookie(c *gin.Context) bool { return c.Request.TLS != nil || c.Request.Host == "" }
 
 // Callback GET /api/v1/auth/oidc/callback（公开）。
 //
@@ -125,7 +176,7 @@ func (h *OIDCHandler) Callback(c *gin.Context) {
 		return
 	}
 	// 清理流程 cookie
-	c.SetCookie(oidcFlowCookie, "", -1, "/api/v1/auth/oidc", "", secureCookie(c), true)
+	h.writeFlowCookie(c, "", -1)
 	c.Redirect(http.StatusFound, frontend+"/?oidc="+url.QueryEscape(oneTime))
 }
 

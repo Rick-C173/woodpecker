@@ -68,11 +68,17 @@ func (s *DocumentService) CreateGit(ctx context.Context, actorID, kbID int64, re
 		!strings.HasPrefix(repoURL, "git@") && !strings.HasPrefix(repoURL, "ssh://") {
 		return nil, NewServiceError(CodeValidation, "repo_url 必须是 http(s)、ssh:// 或 git@ 形式")
 	}
+	// 凭据必须走加密 credential 字段：拒绝 URL userinfo 携带明文 token/密码（P1-1）。
+	// ssh:// 允许无密码用户名（如 ssh://git@host/repo.git），不允许内嵌密码。
+	if err := rag.ValidateGitURLUserInfo(repoURL); err != nil {
+		return nil, NewServiceError(CodeValidation, "repo_url 不能包含用户名或密码（ssh:// 仅允许无密码用户名）；请通过 credential 字段传入令牌或私钥")
+	}
 	if err := s.checkFetchTarget(ctx, rag.GitHost(repoURL)); err != nil {
 		return nil, err
 	}
-	if gitRef != "" && len(gitRef) > 200 {
-		return nil, NewServiceError(CodeValidation, "git_ref 不超过 200 字符")
+	gitRef = strings.TrimSpace(gitRef)
+	if err := rag.ValidateGitRef(gitRef); err != nil {
+		return nil, NewServiceError(CodeValidation, err.Error())
 	}
 	if len(ignoreRules) > 50 {
 		return nil, NewServiceError(CodeValidation, "ignore_rules 不超过 50 条")
@@ -85,7 +91,7 @@ func (s *DocumentService) CreateGit(ctx context.Context, actorID, kbID int64, re
 		return nil, err
 	}
 	d := &model.Document{
-		KBID: kbID, Type: model.DocTypeGit, Name: repoURL,
+		KBID: kbID, Type: model.DocTypeGit, Name: rag.GitRepoName(repoURL),
 		RepoURL: &repoURL, IgnoreRules: model.StringArray(ignoreRules), CreatedBy: actorID,
 	}
 	if gitRef != "" {

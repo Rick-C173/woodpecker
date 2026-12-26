@@ -92,7 +92,7 @@ func TestRepoErrorPropagation(t *testing.T) {
 		env := testutil.NewTestEnv(t, nil)
 		u := env.SeedUser(t, "alice", "password8", false)
 		env.Users.ErrOnUpdatePassword = boom
-		_, err := env.AuthSvc.ChangePassword(context.Background(), u.ID, "password8", "newpass99")
+		_, err := env.AuthSvc.ChangePassword(context.Background(), u.ID, "password8", "newpass99", "")
 		require.Error(t, err)
 	})
 

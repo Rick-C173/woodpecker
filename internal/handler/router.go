@@ -116,6 +116,9 @@ func NewRouter(d Deps) *gin.Engine {
 	if err := r.SetTrustedProxies(trustedProxyList(cfg.TrustedProxies)); err != nil {
 		panic(fmt.Errorf("TRUSTED_PROXIES 无效: %w", err)) // config.Validate 已在启动期拦截
 	}
+	if d.OIDC != nil {
+		d.OIDC.configureCookiePolicy(cfg.CookieSecure, cfg.TrustedProxies)
+	}
 	r.Use(
 		middleware.RequestID(),
 		middleware.Logger(),

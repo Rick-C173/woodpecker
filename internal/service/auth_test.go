@@ -145,7 +145,7 @@ func TestChangePasswordInvalidatesOldToken(t *testing.T) {
 	require.NoError(t, err)
 	oldVersion := env.Users.Snapshot("alice").TokenVersion
 
-	newRes, err := env.AuthSvc.ChangePassword(context.Background(), res.UserID, "password8", "newpass99")
+	newRes, err := env.AuthSvc.ChangePassword(context.Background(), res.UserID, "password8", "newpass99", "127.0.0.1")
 	require.NoError(t, err)
 	assert.False(t, newRes.MustChangePassword)
 	assert.Equal(t, oldVersion+1, env.Users.Snapshot("alice").TokenVersion)
@@ -156,9 +156,9 @@ func TestChangePasswordInvalidatesOldToken(t *testing.T) {
 	assert.NotEqual(t, env.Users.Snapshot("alice").TokenVersion, oldClaims.TokenVersion)
 
 	// 原密码错误 / 新密码过短
-	_, err = env.AuthSvc.ChangePassword(context.Background(), res.UserID, "bad-old", "newpass99")
+	_, err = env.AuthSvc.ChangePassword(context.Background(), res.UserID, "bad-old", "newpass99", "127.0.0.1")
 	assert.Equal(t, service.CodeAuthInvalid, svcErr(t, err).Code)
-	_, err = env.AuthSvc.ChangePassword(context.Background(), res.UserID, "newpass99", "short")
+	_, err = env.AuthSvc.ChangePassword(context.Background(), res.UserID, "newpass99", "short", "127.0.0.1")
 	assert.Equal(t, service.CodePasswordWeak, svcErr(t, err).Code)
 
 	// 审计：user.change_password

@@ -271,6 +271,144 @@ func (f *fakeChatStore) GetFeedbackByUser(_ context.Context, messageID, userID i
 	return &repo.FeedbackRow{Reason: fb.Reason, Comment: fb.Comment}, nil
 }
 
+func (f *fakeChatStore) ListFeedbacksByUser(_ context.Context, messageIDs []int64, userID int64) ([]repo.FeedbackRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]repo.FeedbackRow, 0, len(messageIDs))
+	for _, id := range messageIDs {
+		if fb, ok := f.feedbacks[fmt.Sprintf("%d:%d", id, userID)]; ok {
+			out = append(out, repo.FeedbackRow{MessageID: id, UserID: userID, Reason: fb.Reason, Comment: fb.Comment})
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeChatStore) UserMessageBefore(_ context.Context, convID, beforeID int64) (*model.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var best *model.Message
+	for _, m := range f.msgs {
+		if m.ConversationID == convID && m.Role == model.MsgRoleUser && m.ID < beforeID {
+			if best == nil || m.ID > best.ID {
+				best = m
+			}
+		}
+	}
+	if best == nil {
+		return nil, repo.ErrNotFound
+	}
+	cp := *best
+	return &cp, nil
+}
+
+func (f *fakeChatStore) LastMessagesBefore(_ context.Context, conversationID, beforeID int64, n int) ([]model.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	list := make([]model.Message, 0)
+	for _, m := range f.msgs {
+		if m.ConversationID == conversationID && m.ID < beforeID {
+			list = append(list, *m)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	if n > 0 && len(list) > n {
+		list = list[len(list)-n:]
+	}
+	return list, nil
+}
+
+func (f *fakeChatStore) ClaimMessageForGeneration(_ context.Context, messageID int64, timeoutMinutes int, requireInterrupted bool) (int64, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	m, ok := f.msgs[messageID]
+	if !ok || m.Role != model.MsgRoleAssistant || (requireInterrupted && !m.Interrupted) {
+		return 0, false, nil
+	}
+	if m.Continuing {
+		if timeoutMinutes <= 0 {
+			return 0, false, nil
+		}
+		base := m.CreatedAt
+		if m.ContinuingAt != nil {
+			base = *m.ContinuingAt
+		}
+		if time.Since(base) < time.Duration(timeoutMinutes)*time.Minute {
+			return 0, false, nil
+		}
+	}
+	m.GenVersion++
+	m.Continuing = true
+	now := time.Now()
+	m.ContinuingAt = &now
+	return m.GenVersion, true, nil
+}
+
+func (f *fakeChatStore) HeartbeatGeneration(_ context.Context, messageID, genVersion int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.msgs[messageID]; ok && m.Continuing && m.GenVersion == genVersion {
+		now := time.Now()
+		m.ContinuingAt = &now
+	}
+	return nil
+}
+
+func (f *fakeChatStore) ReleaseGeneration(_ context.Context, messageID, genVersion int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m, ok := f.msgs[messageID]; ok && m.Continuing && m.GenVersion == genVersion {
+		m.Continuing = false
+		m.ContinuingAt = nil
+	}
+	return nil
+}
+
+func (f *fakeChatStore) SaveGeneratedMessage(ctx context.Context, m *model.Message, genVersion int64, cs []model.MessageCitation, clearFeedbacks bool) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if m.ID > 0 {
+		cur, ok := f.msgs[m.ID]
+		if !ok {
+			return false, nil
+		}
+		if genVersion > 0 && (cur.GenVersion != genVersion || !cur.Continuing) {
+			return false, nil
+		}
+		cp := *cur
+		cp.Content = m.Content
+		cp.Interrupted = m.Interrupted
+		cp.Continuing = false
+		cp.ContinuingAt = nil
+		cp.PromptTokens = m.PromptTokens
+		cp.CompletionTokens = m.CompletionTokens
+		cp.ModelEntryID = m.ModelEntryID
+		cp.PromptVersion = m.PromptVersion
+		f.msgs[m.ID] = &cp
+		f.cites[m.ID] = append([]model.MessageCitation(nil), cs...)
+		if clearFeedbacks {
+			for k, fb := range f.feedbacks {
+				if fb.MessageID == m.ID {
+					delete(f.feedbacks, k)
+				}
+			}
+		}
+		return true, nil
+	}
+	m.ID = f.nextMsg + 1
+	f.nextMsg++
+	cp := *m
+	f.msgs[m.ID] = &cp
+	savedCites := append([]model.MessageCitation(nil), cs...)
+	for i := range savedCites {
+		savedCites[i].MessageID = m.ID
+	}
+	f.cites[m.ID] = savedCites
+	return true, nil
+}
+
 type fakeChatStreamH struct {
 	deltas []string
 	err    error

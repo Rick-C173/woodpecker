@@ -68,6 +68,8 @@ type DocRepo interface {
 	ListChunksByFile(ctx context.Context, documentID, fileID int64) ([]model.Chunk, error)
 	DeleteFilesByPath(ctx context.Context, documentID int64, paths []string) error
 	CreateTask(ctx context.Context, t *model.IngestTask) error
+	// CreateTaskAndResetDoc 同事务创建 queued 任务并仅更新文档 status/stage/error/updated_at 列。
+	CreateTaskAndResetDoc(ctx context.Context, t *model.IngestTask, docUpdates map[string]any) error
 	// FinishTaskIfQueued 入队失败补偿：仅当任务仍为 queued 时将任务与文档同事务置失败。
 	FinishTaskIfQueued(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error)
 	SaveTask(ctx context.Context, t *model.IngestTask) error
@@ -315,7 +317,7 @@ func (s *DocumentService) CreateURL(ctx context.Context, actorID, kbID int64, ra
 	if err := s.checkKBCapacity(ctx, kbID); err != nil {
 		return nil, err
 	}
-	d := &model.Document{KBID: kbID, Type: model.DocTypeURL, Name: rawURL, SourceURL: &rawURL, CreatedBy: actorID}
+	d := &model.Document{KBID: kbID, Type: model.DocTypeURL, Name: rag.URLDisplayName(rawURL), SourceURL: &rawURL, CreatedBy: actorID}
 	id, err := s.newDocAndTask(ctx, d, model.TaskTypeFull, ip, nil)
 	if err != nil {
 		return nil, err
@@ -474,14 +476,20 @@ func (s *DocumentService) ListFilesPage(ctx context.Context, kbID, docID int64, 
 	return out, nil
 }
 
-// pageWindow 计算分页切片边界（越界返回空区间）。
+// pageWindow 计算分页切片边界（越界返回空区间；先比较再相乘防 int 溢出）。
 func pageWindow(total, page, pageSize int) (start, end int) {
-	start = (page - 1) * pageSize
-	if start > total {
-		start = total
+	if page < 1 {
+		page = 1
+	}
+	start = total
+	if pageSize > 0 && int64(page-1) <= int64(total)/int64(pageSize) {
+		start = (page - 1) * pageSize
+		if start > total {
+			start = total
+		}
 	}
 	end = start + pageSize
-	if end > total {
+	if end > total || end < start {
 		end = total
 	}
 	return start, end
@@ -530,7 +538,7 @@ func (s *DocumentService) itemOf(d *model.Document, id int64, role int16) *Docum
 
 func (s *DocumentService) rowToItem(r repo.DocumentRow, role int16) DocumentItem {
 	item := DocumentItem{
-		ID: r.ID, Type: docTypeName(r.Type), Name: r.Name,
+		ID: r.ID, Type: docTypeName(r.Type), Name: rag.RedactURLUserInfo(r.Name),
 		Status: docStatusName(r.Status), Stage: stageName(r.Stage),
 		FileCount: int64PtrCount(r.FileCount), TotalSize: int64PtrVal(r.TotalSize),
 		LastSyncedAt: timePtrString(r.LastSyncedAt),
@@ -542,7 +550,8 @@ func (s *DocumentService) rowToItem(r repo.DocumentRow, role int16) DocumentItem
 		item.Error = *r.Error
 	}
 	if r.RepoURL != nil {
-		item.RepoURL = *r.RepoURL
+		// 防御性脱敏：历史存量 repo_url 若仍含 userinfo，接口层也不回显明文凭据。
+		item.RepoURL = rag.RedactURLUserInfo(*r.RepoURL)
 	}
 	if r.GitRef != nil {
 		item.GitRef = *r.GitRef

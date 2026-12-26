@@ -8,6 +8,7 @@ package testdb
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -18,6 +19,25 @@ import (
 func TruncateAll(db *gorm.DB) error {
 	if db.Name() == "sqlite" {
 		return truncateSQLite(db)
+	}
+	// 检索测试触发的后台异步 HNSW 建索引（P2-15）在用例结束后仍可能处于 CIC 阶段，
+	// 其表锁与 TRUNCATE 互斥，实测会形成 40P01 死锁。清表前取消本库仍在执行的测试后台
+	// CIC 并等待其退出（查询走精确扫描即可，正确性不依赖索引是否已建）。
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var pids []int
+		if err := db.Raw(`SELECT pid FROM pg_stat_activity
+			WHERE datname = current_database() AND pid <> pg_backend_pid()
+			  AND state = 'active' AND upper(query) LIKE 'CREATE INDEX CONCURRENTLY%ON CHUNKS%'`).Scan(&pids).Error; err != nil {
+			break
+		}
+		if len(pids) == 0 {
+			break
+		}
+		for _, pid := range pids {
+			_ = db.Exec("SELECT pg_cancel_backend(?)", pid).Error
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	var tables []string
 	err := db.Raw(`SELECT tablename FROM pg_tables

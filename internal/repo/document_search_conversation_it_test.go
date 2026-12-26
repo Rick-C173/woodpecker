@@ -103,7 +103,7 @@ func TestDocumentRepoIT(t *testing.T) {
 	assert.Equal(t, []int64{doc.ID}, zombieDocIDs)
 	n, err = r.FailProcessingDocs(ctx, zombieDocIDs)
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), n, "processing 文档置失败")
+	assert.Zero(t, n, "文档已在 FailZombieTasks 同一事务内置失败，兜底更新命中 0 行（P2-12）")
 	got, _ = r.GetDocumentByID(ctx, doc.ID)
 	assert.Equal(t, model.DocStatusFailed, got.Status)
 
