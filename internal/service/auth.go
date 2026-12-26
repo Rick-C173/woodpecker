@@ -106,7 +106,7 @@ func (s *AuthService) SetPolicy(p PasswordPolicy) { s.policy = p }
 
 type AuthResult struct {
 	Token              string `json:"token"`                // JWT，后续请求以 Authorization: Bearer <token> 携带
-	MustChangePassword bool   `json:"must_change_password"` // 首登强制改密标记：true 时除改密接口外一律 403 AUTH_007
+	MustChangePassword bool   `json:"must_change_password"` // 首登强制改密标记：true 时除改密接口外一律 403 AUTH_07
 	IsAdmin            bool   `json:"is_admin"`             // 兼容字段：role != 0
 	AdminRole          int16  `json:"role"`                 // 0=普通用户 1=后台管理员 2=平台管理员
 	UserID             int64  `json:"user_id"`              // 用户 ID

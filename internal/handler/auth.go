@@ -25,7 +25,7 @@ type loginReq struct {
 //	@Summary	登录
 //	@Description	登录，返回 JWT token 与 must_change_password / is_admin 标记。
 //	@Description
-//	@Description	连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /api/v1/healthz 外所有接口返回 403 AUTH_007。
+//	@Description	连续 5 次密码错误锁定 10 分钟（AUTH_002）。首登未改密（must_change_password=true）时，除本接口与 /api/v1/healthz 外所有接口返回 403 AUTH_07。
 //	@Description
 //	@Description	权限：公开。
 //	@Tags auth
@@ -96,7 +96,7 @@ type changePasswordReq struct {
 //	@Summary	修改自己密码（含首登强制改密）
 //	@Description	修改自己密码（含首登强制改密）。成功后 token_version+1，**所有旧 token 立即失效**，需重新登录。
 //	@Description
-//	@Description	must_change_password=true 时仅本接口可用（其余接口 403 AUTH_007）。
+//	@Description	must_change_password=true 时仅本接口可用（其余接口 403 AUTH_07）。
 //	@Description
 //	@Description	错误：401 原密码错误（AUTH_001）；422 AUTH_006 新密码不符合规则（至少 8 位）。
 //	@Description
