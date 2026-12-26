@@ -24,3 +24,9 @@ func TestToUTF8TextGBKUTF16AndNUL(t *testing.T) {
 	// 纯 UTF-8 原文保持字节不变，只去 BOM。
 	assert.Equal(t, "plain 中文", ToUTF8Text(append([]byte{0xEF, 0xBB, 0xBF}, []byte("plain 中文")...)))
 }
+
+func TestRedactURLUserInfoUnencodedAtInPassword(t *testing.T) {
+	got := RedactURLUserInfo("https://alice:p@ssword99@example.com/page2")
+	assert.Equal(t, "https://example.com/page2", got)
+	assert.Equal(t, "https://example.com/a?b=1", RedactURLUserInfo("https://u:p@w@example.com/a?b=1"))
+}

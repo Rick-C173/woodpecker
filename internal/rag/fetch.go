@@ -336,7 +336,8 @@ func ValidateGitURLUserInfo(repoURL string) error {
 }
 
 // userInfoRe 匹配 URL 内嵌 userinfo（用于日志/错误信息脱敏）。
-var userInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@?#\s]+@`)
+// 字符类不排除 @ 使其贪婪吃到路径/查询/片段分隔符前的最后一个 @：密码内含未编码 @ 时也不残留 ss@ 尾段。
+var userInfoRe = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#\s]+@`)
 
 // RedactURLUserInfo 去除字符串中 URL 的 userinfo 部分，避免凭据写入日志、错误信息或接口响应。
 func RedactURLUserInfo(raw string) string {

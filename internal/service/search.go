@@ -258,7 +258,7 @@ func (s *SearchService) searchAll(ctx context.Context, kbID int64, q string, his
 			LineStart:   h.LineStart,
 			LineEnd:     h.LineEnd,
 			HeadingPath: h.HeadingPath,
-			SourceURL:   h.SourceURL,
+			SourceURL:   redactSourceURL(h.SourceURL),
 			Content:     h.Content,
 			Score:       h.Score,
 		})
