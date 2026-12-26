@@ -121,6 +121,10 @@ func migrate(dsn string, fsys fs.FS, opts Options) error {
 	return nil
 }
 
+// migrationLockTimeoutSQL 限制单条迁移事务等待锁的最长时间；超时以 55P03 快速失败回滚并释放连接，由编排层重启重试。
+// 不设置过短的 statement_timeout，避免大表正常数据清洗 DDL/DML 被误杀。
+const migrationLockTimeoutSQL = "SET LOCAL lock_timeout = '15s'"
+
 // ensureMigrationsTable 建迁移记录表并补 checksum 列。记录表独立于业务 schema（不进业务基线文件）；
 // 建表与加列都必须在 advisory lock 内：并发的 CREATE TABLE IF NOT EXISTS 各自按快照判定，会撞 pg_type 唯一键。
 func ensureMigrationsTable(ctx context.Context, db *sql.DB) error {
@@ -130,6 +134,10 @@ func ensureMigrationsTable(ctx context.Context, db *sql.DB) error {
 	}
 	defer func() { _ = tx.Rollback() }() // Commit 后 Rollback 返回 ErrTxDone，无害
 
+	// 拿 advisory lock 之前设置会话级锁超时（对后续 advisory 锁与 DDL 表锁同时生效），避免持锁进程/长事务把全部启动副本无限拖死。
+	if _, err := tx.ExecContext(ctx, migrationLockTimeoutSQL); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext(current_database()))"); err != nil {
 		return err
 	}
@@ -156,6 +164,9 @@ func applyMigration(ctx context.Context, db *sql.DB, name, content string, opts 
 	}
 	defer func() { _ = tx.Rollback() }() // Commit 后 Rollback 返回 ErrTxDone，无害
 
+	if _, err := tx.ExecContext(ctx, migrationLockTimeoutSQL); err != nil {
+		return false, err
+	}
 	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext(current_database()))"); err != nil {
 		return false, err
 	}

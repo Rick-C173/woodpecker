@@ -277,7 +277,9 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 				continue
 			}
 			delta := resp.Choices[0].Delta.Content
-			if delta == "" && usage == nil {
+			finish := string(resp.Choices[0].FinishReason)
+			// finish_reason 帧通常 Content 为空（如 length 截断帧）：也要透传，不能当空帧跳过。
+			if delta == "" && usage == nil && finish == "" {
 				continue
 			}
 			if delta != "" && !firstSeen {
@@ -285,7 +287,7 @@ func (p *OpenAIProvider) ChatStream(ctx context.Context, cfg ResolvedConfig, req
 				firstSeen = true
 			}
 			select {
-			case ch <- ChatDelta{Content: delta, Usage: usage}:
+			case ch <- ChatDelta{Content: delta, Usage: usage, FinishReason: finish}:
 			case <-ctx.Done():
 				callOutcome = metrics.ClassifyStageOutcome(ctx, ctx.Err())
 				return
@@ -425,28 +427,29 @@ func (p *OpenAIProvider) Rerank(ctx context.Context, cfg ResolvedConfig, query s
 	if err := json.NewDecoder(httpResp.Body).Decode(&rr); err != nil {
 		return nil, fmt.Errorf("%w（重排）: %s", ErrBadResponse, err.Error())
 	}
-	// 指标口径：期望条数不符、越界/重复下标属于上游响应异常（top_n 截断时以 min(top_n, len(docs)) 为准）。
-	// 仅标记 stage_calls_total 为 error，不改变既有返回值与降级行为（调用方按原逻辑处理）。
+	// 指标口径：返回条数与期望 top_n 不符属于上游响应异常（top_n 截断时以 min(top_n, len(docs)) 为准）。
+	// 仅标记 stage_calls_total 为 error；非法/重复下标由下方逻辑返回 error 后由 defer 统一归类。
 	expectCount := rerankTopN(cfg.Params, len(docs))
 	if expectCount > len(docs) {
 		expectCount = len(docs)
 	}
-	seenIdx := make([]bool, len(docs))
 	if len(rr.Results) != expectCount {
 		callOutcome = metrics.StageOutcomeError
 	}
-	for _, r := range rr.Results {
-		if r.Index < 0 || r.Index >= len(docs) || seenIdx[r.Index] {
-			callOutcome = metrics.StageOutcomeError
-		} else {
-			seenIdx[r.Index] = true
-		}
-	}
 	out := make([]float64, len(docs))
+	seen := make([]bool, len(docs))
+	for i := range out {
+		out[i] = math.Inf(-1)
+	}
 	for _, r := range rr.Results {
-		if r.Index >= 0 && r.Index < len(docs) {
-			out[r.Index] = r.RelevanceScore
+		if r.Index < 0 || r.Index >= len(docs) {
+			return nil, fmt.Errorf("%w（重排）: 非法索引 %d", ErrBadResponse, r.Index)
 		}
+		if seen[r.Index] {
+			return nil, fmt.Errorf("%w（重排）: 索引 %d 重复返回", ErrBadResponse, r.Index)
+		}
+		seen[r.Index] = true
+		out[r.Index] = r.RelevanceScore
 	}
 	return out, nil
 }

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -273,7 +274,7 @@ func (s *SearchService) searchAll(ctx context.Context, source string, kbID int64
 			LineStart:   h.LineStart,
 			LineEnd:     h.LineEnd,
 			HeadingPath: h.HeadingPath,
-			SourceURL:   h.SourceURL,
+			SourceURL:   redactSourceURL(h.SourceURL),
 			Content:     h.Content,
 			Score:       h.Score,
 		})
@@ -332,7 +333,17 @@ func (s *SearchService) tryRerank(
 	}
 	pairs := make([]scored, 0, len(hits))
 	for i, h := range hits {
+		// -Inf 表示服务端因 top_n 截断未返回该候选，不参与排序与 min_relevance 过滤；
+		// 真实 rerank 分数（含负分）不会被未返回项的占位值挤出或反超。
+		if math.IsInf(scores[i], -1) {
+			continue
+		}
 		pairs = append(pairs, scored{hit: h, score: scores[i]})
+	}
+	if len(pairs) == 0 {
+		metrics.StageFailure("search_rerank", "failed") // 未返回任何有效候选：降级 RRF，不误报空结果
+		metrics.RerankStep(metrics.RerankFailed)
+		return hits, false
 	}
 	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].score > pairs[j].score })
 	// 分数截断（params.min_relevance）：重排分低的分块不是"排后面"，而是不该作为依据出现。

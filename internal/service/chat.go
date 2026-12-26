@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -177,6 +178,25 @@ type ChatService struct {
 	continuingTimeoutMinutes int
 	// modelSelectionEnabled 运行时判断 model_selection 开关；nil=保持测试/旧装配的启用语义。
 	modelSelectionEnabled func(ctx context.Context) bool
+	// askLocks 按会话互斥未完成的新提问 Ask（值为 cap=1 的 chan 作非阻塞占位）：
+	// 防止并发新 Ask 按模型完成顺序插入 assistant 导致 U1,U2,A2,A1 交错、Regenerate 错配提问。
+	askLocks sync.Map
+}
+
+// tryLockConversationAsk 非阻塞获取会话新提问生成互斥锁；释放函数幂等性由单次消费 chan 元素保证（仅调用一次）。
+func (s *ChatService) tryLockConversationAsk(convID int64) (func(), bool) {
+	ch := make(chan struct{}, 1)
+	actual, _ := s.askLocks.LoadOrStore(convID, ch)
+	lk, ok := actual.(chan struct{})
+	if !ok {
+		return nil, false
+	}
+	select {
+	case lk <- struct{}{}:
+		return func() { <-lk }, true
+	default:
+		return nil, false
+	}
 }
 
 func NewChatService(store ConvStore, members ChatMemberChecker, resolver ChatConfigResolver, streamer ChatStreamer, search ChatSearcher) *ChatService {

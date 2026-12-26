@@ -29,8 +29,8 @@ type User struct {
 	TokenVersion       int        `gorm:"column:token_version"`
 	FailedAttempts     int        `gorm:"column:failed_attempts"`
 	LockedUntil        *time.Time `gorm:"column:locked_until"`
-	Email              *string    `gorm:"column:email;size:255"` // FR-16：登录可用户名或邮箱；存量账号为空
-	AuthSource         int16      `gorm:"column:auth_source"`    // FR-19：1=本地密码（默认）2=OIDC
+	Email              *string    `gorm:"column:email;size:255"`        // FR-16：登录可用户名或邮箱；存量账号为空
+	AuthSource         int16      `gorm:"column:auth_source;default:1"` // FR-19：1=本地密码（默认）2=OIDC；default tag 防 GORM Create 写 0 覆盖 DB DEFAULT
 	DisplayName        string     `gorm:"column:display_name;size:32"`
 	Phone              *string    `gorm:"column:phone;size:20"` // 手机号（登录身份之一，唯一；schema_patch_user_profile）
 	CreatedAt          time.Time  `gorm:"column:created_at"`
