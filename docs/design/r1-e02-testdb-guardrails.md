@@ -26,12 +26,13 @@
    - `sync.Map`（key 为 DSN 字符串）存 `struct{ once sync.Once; err error }`，`once.Do` 内执行 `database.Migrate(dsn)` 并缓存错误。并发首次打开同一 DSN 只跑一个迁移，其它 goroutine 在 `once.Do` 阻塞等待并共享结果（内存可见性由 `sync.Once` 保证）。
    - `database.Migrate` 内部的库级 `pg_advisory_xact_lock` 不变，跨进程/跨 DSN 仍安全。
 
-### 1.2 留给 E-02 D4（12-31 12:00）最终合入前完成，本 Draft 不虚报
+### 1.2 E-02 `-count=2` 缺陷追加修复（本轮后续指令已完成）与 D4 收尾边界
 
-- `scripts/check_pg_test_skips.py` 正式入库（本文件 §6 附已实测的参考实现与规则说明，供 QA/测试负责人确认口径后落地）。
-- `ci.yml` 的 `postgres` job 接入（需在 G-04 的 `ci.yml` 改动合入或对齐后再落，避免两个 PR 冲突；见 §5.3 推荐 job step 片段与 `docs/swagger.json` 前置生成、包预过滤）。
-- `Makefile` 新增 `integration-pg`（非空且含 `_test` 校验 + `-tags=integration -p 1 -count=1` + skip 守门）与 `api-e2e`（要求 `API_E2E_BASE_URL` 非空，命令依赖 E-04 的 `tests/apie2e` 落地）；同步更新 Makefile 帮助与 README 中“默认 SQLite、CI 另有真 PG”的说明。
-- 共享 E-01 环境的 `-count=2` 正式对拍报告（D1–D2 本机 PG17 自测结果见 §4；正式签署仍需 QA 在共享/CI PG 复核）。
+- 后续按专项指令追加修复了上一轮全量 PG `-count=2` 暴露的两个基线缺陷 **`DEF-E02-01`**（`metrics` 全局计数器跨轮污染）与 **`DEF-E02-02`**（`TruncateAll` 与并发索引 DDL 撞 `40P01`），均坚持“先写失败复现、再最小修复”，**不改检索语义、不改生产指标语义**（见 §4.2、§4.3）。修复后本机 PG17 官方原命令 `go test -tags=integration -p 1 -count=2 ./...` 与 `-count=1 ./...` 全部通过，`-count=2` 连跑两轮全量均绿（见 §4.4）。
+- 仍留在 E-02 D4（12-31 12:00）最终合入前完成的非代码阻塞项：
+  - `scripts/check_pg_test_skips.py` 正式入库（本文件 §6 附已实测参考实现）并在 G-04 版 `ci.yml` 的 `postgres` job 接入（含 `swag init`、包预过滤、`pipefail` 和 GitHub Actions 负向失败 run URL 证据）。
+  - `Makefile` 新增 `integration-pg`（非空且含 `_test` 校验 + `-tags=integration -p 1 -count=1` + skip 守门）与 `api-e2e`（依赖 E-04 的 `tests/apie2e` 命令冻结）；同步更新 Makefile 帮助与 README 开发命令说明。
+  - 在 GitHub `postgres` CI 与 E-01 共享 PG17 上由 QA 复核签署 `-count=2` 对拍报告（本机结果见 §4，不冒充远端 CI URL）。
 
 ---
 
@@ -102,75 +103,79 @@ go test -tags=integration -count=1 \
 
 ---
 
-## 4. 全量真 PG 回归与 `-count=2` 稳定性对拍（本机 PG17.12，非 GitHub runner）
+## 4. 全量真 PG 回归、`-count=2` 缺陷修复闭环与最终验收（本机 PG17.12，非 GitHub runner）
 
-环境：PostgreSQL `17.12`（Debian `17.12-0+deb13u1`）、pgvector `0.8.0`、pg_trgm `1.6`、`max_connections=100`；`TEST_DSN=postgres://.../woodpecker_test?sslmode=disable`（含 `_test`）。为使 `TestSwaggerPathsUnderAPIPrefix` 不跳过，全量验证前执行了与 CI 相同版本的 `swag init -g cmd/server/main.go -o docs --parseInternal`（v1.16.6；生成后 `git diff --exit-code -- docs/docs.go` 退出码为 0，`docs/swagger.json` 被 gitignore）。连接峰值通过连接另一个库 `postgres` 执行 `psql -d postgres` 每 0.5s 读取 `pg_stat_database.numbackends`（采样器连接不计入 `woodpecker_test`）。
+环境：PostgreSQL `17.12`（Debian `17.12-0+deb13u1`）、pgvector `0.8.0`、pg_trgm `1.6`、`max_connections=100`、`deadlock_timeout=1s`；`TEST_DSN=postgres://.../woodpecker_test?sslmode=disable`（含 `_test`）。全量测试前执行 CI 同版本 `swag init -g cmd/server/main.go -o docs --parseInternal`（v1.16.6；`git diff --exit-code -- docs/docs.go` 为 0，`docs/swagger.json` 被 gitignore）。连接峰值通过连接另一个库 `postgres` 执行 `psql -d postgres` 每 0.5s 读取 `pg_stat_database.numbackends`（采样器自身不计入 `woodpecker_test`）。
 
-### 4.1 全量 `-count=1`：全绿且过 skip 守门
+### 4.1 E-02 初版护栏的全量 `-count=1` 结果（提交 `f1eb3f4`）
 
-- 最终代码（HEAD `f1eb3f463091d0c335da4286ccde834667f0284d`，即文档提交前的 Go 代码最终形态）命令：
-  ```bash
-  go list -tags=integration -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... > /tmp/pg-pkgs.txt
-  TEST_DSN="$TEST_DSN" go test -tags=integration -p 1 -count=1 -json $(cat /tmp/pg-pkgs.txt)
-  python3 <check_pg_test_skips.py> --expected-whitelist-skips 1 <jsonl路径>
-  ```
-- 与未改 `origin/dev@748218c` 基线对照：
+初版护栏代码（`f1eb3f4`）在 29 个含测试包的全量 PG `-count=1` 下已全绿：29/29 包 pass、604 个顶层测试 pass / 0 fail / 1 skip（唯一 skip 为白名单 `TestSQLiteSchemaCoversModels`），连接峰值 5、结束 0，非 `database` 包迁移日志从基线 30 次降至 7 次（各 1 次），参考 skip 守门脚本 `ok: true`。
 
-| 指标 | 基线 `748218c`（`./...`，未生成 swagger.json，未采样连接峰值） | 最终代码全量 `-count=1`（29 个含测试包） |
+但同一提交下全量 `-count=2` 暴露了 3 个顶层测试失败（2 个在 `metrics`、1 个在 `repo` 的 `TestEnsureHNSWIndexRunPG` `40P01`）；经在未改动的 `origin/dev@748218c` 独立 worktree 对照复现，确认全部来自基线已有缺陷（后编号 `DEF-E02-01`、`DEF-E02-02`），随后在本轮追加修复如下。
+
+### 4.2 两个缺陷的“先复现、后最小修复”闭环
+
+#### DEF-E02-01（P2）metrics 跨轮全局计数污染 —— 测试隔离修复（不动 `metrics.go`）
+
+- **红灯复现（先于修复）**：
+  - 基线/初版代码直接跑 `go test -count=2 -v ./internal/metrics`：`rc=1`，`TestMiddlewareCountsRequests`（`Max difference between 2 and 4 allowed is 0, but difference was -2` 等）与 `TestHelpers`（期望 1 实测 2）失败。
+  - 新增确定性复现测试 `TestMetricsCasesAreIsolatedAcrossRuns`（`internal/metrics/metrics_isolation_test.go`）：在同一进程内连续两轮调用现有 3 个测试函数，**不加 `-count=2`** 也能稳定复现第二轮 `2 vs 4`、`1 vs 2` 失败。测试提交 commit **`0b26af9e37a17fd65b1c64a11cdde2fc0e198a92`**，并连同 DEF-E02-02 红测在干净提交 `338ac7c` 的独立 worktree 复验全部 `rc=1`（见 `evidence/red-c5-*.log`）。
+- **根因补充发现**：原 `TestHandler` 还隐性依赖排在它前面的测试残留 HTTP 样本——Prometheus 空 MetricVec 不导出指标族，且 `Middleware` 在 `c.Next()` 后才计数，若用例前清空状态而不自己发请求，抓取 `/metrics` 会缺少 `http_requests_total` / `http_request_duration_seconds` 指标族（原代码在 `-shuffle=on` 先跑 `TestHandler` 时也会暴露该顺序依赖）。
+- **最小修复（commit `469704969cd5518e5675b6f8c13101ff5c356b72`）**：
+  - **仅改 `internal/metrics/metrics_test.go`**，**`internal/metrics/metrics.go` 零 diff**（生产指标名、标签、Registry、Middleware/Handler 行为完全不变）。
+  - 新增 `isolateMetricsTest(t)`：在用例开始前及 `t.Cleanup` 调用 `httpRequestsTotal.Reset()`、`httpRequestDuration.Reset()`、`stageDuration.Reset()`、`stageFailuresTotal.Reset()`、`asynqQueueTasks.Reset()` 和 `httpInFlight.Set(0)`——Prometheus `MetricVec.Reset()` 只清空子序列不解除 `DefaultRegisterer` 注册，完全符合“重置隔离”方案。`llmFirstToken` 用例只断言指标族存在（族数恒为 1），不依赖跨轮观察次数。
+  - 3 个现有用例首行调用该隔离函数；`TestHandler` 在抓 `/metrics` 前先自己向 `/api/v1/ping` 发一次请求产生 HTTP 样本，消除对前序用例的顺序依赖。
+- **修复后验证**：`internal/metrics` 在 `-count=1`、`-count=2`、`-count=5 -shuffle=on`、`-race -count=2` 下全部通过，lint 0 issues。
+
+#### DEF-E02-02（P1）TRUNCATE 与并发索引 DDL 死锁 `40P01` —— testdb 清表恢复修复（不改检索语义）
+
+- **根因证据（PG 17.12 锁行为探针 + 服务端 deadlock DETAIL）**：
+  - PG17 `TRUNCATE t1, ..., t24` 按表顺序逐张申请 `AccessExclusiveLock`：当 `TRUNCATE` 阻塞在 `chunks` 时，已持有排在前面的 `api_tokens`、`audit_logs` 的 `AccessExclusiveLock`，并在 `chunks` 上等待后台 CIC 持有的 `ShareUpdateExclusiveLock`。
+  - 后台 CIC 持锁期间继续访问/等待其他对象时形成“`TRUNCATE` 持 A 等 B、DDL 会话持 B 等 A”的锁环；先进入锁等待超过 `deadlock_timeout=1s` 的一方被 PostgreSQL 杀死并回滚当前事务（原失败日志耗时 `1000.761ms` 正是 1s 死锁检测超时）。
+  - 原 `TruncateAll` 仅用 `pg_stat_activity` 轮询 `CREATE INDEX CONCURRENTLY%ON CHUNKS%` 存在 TOCTOU 窗口：检查返回 0 到 `TRUNCATE` 之间，新的 CIC 可启动；阻塞在进程内信号量 `hnswBuildSem` 上的后台 goroutine 检查时还没发 SQL；`DROP INDEX CONCURRENTLY`（`vector_index.go` 清理失效索引会执行）也不在匹配范围内。单次 `TRUNCATE` 失败原代码直接 `return` 错误给测试。
+- **确定性失败复现（不靠抽奖）**：
+  - 单元层（`internal/testdb/truncate_retry_unit_test.go`，默认 `go test` 无 tag 即跑）：用 fake driver 向 `TRUNCATE` 注入 `*pgconn.PgError{Code:"40P01"}`，要求“首次 40P01 重试一次成功且实际发出 2 次 TRUNCATE”、“持续 40P01 有界重试后仍报错并保留 `PgError`（次数 >1 且 ≤10）”、“非 40P01（如 42501 权限错）只执行 1 次绝不重试”。
+  - 真 PG 层（`TestTruncateAllSurvivesConcurrentIndexLock`）：会话 B 先 `BEGIN; LOCK TABLE chunks IN SHARE UPDATE EXCLUSIVE MODE`；启动 `TruncateAll`；用一条原子 SQL 从 `pg_stat_activity`+`pg_locks` 确认 TRUNCATE 已持有 `api_tokens` 的 `AccessExclusiveLock` 并阻塞在 `chunks`；随后会话 B 执行 `SELECT count(*) FROM api_tokens` 闭合死锁环——因 TRUNCATE 先进入等待几十毫秒，PG 死锁检测器先杀掉 `TRUNCATE`；会话 B 解除阻塞后立刻 `ROLLBACK` 释放锁。测试断言 `TruncateAll` 返回成功，且预先写入 `settings` 的哨兵行已被**真正清空**（防止“吞掉错误不执行 TRUNCATE”的假修复）。
+  - 红测提交：metrics 红测 commit `0b26af9`，testdb 红测 commit **`338ac7cb00bc34a2141fa7c125b6db03ca902e9d`**。在 `338ac7c` 干净 detached worktree 上实测 4 条红测命令（metrics 新测试、metrics `-count=2`、testdb 单元注入、testdb 真 PG 锁环）退出码**全部为 1**，真 PG 测试报错精确为 `清空表: ERROR: deadlock detected (SQLSTATE 40P01)`（耗时 1.14s）。
+- **最小修复（commit `71ef1ea44e4169644eeb47fd74d9f1033f3e5ff1`）**：
+  - **仅改 `internal/testdb/truncate.go`**（另把上一行测试断言写成 `require.ErrorAs` 以满足 `testifylint`）。**`internal/repo/vector_index.go`、`internal/repo/search.go` 零改动，检索 SQL、HNSW 参数、索引创建与异步调度逻辑完全不变**。
+  - 取消函数提取为 `cancelRunningIndexDDL`：匹配 `upper(query) LIKE 'CREATE INDEX CONCURRENTLY%'` 或 `'DROP INDEX CONCURRENTLY%'`（**语句开头前缀匹配**，不会把含这些字样的监控 `SELECT` 误当 DDL），在每次清表尝试前执行。
+  - `TRUNCATE` 执行改为最多 **`maxTruncateAttempts = 5`** 次的循环，仅当 `isDeadlockError`（`errors.As` 解 `*pgconn.PgError` 且 `Code == "40P01"`）时按 `50ms` 退避重试；非死锁错误立即返回，重试耗尽仍失败时返回 `fmt.Errorf("清空表: %w", lastErr)` 保留 `%w` 错误链。
+  - 安全性说明：单语句 `TRUNCATE` 在 autocommit 下被 `40P01` 中止后事务已由服务端回滚，连接可直接归还/复用；PG 死锁检测器保证了环中一方必定被回滚，因此重试不会形成死循环。`go list -deps ./cmd/server` 验证**不包含 `internal/testdb`**——该修复连生产 server 二进制都不进入，生产检索语义零影响。
+- **修复后受影响包验证（PG17）**：`internal/testdb` 无 tag 单测、SQLite 集成模式、PG `-count=1`、PG `-count=2`、新死锁测试 `-count=3` 连跑全部 `rc=0`；`internal/repo` 全包 PG `-count=2` 与 `-count=3` 压测全部 `rc=0`（含 `TestEnsureHNSWIndexRunPG`）。
+
+### 4.3 两张缺陷卡状态更新（已同步至交付包 `defect-cards.md`）
+
+| 字段 | DEF-E02-01 | DEF-E02-02 |
 |---|---|---|
-| `go test` 退出码 | `0` | **`0`** |
-| 包终态 | `29 pass` + `7 无测试文件包 skip`（共 36 包；7 个无测试包内 0 用例） | **`29 pass` / 0 fail / 0 skip**（29 个含测试包） |
-| 顶层测试 `pass` / `fail` / `skip` | `597 / 0 / 2` | **`604 / 0 / 1`**（算术核对：597 + 新增 6 个测试 + `TestSwaggerPathsUnderAPIPrefix` 由 skip 转 pass = 604；skip 2 − 1 = 1） |
-| 测试级 skip 明细 | `TestSwaggerPathsUnderAPIPrefix` + `TestSQLiteSchemaCoversModels` | **仅白名单 `TestSQLiteSchemaCoversModels`**，子测试 skip = **0** |
-| 连接峰值 `numbackends` | 未采样 | 289 次采样：**峰值 5、均值 0.19、最小 0**，运行结束后 **`numbackends = 0`** |
-| `数据库迁移完成` INFO 计数（非 `internal/database` 包） | `integration=14`、`qa_probe=6`、`worker=3`、`probe=2`、`testdb=2`、`wiring=2`、`repo=1`，合计 **30** | 7 个包各 **1** 次，合计 **7**（减少 **23** 次重复迁移；`internal/database` 两版均为 15，因其直测 `database.MigrateWithOptions` 不经 `testdb`） |
-| 全 JSON 流噪声 | — | `sql: database is closed`=**0**、`deadlock`/`40P01`=**0**、`too many clients`=**0**、`panic:`=**0**，stderr 字节数=**0** |
-| 本文 §6 守门脚本判定 | 在基线原 CI 等价流上判失败（`rc=1`，抓出 8 项 skip 违规，见 §5.5） | **`rc=0`**，`{"ok": true, "package_terminal": {"pass": 29}, "test_skip_total": 1, "whitelist_skips": 1, "violations": [], "violations_total": 0}` |
+| 优先级 | P2 | P1 |
+| 标题 | `internal/metrics` 计数断言依赖全局注册表绝对值，`-count=2` 失败 | `testdb.TruncateAll` 与后台索引 DDL 存在锁环/TOCTOU，触发 `40P01` 抛给测试 |
+| **当前状态** | **✅ 已修复（本地分支已提交，本机 PG17 复验通过；待推送后补远端 CI run 并关闭 Issue）** | **✅ 已修复（本地分支已提交，本机 PG17 复验通过；待推送后补远端 CI run 并关闭 Issue）** |
+| 红测提交 / 修复提交 | 红测 `0b26af9`；修复 `4697049`（仅 `metrics_test.go`） | 红测 `338ac7c`；修复 `71ef1ea`（仅 `truncate.go` 与 1 行测试 lint 写法） |
+| 生产代码改动 | 无（`metrics.go` 零 diff） | 无（`vector_index.go`/`search.go` 零 diff；`testdb` 不进 server 二进制） |
+| 是否跳过测试 | 否 | 否 |
+| 验证结果 | `metrics` count=1、count=2、count=5+shuffle、race+count=2 全绿；全量 PG `-count=1`/`-count=2` 全绿 | 确定性锁环复现测试在旧代码稳定 40P01、修复后重试成功且真删哨兵数据；全量 PG `-count=1`/`-count=2` 全绿 |
+| 关闭条件（远端流程） | PMO 建 Issue 回填本分支/PR commit SHA → 推送后 `postgres` CI 或 QA 在 CI PG17 跑一次 `-count=2` 绿 run → QA/woodpecker 复核关闭 | 同左（远端 GitHub Actions 尚无本分支 run，不虚报 URL） |
 
-### 4.2 全量 `-count=2`：E-02 治理指标达标，但套件整体未转绿（3 个失败经对照证实全部为基线已有缺陷，本次未跳过、未掩盖）
+### 4.4 修复后最终全量验收汇总（精确提交 `71ef1ea44e4169644eeb47fd74d9f1033f3e5ff1`）
 
-在精确提交 `f1eb3f463091d0c335da4286ccde834667f0284d` 上执行同一 29 包命令但加 `-count=2`：
-`go test -tags=integration -p 1 -count=2 -json <29 packages>`，**退出码 = `1`**（未吞掉失败、未重跑洗绿、未改 `-run` 过滤失败项）。
+| 验收命令 / 项目 | 环境 | 实测结果 |
+|---|---|---|
+| 受影响包 `go test -tags=integration -p 1 -count=1`（`metrics`、`testdb`、`repo`） | 本机 PG17.12，`TEST_DSN` 指向 `woodpecker_test` | 三个包全部 **PASS（rc=0）** |
+| 受影响包 `go test -tags=integration -p 1 -count=2`（`metrics`、`testdb`、`repo`） | 同上 | 三个包全部 **PASS（rc=0）** |
+| **官方原命令全量 `go test -tags=integration -p 1 -count=1 ./...`** | 同上（无任何 `-run` 过滤） | **PASS（rc=0，186s）**，29 个含测试包 `ok` |
+| **官方原命令全量 `go test -tags=integration -p 1 -count=2 ./...`** | 同上（无任何 `-run` 过滤） | **PASS（rc=0，235s）**，29 个含测试包 `ok` |
+| 第二轮全量 `-count=2`（`-json` 落盘 + 连接采样 + skip 守门） | 同上，同一 commit `71ef1ea`（验证可重复性，非单次侥幸） | **PASS（rc=0，227s）**；29/29 包 pass；顶层终态累计 **1214 pass / 0 fail / 2 skip**（每轮 607 pass、白名单 skip 1，0 子测试 skip） |
+| skip 守门脚本（文档 §6 参考实现） | 对上述 `-count=2` JSONL 传 `--expected-whitelist-skips 2` | **退出码 0**，`{"ok": true, "package_terminal": {"pass": 29}, "test_skip_total": 2, "whitelist_skips": 2, "violations": []}` |
+| 连接与资源指标（第二轮 `-count=2`） | 0.5s 间隔采样 `numbackends` | 382 次采样**峰值 5**、均值 0.41，结束后 **`numbackends = 0`**；`sql: database is closed`=**0**、`too many clients`=**0**、`panic:`=**0** |
+| `deadlock` 日志行位置核查（第二轮 `-count=2`） | 检索 JSONL 的 `Output` | 共 14 行且**全部位于 `internal/testdb` 我们主动注入/触发死锁的 3 个测试内**（含单元 fake 注入的 40P01 日志）；**`internal/repo` 等其他所有包 0 条死锁日志** |
+| `go test -count=1 ./...`（默认单测）与 `go test -tags=integration -p 1 -count=1 ./...`（SQLite 集成，无 `TEST_DSN`） | 本地 | 均 **PASS（rc=0）** |
+| `go vet ./...` 与 `go vet -tags=integration ./...` | 本地 | 均 **PASS** |
+| `golangci-lint v2.15.0` `run`（CI 默认口径） | 本地 | **`0 issues`（rc=0）** |
+| `golangci-lint --build-tags integration ./internal/testdb/... ./internal/metrics/...` | 本地 | **`0 issues`（rc=0）**；全仓加 `integration` tag 仍为基线原有 **64 issues**（39 ineffassign + 3 revive + 16 testifylint + 6 unparam），**本次新增 0** |
+| `-race`：`CGO_ENABLED=1` PG 模式 `internal/testdb`、`-count=2` `internal/metrics`、CI `race` 包集 | 本地 | 全部 **PASS（rc=0）** |
 
-**属于本次 E-02 治理目标的指标全部达标**：
-- 顶层测试终态累计（两轮合计）：**`1205 pass` / `3 fail` / `2 skip`**；唯一 skip 仍是白名单 `TestSQLiteSchemaCoversModels`（**恰 2 次**，两轮各 1 次），非白名单测试 skip = **0**、包级 skip = **0**、子测试 skip = **0**。
-- 连接生命周期：438 次 `numbackends` 采样**峰值仅 5**、均值 0.33、最小 0，结束后立即查询 **`numbackends = 0`**；全 JSON 流 `sql: database is closed` = **0**、`too many clients` = **0**、`panic:` = **0**。
-- 迁移去重（`-count=2` 两轮测试在同一进程内执行）：非 `internal/database` 的 7 个测试库包每个包日志**仍各为 1 次**（合计 7，未因 `-count=2` 翻倍；`internal/database` 为 30，因其每次测试显式直调迁移）。
-- §6 skip 守门脚本对该流（`--expected-whitelist-skips 2`）判定 `rc=1`，但**唯一违规项是 `"存在 5 个 Action=fail 事件"`**（3 个测试 fail + 2 个包 fail），skip 相关违规为 **0**——证明脚本既没有把失败当 skip 误判，也没有掩盖测试失败。
-
-**3 个失败用例与干净基线对照实验（决定性证据：不是本次改动引入）**：
-
-| 失败包 / 顶层测试（次数） | 本次分支现象 | 干净 `origin/dev` 对照（独立 worktree `git rev-parse HEAD` = `748218cbf...`） | 归因 |
-|---|---|---|---|
-| `internal/metrics`：`TestMiddlewareCountsRequests`、`TestHelpers` | 第 2 轮失败：`Max difference between 2 and 4 allowed is 0, but difference was -2`、`Max difference between 1 and 2 allowed is 0, but difference was -1` | 在无任何改动的 `/tmp/e02-baseline-clean`（`748218c`）运行 `go test -count=2 -v ./internal/metrics`：**退出码 1**，同样这两个测试失败，错误数值逐字相同（证据 `evidence/baseline-metrics-count2.log`） | 基线测试读取全局 Prometheus 计数器绝对值，`-count=2` 跨轮累加不复位；这两个测试**完全不经过 `testdb`** |
-| `internal/repo`：`TestEnsureHNSWIndexRunPG` | 第 1 轮在测试开头 `itTruncate` 的 `TRUNCATE` 报 `40P01` 死锁（第 2 轮 `PASS` 0.09s）；全流死锁行计数仅 2 行（一条 GORM SQL 日志 + 一条测试输出，均同一次死锁） | 干净 `748218c` worktree、独立空库 `woodpecker_baseline_repo_test` 运行 `TEST_DSN=... go test -tags=integration -p 1 -count=2 -json ./internal/repo`：**退出码 1**，`TestEnsureHNSWIndexRunPG` 结果序列 `['pass', 'fail']`，第 2 轮在 `truncate.go:53` `TRUNCATE` 报同一 `deadlock detected (SQLSTATE 40P01)`（证据 `evidence/baseline-repo-count2.jsonl` / `.meta`） | 基线 `TruncateAll` 与后台异步 HNSW DDL 的 TOCTOU 竞态：失败发生在 `TRUNCATE` 执行本身，非我们新加的 `SELECT current_database()`；时序敏感（分支第 1 轮中、基线第 2 轮中，均命中同一竞态） |
-
-**为何不在这个 Draft 里顺手改掉或跳过它们**：
-- 用户与 §10.1 明确“不在 D1/D2 为赶工跳过测试”；本次严格未加任何 `t.Skip`、未缩小 `-run` 把失败项排除在最终验证外。
-- `metrics_test.go` 属于 `internal/metrics`，`40P01` 根治涉及 `internal/repo/vector_index.go` 后台 HNSW DDL 协调或 `TruncateAll` 并发同步语义（SQL/索引生命周期），未经架构师评审擅自改生产并发锁序风险高，且超出 §10.1 D1–D2 最小范围。
-- 计划 §E-02 明确要求 `-count=2` 失败“登记 issue 进入后端缺陷修复专项池”；且计划总准出指标要求真 PG `-count=2 ./...` 全绿——这两个基线问题**在干净 `origin/dev` 上就无法通过 `-count=2`**，是后续 E-02 D4 与 RC `-count=2` 硬门禁的**确定阻塞项**，建议 PMO 立即建缺陷卡并提升优先级。
-
-**建议登记缺陷台账（当前无 GitHub 推送/Issue 权限，先在交付包登记，提请 PMO 建 GitHub Issue 并指派）**：
-
-1. **`DEF-E02-01`（建议 P2，阻塞 PG `-count=2` 准出；建议 D3 立项、D4 12:00 前合入）**
-   - 标题：`internal/metrics 计数断言依赖全局注册表绝对值，PG 门禁 go test -count=2 必失败`
-   - 环境/commit：`origin/dev@748218c` 即可复现（Linux，Go 1.27.0，不依赖 PG）；最小复现命令：`go test -count=2 ./internal/metrics`（**无需 `TEST_DSN`**）。
-   - 期望 vs 实际：期望 `-count=2` 两轮均通过；实际第 2 轮 `TestMiddlewareCountsRequests`（期望 2 实测 4 等）与 `TestHelpers`（期望 1 实测 2 等）失败。
-   - 影响面：阻断 E-02 D4 稳定性对拍与计划 §1.4 `go test -tags=integration -p 1 -count=2 ./...` RC 门禁（基线即红）。
-   - 候选修复方向（需 owner/Arc 确认）：测试改用独立 `prometheus.Registry` 实例或断言测试前后增量，避免读取跨用例共享的全局 Counter 绝对值；不为修测试而改变生产指标语义。建议负责人：后端 B 或指定缺陷池 owner + QA 复核。证据：`evidence/baseline-metrics-count2.log`。
-
-2. **`DEF-E02-02`（建议 P1，死锁风险且阻塞 PG `-count=2` 准出；建议 D3 优先评审、D4 12:00 前合入）**
-   - 标题：`testdb.TruncateAll 与后台 HNSW CIC/DROP 并发存在 TOCTOU 窗口，真 PG 下随机触发 40P01 死锁`
-   - 环境/commit：本机 PG17.12（pgvector 0.8.0，pg_trgm 1.6），`origin/dev@748218c` 与 `f1eb3f4` 均复现；最小复现命令（独立含 `_test` 的空 PG 库）：
-     `TEST_DSN='postgres://.../woodpecker_repo_test?sslmode=disable' go test -tags=integration -p 1 -count=2 ./internal/repo`（也可循环跑 `-count=3` 提高复现概率；单跑 `-run TestEnsureHNSWIndexRunPG` 若无前序检索测试遗留的后台任务则不易触发）。
-   - 期望 vs 实际：期望清表前无残留 CIC 冲突、0 死锁；实际 `TestEnsureHNSWIndexRunPG` 起始 `itTruncate` 的 `TRUNCATE ... RESTART IDENTITY CASCADE` 报 `ERROR: deadlock detected (SQLSTATE 40P01)`（发生轮次随机，本次分支第 1 轮、干净基线第 2 轮）。
-   - 根因代码分析（`internal/testdb/truncate.go:30-48` 既有轮询逻辑 + `internal/repo/vector_index.go`）：
-     - `TruncateAll` 查到 `len(pids)==0` 到真正执行 `TRUNCATE` 之间存在时间窗，新 CIC 可在窗口内启动；
-     - 已 `go runEnsureHNSWIndex(...)` 启动但正阻塞在 `hnswBuildSem`（容量 1）上的 goroutine 此刻在 SQL 层面还不可见，拿到信号量后才发 DDL；
-     - `LIKE 'CREATE INDEX CONCURRENTLY%ON CHUNKS%'` 不匹配 `DROP INDEX CONCURRENTLY`（`vector_index.go:158` 清理失效索引时执行）及 CIC 内部阶段语句。
-   - 影响面：CI `postgres` / `-count=2` 随机死锁，CI #41 曾在 `3c9bfdc` 出现 PG job 失败（`73d89f2` 缓解但未根除该竞态）。候选修复方向（供 Arc 评审，本次未动生产代码）：提供进程内 HNSW 后台任务 drain/quiesce 测试钩子（先暂停派发并等待 inflight 归零再清表，用完恢复）或用数据库 advisory lock 将测试期后台 DDL 与清表串行化，替代“查 `pg_stat_activity` 后猜时机”。建议负责人：后端 A（`testdb`）+ 架构师审方案，QA 在共享 PG 复测 `-count=2` ×3。证据：`evidence/baseline-repo-count2.jsonl` 与 `evidence/pg-it-count2-failures.jsonl`。
-
-> 以上本机结果不替代 E-02 D4 在 GitHub `postgres` CI / E-01 共享 PG17 上由 QA 复核签署的正式报告；当前已如实暴露 `-count=2` 基线红项并给出可直接建 Issue 的证据与复现命令。
+> 口径说明：本机全量 `-count=1`、两轮全量 `-count=2` 已证明代码在本机 PG17 下稳定全绿；但当前环境无 GitHub 凭据，仍不能虚构 GitHub `postgres` CI run URL。正式 E-02 D4 验收在推送本分支 PR（目标 `dev`）后由 GitHub `postgres` job 与 QA 在 E-01 共享 PG 上复核确认。
 
 ---
 
