@@ -146,27 +146,6 @@ func logFileForSummary(cfg *config.Config) string {
 	return "（关闭）"
 }
 
-// defaultShutdownGrace 外部取消或组件故障后，等待其余组件优雅退出的兜底时长。
-// 须大于 asynq ShutdownTimeout（默认 8s）与 HTTP Shutdown 超时（5s），避免排空未完成就被截断。
-const defaultShutdownGrace = 30 * time.Second
-
-// runDeps 进程内子组件入口与关闭参数（可注入替身做编排单测，无需真实 DB/Redis）。
-type runDeps struct {
-	runAPI          func(ctx context.Context, cfg *config.Config) error
-	runWorker       func(ctx context.Context, cfg *config.Config) error
-	runQueueMetrics func(ctx context.Context, cfg *config.Config)
-	shutdownGrace   time.Duration
-}
-
-func defaultRunDeps() runDeps {
-	return runDeps{
-		runAPI:          runAPI,
-		runWorker:       worker.Run,
-		runQueueMetrics: worker.RunQueueMetrics,
-		shutdownGrace:   defaultShutdownGrace,
-	}
-}
-
 // run 服务主流程；返回进程退出码（0=正常，1=异常）。
 func run(mode string, cfg *config.Config) int {
 	if closer != nil {
@@ -184,21 +163,7 @@ func run(mode string, cfg *config.Config) int {
 	)
 	sigCtx, stopSignal := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignal()
-	return runServices(sigCtx, mode, cfg, defaultRunDeps())
-}
-
-// runServices 编排 api / worker 子组件并决定进程退出码：
-//   - 任一关键子组件在未收到关闭信号时退出（含报错退出与意外返回 nil）：取消共享 ctx 通知其余
-//     组件停止，等待其优雅收尾（上限 shutdownGrace），并以退出码 1 结束。保证 worker 启动失败时
-//     --mode=worker 与 --mode=all 都返回非 0（systemd Restart=on-failure / 进程守护可感知拉起）。
-//   - 外部信号 / 父 ctx 取消（或 Windows SCM 经 svcCancel 取消）：等待所有已启动组件全部退出后再
-//     返回，避免 main 里的 os.Exit 在 asynq Shutdown 排空在途任务前把进程硬杀。
-func runServices(parent context.Context, mode string, cfg *config.Config, deps runDeps) int {
-	grace := deps.shutdownGrace
-	if grace <= 0 {
-		grace = defaultShutdownGrace
-	}
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(sigCtx)
 	defer cancel()
 	// 服务模式（Windows SCM）的 Stop 请求经 svcCancel 触发同一优雅关闭链路。
 	svcCancel = cancel
@@ -234,10 +199,8 @@ func runServices(parent context.Context, mode string, cfg *config.Config, deps r
 		}()
 	}
 
-	// 队列深度指标采集：只读 Redis，跟随 ctx 退出即可（api-only 部署也能看到积压）。
-	if deps.runQueueMetrics != nil {
-		go deps.runQueueMetrics(ctx, cfg)
-	}
+	// 队列深度指标采集（阶段一可观测性）：只读 Redis，api-only 部署也能看到积压
+	go worker.RunQueueMetrics(ctx, cfg)
 
 	if mode == "api" || mode == "all" {
 		wg.Add(1)
@@ -273,33 +236,6 @@ func runServices(parent context.Context, mode string, cfg *config.Config, deps r
 	}
 	slog.Info("进程退出", "exit_code", exitCode)
 	return exitCode
-}
-
-// serveHTTPUntilDone 运行 HTTP 服务并处理关闭：
-// ListenAndServe 的非 ErrServerClosed 错误经返回值交给上层编排（不在 goroutine 里 os.Exit）；
-// ctx 取消时执行优雅 Shutdown 并等待 ListenAndServe goroutine 退出。
-func serveHTTPUntilDone(ctx context.Context, srv *http.Server) error {
-	errCh := make(chan error, 1)
-	go func() {
-		slog.Info("api 已启动", "addr", srv.Addr, "mode", "api")
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-			return
-		}
-		errCh <- nil
-	}()
-
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
-		slog.Info("正在优雅关闭 api...")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		err := srv.Shutdown(shutdownCtx)
-		<-errCh
-		return err
-	}
 }
 
 func runAPI(ctx context.Context, cfg *config.Config) error {

@@ -19,8 +19,7 @@ import (
 // 查询中的表达式和条件必须与索引完全一致，PostgreSQL 才可能选中该部分索引。
 // entryID=0 的兼容路径省略模型条件，对应“知识库 + 维度”索引。
 // 超过 2000 维或创建失败时不建索引，仍可精确扫描。
-const (
-	maxHNSWVectorDims = 2000
+const maxHNSWVectorDims = 2000
 
 // vectorIndexKey 进程内缓存键（本进程已确认存在的 (kb, entry, dim) HNSW 索引）。
 type vectorIndexKey struct {
