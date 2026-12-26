@@ -10,16 +10,17 @@ import (
 
 // searchChunkRow SQLite 检索候选行（embedding 为 BLOB）。
 type searchChunkRow struct {
-	ID           int64
-	DocumentID   int64
-	FilePath     *string
-	LineStart    *int
-	LineEnd      *int
-	HeadingPath  *string
-	SourceURL    *string
-	Content      string
-	Embedding    []byte
-	EmbeddingDim int
+	ID               int64
+	DocumentID       int64
+	FilePath         *string
+	LineStart        *int
+	LineEnd          *int
+	HeadingPath      *string
+	SourceURL        *string
+	Content          string
+	Embedding        []byte
+	EmbeddingDim     *int
+	EmbeddingEntryID *int64
 }
 
 // hybridSearchSQLite SQLite 下的混合检索近似实现：
@@ -30,17 +31,13 @@ func (r *SearchRepo) hybridSearchSQLite(
 	th SearchThresholds,
 ) ([]SearchHit, error) {
 	q := r.db.WithContext(ctx).Table("chunks").
-		Select("chunks.id, chunks.document_id, chunks.file_path, chunks.line_start, chunks.line_end, chunks.heading_path, documents.source_url, chunks.content, chunks.embedding, chunks.embedding_dim").
+		Select("chunks.id, chunks.document_id, chunks.file_path, chunks.line_start, chunks.line_end, chunks.heading_path, documents.source_url, chunks.content, chunks.embedding, chunks.embedding_dim, chunks.embedding_entry_id").
 		Joins("JOIN documents ON documents.id = chunks.document_id").
 		Where("chunks.kb_id = ?", kbID)
 	if len(queryVec) == 0 {
 		return nil, nil
 	}
-	// 与 PostgreSQL 一致：只在同维度、同模型（若指定）的向量集合中计算距离。
-	q = q.Where("chunks.embedding_dim = ?", len(queryVec))
-	if embeddingEntryID != 0 {
-		q = q.Where("chunks.embedding_entry_id = ?", embeddingEntryID)
-	}
+	// 与 PostgreSQL 一致：维度/模型过滤只作用于向量腿（vec_top CTE），不能加在底层查询上把关键词一路的同库分块也筛掉。
 	var rows []searchChunkRow
 	if err := q.Scan(&rows).Error; err != nil {
 		return nil, err
@@ -61,10 +58,6 @@ func (r *SearchRepo) hybridSearchSQLite(
 	kwHits := make([]rankedHit, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
-		emb, err := model.DecodeVector(row.Embedding)
-		if err != nil {
-			return nil, err
-		}
 		hit := SearchHit{
 			ChunkID:     row.ID,
 			DocumentID:  row.DocumentID,
@@ -75,9 +68,19 @@ func (r *SearchRepo) hybridSearchSQLite(
 			SourceURL:   row.SourceURL,
 			Content:     row.Content,
 		}
-		r := rankedHit{hit: hit, dist: 1 - cosineSimilarity(queryVec, emb)}
-		if r.dist <= maxDist {
-			vecHits = append(vecHits, r)
+		r := rankedHit{hit: hit, dist: 1}
+		// 只在同维度、同模型（若指定）的向量集合中计算距离；无向量/异维度分块仍参与关键词腿。
+		dimOK := row.EmbeddingDim != nil && *row.EmbeddingDim == len(queryVec) && len(row.Embedding) > 0
+		entryOK := embeddingEntryID == 0 || (row.EmbeddingEntryID != nil && *row.EmbeddingEntryID == embeddingEntryID)
+		if dimOK && entryOK {
+			emb, err := model.DecodeVector(row.Embedding)
+			if err != nil {
+				return nil, err
+			}
+			r.dist = 1 - cosineSimilarity(queryVec, emb)
+			if r.dist <= maxDist {
+				vecHits = append(vecHits, r)
+			}
 		}
 		// 关键词一路与 PostgreSQL 同口径（keywordQuery）：向量未通过阈值不影响文本命中
 		r.hitKw, r.coord, r.ws = kq.assess(keyword, row.Content)
