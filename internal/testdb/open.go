@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -31,7 +33,11 @@ func Open() (*gorm.DB, func(), error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		return db, func() {}, nil
+		sqlDB, err := db.DB()
+		if err != nil {
+			return nil, nil, err
+		}
+		return db, func() { _ = sqlDB.Close() }, nil
 	}
 	dir, err := os.MkdirTemp("", "woodpecker-it-*")
 	if err != nil {
@@ -59,6 +65,13 @@ func OpenT(t *testing.T) *gorm.DB {
 		if err != nil {
 			t.Fatalf("连接 PostgreSQL 测试库: %v", err)
 		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("获取 PostgreSQL 底层连接池: %v", err)
+		}
+		// 与 SQLite 分支一致在用例结束时关闭池，避免每次新建池且不关闭导致连接线性增长。
+		// t.Cleanup 后进先出：用例内后注册的 server/worker 停止清理先于关池执行。
+		t.Cleanup(func() { _ = sqlDB.Close() })
 		return db
 	}
 	db, err := openSQLite(t.TempDir())
@@ -74,8 +87,38 @@ func OpenT(t *testing.T) *gorm.DB {
 	return db
 }
 
-// openPostgres 旧路径：真实 PostgreSQL + 自研迁移 + pgvector/pg_trgm 扩展。
+// validateTestDSN 在拨号/迁移前解析 DSN 数据库名（兼容 URL 百分号编码与 key=value 形式）。
+func validateTestDSN(dsn string) error {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return fmt.Errorf("解析 TEST_DSN 失败: %w", err)
+	}
+	return validateTestDatabaseName(cfg.Database)
+}
+
+type pgMigrationState struct {
+	once sync.Once
+	err  error
+}
+
+var pgMigrationStates sync.Map // map[string]*pgMigrationState：进程内同一 DSN 只迁移一次
+
+func migratePostgresOnce(dsn string) error {
+	v, _ := pgMigrationStates.LoadOrStore(dsn, &pgMigrationState{})
+	st := v.(*pgMigrationState)
+	st.once.Do(func() {
+		if err := database.Migrate(dsn); err != nil {
+			st.err = fmt.Errorf("迁移 PostgreSQL 测试库: %w", err)
+		}
+	})
+	return st.err
+}
+
+// openPostgres 真实 PostgreSQL + 自研迁移 + pgvector/pg_trgm 扩展。
 func openPostgres(dsn string) (*gorm.DB, error) {
+	if err := validateTestDSN(dsn); err != nil {
+		return nil, err
+	}
 	db, err := database.Open(dsn, 20, 5, 30)
 	if err != nil {
 		return nil, err
@@ -87,10 +130,12 @@ func openPostgres(dsn string) (*gorm.DB, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := sqlDB.PingContext(ctx); err != nil {
+		_ = sqlDB.Close()
 		return nil, err
 	}
-	if err := database.Migrate(dsn); err != nil {
-		return nil, fmt.Errorf("迁移 PostgreSQL 测试库: %w", err)
+	if err := migratePostgresOnce(dsn); err != nil {
+		_ = sqlDB.Close()
+		return nil, err
 	}
 	_ = db.Exec("CREATE EXTENSION IF NOT EXISTS vector").Error
 	_ = db.Exec("CREATE EXTENSION IF NOT EXISTS pg_trgm").Error
