@@ -50,12 +50,20 @@ func (s *ChatService) AskWithModel(ctx context.Context, convID, userID int64, is
 		cfg = &resolved
 	}
 
+	// 同一会话新提问串行推进：assistant 在完成时才插入（id 排序），若允许多个未完成 Ask 并发，
+	// 后提问先完成会形成 U1,U2,A2,A1，UserMessageBefore/Regenerate 会把 A1 配到 Q2 上。
+	unlockAsk, ok := s.tryLockConversationAsk(convID)
+	if !ok {
+		return nil, NewServiceError(CodeValidation, "会话上一条提问仍在生成中，请稍后再发送")
+	}
+
 	// user 消息先落库（提问已发生；停止生成也保留提问）
 	now := s.now()
 	msg := &model.Message{
 		ConversationID: convID, Role: model.MsgRoleUser, Content: content, CreatedAt: now,
 	}
 	if err := s.store.CreateMessage(ctx, msg); err != nil {
+		unlockAsk()
 		return nil, err
 	}
 	// 会话标题缺省取首条提问摘要（FR-09）
@@ -65,9 +73,10 @@ func (s *ChatService) AskWithModel(ctx context.Context, convID, userID int64, is
 	}
 	c.UpdatedAt = now
 	if err := s.store.SaveConversation(ctx, c); err != nil {
+		unlockAsk()
 		return nil, err
 	}
-	return s.askCore(ctx, c, userID, content, 0, cfg, nil, 0), nil
+	return s.askCore(ctx, c, userID, content, 0, cfg, nil, 0, unlockAsk), nil
 }
 
 // Regenerate 重新生成（FR-07 例外）：替换指定回答内容（保留原提问）。
@@ -398,11 +407,14 @@ func (s *ChatService) continueCore(
 // replaceMsgID > 0 表示重新生成：更新该消息（须携带本次抢占的 genVersion）而非新建。
 func (s *ChatService) askCore(
 	ctx context.Context, c *model.Conversation, userID int64, question string, replaceMsgID int64,
-	cfg *llm.ResolvedConfig, recordedModelID *int64, genVersion int64,
+	cfg *llm.ResolvedConfig, recordedModelID *int64, genVersion int64, onDone ...func(),
 ) <-chan ChatEvent {
 	ch := make(chan ChatEvent, 16)
 	go func() {
 		defer close(ch)
+		if len(onDone) > 0 && onDone[0] != nil {
+			defer onDone[0]()
+		}
 		emit := func(e ChatEvent) bool {
 			select {
 			case ch <- e:
