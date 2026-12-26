@@ -1,7 +1,9 @@
 # E-02 D1–D2 测试库护栏、连接生命周期最小修复与 PG skip 守门说明（后端 A）
 
 - 对应计划：`round-1-iteration-plan.md` §10.1 后端开发工程师 A 第 1 项、§4.2 `E-02`。
-- 分支与基线：分支 `feat/e02-testdb-guardrails`，基线 `origin/dev@748218cbf93268b49878db714be52533218a5ef7`（`git fetch origin dev` 后的最新远端分支头；仓内自带的 `bundle/woodpecker-dev.bundle` head 为 `13a2d08`，未误用）。
+- 分支与基线：分支 `feat/e02-testdb-guardrails` 最初基于 `origin/dev@748218cbf93268b49878db714be52533218a5ef7`（仓内自带 bundle head `13a2d08` 未误用）。
+  - **上游合入动态（2026-12-26 12:50 CST 核实）**：本文前 5 个提交（`ac7bd59`..`0e53f74`）已被推送到远端并通过 `7beb66e` 合入 `origin/dev`；此后 `origin/dev` 继续推进至 `e4ff1d8`（含其他团队分支与归档文档），`main` 推进至 `ce4dc4f`。
+  - **本轮缺陷修复提交**：`0b26af9`（metrics 红测）、`338ac7c`（testdb 红测）、`4697049`（metrics 修复）、`71ef1ea`（testdb 修复）、`8551a66`（E-02 文档修复闭环）直接叠在已进 `origin/dev` 的 `0e53f74` 上；自 `0e53f74` 以来上游未改动 `internal/testdb`、`internal/metrics` 或本文档，故补丁可干净打到最新 `origin/dev`（`e4ff1d8`）上。PR 目标分支仍为 `dev`。
 - **目标 PR**：Draft，**base 选 `dev`**，head `feat/e02-testdb-guardrails`。当前环境无 GitHub 登录/推送凭据（`gh auth status` 未登录），因此未推送远端、未在 GitHub 创建 PR；代码与文档已按小步提交保留在本地分支，并导出补丁与 git bundle（见交付说明）。
 - 变更边界：**零 `web/` 改动**，不改 `ci.yml`/`e2e.yml`（避免与 G-04 的 `ci.yml` Draft 冲突），不改 `Makefile`/`README.md`，不修改任何既有测试断言或跳过既有测试。
 
