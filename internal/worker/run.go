@@ -2,8 +2,10 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/hibiken/asynq"
@@ -148,13 +150,18 @@ func runQueueMetricsLoop(ctx context.Context, inspector queueMetricsInspector, i
 	}
 }
 
-// collectQueueOnce 单轮队列采集：GetQueueInfo 与同周期 Servers() 均成功后才更新队列 gauges、
-// workers_online 与 last_success 时间戳；任一步失败全部保持上次值（不伪造 0、不刷新过期时间戳）。
+// collectQueueOnce 单轮队列采集：GetQueueInfo（或队列未创建的 NOT_FOUND 空队列）与同周期 Servers() 均成功后才更新队列 gauges、
+// workers_online 与 last_success 时间戳；真实 Redis 故障/超时/其它错误保持上次值（不伪造 0、不刷新过期时间戳）。
 func collectQueueOnce(_ context.Context, inspector queueMetricsInspector, now func() time.Time) {
 	info, err := inspector.GetQueueInfo("default")
 	if err != nil {
-		slog.Warn("asynq 队列指标采集失败（GetQueueInfo）", "err", err)
-		return
+		if !isQueueNotFoundErr(err) {
+			slog.Warn("asynq 队列指标采集失败（GetQueueInfo）", "err", err)
+			return
+		}
+		// default 队列尚未创建（全新或长期空闲的 Redis 从未入队）：属于健康的空队列快照而非采集故障，
+		// 五状态按 0 回填；仍需同周期 Servers() 成功才刷新新鲜度时间戳与 workers_online（下方统一处理）。
+		info = &asynq.QueueInfo{Queue: "default"}
 	}
 	servers, err := inspector.Servers()
 	if err != nil {
@@ -168,4 +175,28 @@ func collectQueueOnce(_ context.Context, inspector queueMetricsInspector, now fu
 	metrics.SetQueueTasks("default", "archived", int64(info.Archived))
 	metrics.SetWorkersOnline(len(servers))
 	metrics.SetQueueMetricsLastSuccess(now())
+}
+
+// isQueueNotFoundErr 判断 GetQueueInfo 的错误是否为“default 队列尚未创建/不存在”（NOT_FOUND 空队列语义）。
+// 注意 asynq v0.26 的 Inspector.GetQueueInfo 直接透传 internal/rdb.CurrentStats 的内部错误，不包装公开哨兵
+// asynq.ErrQueueNotFound（公开哨兵主要用于 DeleteQueue/GetQueueConfig 等），因此同时兼容：
+//  1. 公开哨兵 errors.Is(err, asynq.ErrQueueNotFound)（测试替身或未来版本包装）；
+//  2. 错误链中规范 asynq NOT_FOUND 格式："NOT_FOUND: queue %q does not exist"。
+//
+// Redis 连接拒绝、超时走 "UNKNOWN: ..." 与 net 错误链，任务级 NOT_FOUND 为 "NOT_FOUND: cannot find task ..."，
+// 均不会命中以上格式，仍按真实故障处理。
+func isQueueNotFoundErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, asynq.ErrQueueNotFound) {
+		return true
+	}
+	for cur := err; cur != nil; cur = errors.Unwrap(cur) {
+		msg := cur.Error()
+		if strings.HasPrefix(msg, "NOT_FOUND: queue ") && strings.HasSuffix(msg, `" does not exist`) {
+			return true
+		}
+	}
+	return false
 }
