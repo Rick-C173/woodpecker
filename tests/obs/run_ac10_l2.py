@@ -136,7 +136,7 @@ ALWAYS_EXPORTED_GAUGES = [
 ]
 
 # 从 repo SQL 解析用的 argon2 哈希来源说明：运行时从 migrations/seed/seed_e2e.sql 正则提取 root/root 哈希
-SEED_HASH_RE = re.compile(r"(\$argon2id\$[A-Za-z0-9$./+=-]+)")
+SEED_HASH_RE = re.compile(r"(\$argon2id\$[A-Za-z0-9$.,/+=-]+)")
 
 
 class BlockedError(RuntimeError):
@@ -709,13 +709,19 @@ class DockerCtl:
         return p.stdout
 
     def mapped_url(self, service: str, container_port: int) -> str:
-        p = self.compose(["port", service, str(container_port)], timeout=30, check=True)
-        lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
-        if not lines:
+        # 直接读取本服务唯一容器（已核验双 label）的 NetworkSettings.Ports 权威映射，
+        # 避免 docker compose port 多行输出/缓存行或重启后旧绑定导致连到死端口。
+        cid = self.require_single_container(service)
+        tmpl = '{{with index .NetworkSettings.Ports "' + str(container_port) + '/tcp"}}{{(index . 0).HostIp}}|{{(index . 0).HostPort}}{{end}}'
+        p = self.run(["docker", "inspect", "--format", tmpl, cid], timeout=30, check=True)
+        out_lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
+        if not out_lines or "|" not in out_lines[-1]:
             raise RuntimeError(f"服务 {service} 端口 {container_port} 未映射到宿主机")
-        binding = lines[-1]
-        host, _, port = binding.rpartition(":")
-        host = host.strip("[]")
+        host, _, port = out_lines[-1].partition("|")
+        host = host.strip().strip("[]")
+        port = port.strip()
+        if not port:
+            raise RuntimeError(f"服务 {service} 端口 {container_port} 映射宿主端口为空")
         if host not in ("127.0.0.1", "localhost"):
             raise SafetyGuardError(f"安全断言失败：{service} 映射宿主机绑定地址为 {host!r}，不是回环地址")
         return f"http://127.0.0.1:{port}"
@@ -936,11 +942,15 @@ scrape_configs:
         labels:
           service: woodpecker
 """
-        wfile("prometheus.yml", prom_yml, 0o600)
+        # prom/prometheus 镜像默认以 nobody(uid 65534) 运行；prometheus.yml 只含抓取与规则路径无秘密，
+        # 需保证目录可穿越、文件可读（token/env 等其他凭据文件仍保持 0600）。
+        os.chmod(self.runtime_dir, 0o711)
+        wfile("prometheus.yml", prom_yml, 0o644)
 
         # 测试 Alertmanager 配置：group_wait=5s, group_interval=10s, send_resolved=true；
         # repeat_interval 保持规格默认 4h（本测试窗口远小于 4h，任何同 fingerprint 的窗口内重复提醒都值得警惕）；
         # token 通过 credentials_file 引用，绝不写进 YAML（防止 /api/v2/status config.original 回显）。
+        # 注意：Alertmanager v0.27.0 的 webhook_configs 不支持 timeout 字段（写入会被拒载退出），这里绝不写 timeout。
         am_yml = """global:
   resolve_timeout: 1m
 route:
@@ -954,7 +964,6 @@ receivers:
     webhook_configs:
       - url: http://webhook-receiver:8080/webhook
         send_resolved: true
-        timeout: 10s
         http_config:
           authorization:
             type: Bearer
@@ -1389,7 +1398,7 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
         # 验证模型与检索通路真实可用：先发 1 次正常带引用问答和 1 次正常检索
         probe_u = self.pool_good.acquire()
         p_res = self.post_chat_sse(probe_u, "[[CHAT_CITE]] 探针问题", timeout=60)
-        term, _ = extract_sse_terminal(p_res)
+        term = p_res.get("terminal")
         self.record_check("SETUP-PROBE-CHAT", "模型/检索/会话初始化探针可用", p_res.get("http_status") == 200 and term == "done", f"http={p_res.get('http_status')}, terminal={term}")
         sr = self.search_once("啄木鸟观测验收", self.search_users[0])
         if sr["http_status"] != 200:
@@ -1607,6 +1616,7 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
             time.sleep(2)
         if t_up1 is None:
             raise TestFailure("重新拉起 api-target-b 后 90s 内 up 未恢复为 1")
+        self.urls["api-target-b"] = self.docker.mapped_url("api-target-b", 8080)  # 重启后重新解析回环映射端口
 
         rec_res, _ = self.wait_webhook_alert(RULE_A, "resolved", after_epoch=t_up1, timeout_s=120)
         res_ts = rec_res["received_at_epoch"]
@@ -1741,6 +1751,7 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
         # 清理规则 A/B 已 resolved 记录的时间基准，记录 Phase C 起点
         phase_c_start = time.time()
         self.timings["phase_c_start_epoch"] = phase_c_start
+        self.urls["api-target-b"] = self.docker.mapped_url("api-target-b", 8080)
 
         # 1) 应用 ac10 DB 夹具并等 DB 采集器回填（先不启动其它流量）
         self.apply_ingest_fixture("ac10", "apply")
@@ -1788,7 +1799,7 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
 
         # 稳态低流量（保证 for 窗口连续满足，同时控制窗口内失败积累量使 Phase D 稀释在 ~2 分钟内完成）：
         # - chat fail：0.5 req/s（每 2.0s 一次，轮换 8 用户 → 每用户 16s 间隔 ≈3.75 req/min ≪ 10/min 限流）
-        # - zero search：1.0 req/s（[[ZERO_VEC]] 正交向量距离 1>0.85 且纯 ASCII 与纯中文 chunk 无 trgm 交集 → zero_raw_candidates）
+        # - zero search：3 个并发线程（单线程周期 1.0s）→ 稳态 zero/(nonzero) 比值 >0.5 规则阈值（[[ZERO_VEC]] 正交向量 → zero_raw_candidates）
         # - rerank search：2.0 req/s（35% rerank failed + 65% applied，两者正常向量均命中候选进入 tryRerank）
         def loop_chat_fail() -> None:
             assert self.pool_fail is not None
@@ -1857,10 +1868,34 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
                 else:
                     next_t = time.monotonic()
 
+        def refresh_fixture_window() -> None:
+            # 静态夹具 finished_at=now() 会在 15m 整滑出窗口，早于 ZeroHitSpike(for:15m) 满足 for 而触发抖动失败。
+            # 窗口存活期内仅对本测试 marker 且已在窗口内的 success/failed 行刷新 finished_at（保持 4 failed / 2 success 语义不变；
+            # 2h 负对照、queued/running 行与非夹具行均不触碰），stop_event 置位（Phase C 结束）即立即停止，不影响 Phase D 清理。
+            while not stop_event.is_set():
+                try:
+                    self.docker.psql(
+                        db=self.creds["POSTGRES_DB"], user=self.creds["POSTGRES_USER"],
+                        sql_text=(
+                            f"UPDATE ingest_tasks AS t SET finished_at = now() FROM documents AS d, users AS u "
+                            f"WHERE t.document_id = d.id AND d.created_by = u.id "
+                            f"AND u.username = 'obsfix_{self.marker}' AND t.status IN (3, 4) "
+                            f"AND t.finished_at IS NOT NULL AND t.finished_at >= now() - interval '14 minutes';"
+                        ),
+                    )
+                except Exception as e:
+                    loop_errors.append(f"refresh_fixture_window: {type(e).__name__}")
+                stop_event.wait(45)
+
+        # 零命中检索 3 个并发线程：保证 zero_raw_candidates 速率高于非零检索，使规则 >0.5 阈值条件持续成立
         threads = [
             threading.Thread(target=loop_chat_fail, name="chat-fail", daemon=True),
-            threading.Thread(target=loop_search_zero, name="search-zero", daemon=True),
+            *[
+                threading.Thread(target=loop_search_zero, name=f"search-zero-{k}", daemon=True)
+                for k in range(3)
+            ],
             threading.Thread(target=loop_search_rerank, name="search-rerank", daemon=True),
+            threading.Thread(target=refresh_fixture_window, name="fixture-window-keepalive", daemon=True),
         ]
         for t in threads:
             t.start()
@@ -1899,6 +1934,7 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
                         flap_events.append(msg)
             return current_firing
 
+        phase_c_completed_normally = False
         try:
             # ---- 等待其它规则窗口 increase 门槛就绪（主 PG 全程不暂停，业务流量零中断） ----
             dl_pre = time.monotonic() + 120
@@ -1945,6 +1981,7 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
                             pause_readyz_stats["code_200"] += 1
                         else:
                             pause_readyz_stats["other"] += 1
+                    pause_503_stop.wait(0.2)  # 失败退避，防止异常时忙轮询抢占 GIL 影响其他造数线程
 
             for _ in range(8):
                 th = threading.Thread(target=readyz_worker, daemon=True)
@@ -1993,15 +2030,12 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
             # 采集收敛时刻 up 状态（证明 api-target-b 的 DB 暂停没有让其 /metrics 不可抓取）
             up_b_after = self.prom_scalar('up{job="woodpecker",instance=~"api-target-b:.*"}', default=-1.0)
             t_conv = time.time()
-            # 收敛确认后先停 503 压测线程再 unpause postgres-b（恢复 IngestMetricsStale 供 Phase D 验证）
+            # 先停 503 压测线程；postgres-b 保持暂停直到 Phase D 起点再 unpause，
+            # 避免 IngestMetricsStale 在 Phase C 后段 AM/Webhook 等待期间提前恢复并发出 resolved 导致漏测。
             pause_503_stop.set()
             for th in readyz_threads:
                 th.join(timeout=15)
-            if pg_paused_cid is not None:
-                self.docker.unpause_container_by_id(pg_paused_cid, "postgres-b")
-                pg_paused_cid = None
-                self.webhook_state.pop("pg_b_paused_cid", None)
-            t_unpause_b = time.time()
+            t_phase_c_pause_obs_end = time.time()
 
             b_ing_stagnant = len(b_ing_ts_samples) >= 5 and len(set(b_ing_ts_samples)) == 1
             b_q_fresh = len(b_queue_ts_samples) >= 3 and b_queue_ts_samples[-1] > b_queue_ts_samples[0]
@@ -2011,7 +2045,7 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
                 "b_queue_last_success_samples_first_last": [b_queue_ts_samples[0], b_queue_ts_samples[-1]] if b_queue_ts_samples else [],
                 "main_ing_last_success_first_last": [main_ing_ts_samples[0], main_ing_ts_samples[-1]] if main_ing_ts_samples else [],
                 "api_target_b_up_at_convergence": up_b_after,
-                "postgres_b_paused_seconds": round(t_unpause_b - t_pause, 2),
+                "postgres_b_paused_seconds": round(t_phase_c_pause_obs_end - t_pause, 2),
                 "readyz_on_b_responses": pause_readyz_stats,
             }
             self.record_check(
@@ -2099,15 +2133,16 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
                 ),
                 "delivery=" + json.dumps({k: (v.get("delivery_latency_after_for_seconds") if v.get("received") else None) for k, v in webhook_delivery.items()}, ensure_ascii=False),
             )
+            phase_c_completed_normally = True
         finally:
-            # 先停止持续流量与 readyz 线程，恢复任何仍处于暂停状态的 postgres-b
+            # 先停止持续流量与 readyz 线程；正常完成把 postgres-b 留到 Phase D 起点恢复，异常退出立即 unpause 兜底恢复
             stop_event.set()
             pause_503_stop.set()
             for th in readyz_threads:
                 th.join(timeout=10)
             for t in threads:
                 t.join(timeout=25)
-            if pg_paused_cid is not None:
+            if pg_paused_cid is not None and not phase_c_completed_normally:
                 try:
                     self.docker.unpause_container_by_id(pg_paused_cid, "postgres-b")
                 except Exception as e:
@@ -2303,8 +2338,14 @@ SELECT u.id, u.username FROM users u WHERE starts_with(u.username, '{load_user_p
         phase_d_start = time.time()
         self.timings["phase_d_start_epoch"] = phase_d_start
 
-        # postgres-b 已在 Phase C 末 unpause；现在清理主 DB 的 ingest_tasks 夹具，使窗口/积压/僵尸 gauge 归零
+        # 先取当前 firing 快照（此时 IngestMetricsStale 仍处于 firing），再在 Phase D 起点 unpause postgres-b，
+        # 保证后续恢复产生的 Prometheus 非 firing 转换与 resolved Webhook 全部落在 Phase D 观测窗口内。
         prom_firing_at_start = {a.get("labels", {}).get("alertname") for a in self.prom_alerts() if a.get("state") == "firing"}
+        pg_b_paused_cid = self.webhook_state.pop("pg_b_paused_cid", None)
+        if pg_b_paused_cid is not None:
+            self.docker.unpause_container_by_id(pg_b_paused_cid, "postgres-b")
+            self.timings["phase_d_pg_b_unpause_epoch"] = round(time.time(), 3)
+        # 清理主 DB 的 ingest_tasks 夹具，使窗口/积压/僵尸 gauge 归零
         self.apply_ingest_fixture("ac10", "cleanup")
 
         dilution_details: dict[str, Any] = {}

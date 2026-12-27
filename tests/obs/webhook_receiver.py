@@ -361,6 +361,9 @@ def make_handler(recorder: WebhookRecorder) -> type[BaseHTTPRequestHandler]:
 class ObsHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    # socketserver 默认 request_queue_size=5 在突发并发 TCP 连接下易溢出 listen backlog 被对端 RST；
+    # 调至 128 覆盖并发通知突发（不改变任何鉴权与记录逻辑）。
+    request_queue_size = 128
 
 
 def build_server(

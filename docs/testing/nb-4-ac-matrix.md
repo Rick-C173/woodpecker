@@ -485,7 +485,7 @@ llm_a = sum(counter_from_exposition(after_text, "woodpecker_stage_calls_total", 
 | [run_ac10_l2.sh](../../tests/obs/run_ac10_l2.sh) | **一键执行入口**（bash） | 强制 `COMPOSE_PROJECT_NAME` 匹配 `^wp-r1-obs-[a-z0-9-]+$`（环境已设非法 `COMPOSE_PROJECT_NAME` 直接拒绝 exit 2）；先跑离线自测；`trap EXIT/INT/TERM` 无论成败都调用 `cleanup.sh --force`；退出码语义明确（`0` 全过、`1` 断言失败已归档、`2` 环境/前置阻塞或护栏拒绝） |
 | [run_ac10_l2.py](../../tests/obs/run_ac10_l2.py) | AC-10 第二层全链路 Python 标准库编排器 | 运行时目录 `0700`、env/token 文件严格管理；生成测试 `prometheus.yml`（5s scrape/eval）与测试 `alertmanager.yml`（`group_wait=5s`、`group_interval=10s`、`send_resolved=true`、`repeat_interval=4h` 便于窗口内去重识别，token 经 `credentials_file` 引用不进 YAML）；`alerts.yml` sha256 前后比对确保一字未改；带 label 双重校验与审计日志执行 `stop/start/pause/unpause/network disconnect` 并有 `try/finally` 恢复；执行规则 A、B、9 规则并行与收敛、AM active、关键业务 5 firing/resolved Webhook（记录 `startsAt→received` 纯通知段延迟与 `activeAt→received` 含 `for` 端到端延迟）、恢复时精确稀释流量计算、Grafana/来源/相邻窗口无双发校验、归档秘密泄漏自检、14 天过期附件清理 |
 | [cleanup.sh](../../tests/obs/cleanup.sh) | **强制清理脚本**（可独立手工执行） | 支持 `--project` 或 `COMPOSE_PROJECT_NAME`（匹配 `^wp-r1-obs-[a-z0-9-]+$`，拒绝 `woodpecker`/`default`/空值/末尾连字符）；删除任何资源前逐一 `inspect` 核验 `com.docker.compose.project == $PROJECT` **且** `io.woodpecker.test == nb-4-obs` 双 label；先 unpause 本测试 paused 容器再 `compose down`（带 dummy env 防止缺失变量阻塞 down），随后 label 兜底清理残留容器（`rm -f -v`）/网络/卷；绝不 `prune`、绝不用名字模糊匹配、不动共享构建镜像、不动无测试 label 容器；最后安全擦除/删除 `.runtime/<project>` 临时 token/env 目录并复核残留为 0；无 `docker` CLI 时也保证本地临时密钥目录被删除 |
-| [selftest.py](../../tests/obs/selftest.py) | 离线自测套件（18 个测试方法，标准库 `unittest`） | 不需要 Docker/外网；覆盖 Webhook 接收器与模型桩真实 HTTP 行为、脱敏与并发写入、纯函数、夹具 SQL 与 Go 常量对拍、compose 静态护栏，以及用 PATH 注入模拟 `docker` CLI 验证 `cleanup.sh` 的双 label 隔离/拒绝非法项目/不动诱饵资源 |
+| [selftest.py](../../tests/obs/selftest.py) | 离线自测套件（19 个测试方法，标准库 `unittest`） | 不需要 Docker/外网；覆盖 Webhook 接收器与模型桩真实 HTTP 行为、脱敏与并发写入、纯函数、夹具 SQL 与 Go 常量对拍、compose 静态护栏，以及用 PATH 注入模拟 `docker` CLI 验证 `cleanup.sh` 的双 label 隔离/拒绝非法项目/不动诱饵资源；`test_alerts_spec_parser_and_contract` 的旧 5 条规则负对照改为内置 fixture，兼容 PR #22 合入前后的分支与合并树 |
 | [.gitignore](../../tests/obs/.gitignore) | 忽略测试运行产物 | 忽略 `.runtime/`、`artifacts/`、`__pycache__/`、`*.pyc`，不修改仓库根 `.gitignore`（根 `.gitignore` 加 `/.runtime/` 属 Ops PR-5 范围） |
 
 ### 5.2 运行方式（在具备环境的目标机上执行）
@@ -564,3 +564,39 @@ bash tests/obs/cleanup.sh --project wp-r1-obs-ac10run01 --force
 | PR-5（WP-D） | AC-09 按 [nb-4-ac09-review-checklist.md](nb-4-ac09-review-checklist.md) 独立复核（不修改 Ops 同一文件）；AC-06 全枚举序列预算与哨兵；AC-10 第一层入 CI 绿、第二层在本工具或 CI 隔离 Docker L2 实跑全过；AC-11、AC-12、AC-13 全量实测 | 11/11 AC 在依赖满足后全部真实通过的证据附件（含 AC-10 第二层完整 firing/resolved Webhook 与延迟记录），CI 必需检查全绿非 rerun，非作者审核批准 | Ops 主写配置/渲染，Qa 主写 promtool 与全链路验收脚本并独立复核；Pdm 参加 AC-14 陌生复跑评审 |
 
 **最终 Go/No-Go 纪律**：只有 `AC-01`～`AC-14` **全部**在真实要求的执行环境跑出退出码 0 / 断言通过且证据文件齐全（不得以 mock 掉被测对象、跳过失败项、加 `continue-on-error`、临时改 `for`/`expr` 或 `rerun` 洗绿的方式换取绿灯），才允许由 Qa 签署 NB-4 测试准出结论。当前为 **No-Go（全部阻塞）**。
+---
+
+## 7. AC-10 第二层本机真 Docker 实测与工装修正状态（2026-12-27）
+
+> 本节为后续真 Docker 实测补充记录；§5.3 保留的是本交付最初在无 Docker 沙箱中的历史自测/预检记录，不代表真 Docker L2 结果。
+
+### 7.1 环境与组合
+
+- 真 Docker 环境：本机 Windows 11 + Docker Desktop 4.103.0（Engine 29.10.2）+ Docker Compose v5.8.1（≥2.24.4，`!override` 可用），WSL2 `Ubuntu-26.04`（Docker Desktop WSL2 集成开启并实测可用），PG17（`pgvector/pgvector:pg17`）+ Redis 8（`redis:8-alpine`）+ Prometheus `v2.55.1` + Alertmanager `v0.27.0` + Grafana `11.3.0`。
+- 测试代码组合：`origin/dev`（`1d395c9`）+ PR #22（`b8c70d5`）+ PR #23（`fcdbaa2`）本地合并（仅本地测试用临时分支）。
+
+### 7.2 原样实测暴露的问题（本次已修复的测试工装缺陷）
+
+原 PR #23 自测与工具在合并场景及真 Linux/WSL2 Docker 下原样执行**未通过**，定位出以下 9 处测试工装问题并已在本次提交修复（仅改 `tests/obs/**`，未改产品代码、未改 `alerts.yml` 的 `expr`/`for`/阈值、未放宽断言）：
+
+1. `selftest.py` `test_alerts_spec_parser_and_contract` 读取工作区当前 `alerts.yml` 并硬编码断言其为旧 5 条，与 PR #22 合入结果互斥（PR #23 单分支 18/18 通过、合并后确定性 FAIL，导致 `run_ac10_l2.sh` 自测门禁 exit 1）。现改为内置旧 5 条负对照 fixture，并对仓库当前 11 条规则做正向契约校验（仍为旧基线的分支兼容解析校验）。
+2. `_write_runtime_files` 将 `prometheus.yml` 写为 `0600` 且 runtime 目录为 `0700`，`prom/prometheus`（默认 `nobody` uid 65534）无法读取而退出（`permission denied`）。现保证 `prometheus.yml` `0644`、目录可穿越 `0711`（不含秘密；token 与 env 文件仍保持 `0600`）。
+3. 测试生成的 `alertmanager.yml` 在 `webhook_configs` 下写入 `timeout: 10s`，Alertmanager v0.27.0 拒载（`amtool check-config` 报 `field timeout not found in type config.plain`），与 `scripts/deploy/render_alertmanager_config.py` 的 `TIMEOUT_NOTE` 冲突。已移除该字段。
+4. `SEED_HASH_RE` 字符类漏逗号 `,`，把 argon2 参数 `m=65536,t=3,p=2` 在逗号处截断，导致负载用户登录全部 401。已补逗号并新增 `test_seed_hash_regex_keeps_full_argon2_params` 回归断言。
+5. `SETUP-PROBE-CHAT` 对已返回摘要的 `post_chat_sse` 结果再次调用 `extract_sse_terminal` 导致恒 `terminal=None` 误报 FAIL。已改为读取 `p_res.get("terminal")`。
+6. `mapped_url` 取 `docker compose port` 末行且只在 `start_stack` 解析一次，规则 A 重启 `api-target-b` 后旧映射端口不可达，造成 `readyz` 线程大量连死端口自旋（0 个真实 503 到达目标、采样 0 样本、抢占 GIL 影响检索流量）。现改为对已核验双 label 容器的 `docker inspect` `NetworkSettings.Ports` 读取权威回环映射，并在规则 A 重启后与 Phase C 开始前刷新 URL，`readyz_worker` 加 `0.2s` 退避。
+7. `loop_search_zero` 单线程速率低于 `loop_search_rerank`，零命中比值（约 0.28–0.33）低于规则 `>0.5` 阈值，`WoodpeckerRetrievalZeroHitSpike` 无法触发。现改为 3 个并发零命中检索线程使稳态比值 >0.5。
+8. `fixtures_ingest_tasks.sql` 窗口夹具 `finished_at = now()` 在写入 15m 时滑出窗口，早于 `RetrievalZeroHitSpike(for:15m)` 满足 `for`，导致 `IngestFailureBurst` 在收敛前到期掉回非 firing 触发 `flap_events` 失败。现 Phase C 存活期内由随 `stop_event` 停止的后台线程周期刷新本 marker 窗口内行的 `finished_at`（保持窗口计数 `failed=4/success=2` 与 2h 负对照语义不变），Phase C 结束立即停止，不影响 Phase D 清理。
+9. `postgres-b` 原先在 Phase C 末尾（AM 等待与 Webhook 检查之前）unpause，`IngestMetricsStale` 恢复与 resolved Webhook 在 Phase D 开始观测前提前完成而漏配。现改为 Phase C 正常结束时保持暂停、Phase C 异常退出 `finally` 立即兜底 unpause，并在 Phase D 起点先取 firing 快照再 unpause `postgres-b`，使恢复与 resolved 通知完整落在 Phase D 观测窗口内。
+
+补充（自测稳定性）：`webhook_receiver.py` 的 `ObsHTTPServer.request_queue_size` 由默认 `5` 调至 `128`，消除宿主机 Python 3.14 + WSL2 下 `test_concurrent_posts_and_reset`（16 线程 80 并发 POST）因 listen backlog 溢出偶发 `ConnectionResetError` 的问题；`codes == [200]*80` 等全部断言保持不变。
+
+### 7.3 当前准出状态：仍为 Pending（待上游产品修复后统一原样复跑全链路）
+
+- **已确认的本地验证**：本次提交后 `selftest.py` 在 `feat/obs-acceptance` 单分支以及 `dev + #22 + #23` 合并树上均实测 `OK`（19 个测试方法全部通过，离线自测不涉及 Docker L2 全链路重跑）。
+- **链路与规则能力预验证（非正式准出证据）**：在本机真 Docker 上，在仅叠加本地临时队列初始化夹具（绕开下述产品缺陷）与上述工装修正的条件下，曾完整跑通 `run_ac10_l2.py` 主流程硬断言 PASS（11/11 规则 firing 且 firing Webhook 全部到达接收端且 Bearer 校验匹配、A/B 与关键业务 5 条 firing/resolved 延迟均在预算内、无双发、清理容器/卷/网络残留为 0）。这证明被测告警链路与 11 条规则本身具备端到端通过能力，但该临时 bootstrap 与本地补丁未作为正式准出依据。
+- **剩余上游产品阻塞缺陷（未在本提交中规避或修改）**：`internal/worker/run.go` `collectQueueOnce` 调用 `GetQueueInfo("default")` 时未区分 `asynq.ErrQueueNotFound`（队列尚未因任何入队而创建），一律视为采集失败返回，导致全新空队列环境下 `woodpecker_queue_metrics_last_success_timestamp_seconds` 恒为 0，进而：
+  1) 空闲健康系统上 `time() - last_success > 60` 持续成立而误报 `WoodpeckerQueueMetricsStale`；
+  2) `run_ac10_l2.py` `run_rule_b` 前置断言 `ts_before > 0` 在原样产品上失败。
+  本次正式提交**不**在测试工装里上传初始化任务掩盖该产品问题，保留测试对该前置条件的真实暴露。
+- **准出纪律**：待后端修复 `collectQueueOnce` 的 `ErrQueueNotFound` 语义并合入目标分支后，在不打任何本地补丁的前提下于合并树上原样运行 `bash tests/obs/run_ac10_l2.sh`（含自测门禁、预检、全链路与强制清理），取得退出码 0 与完整归档后再将 AC-10 第二层标记为正式 PASS。

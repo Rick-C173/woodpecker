@@ -388,15 +388,67 @@ class TestPureFunctions(unittest.TestCase):
         self.assertTrue(any("WoodpeckerRetrievalZeroHitSpike" in e and "for=" in e for e in errs), errs)
         self.assertTrue(any("WoodpeckerAPITargetDown" in e and "severity=" in e for e in errs), errs)
 
-        # 当前 origin/dev 旧版 5 条 alerts.yml 必须报告缺少新规则、旧规则未替代、同名旧表达式未增强
+        # 旧版 5 条规则负对照使用内置 fixture（不依赖工作区当前 alerts.yml 版本，
+        # 兼容 PR #22 合入前后分支及 dev + #22 + #23 合并场景）：必须报告缺新规则、旧规则未替代、同名旧表达式未增强
+        legacy_yaml = """groups:
+  - name: woodpecker
+    rules:
+      - alert: WoodpeckerIngestQueueBacklog
+        expr: woodpecker_asynq_queue_tasks{state="pending"} > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "旧积压规则"
+          description: "旧描述"
+      - alert: WoodpeckerIngestRetriesPiling
+        expr: increase(woodpecker_ingest_retries_total[10m]) > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "旧重试规则"
+          description: "旧描述"
+      - alert: WoodpeckerLLMErrors
+        expr: rate(woodpecker_llm_errors_total[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "旧 LLM 错误规则"
+          description: "旧描述"
+      - alert: WoodpeckerHighLatency
+        expr: histogram_quantile(0.95, rate(woodpecker_http_request_duration_seconds_bucket[5m])) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "旧延迟规则"
+          description: "旧描述"
+      - alert: WoodpeckerHTTP5xx
+        expr: rate(woodpecker_http_requests_total{status=~"5.."}[5m]) / rate(woodpecker_http_requests_total[5m]) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "旧 5xx 规则"
+          description: "旧描述"
+"""
+        legacy_errs = runner_mod.check_alerts_spec(legacy_yaml)
+        self.assertTrue(legacy_errs, "旧版 5 条 alerts.yml 负对照不应通过 NB-4 11 规则检查")
+        self.assertTrue(any("WoodpeckerLLMErrors" in e and "替代" in e for e in legacy_errs), legacy_errs)
+        self.assertTrue(any("WoodpeckerIngestRetriesPiling" in e and "替代" in e for e in legacy_errs), legacy_errs)
+        self.assertTrue(any("WoodpeckerIngestQueueBacklog" in e and "woodpecker_ingest_backlog_age_seconds" in e for e in legacy_errs), legacy_errs)
+        self.assertTrue(any("WoodpeckerHTTP5xx" in e and "clamp_min" in e for e in legacy_errs), legacy_errs)
+        self.assertIn("WoodpeckerLLMErrors", runner_mod.parse_alerts_yml_rules(legacy_yaml))
+
+        # 仓库当前 alerts.yml：若已是 NB-4 11 条规则（如合入 PR #22 后），必须满足 §4.6 契约；
+        # 若仍在旧基线分支（如独立 PR #23 分支），则校验解析器能完整解析现有规则而不报错崩溃。
         cur_alerts = (REPO_ROOT / "deploy/monitoring/alerts.yml").read_text(encoding="utf-8")
-        cur_errs = runner_mod.check_alerts_spec(cur_alerts)
-        self.assertTrue(cur_errs, "origin/dev 旧 alerts.yml 不应通过 NB-4 11 规则检查")
-        self.assertTrue(any("WoodpeckerLLMErrors" in e and "替代" in e for e in cur_errs), cur_errs)
-        self.assertTrue(any("WoodpeckerIngestQueueBacklog" in e and "woodpecker_ingest_backlog_age_seconds" in e for e in cur_errs), cur_errs)
-        self.assertTrue(any("WoodpeckerHTTP5xx" in e and "clamp_min" in e for e in cur_errs), cur_errs)
-        parsed_cur = runner_mod.parse_alerts_yml_rules(cur_alerts)
-        self.assertIn("WoodpeckerLLMErrors", parsed_cur)
+        parsed_repo = runner_mod.parse_alerts_yml_rules(cur_alerts)
+        self.assertTrue(parsed_repo, "仓库 deploy/monitoring/alerts.yml 应可解析出规则")
+        if set(parsed_repo.keys()) == runner_mod.RULE_NAMES:
+            self.assertEqual(runner_mod.check_alerts_spec(cur_alerts), [], "仓库 alerts.yml 已是 11 条新规则，应满足 §4.6 契约")
 
         # 禁用标记：rate() 套窗口 gauge 与 unconfigured 进 rerank 分母应被拦截
         bad_rate = good_yaml.replace(
@@ -408,6 +460,14 @@ class TestPureFunctions(unittest.TestCase):
 
         bad_unconf = good_yaml.replace('outcome=~"applied|failed"', 'outcome=~"applied|failed|unconfigured"', 1)
         self.assertTrue(any("unconfigured" in e for e in runner_mod.check_alerts_spec(bad_unconf)))
+
+    def test_seed_hash_regex_keeps_full_argon2_params(self):
+        seed_sql_text = (REPO_ROOT / "migrations/seed/seed_e2e.sql").read_text(encoding="utf-8")
+        m = runner_mod.SEED_HASH_RE.search(seed_sql_text)
+        self.assertIsNotNone(m, "应能从 migrations/seed/seed_e2e.sql 提取 argon2 哈希")
+        h = m.group(1)
+        self.assertIn(",t=3,p=", h, "argon2 参数中的逗号不得被正则截断")
+        self.assertEqual(h.count("$"), 5, "完整 argon2id 编码应包含 algorithm/version/params/salt/hash 5 段 $ 分隔")
 
     def test_prometheus_text_parse(self):
         txt = (
