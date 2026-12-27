@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"woodpecker/internal/httpx"
 	"woodpecker/internal/middleware"
 	"woodpecker/internal/model"
 )
@@ -141,7 +142,7 @@ func TestHTTPAuthRejects(t *testing.T) {
 		if bearer == "wpk_good" {
 			return 42, model.TokenScopeFull, nil
 		}
-		return 0, "", fmt.Errorf("invalid token")
+		return 0, "", httpx.NewServiceError(httpx.CodeTokenInvalid, "API Token 无效或已吊销/过期")
 	}
 	// 挂载路径与生产一致（router.go：v1 组下的 /api/v1/mcp）
 	r.Any("/api/v1/mcp", middleware.MCPAuth(lookup), gin.WrapH(NewHTTPHandler("http://127.0.0.1:1", false)))

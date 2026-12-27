@@ -74,7 +74,7 @@ func TestExactTermAssess(t *testing.T) {
 }
 
 // PostgreSQL 片段：全部探针进粗筛（含 2 字短项——中文关键词以 2 字词为主，不能为索引丢掉），
-// 汉字项带命中数复核，下划线转义，模糊支用 <<% 运算符。
+// 汉字项带命中数复核，下划线转义，模糊支按显式 word_similarity 阈值判定（不用 <<% 严格词边界运算符）。
 func TestKeywordQueryPostgres(t *testing.T) {
 	params := map[string]any{}
 	raw := "部署 DOC_003 管理员越权审计"
@@ -82,7 +82,8 @@ func TestKeywordQueryPostgres(t *testing.T) {
 
 	assert.Contains(t, kw.filter, "c.content ILIKE @kw_term_0 ESCAPE", "2 字短项：ILIKE 探针")
 	assert.Contains(t, kw.filter, "c.content ILIKE @kw_term_1 ESCAPE", "标识符项：ILIKE 探针")
-	assert.Contains(t, kw.filter, "@kw_fuzzy <<% c.content", "模糊支：可走索引的运算符")
+	assert.Contains(t, kw.filter, "word_similarity(@kw_fuzzy, c.content) > 0.5", "模糊支：按 word_similarity 显式阈值判定")
+	assert.NotContains(t, kw.filter, "<<%", "模糊支不得用 <<%（strict_word_similarity）提前剪掉非整词边界命中")
 	// 两个子串项 + 汉字项的 5 根三字组探针 + 模糊支 = 8 段，7 个 OR
 	assert.Equal(t, 7, strings.Count(kw.filter, " OR "), kw.filter)
 	assert.Contains(t, kw.keep, ">= 2)", "汉字项：三字组命中数达到阈值才保留")

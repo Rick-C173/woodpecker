@@ -2,6 +2,7 @@ package netguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -9,6 +10,10 @@ import (
 	"sync"
 	"time"
 )
+
+// ErrBlocked 目标地址命中出站策略拒绝（回环/私网/链路本地等）。
+// 与域名解析失败（LookupIPAddr 错误）严格区分：只有 ErrBlocked 才应被判为不可重试的策略拒绝。
+var ErrBlocked = errors.New("目标地址被出站策略拒绝")
 
 // Policy 摄取类出站请求（网页 URL、Git 仓库）的访问策略。
 //
@@ -93,7 +98,7 @@ func (p *Policy) ResolveHost(ctx context.Context, host string) ([]net.IP, error)
 		return nil, fmt.Errorf("地址缺少主机名")
 	}
 	if strings.EqualFold(h, "localhost") || strings.HasSuffix(strings.ToLower(h), ".localhost") {
-		return nil, fmt.Errorf("%s（%s）", describe(net.IPv4(127, 0, 0, 1)), h)
+		return nil, fmt.Errorf("%w: %s（%s）", ErrBlocked, describe(net.IPv4(127, 0, 0, 1)), h)
 	}
 	if ip := net.ParseIP(h); ip != nil {
 		if err := p.checkIP(ip); err != nil {
@@ -119,7 +124,7 @@ func (p *Policy) checkIP(ip net.IP) error {
 	if !p.Blocked(ip) {
 		return nil
 	}
-	return fmt.Errorf("目标解析到%s（%s）", describe(ip), ip)
+	return fmt.Errorf("%w: 目标解析到%s（%s）", ErrBlocked, describe(ip), ip)
 }
 
 // DialContext 解析 → 校验 → 只连接校验通过的 IP。校验与连接使用同一次解析结果，
@@ -138,7 +143,7 @@ func (p *Policy) DialContext(ctx context.Context, network, addr string) (net.Con
 	}
 	for _, a := range addrs {
 		if p.Blocked(a.IP) {
-			return nil, fmt.Errorf("目标解析到%s（%s）", describe(a.IP), a.IP)
+			return nil, fmt.Errorf("%w: 目标解析到%s（%s）", ErrBlocked, describe(a.IP), a.IP)
 		}
 	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}

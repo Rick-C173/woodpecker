@@ -85,6 +85,7 @@ func (c *Client) CreateConversation(ctx context.Context, kbID int64) (*Conversat
 // Citation 问答引用（SSE citations 事件；字段与 service.CitationItem 对齐）。
 type Citation struct {
 	Seq         int64   `json:"seq"`
+	SourceIndex int64   `json:"source_index"` // 正文原始 [n] 编号（0 为旧数据未知）
 	DocumentID  int64   `json:"document_id"`
 	ChunkID     int64   `json:"chunk_id"`
 	FilePath    *string `json:"file_path"`

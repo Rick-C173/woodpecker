@@ -24,7 +24,8 @@ import (
 //     就整条漏掉。
 //   - 模糊支：word_similarity(关键词, 内容) > keywordFuzzyFloor，兜住拼写误差与不连续片段。
 //
-// PostgreSQL 上，3 个字符以上的探针（标识符、汉字三字组）与模糊支都能走 idx_chunks_trgm（GIN），
+// PostgreSQL 上，3 个字符以上的探针（标识符、汉字三字组 ILIKE）走 idx_chunks_trgm（GIN）；
+// 模糊支采用显式 word_similarity 阈值复核（与 SQLite assess 同口径，避免运算符预筛漏召回），
 // 20 万行实测 3ms 量级；旧写法 similarity(content, q) 是函数条件，只能按库扫描（同数据 5~8s）。
 // 局限：2 个字符的短项生成不了 trigram。OR 条件里只要有一根这样的探针，整个条件就用不上索引，
 // 退回按库扫描（与旧实现同一量级，不退化）。没有为了索引把短项排除——改写后的关键词串大量是
@@ -40,8 +41,9 @@ const (
 	// 0.6 时"固定窗口计数器实现"查不到内容为"固定窗口…计数器…实现"的分块（3/7 个三字组命中），
 	// 降到 0.4 后该用例命中，真实语料 34 题的 recall@5 不变（0.41），噪声没有挤掉正确结果。
 	cjkTrigramKeep = 0.4
-	// keywordFuzzyFloor 模糊支下限，与 pg_trgm.word_similarity_threshold 的缺省值一致：
-	// 运算符 <<% 先按该 GUC 预筛，再由本值显式复核，GUC 被调高也不会漏。
+	// keywordFuzzyFloor 模糊支下限（显式 word_similarity 阈值）：
+	// 不用 <<%（实为 strict_word_similarity，要求整词边界且受 strict_word_similarity_threshold 控制），
+	// 也不用 <% 预筛（PG17 默认 word_similarity_threshold=0.6 会剪掉 0.5~0.6 区间），直接按本阈值函数条件判定。
 	keywordFuzzyFloor = 0.5
 )
 
@@ -146,9 +148,9 @@ func (q keywordQuery) postgres(keyword string, params map[string]any) pgKeyword 
 		out.score = strings.Join(scores, " + ")
 	}
 	if q.fuzzy {
-		// <<% 按 pg_trgm.word_similarity_threshold 预筛（缺省 0.5），复核保证 GUC 被调高时不漏
+		// 直接使用 word_similarity 显式阈值：避免 <<%（strict_word_similarity）的词边界约束或 GUC 阈值变化截断候选。
 		params["kw_fuzzy"] = keyword
-		fuzzy := fmt.Sprintf("(@kw_fuzzy <<%% c.content AND word_similarity(@kw_fuzzy, c.content) > %g)", keywordFuzzyFloor)
+		fuzzy := fmt.Sprintf("word_similarity(@kw_fuzzy, c.content) > %g", keywordFuzzyFloor)
 		if out.filter == "" {
 			out.filter, out.keep, out.score = fuzzy, fuzzy, "0"
 		} else {

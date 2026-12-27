@@ -204,6 +204,9 @@ func (f *FakeUserRepo) Create(_ context.Context, u *model.User) error {
 	}
 	u.ID = f.nextID
 	f.nextID++
+	if u.AuthSource == 0 {
+		u.AuthSource = model.AuthSourceLocal // 与 DB DEFAULT 1 / GORM default tag 一致
+	}
 	cp := *u
 	f.byName[u.Username] = &cp
 	u.ID = cp.ID
@@ -227,6 +230,9 @@ func (f *FakeUserRepo) CreateUsers(_ context.Context, users []*model.User) error
 	for _, u := range users {
 		u.ID = f.nextID
 		f.nextID++
+		if u.AuthSource == 0 {
+			u.AuthSource = model.AuthSourceLocal
+		}
 		cp := *u
 		f.byName[u.Username] = &cp
 		u.ID = cp.ID
@@ -254,6 +260,9 @@ func (f *FakeUserRepo) CreateUsersIfEmpty(_ context.Context, users []*model.User
 	for _, u := range users {
 		u.ID = f.nextID
 		f.nextID++
+		if u.AuthSource == 0 {
+			u.AuthSource = model.AuthSourceLocal
+		}
 		cp := *u
 		f.byName[u.Username] = &cp
 		u.ID = cp.ID
@@ -307,7 +316,7 @@ func (f *FakeUserRepo) SaveWithAdminGuard(_ context.Context, userID int64, cols 
 		case "status":
 			target.Status = v.(int16)
 		case "token_version":
-			target.TokenVersion = v.(int)
+			target.TokenVersion++ // 与真实现 SQL token_version + 1 同语义：忽略传入数值原子自增
 		case "is_admin":
 			target.IsAdmin = v.(bool)
 		case "admin_role":
@@ -352,6 +361,9 @@ func (f *FakeUserRepo) CreateUserWithInvite(_ context.Context, u *model.User, in
 	}
 	u.ID = f.nextID
 	f.nextID++
+	if u.AuthSource == 0 {
+		u.AuthSource = model.AuthSourceLocal
+	}
 	cp := *u
 	f.byName[u.Username] = &cp
 	return true, nil
@@ -375,16 +387,56 @@ func (f *FakeUserRepo) UpdateLoginState(_ context.Context, userID int64, failedA
 	})
 }
 
-// UpdatePassword 改密按列写回密码哈希、清除首登标记、版本号。
-func (f *FakeUserRepo) UpdatePassword(_ context.Context, userID int64, passwordHash string, tokenVersion int) error {
+// UpdatePasswordCAS 与 repo 同口径：仅在 token_version == expectedVersion 时写密码并原子自增版本。
+func (f *FakeUserRepo) UpdatePasswordCAS(_ context.Context, userID int64, expectedVersion int, passwordHash string, mustChange bool) (bool, error) {
 	if f.ErrOnUpdatePassword != nil {
-		return f.ErrOnUpdatePassword
+		return false, f.ErrOnUpdatePassword
 	}
-	return f.updateByID(userID, func(u *model.User) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	applied := false
+	err := f.updateByIDLocked(userID, func(u *model.User) {
+		if u.TokenVersion != expectedVersion {
+			return
+		}
 		u.PasswordHash = passwordHash
-		u.MustChangePassword = false
-		u.TokenVersion = tokenVersion
+		u.MustChangePassword = mustChange
+		u.TokenVersion++
+		if mustChange {
+			u.FailedAttempts = 0
+			u.LockedUntil = nil
+		}
+		applied = true
 	})
+	return applied, err
+}
+
+// RecordLoginFailure 与真实现同口径：互斥锁内按最新计数自增、过期锁定窗口归零、达阈值写锁定时间。
+func (f *FakeUserRepo) RecordLoginFailure(_ context.Context, userID int64, threshold int, lockDuration time.Duration, now time.Time) (*time.Time, error) {
+	if f.ErrOnUpdateLoginState != nil {
+		return nil, f.ErrOnUpdateLoginState
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var locked *time.Time
+	err := f.updateByIDLocked(userID, func(u *model.User) {
+		failed := u.FailedAttempts + 1
+		if u.LockedUntil != nil && !u.LockedUntil.After(now) {
+			failed = 1
+		}
+		if threshold > 0 && failed >= threshold {
+			l := now.Add(lockDuration)
+			locked = &l
+		} else {
+			locked = nil
+		}
+		u.FailedAttempts = failed
+		u.LockedUntil = locked
+	})
+	if err != nil {
+		return nil, err
+	}
+	return locked, nil
 }
 
 // UpdateFields 按列更新（个人资料用）：只允许资料列，username 恒不可改。
@@ -867,6 +919,32 @@ func (f *FakeAPITokenRepo) CountByUser(_ context.Context, userID int64) (int64, 
 		}
 	}
 	return n, nil
+}
+
+// CreateWithinLimit 与真实现同口径：互斥锁内按未吊销且未过期计数，未达 limit 才插入。
+func (f *FakeAPITokenRepo) CreateWithinLimit(_ context.Context, m *model.APIToken, limit int, now time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Err != nil {
+		return false, f.Err
+	}
+	var n int
+	for _, t := range f.byID {
+		if t.UserID == m.UserID && t.RevokedAt == nil && (t.ExpiresAt == nil || !t.ExpiresAt.Before(now)) {
+			n++
+		}
+	}
+	if n >= limit {
+		return false, nil
+	}
+	m.ID = f.nextID
+	f.nextID++
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = now
+	}
+	cp := *m
+	f.byID[cp.ID] = &cp
+	return true, nil
 }
 
 func (f *FakeAPITokenRepo) ListByUser(_ context.Context, userID int64) ([]model.APIToken, error) {

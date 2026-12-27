@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"woodpecker/internal/httpx"
 	"woodpecker/internal/jwt"
 	"woodpecker/internal/model"
 )
@@ -50,7 +51,7 @@ func TestAuthTokenPathRouting(t *testing.T) {
 		case "wpk_read":
 			return 1, model.TokenScopeRead, nil
 		}
-		return 0, "", errors.New("invalid")
+		return 0, "", httpx.NewServiceError(httpx.CodeTokenInvalid, "API Token 无效或已吊销/过期")
 	}
 	call := func(r *gin.Engine, tk string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()

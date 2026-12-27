@@ -149,11 +149,11 @@ func TestRepoErrorPropagation(t *testing.T) {
 		require.Error(t, env.AdminSvc.SetAdmin(context.Background(), admin.ID, target.ID, true, "ip"))
 	})
 
-	t.Run("ResetPassword Save 失败", func(t *testing.T) {
+	t.Run("ResetPassword CAS 写入失败", func(t *testing.T) {
 		env := testutil.NewTestEnv(t, nil)
 		admin := env.SeedUser(t, "root", "password8", true)
 		_, target, _ := env.AdminSvc.Create(context.Background(), admin.ID, "t4", "password8", false, "ip")
-		env.Users.ErrOnSave = boom
+		env.Users.ErrOnUpdatePassword = boom
 		_, err := env.AdminSvc.ResetPassword(context.Background(), admin.ID, target.ID, "ip")
 		require.Error(t, err)
 	})

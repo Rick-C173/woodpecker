@@ -174,11 +174,20 @@ func (r *DocumentRepo) DeleteDocument(ctx context.Context, id int64) error {
 
 // ---- document_files ----
 
+// fileUpsertAssign 显式 map 作为 Assign 值：GORM 对 struct 会跳过 nil/零值字段，
+// 导致 Error=nil、ContentHash=nil 无法把旧值清成 NULL（残留 error 或让取消排除后的同步按旧 hash 跳过）。
+func fileUpsertAssign(f *model.DocumentFile) map[string]any {
+	return map[string]any{
+		"status": f.Status, "language": f.Language, "size": f.Size,
+		"content_hash": f.ContentHash, "error": f.Error, "updated_at": time.Now(),
+	}
+}
+
 // UpsertFile 按 (document_id, path) 维护文件清单。
 func (r *DocumentRepo) UpsertFile(ctx context.Context, f *model.DocumentFile) error {
 	return r.dbx(ctx).
 		Where("document_id = ? AND path = ?", f.DocumentID, f.Path).
-		Assign(model.DocumentFile{Status: f.Status, Language: f.Language, Size: f.Size, ContentHash: f.ContentHash, Error: f.Error, UpdatedAt: time.Now()}).
+		Assign(fileUpsertAssign(f)).
 		FirstOrCreate(f).Error
 }
 
@@ -504,6 +513,9 @@ func (r *DocumentRepo) failTasksAndDocs(ctx context.Context, scope func(*gorm.DB
 		if perr := scope(tx).Distinct("document_id").Pluck("document_id", &docIDs).Error; perr != nil {
 			return perr
 		}
+		if err := lockDocumentRowsForUpdateTx(tx, docIDs); err != nil {
+			return err
+		}
 		res := scope(tx).Updates(map[string]any{
 			"status":      model.TaskStatusFailed,
 			"error":       reason,
@@ -613,9 +625,22 @@ func (r *DocumentRepo) IsTaskRunning(ctx context.Context, taskID int64) (bool, e
 	return t.Status == model.TaskStatusRunning, nil
 }
 
-// lockTaskRunning 事务内对任务行加行锁并校验仍为 running。
-// 返回 (false, nil) 表示任务不存在（已随文档级联删除）或已被回收——调用方必须放弃写入。
+// lockTaskRunning 事务内按「documents → ingest_tasks」顺序加行锁并校验任务仍为 running。
+// 先锁父表 documents 行再锁 ingest_tasks 行：DeleteDocument / KB 删除先持 documents 行锁再级联删子表，
+// 若先锁 ingest_tasks 再去更新 documents / 插 chunks（外键取父表锁）会与之构成反向锁环触发 40P01。
+// 返回 (false, nil) 表示任务或文档不存在（已级联删除）或任务已被回收——调用方必须放弃写入。
 func lockTaskRunning(tx *gorm.DB, taskID int64) (bool, error) {
+	var lockedDocs []model.Document
+	if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+		Select("id").
+		Where("id IN (SELECT document_id FROM ingest_tasks WHERE id = ?)", taskID).
+		Limit(1).
+		Find(&lockedDocs).Error; err != nil {
+		return false, err
+	}
+	if len(lockedDocs) == 0 {
+		return false, nil
+	}
 	var t model.IngestTask
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 		Select("id", "status").
@@ -633,10 +658,7 @@ func lockTaskRunning(tx *gorm.DB, taskID int64) (bool, error) {
 // upsertFileTx 事务内 upsert 文件清单（与 UpsertFile 同口径，复用调用方事务）。
 func upsertFileTx(tx *gorm.DB, f *model.DocumentFile) error {
 	return tx.Where("document_id = ? AND path = ?", f.DocumentID, f.Path).
-		Assign(model.DocumentFile{
-			Status: f.Status, Language: f.Language, Size: f.Size,
-			ContentHash: f.ContentHash, Error: f.Error, UpdatedAt: time.Now(),
-		}).
+		Assign(fileUpsertAssign(f)).
 		FirstOrCreate(f).Error
 }
 
@@ -791,9 +813,22 @@ func (r *DocumentRepo) MaintainFilesIfTaskRunning(ctx context.Context, taskID, d
 
 // FinishTaskIfQueued 入队失败补偿：仅当任务仍 queued 时原子终结任务与文档。
 // 与 FinishTaskIfRunning 分开，避免补偿逻辑误终结已经开始执行的任务。
-func (r *DocumentRepo) FinishTaskIfQueued(ctx context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error) {
+// 文档行以任务行自身的 document_id 为准（调用方在 GetTaskByID 临时故障等路径下可能传入 0 或过期 documentID），
+// 且同样先锁 documents 行再更新 ingest_tasks，保持全局 documents → ingest_tasks 锁序。
+func (r *DocumentRepo) FinishTaskIfQueued(ctx context.Context, taskID, _ int64, taskUpdates, docUpdates map[string]any) (bool, error) {
 	applied := false
 	err := r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		var lockedDocs []model.Document
+		if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+			Select("id").
+			Where("id IN (SELECT document_id FROM ingest_tasks WHERE id = ?)", taskID).
+			Limit(1).
+			Find(&lockedDocs).Error; err != nil {
+			return err
+		}
+		if len(lockedDocs) == 0 {
+			return nil
+		}
 		res := tx.Model(&model.IngestTask{}).
 			Where("id = ? AND status = ?", taskID, model.TaskStatusQueued).
 			Updates(taskUpdates)
@@ -804,7 +839,7 @@ func (r *DocumentRepo) FinishTaskIfQueued(ctx context.Context, taskID, documentI
 			return nil
 		}
 		if len(docUpdates) > 0 {
-			if err := tx.Model(&model.Document{}).Where("id = ?", documentID).Updates(docUpdates).Error; err != nil {
+			if err := tx.Model(&model.Document{}).Where("id = ?", lockedDocs[0].ID).Updates(docUpdates).Error; err != nil {
 				return err
 			}
 		}
@@ -861,6 +896,9 @@ func (r *DocumentRepo) FailStaleQueuedTasks(ctx context.Context, timeoutMinutes 
 		if perr := stale().Distinct("document_id").Pluck("document_id", &docIDs).Error; perr != nil {
 			return perr
 		}
+		if err := lockDocumentRowsForUpdateTx(tx, docIDs); err != nil {
+			return err
+		}
 		res := stale().Updates(map[string]any{
 			"status":      model.TaskStatusFailed,
 			"error":       reason,
@@ -882,8 +920,8 @@ func (r *DocumentRepo) FailStaleQueuedTasks(ctx context.Context, timeoutMinutes 
 			Where("status IN ?", []int16{model.DocStatusPending, model.DocStatusProcessing}).
 			Where(`NOT EXISTS (
 				SELECT 1 FROM ingest_tasks it
-				WHERE it.document_id = documents.id AND it.status = ?
-			)`, model.TaskStatusRunning).
+				WHERE it.document_id = documents.id AND it.status IN (?, ?)
+			)`, model.TaskStatusQueued, model.TaskStatusRunning).
 			Updates(map[string]any{
 				"status":     model.DocStatusFailed,
 				"stage":      nil,
@@ -917,6 +955,17 @@ func (r *DocumentRepo) FailProcessingDocs(ctx context.Context, docIDs []int64) (
 			"updated_at": time.Now(),
 		})
 	return res.RowsAffected, res.Error
+}
+
+// lockDocumentRowsForUpdateTx 按 id 升序对候选文档行加 FOR NO KEY UPDATE 锁（SQLite 自动忽略锁子句）：
+// 在更新子表任务前统一先锁父表 documents，既固定 documents → ingest_tasks 锁序，又避免多行更新锁序不一致。
+func lockDocumentRowsForUpdateTx(tx *gorm.DB, docIDs []int64) error {
+	if len(docIDs) == 0 {
+		return nil
+	}
+	var locked []model.Document
+	return tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+		Select("id").Where("id IN ?", docIDs).Order("id").Find(&locked).Error
 }
 
 // mapNotFound 统一 ErrNotFound 判定。

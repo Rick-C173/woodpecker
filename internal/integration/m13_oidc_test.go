@@ -115,6 +115,9 @@ func (m *mockIdP) signIDToken(claims map[string]any) string {
 // setClaims 设置下一次登录返回的 userinfo claims（nonce 由登录流注入）。
 func (m *mockIdP) setClaims(claims map[string]any, nonce string) {
 	claims["nonce"] = nonce
+	if _, ok := claims["sub"]; !ok {
+		claims["sub"] = "user-sub-1" // 与 /token 的 id_token sub 一致（OIDC UserInfo 规范要求返回 sub）
+	}
 	m.userInfo.Store(claims)
 }
 

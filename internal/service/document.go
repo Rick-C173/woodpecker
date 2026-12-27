@@ -382,9 +382,18 @@ func (s *DocumentService) Get(ctx context.Context, kbID, docID int64, role int16
 	return detail, nil
 }
 
+// redactSourceURL URL 出参脱敏指针：去除历史 userinfo 明文凭据（仅在响应 DTO 调用，不影响磁盘预览路径查找）。
+func redactSourceURL(p *string) *string {
+	if p == nil {
+		return nil
+	}
+	s := rag.RedactURLUserInfo(*p)
+	return &s
+}
+
 // toDocumentFileItem 文件记录 → API 条目。
 func toDocumentFileItem(f model.DocumentFile) DocumentFileItem {
-	item := DocumentFileItem{ID: f.ID, Path: f.Path, Status: fileStatusName(f.Status)}
+	item := DocumentFileItem{ID: f.ID, Path: rag.RedactURLUserInfo(f.Path), Status: fileStatusName(f.Status)}
 	if f.Language != nil {
 		item.Language = *f.Language
 	}
@@ -557,7 +566,8 @@ func (s *DocumentService) rowToItem(r repo.DocumentRow, role int16) DocumentItem
 		item.GitRef = *r.GitRef
 	}
 	if r.SourceURL != nil {
-		item.SourceURL = *r.SourceURL
+		// 防御性脱敏：历史存量 source_url 若仍含 userinfo，接口层也不回显明文凭据。
+		item.SourceURL = rag.RedactURLUserInfo(*r.SourceURL)
 	}
 	// 操作字段同时按请求者角色与文档状态收敛：0=管理员；owner=1；editor=2。
 	canEdit := role == 0 || role <= model.KBRoleEditor

@@ -54,7 +54,7 @@ func TestM15APIToken(t *testing.T) {
 	require.Equal(t, 200, sc, body)
 	assert.Empty(t, body["items"])
 
-	// 4. 首登未改密的初始密码会话（AUTH_07 状态）不能创建 token——机器凭证不受改密约束，但人要先改密
+	// 4. 首登未改密的初始密码会话（AUTH_007 状态）不能创建 token——机器凭证不受改密约束，但人要先改密
 	sc, body = e.call(t, "POST", "/api/v1/admin/platform/users", rootToken, map[string]any{"username": "bob", "password": "bob-pass-123"})
 	require.Equal(t, 201, sc, body)
 	sc, bobLogin := e.call(t, "POST", "/api/v1/auth/login", "", map[string]any{"username": "bob", "password": "bob-pass-123"})
@@ -62,7 +62,7 @@ func TestM15APIToken(t *testing.T) {
 	bobTok, _ := bobLogin["token"].(string)
 	sc, body = e.call(t, "POST", "/api/v1/tokens", bobTok, map[string]any{"name": "t"})
 	assert.Equal(t, 403, sc)
-	assert.Equal(t, "AUTH_07", code(t, body))
+	assert.Equal(t, "AUTH_007", code(t, body))
 
 	// 5. 改密 bump token_version 后：旧 JWT 失效，API Token 仍有效；重新登录续用新 JWT
 	sc, _ = e.call(t, "POST", "/api/v1/auth/password", devToken, map[string]any{"old_password": "dev-pass-456", "new_password": "dev-pass-789"})

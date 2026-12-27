@@ -99,7 +99,7 @@ func TestAuthMiddleware(t *testing.T) {
 	issuer := jwt.NewIssuer("it-secret", time.Hour)
 
 	users := map[int64]*model.User{
-		1: {ID: 1, Status: model.UserStatusActive, TokenVersion: 2},
+		1: {ID: 1, Status: model.UserStatusActive, TokenVersion: 2, IsAdmin: true, AdminRole: model.UserRoleSysAdmin},
 		2: {ID: 2, Status: model.UserStatusDisabled, TokenVersion: 0},
 		3: {ID: 3, Status: model.UserStatusActive, TokenVersion: 0, MustChangePassword: true},
 	}
@@ -108,7 +108,10 @@ func TestAuthMiddleware(t *testing.T) {
 		if !ok {
 			return UserState{}, errors.New("nf")
 		}
-		return UserState{Status: u.Status, TokenVersion: u.TokenVersion, MustChangePassword: u.MustChangePassword}, nil
+		return UserState{
+			Status: u.Status, TokenVersion: u.TokenVersion, MustChangePassword: u.MustChangePassword,
+			AdminRole: u.AdminRole, IsAdmin: model.IsManagementAdmin(u.EffectiveAdminRole()),
+		}, nil
 	}
 
 	r := gin.New()
@@ -181,7 +184,7 @@ func TestAuthMiddleware(t *testing.T) {
 }
 
 // TestRequirePasswordChanged 首登强制改密拦截：
-// 标记为 true 的会话只能访问改密白名单，其余一律 403 AUTH_07。
+// 标记为 true 的会话只能访问改密白名单，其余一律 403 AUTH_007。
 func TestRequirePasswordChanged(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	issuer := jwt.NewIssuer("it-secret", time.Hour)
@@ -213,10 +216,10 @@ func TestRequirePasswordChanged(t *testing.T) {
 
 	// 改密白名单：放行
 	assert.Equal(t, 200, call("POST", "/api/v1/auth/password", token).Code)
-	// 业务接口：403 AUTH_07
+	// 业务接口：403 AUTH_007
 	w := call("GET", "/api/v1/kbs", token)
 	assert.Equal(t, 403, w.Code)
-	assert.Contains(t, w.Body.String(), "AUTH_07")
+	assert.Contains(t, w.Body.String(), "AUTH_007")
 
 	// 未标记账号：正常放行
 	assert.Equal(t, 200, call("GET", "/api/v1/kbs", normal).Code)

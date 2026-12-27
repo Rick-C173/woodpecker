@@ -705,7 +705,7 @@ func (f *FakeDocRepo) CreateTaskAndResetDoc(_ context.Context, t *model.IngestTa
 }
 
 // FinishTaskIfQueued 模拟入队失败补偿：仅 queued 任务可终结，并同步文档状态。
-func (f *FakeDocRepo) FinishTaskIfQueued(_ context.Context, taskID, documentID int64, taskUpdates, docUpdates map[string]any) (bool, error) {
+func (f *FakeDocRepo) FinishTaskIfQueued(_ context.Context, taskID, _ int64, taskUpdates, docUpdates map[string]any) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	t, ok := f.tasks[taskID]
@@ -713,7 +713,7 @@ func (f *FakeDocRepo) FinishTaskIfQueued(_ context.Context, taskID, documentID i
 		return false, nil
 	}
 	applyTaskUpdates(t, taskUpdates)
-	if d, ok := f.docs[documentID]; ok {
+	if d, ok := f.docs[t.DocumentID]; ok {
 		applyDocUpdates(d, docUpdates)
 	}
 	return true, nil

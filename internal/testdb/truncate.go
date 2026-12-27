@@ -6,12 +6,48 @@
 package testdb
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
+
+const (
+	maxTruncateAttempts  = 5
+	truncateRetryBackoff = 50 * time.Millisecond
+)
+
+// cancelRunningIndexDDL 尽力取消本库正在执行的并发索引创建/删除（CIC/DIC 表锁与 TRUNCATE 互斥）。
+// 用语句前缀匹配（CREATE/DROP 开头），避免把自身或并发的 pg_stat_activity 监控 SELECT 误判为 DDL。
+func cancelRunningIndexDDL(db *gorm.DB) {
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var pids []int
+		if err := db.Raw(`SELECT pid FROM pg_stat_activity
+			WHERE datname = current_database() AND pid <> pg_backend_pid()
+			  AND state = 'active' AND (
+			      upper(query) LIKE 'CREATE INDEX CONCURRENTLY%'
+			      OR upper(query) LIKE 'DROP INDEX CONCURRENTLY%'
+			  )`).Scan(&pids).Error; err != nil {
+			return
+		}
+		if len(pids) == 0 {
+			return
+		}
+		for _, pid := range pids {
+			_ = db.Exec("SELECT pg_cancel_backend(?)", pid).Error
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func isDeadlockError(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "40P01"
+}
 
 // TruncateAll 清空全部业务表：PostgreSQL 用 TRUNCATE ... RESTART IDENTITY CASCADE，
 // SQLite（集成测试默认）用 DELETE + sqlite_sequence 重置自增。
@@ -27,25 +63,6 @@ func TruncateAll(db *gorm.DB) error {
 	if err := validateTestDatabaseName(dbName); err != nil {
 		return err
 	}
-	// 检索测试触发的后台异步 HNSW 建索引（P2-15）在用例结束后仍可能处于 CIC 阶段，
-	// 其表锁与 TRUNCATE 互斥，实测会形成 40P01 死锁。清表前取消本库仍在执行的测试后台
-	// CIC 并等待其退出（查询走精确扫描即可，正确性不依赖索引是否已建）。
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		var pids []int
-		if err := db.Raw(`SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid()
-			  AND state = 'active' AND upper(query) LIKE 'CREATE INDEX CONCURRENTLY%ON CHUNKS%'`).Scan(&pids).Error; err != nil {
-			break
-		}
-		if len(pids) == 0 {
-			break
-		}
-		for _, pid := range pids {
-			_ = db.Exec("SELECT pg_cancel_backend(?)", pid).Error
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 	var tables []string
 	err := db.Raw(`SELECT tablename FROM pg_tables
 		WHERE schemaname = 'public' AND tablename <> 'applied_migrations'
@@ -57,10 +74,27 @@ func TruncateAll(db *gorm.DB) error {
 		return nil
 	}
 	stmt := "TRUNCATE " + strings.Join(tables, ", ") + " RESTART IDENTITY CASCADE"
-	if err := db.Exec(stmt).Error; err != nil {
-		return fmt.Errorf("清空表: %w", err)
+
+	// 检索测试的后台异步 HNSW DDL 在清表取消循环结束后仍可能启动（TOCTOU 窗口或阻塞在
+	// 进程内信号量上的 goroutine），与多表 TRUNCATE 形成锁环被 PG 判 40P01 并回滚当前单语句事务。
+	// TRUNCATE 在自动提交下失败后连接可直接复用；仅对 40P01 做有界重试并在重试前再次取消在跑的
+	// CIC/DIC，其他 SQL 错误立即返回。检索 SQL、索引定义与向量索引创建逻辑均不受影响。
+	var lastErr error
+	for attempt := 0; attempt < maxTruncateAttempts; attempt++ {
+		if attempt > 0 {
+			time.Sleep(truncateRetryBackoff)
+		}
+		cancelRunningIndexDDL(db)
+		if err := db.Exec(stmt).Error; err != nil {
+			lastErr = err
+			if isDeadlockError(err) {
+				continue
+			}
+			return fmt.Errorf("清空表: %w", err)
+		}
+		return nil
 	}
-	return nil
+	return fmt.Errorf("清空表: %w", lastErr)
 }
 
 // truncateSQLite 关闭外键约束后逐表 DELETE，并重置 sqlite_sequence（AUTOINCREMENT 计数）。

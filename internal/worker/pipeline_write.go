@@ -94,6 +94,8 @@ func (p *Pipeline) buildChunks(ctx context.Context, taskID int64, d *model.Docum
 
 	// 受支持文件：切块（清单元数据随分块在写入事务内落库，避免 hash 先行导致新任务跳过该文件）
 	for _, sf := range res.Files {
+		// 统一清洗为合法 UTF-8 文本（GBK/UTF-16/非法字节/NUL），避免切块后写 PG TEXT 报 22021/22001 系列错误。
+		sf.Content = []byte(rag.ToUTF8Text(sf.Content))
 		totalSize += int64(len(sf.Content))
 		hash := contentHash(sf.Content)
 		if old, ok := existing[sf.Path]; ok && old.ContentHash != nil && *old.ContentHash == hash {

@@ -32,10 +32,12 @@ type TokenUsage struct {
 // ChatDelta 流式增量：正常内容用 Content，上游中断用 Err（消费方据此发 error 事件，
 // 不再把错误文案拼进回答正文——那会落库成"回答的一部分"，并被引用提取与统计当成内容）。
 // Usage 非空表示上游在本帧返回了累计/最终 token 用量。
+// FinishReason 非空表示上游给出的结束原因（如 stop / length）；length 表示达到输出 token 上限截断。
 type ChatDelta struct {
-	Content string
-	Err     error
-	Usage   *TokenUsage
+	Content      string
+	Err          error
+	Usage        *TokenUsage
+	FinishReason string
 }
 
 // ChatRequest 对话请求。
@@ -51,7 +53,7 @@ type ChatStream func(ctx context.Context, cfg ResolvedConfig, req ChatRequest) (
 // Embed 批量向量化，返回与 texts 等长的向量切片。
 type Embed func(ctx context.Context, cfg ResolvedConfig, texts []string) ([][]float32, error)
 
-// Rerank 按相关度重排：返回与 docs 等长的分数切片。
+// Rerank 按相关度重排：返回与 docs 等长的分数切片；服务端因 top_n 截断未返回的下标以 -Inf 标记（分数本身可为负，不能用 0 占位）。
 type Rerank func(ctx context.Context, cfg ResolvedConfig, query string, docs []string) ([]float64, error)
 
 // Provider 三能力聚合。

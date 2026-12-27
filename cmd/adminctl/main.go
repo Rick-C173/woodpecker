@@ -115,10 +115,10 @@ func setRole(cfg *config.Config, users *repo.UserRepo, audit *service.AuditServi
 	if err != nil {
 		fatal("用户不存在", err)
 	}
-	u.AdminRole = r
-	u.IsAdmin = model.IsManagementAdmin(r)
-	u.TokenVersion++
-	if err := users.Save(context.Background(), u); err != nil {
+	ok, err := users.SaveWithAdminGuard(context.Background(), u.ID, map[string]any{
+		"admin_role": r, "is_admin": model.IsManagementAdmin(r), "token_version": u.TokenVersion + 1,
+	}, 0)
+	if err != nil || !ok {
 		fatal("更新角色失败", err)
 	}
 	audit.Record(context.Background(), nil, "adminctl.set_role", "user", &u.ID,
@@ -147,11 +147,9 @@ func resetPassword(cfg *config.Config, users *repo.UserRepo, audit *service.Audi
 	if err != nil {
 		fatal("哈希密码失败", err)
 	}
-	u.PasswordHash = hash
-	u.MustChangePassword = true
-	u.TokenVersion++
-	if err := users.Save(context.Background(), u); err != nil {
-		fatal("重置密码失败", err)
+	applied, err := users.UpdatePasswordCAS(context.Background(), u.ID, u.TokenVersion, hash, true)
+	if err != nil || !applied {
+		fatal("重置密码失败（账号状态并发变更或存储错误）", err)
 	}
 	audit.Record(context.Background(), nil, "adminctl.reset_password", "user", &u.ID,
 		map[string]any{"username": u.Username}, "")

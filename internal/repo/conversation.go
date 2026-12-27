@@ -395,6 +395,19 @@ func (r *ConversationRepo) ReleaseGeneration(ctx context.Context, messageID, gen
 func (r *ConversationRepo) SaveGeneratedMessage(ctx context.Context, m *model.Message, genVersion int64, cs []model.MessageCitation, clearFeedbacks bool) (bool, error) {
 	applied := false
 	err := r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		// model_entry_id 有 ON DELETE SET NULL 外键：管理员在生成期间删掉非默认条目时，SET NULL 只作用于已提交行，
+		// 本事务若再写旧 ID 会撞 23503 丢掉整篇回答。先对条目行加 FOR KEY SHARE 锁（阻止并发 DELETE 至本事务提交），
+		// 不存在则降级写 NULL 保住正文（SQLite 忽略锁子句）。
+		if m.ModelEntryID != nil {
+			var entries []model.ModelEntry
+			if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).
+				Select("id").Where("id = ?", *m.ModelEntryID).Limit(1).Find(&entries).Error; err != nil {
+				return err
+			}
+			if len(entries) == 0 {
+				m.ModelEntryID = nil
+			}
+		}
 		if m.ID > 0 {
 			var cur model.Message
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).

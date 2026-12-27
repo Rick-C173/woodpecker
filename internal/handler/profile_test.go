@@ -195,7 +195,7 @@ func TestProfileEmailChangeNotConfigured(t *testing.T) {
 	assert.Equal(t, 200, sc)
 }
 
-// TestProfileMustChangePasswordGate 首登未改密：资料读取放行（白名单），修改被拦（AUTH_07）。
+// TestProfileMustChangePasswordGate 首登未改密：资料读取放行（白名单），修改被拦（AUTH_007）。
 func TestProfileMustChangePasswordGate(t *testing.T) {
 	h := setup(t)
 	body := registerTenantAdminForTest(t, h)
@@ -211,8 +211,8 @@ func TestProfileMustChangePasswordGate(t *testing.T) {
 	sc, _ = get(t, h.ts, "/api/v1/auth/me", newbieToken)
 	assert.Equal(t, 200, sc)
 
-	// 修改拦截 → 403 AUTH_07
+	// 修改拦截 → 403 AUTH_007
 	sc, body = patch(t, h.ts, "/api/v1/auth/me", newbieToken, map[string]any{"display_name": "甲"})
 	require.Equal(t, 403, sc)
-	assert.Equal(t, "AUTH_07", body["code"])
+	assert.Equal(t, "AUTH_007", body["code"])
 }

@@ -292,7 +292,16 @@ func (r *UserRepo) SaveWithAdminGuard(ctx context.Context, userID int64, cols ma
 			}
 		}
 		if len(cols) > 0 {
-			if err := tx.Model(&model.User{}).Where("id = ?", userID).Updates(cols).Error; err != nil {
+			updateCols := cols
+			if _, ok := cols["token_version"]; ok {
+				// 版本递增必须在 SQL 内原子计算：忽略调用方预算的数值，避免并发事务同读 v 后都写 v+1。
+				updateCols = make(map[string]any, len(cols))
+				for k, v := range cols {
+					updateCols[k] = v
+				}
+				updateCols["token_version"] = gorm.Expr("token_version + 1")
+			}
+			if err := tx.Model(&model.User{}).Where("id = ?", userID).Updates(updateCols).Error; err != nil {
 				return err
 			}
 		}
@@ -336,14 +345,25 @@ func (r *UserRepo) CreateUserWithInvite(ctx context.Context, u *model.User, invi
 	return true, nil
 }
 
-// UpdatePassword 改密只写密码相关列：密码哈希、清除首登强制改密标记、版本号 +1（旧 token 全失效）。
-func (r *UserRepo) UpdatePassword(ctx context.Context, userID int64, passwordHash string, tokenVersion int) error {
-	return r.dbx(ctx).Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
+// UpdatePasswordCAS 原子条件密码写入：仅当 token_version = expectedVersion 时写入并令 token_version + 1。
+// mustChange=true（管理员重置）同时清零失败计数与锁定；false（自助改密）清除首登强制改密标记。
+func (r *UserRepo) UpdatePasswordCAS(ctx context.Context, userID int64, expectedVersion int, passwordHash string, mustChange bool) (bool, error) {
+	cols := map[string]any{
 		"password_hash":        passwordHash,
-		"must_change_password": false,
-		"token_version":        tokenVersion,
+		"must_change_password": mustChange,
+		"token_version":        gorm.Expr("token_version + 1"),
 		"updated_at":           time.Now(),
-	}).Error
+	}
+	if mustChange {
+		cols["failed_attempts"] = 0
+		cols["locked_until"] = nil
+	}
+	res := r.dbx(ctx).Model(&model.User{}).
+		Where("id = ? AND token_version = ?", userID, expectedVersion).Updates(cols)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
 }
 
 // ---- 个人资料：按列更新 ----
@@ -366,6 +386,44 @@ func (r *UserRepo) UpdateLoginState(ctx context.Context, userID int64, failedAtt
 		"locked_until":    lockedUntil,
 		"updated_at":      time.Now(),
 	}).Error
+}
+
+// RecordLoginFailure 在行锁内原子累计一次登录失败并计算阈值锁定：
+// 过期锁定窗口（locked_until <= now）先归零从 1 重新计（D12），达到 threshold 则写新锁定截止时间并返回。
+func (r *UserRepo) RecordLoginFailure(ctx context.Context, userID int64, threshold int, lockDuration time.Duration, now time.Time) (*time.Time, error) {
+	var lockedUntil *time.Time
+	err := r.dbx(ctx).Transaction(func(tx *gorm.DB) error {
+		q := tx.Model(&model.User{}).Where("id = ?", userID)
+		if !isSQLiteDB(tx) {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		var u model.User
+		if err := q.Select("id", "failed_attempts", "locked_until").Take(&u).Error; err != nil {
+			if isNoRows(err) {
+				return ErrNotFound
+			}
+			return err
+		}
+		failed := u.FailedAttempts + 1
+		if u.LockedUntil != nil && !u.LockedUntil.After(now) {
+			failed = 1
+		}
+		var locked *time.Time
+		if threshold > 0 && failed >= threshold {
+			l := now.Add(lockDuration)
+			locked = &l
+		}
+		lockedUntil = locked
+		return tx.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]any{
+			"failed_attempts": failed,
+			"locked_until":    locked,
+			"updated_at":      now,
+		}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return lockedUntil, nil
 }
 
 // SetPhone 设置手机号（传 nil 清除）；唯一冲突返回 *UniqueConflictError（Constraint=UniquePhone）。
