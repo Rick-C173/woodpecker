@@ -3,6 +3,7 @@
 > **文档定位**：`G-02` 核心交付物；同时作为 `E-01`、`E-02`、`E-03`、`E-04`、`B-02`、`B-05`、`B-07`、`G-04`、`R-01`、`R-03` 的统一技术护栏与验收依据。
 > **编写 / 维护责任**：系统架构师（Arc）起草，后端负责人评审可执行性，`woodpecker` 审查；合入后变更本节红线须走 §6 强制方案评审或 §7.5 CR。
 > **基线锚点**：`DEV0 = origin/dev@748218cbf93268b49878db714be52533218a5ef7`。本文所有 `DEV0` SHA-256 与源码行号均从 `git archive origin/dev` 干净导出实测核验，**不取自旧 `main@29e50da`**（旧 `main` 缺 `schema_0004/0005`）。
+> **2026-12-27 基线校准（仅按 §1.3 第 4 条“合入 `dev` 后只增追加冻结清单”规则更新 §1 迁移编号门禁）**：当前生效基线为 `origin/dev = e22a835128a013e619f1941e8f209d134e312d7b`（与 `origin/main = 5792e28dad9c90e485a0cefe8ed05ea0ef1a67db` 文件树完全一致）。`migrations/schema_0006_source_url_and_auth_source.up.sql` 已随 PR #21 合入，现将 §1 冻结集由 6 个扩为 **7 个**（`schema.up.sql` 与 `0001`–`0005` 原哈希实测不变，追加 `0006`），后续新增迁移一律从 **`schema_0007_`** 起未占用序号编号。其余技术红线与流程条款不变；本节校准随 D1 kickoff pack PR 提请 Arc 评审确认。
 > **密级声明**：本文为非敏感工程护栏，可公开入库跟踪；不包含私有评审报告原文、PoC 载荷或真实凭据。
 > **生效时间**：迁移冻结（§1）与测试隔离/故障安全红线（§3、§4）自架构师书面意见出具起立即生效；其余流程条款自本文件 PR 合入 `dev` 起正式生效（计划目标 D2 18:00 前合入）。
 
@@ -10,7 +11,7 @@
 
 | 计划 G-02 验收节 / 架构师清单要求 | 本文章节 |
 |---|---|
-| 1. 迁移冻结清单（含 SHA-256、`schema_0006_` 起编号） | [§1 迁移冻结清单](#1-迁移冻结清单) |
+| 1. 迁移冻结清单（含 SHA-256、新增迁移 `schema_0007_` 起编号） | [§1 迁移冻结清单](#1-迁移冻结清单) |
 | 2. 分支与 PR 模板（`feat\|fix\|test\|docs/r1-* -> dev`、`dev -> main`、≤400 行、PR 描述模板） | [§2 分支与 PR 模板](#2-分支与-pr-模板) |
 | 3. 测试隔离与故障安全规则（`_test` 库、独立 PG/Redis/uploads/WORKER_ID、`^wp-r1-` project label） | [§3 测试隔离与故障脚本安全规则](#3-测试隔离与故障脚本安全规则) |
 | 4. 后台任务参数安全关系（30s 心跳 vs 僵尸超时/清扫窗口、推荐演练值） | [§4 后台任务参数安全关系](#4-后台任务参数安全关系) |
@@ -26,7 +27,7 @@
 
 冻结对象为 `migrations/` 根目录下全部被 `//go:embed *.sql`（`migrations/migrations.go`）嵌入并由迁移 runner 按文件名字典序执行的 `.sql` 文件（`migrations/migrations_test.go` 规则：`schema.up.sql` 排第一，其余匹配 `^schema_([0-9]{4})_[a-z0-9_]+\.up\.sql$`）。
 
-在 `DEV0@748218cbf93268b49878db714be52533218a5ef7` 上实测，以下 **6 个**文件构成 R1 启动时的完整冻结集（磁盘文件 `sha256sum`、`git show` 内容 `sha256sum` 与 `migrationChecksum` 三者完全一致，全部 `0` 个 CR 字符）：
+下表第 1～6 行为 `DEV0@748218cbf93268b49878db714be52533218a5ef7` 原始冻结集（当前基线复测 SHA-256 全部不变），第 7 行为已合入并按 §1.3 第 4 条追加的 `schema_0006`；**当前完整冻结集共 7 个文件**（磁盘文件 `sha256sum` 与 `migrationChecksum` 一致，全部 `0` 个 CR 字符）：
 
 | 执行顺序 | 文件路径 | 字节数 | Git blob OID | SHA-256（十六进制，64 字符） |
 |---:|---|---:|---|---|
@@ -36,6 +37,7 @@
 | 4 | `migrations/schema_0003_add_column_comments.up.sql` | 350 | `045a07db78ee9c71b618b28fb7b36c6ba5cc42a1` | `6d39cbfbb3539bd0a373f18f63ddef56f4873e7b6ca74ddcabb131f77d91eb13` |
 | 5 | `migrations/schema_0004_message_gen_version.up.sql` | 705 | `23b2a57e8f79a7370cd594537b61f0d32eefc22c` | `886b8b7b241b43103b10c9d1d5d298a8ba0332a15fd4b0ecd1cf3b4136912f52` |
 | 6 | `migrations/schema_0005_review_cleanup_and_comments.up.sql` | 2,701 | `9881e3d4939098e277b1e759dfe96a37a17b3a63` | `386993e249f54362cea49286b6bf11f2851708f82b8a39d6f4283551f00a219a` |
+| 7（已合入追加冻结） | `migrations/schema_0006_source_url_and_auth_source.up.sql` | 1,102 | `6d6dc3ef0a658d83a0b45aa66ee0bd19cd0d0a7f` | `adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d` |
 
 **机器可读校验块（`sha256sum -c` 标准格式）**：冻结守卫脚本可直接从本文件中提取下面 fenced 代码块（首行标记 `MIGRATION-FREEZE-SHA256-V1`），在仓库根目录用 `sha256sum -c -` 执行严格字节校验，确保「文档声明」与「自动门禁」单一事实源：
 
@@ -47,11 +49,12 @@ cff2f3591c4efd442a567ee16e41a731495617f0c50434bffbc56a11dc107006  migrations/sch
 6d39cbfbb3539bd0a373f18f63ddef56f4873e7b6ca74ddcabb131f77d91eb13  migrations/schema_0003_add_column_comments.up.sql
 886b8b7b241b43103b10c9d1d5d298a8ba0332a15fd4b0ecd1cf3b4136912f52  migrations/schema_0004_message_gen_version.up.sql
 386993e249f54362cea49286b6bf11f2851708f82b8a39d6f4283551f00a219a  migrations/schema_0005_review_cleanup_and_comments.up.sql
+adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d  migrations/schema_0006_source_url_and_auth_source.up.sql
 ```
 
 ### 1.2 非迁移 SQL 与测试 SQL 的边界说明（防误读范围）
 
-`DEV0` 仓库内还存在其它 `.sql` 文件，它们**不在** `migrations/*.sql` glob、**不在** `//go:embed *.sql`（Go embed 不递归子目录）、**不由**迁移 runner 执行，因此**不占用 `schema_0006` 迁移编号链**。此处记录其 `DEV0` SHA-256 供完整性参考，管理规则单列如下：
+`DEV0` 仓库内还存在其它 `.sql` 文件，它们**不在** `migrations/*.sql` glob、**不在** `//go:embed *.sql`（Go embed 不递归子目录）、**不由**迁移 runner 执行，因此**不占用增量迁移编号链**。此处记录其 `DEV0` SHA-256 供完整性参考，管理规则单列如下：
 
 | 文件路径 | 大小 / 字节 | `DEV0` SHA-256 | 管理属性与规则 |
 |---|---:|---|---|
@@ -59,19 +62,19 @@ cff2f3591c4efd442a567ee16e41a731495617f0c50434bffbc56a11dc107006  migrations/sch
 | `migrations/seed/seed_e2e.sql` | 1,328 | `2f26cbf4fd7a3fca7cb9bc5dc45741f934ffafb4d5d4a300b0d04309df074d6b` | 前端 E2E 种子（含 `root/root` 弱口令账号语义，`scripts/seed_e2e.go` 同类）。`E-04` Python 黑盒 E2E **明确不依赖**它，改用 `BOOTSTRAP_MODE=env` 强随机口令 + 公开管理 API 建模 |
 | `internal/testdb/schema_sqlite.sql` | — | 不在 `migrations/` 冻结集（SQLite 测试专用全量 schema，`internal/testdb/open.go:22–23` `//go:embed`） | SQLite 测试夹具 schema，属 `E-02`/`B-02` 真 PG vs SQLite parity 对齐范围；修改它不允许顺手改 PG 冻结文件，也不代表 PG 结构变更 |
 
-### 1.3 只增不改铁律与 `schema_0006_` 起编号规则
+### 1.3 只增不改铁律与新迁移编号规则
 
-1. **永久冻结、零字节改动**：§1.1 列出的 6 个文件以及今后追加进 §1.1 清单的任何文件，**不得修改、重命名、删除或改变换行符**。冻结机制由两层保证：
-   - 应用层：`internal/database/database.go:151–216` 按文件名记录内容 SHA-256 到 `applied_migrations.checksum`，不一致返回 `ErrMigrationMismatch` 拒绝启动且不重跑；兼容白名单 `legacyBaselineChecksums` 在 `database.go:205` **只对 `name == "schema.up.sql"` 生效**，不能豁免 `0001`–`0005`；`MIGRATIONS_TRUST_UNCHECKSUMMED` 只对 `checksum IS NULL` 记录回填生效（`database.go:190–201`），对有 checksum 的冲突**完全无效**。
+1. **永久冻结、零字节改动**：§1.1 列出的 7 个冻结文件以及今后追加进 §1.1 清单的任何文件，**不得修改、重命名、删除或改变换行符**。冻结机制由两层保证：
+   - 应用层：`internal/database/database.go` 按文件名记录内容 SHA-256 到 `applied_migrations.checksum`，不一致返回 `ErrMigrationMismatch` 拒绝启动且不重跑；兼容白名单 `legacyBaselineChecksums` **只对 `name == "schema.up.sql"` 生效**，不能豁免任何增量迁移（`0001` 起，当前含 `0006`）；`MIGRATIONS_TRUST_UNCHECKSUMMED` 只对 `checksum IS NULL` 记录回填生效，对有 checksum 的冲突**完全无效**（行号随当前 `origin/dev` 源码演进，不再锁定旧 `DEV0` 行号）。
    - 仓库层：§1.1 机器可读块校验 + `migrations/migrations_test.go` 命名单测 + CI 守卫。
-2. **新结构变更唯一入口**：从 **`schema_0006_<描述>.up.sql`** 起新增文件，文件名必须匹配 `^schema_([0-9]{4})_[a-z0-9_]+\.up\.sql$`（四位序号、描述段仅小写字母/数字/下划线、序号不重复、字典序排在 `schema_0005` 之后）。命名符合 `migrations/migrations_test.go:14` 既有规则。
+2. **新结构变更唯一入口**：从 **`schema_0007_<描述>.up.sql`** 起新增未占用序号文件（`0006` 已由 `schema_0006_source_url_and_auth_source.up.sql` 占用，严禁复用 `0006` 序号），文件名必须匹配 `^schema_([0-9]{4})_[a-z0-9_]+\.up\.sql$`（四位序号、描述段仅小写字母/数字/下划线、序号不重复、字典序排在 `schema_0006` 之后）。命名符合 `migrations/migrations_test.go` 既有规则。
 3. **严禁提交 `.down.sql` 到 `migrations/`**：`TestMigrationNaming` 要求除 `schema.up.sql` 外所有文件都匹配 `.up.sql` 正则；任何 `*.down.sql` 或临时 `.sql.bak` 都会使单测失败（runner 也只执行 `.up.sql`，`database.go:105`）。无 down 迁移下的回滚走「升级前 `pg_dump` 备份恢复」（`R-01`）或新增更高序号 forward-fix 迁移。
 4. **冻结时点（取最早发生者）**：
    - 合入 `origin/dev` 即刻冻结；
    - 未合入 `dev` 但已被部署到共享测试库、或已被其他协作者拉取执行过的迁移文件，**同样立即冻结**。后续修正只能再写一个新序号迁移。
    - 新增迁移合入 `dev` 后，在后续 PR（或本批 B-02/E-02 迁移守卫 PR）中把它的文件名与 SHA-256 **追加**进 §1.1 表格与机器可读块（只增不删，保持编号顺序）。
 5. **序号并发冲突**：并行任务预占序号先看 `migrations/` 与开放 PR；后合入 `dev` 的 PR 若序号重复或顺序倒退，在**确认该文件尚未在任何他人/共享库执行**的前提下修改文件名序号；否则用下一个未占用序号新增迁移而不是改名已执行文件。
-6. **SQL 执行环境限制（架构约束）**：`applyMigration`（`database.go:153–179`）在**单个事务** `tx.ExecContext(ctx, content)` 中执行整个迁移文件内容。因此迁移内**严禁直接写 `CREATE INDEX CONCURRENTLY` / `DROP INDEX CONCURRENTLY`**（PG 禁止在事务块或含多语句字符串中执行 CIC）；生产异步 HNSW 建索引走既有 `vector_index.go` 后台机制（`B-05 REL-07` 验证）。若确需 runner 支持非事务 CIC 步骤，必须先按 §6 提交 runner 设计变更，不得偷塞进 `0006`。
+6. **SQL 执行环境限制（架构约束）**：`applyMigration`（`database.go:153–179`）在**单个事务** `tx.ExecContext(ctx, content)` 中执行整个迁移文件内容。因此迁移内**严禁直接写 `CREATE INDEX CONCURRENTLY` / `DROP INDEX CONCURRENTLY`**（PG 禁止在事务块或含多语句字符串中执行 CIC）；生产异步 HNSW 建索引走既有 `vector_index.go` 后台机制（`B-05 REL-07` 验证）。若确需 runner 支持非事务 CIC 步骤，必须先按 §6 提交 runner 设计变更，不得偷塞进已冻结迁移（含 `0006`）。
 7. **行尾与编码锁定**：`.gitattributes` 已配置 `*.sql text eol=lf`（`DEV0` 生效）。禁止修改该行或覆盖 `working-tree-encoding`；守卫校验必须直接对文件原始字节做 SHA-256（不做 CRLF→LF 归一化，防止 Windows 构建产物嵌入字节与 Linux 不一致）。
 8. **历史夹具与冻结目录隔离**：`B-02` 需要的 3 份历史 `schema.up.sql` 夹具只能放在 `internal/database/testdata/legacy_<tag>_schema.up.sql`，SHA-256 分别为 `51df5863…748d881`（commit `5b92a1e00aa2e005a687584c2d7e8023da71ed2a`）、`65e76991…312076`（commit `48b776dbba05fae9e35b90fc4b24e350f1278b30`）、`0fdfa65a…74c026`（commit `35c8a6c2885f0610b06a8a574fa5160a06de06df`；标签中 `0fdfa65` 是内容哈希前 7 位，**不是**提交号）——完整哈希以 `internal/database/database.go:41–45` 常量和 `B-02` 测试常量为准，测试先校验夹具 SHA-256 再使用，**绝不把历史文件放回 `migrations/`**。
 
@@ -81,7 +84,7 @@ cff2f3591c4efd442a567ee16e41a731495617f0c50434bffbc56a11dc107006  migrations/sch
   1. 读取本文件（`docs/design/r1-guardrails.md`）中 `MIGRATION-FREEZE-SHA256-V1` 代码块的每一行 `<64-hex-sha>  migrations/<name>`；
   2. 断言每个清单文件存在且原始字节 SHA-256 **完全相等**（不等则打印期望值/实际值并非零退出）；
   3. 扫描 `migrations/` 目录下所有文件：除 `migrations.go`、`migrations_test.go` 与目录外，所有文件必须符合 `^(schema\.up\.sql|schema_[0-9]{4}_[a-z0-9_]+\.up\.sql)$`（禁止任何多余文件混入嵌入目录），且序号集合无重复、`schema.up.sql` 字典序最前；
-  4. 对未在冻结清单中的新 `schema_NNNN_*.up.sql`（序号 ≥ `0006`）放行并打印新增迁移提示，同时校验其序号 > 当前冻结清单中最大增量序号（即 R1 起始最大冻结序号为 `0005`，首个新文件必须为 `0006`，后续不得跳回小于已存在最大序号的空洞复用）。
+  4. 对未在冻结清单中的新 `schema_NNNN_*.up.sql`（序号 > `0006`）放行并打印新增迁移提示，同时校验其序号不与任何已有迁移序号重复且大于当前冻结清单最大增量序号 `0006`（正常从 `0007` 起递增，不得跳回 `≤0006` 的空洞或已占用序号）。
 - **反假绿要求**：PR 中必须附一次负向验证输出——临时给某个冻结 SQL 末尾加一个空格后运行守卫脚本，确认非零退出，再恢复干净文件转绿。冻结语料 `internal/repo/testdata/real_corpus/**` 与上述 SQL 无关，不得触碰。
 
 ---
@@ -145,7 +148,7 @@ cff2f3591c4efd442a567ee16e41a731495617f0c50434bffbc56a11dc107006  migrations/sch
 ## 配置、迁移与兼容性
 - 新增/变更环境变量或配置默认值（列出键名、旧默认、新默认、`.env.example`/`docker-compose.yml` 是否同步；禁止写真实密钥值）：
 - SQL 迁移：
-  - 是否新增 `migrations/schema_0006_*.up.sql`（或更大序号）：□ 否 □ 是，文件名=`<...>`（命名正则与序号唯一自检已过）
+  - 是否新增 `migrations/schema_0007_*.up.sql`（或更新未占用序号）：□ 否 □ 是，文件名=`<...>`（命名正则与序号唯一自检已过）
   - `MIGRATION-FREEZE-SHA256-V1` 冻结清单校验结果（脚本输出全 OK）：
 - 公开 HTTP / SSE / MCP / CLI 契约是否变化：□ 无 □ 有（说明向后兼容性，Swagger `docs/docs.go` 是否同步且无 `web/` diff）：
 - 跨进程状态/并发语义是否变化：□ 无 □ 有（fencing、心跳、队列归属、幂等键说明）：
@@ -443,7 +446,7 @@ def project_containers(service: str | None = None) -> list[dict]:
 
 | # | 触发类别 | 具体覆盖范围（举例，不限于这些） | 重点审查技术风险 |
 |---|---|---|---|
-| 1 | **新增/修改 SQL 迁移与数据库结构、索引、SQL 语义** | `migrations/` 下新增 `schema_0006+`；修改 `internal/database` 迁移 runner/兼容白名单/`applied_migrations` 逻辑；`internal/testdb/schema_sqlite.sql` 结构同步；`internal/repo/` 手写 SQL、HNSW/pg_trgm/RRF 索引策略或 CIC 后台 DDL、advisory lock 变更；新增 GORM AutoMigrate（禁止引入未受控自动迁移） | 是否触碰 §1 冻结文件；不可逆 UPDATE/DELETE/类型收窄；checksum 与历史 3 白名单兼容；锁表时长、死锁（`40P01`）、连接池耗尽；SQLite 与 PG 双实现漂移；排序变化对检索 recall 的影响（如 RRF tie-break `, c.id` 需全套评测） |
+| 1 | **新增/修改 SQL 迁移与数据库结构、索引、SQL 语义** | `migrations/` 下新增 `schema_0007_` 起未占用序号迁移；修改 `internal/database` 迁移 runner/兼容白名单/`applied_migrations` 逻辑；`internal/testdb/schema_sqlite.sql` 结构同步；`internal/repo/` 手写 SQL、HNSW/pg_trgm/RRF 索引策略或 CIC 后台 DDL、advisory lock 变更；新增 GORM AutoMigrate（禁止引入未受控自动迁移） | 是否触碰 §1 冻结文件；不可逆 UPDATE/DELETE/类型收窄；checksum 与历史 3 白名单兼容；锁表时长、死锁（`40P01`）、连接池耗尽；SQLite 与 PG 双实现漂移；排序变化对检索 recall 的影响（如 RRF tie-break `, c.id` 需全套评测） |
 | 2 | **认证、权限、会话安全、`netguard` 出站与模型出站** | `internal/service/auth*`、`useradmin`、`api_token`、`oidc`、邀请/密码重置/`bootstrap`、RBAC/知识库成员权限与 404 语义；`internal/middleware` 鉴权/限流/IP 提取、`internal/handler/router.go` `SetTrustedProxies`；`internal/netguard`（`policy.go` 等）、`internal/rag/fetch` Git/URL 拉取与重定向、敏感文件排除规则；`modelcfg.go` 私有/系统模型隔离、`validateUserModelBaseURL`、`PublicEgressOnly`、`openai.go` transport/`Proxy`/`DialContext`/重定向策略；`crypto` 密钥派生/加解密 | SSRF 绕过（DNS rebinding、302 跳内网、HTTP_PROXY 环境变量绕过、userinfo 混淆、IPv6/十进制 IP 编码）；云元数据 `169.254.169.254` 放行口子（红线：永不放开）；Token `read`/`full` scope 绕过；首用户提权/最后管理员竞态；私有模型凭据混入全局默认；Cookie `Secure`/`SameSite`；把测试开关暴露进生产鉴权路径 |
 | 3 | **SSE 状态机或公开 API / MCP / CLI 契约变更** | `Ask`/`Regenerate`/`Continue` SSE 事件类型（`delta`/`reset`/`citations`/`done`/`error`/`ping`）的发送顺序、条件、终态码（`LLM_001`/`LLM_002`/`MODEL_001`/`INTERNAL` 等）或 payload 字段；`message_id`、`interrupted` 落库规则；`internal/mcpserver` 四工具与 `sse.go` 事件消费；HTTP 路由路径、请求/响应字段、错误码（含「成功裸数据或 `{items,total,page,page_size}`、失败 `{code,message,request_id}`」信封约定）、分页/截断语义、HTTP 状态码；Swagger 注解变更（确认只改 `docs/docs.go` 不改 `web/`）；`adminctl` 命令与参数 | 无终态 EOF（客户端卡 `streaming`）；`reset` 前后增量拼接/越界编号残留正文；断开与上游中断落库矩阵不一致；MCP `reset` 消费不同步；分页 `int` 溢出；为兼容测试改变公开 API 既有契约导致前端/第三方客户端回归（涉及产品语义还须 Pdm 签字，如 D4 `B-04` 二次越界方案 A/B） |
 | 4 | **跨进程状态机、队列、并发 fencing 与回收语义** | `ingest_tasks` 状态机（`queued`/`running`/`success`/`failed`）、`Claim`/重试/`requeueInfra`/`FinishTaskIfQueued` 补偿、僵尸/queued 清扫与 `RecoverStartup` 归属条件、`WORKER_ID` 生成规则（§4.4）、`heartbeatLoop`、文档 `status`/`stage`/`commit`/`pinned`/`auto_sync` 字段读写归属（防整行 `Save` 覆盖 API 并发修改）；消息生成占位 `continuing` 抢占、`gen_version` fencing、租约心跳、`SaveGeneratedMessage` 事务边界；HNSW `hnswBuildSem` 与 `pg_try_advisory_lock` 生命周期 | 迟到写覆盖新代际/新任务、旧实例 `unpause` 双写复活已删文档；同 `WORKER_ID` 互杀；锁顺序颠倒、goroutine 泄漏、`context.Background()` 脱离取消；无终态 `error` 通知；重试风暴/无限重试；同事务原子性被破坏（出现「新正文配旧引用」中间态） |
@@ -464,7 +467,7 @@ def project_containers(service: str | None = None) -> list[dict]:
    - 方案 2：<做法概述>；优点：<…>；缺点/成本：<…>；
    - 为什么不选其它方案（特别是为什么不直接改冻结迁移/不改公开默认/不改 `web/`）：<…>。
 3. **数据、兼容与回滚影响**：
-   - 数据结构/迁移：<无 / schema_0006 文件名与幂等性 / 是否清洗数据>；存量数据兼容与 checksum 影响；
+   - 数据结构/迁移：<无 / schema_0007_ 起实际文件名与幂等性 / 是否清洗数据>；存量数据兼容与 checksum 影响；
    - 配置与契约兼容：<环境变量默认值、公开 API/SSE/MCP 兼容性、SQLite 与 PG 双路径一致性>；
    - 回滚路径：<回退二进制是否安全 / forward-fix 新迁移 / 升级前备份恢复与 RPO>。
 4. **失败模式分析（Failure Modes）**：列出至少 3 个最可能的异常/边界场景（如超时、部分失败、进程崩溃/重启、并发竞争、上游返回脏数据、备份工具缺失），逐一写明：触发条件 → 系统预期行为与不变量 → 如何恢复/补偿 → 是否有残留脏状态。
