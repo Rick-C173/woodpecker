@@ -127,7 +127,16 @@ flowchart LR
 | `PROMETHEUS_PORT` / `GRAFANA_PORT` / `ALERTMANAGER_PORT` | 可选 | `9090` / `3000` / `9093` | 宿主机映射端口 |
 | `PROMETHEUS_IMAGE` | 可选 | 固定 digest 的官方镜像 | 默认 `quay.io/prometheus/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3`（官方 `quay.io` 源与 Docker Hub `prom/prometheus:v2.55.1` 同源发布；固定 manifest digest 遵循镜像可追溯原则）。`make monitoring-test` 使用同名 Makefile 变量，若覆盖需两侧保持一致 |
 
-配置读取优先级：**进程环境变量 > 仓库根 `.env` 文件**。可以把 `ALERT_WEBHOOK_URL`、`ALERT_WEBHOOK_BEARER_TOKEN`、`GRAFANA_ADMIN_PASSWORD` 写进根目录 `.env`（`.env` 本身已被 `.gitignore` 忽略），也可以临时通过 `export` 注入后执行 `make monitoring-up`。推荐 `.env` 权限设为 `0600`。
+配置读取优先级：**进程环境变量 > 仓库根 `.env` 文件**（针对渲染脚本与 compose 变量插值）。推荐 `.env` 权限设为 `0600`。
+
+> **干净目录启动的硬性前提（AC-14 陌生环境实测结论，务必先读）**
+> 1. **`.env` 文件本身必须存在**，不能只靠 shell 环境变量：虽然渲染脚本与 compose `${...}` 插值支持进程环境变量优先，但 `docker-compose.yml` 给 `api`/`worker` 配置了 `env_file: .env`，`.env` 文件缺失时 `docker compose` 直接报 `env file .../.env not found` 退出（即使已 `export` 其它变量）。同理，`METRICS_ALLOW_CIDRS` 在 compose 里没有 `environment:` 插值项，只靠 `env_file: .env` 传给 `api`——**必须写进 `.env`**，`export METRICS_ALLOW_CIDRS=...` 不会传进 `api` 容器。
+> 2. **`make monitoring-up` 会连带启动 `postgres`、`redis`、`api` 并等待 `api` 健康**：`docker-compose.monitoring.yml` 中 `prometheus` `depends_on` `api`（`condition: service_healthy`），`api` 又 `depends_on` `postgres` 与 `redis` 健康。因此 `.env` 除上表监控变量外还必须满足 `api` 启动条件：
+>    - `POSTGRES_PASSWORD`（非空强密码）：`postgres` 服务插值必填 `${POSTGRES_PASSWORD:?...}`，**`.env.example` 没有这一项**，只 `cp .env.example .env` 再跑监控会因 `POSTGRES_PASSWORD is missing a value` 失败。
+>    - `JWT_SECRET`（非空）与 `ENCRYPTION_KEY`（32 字节）：`docker-compose.yml` 给 `api` 固定 `APP_ENV=production`（覆盖 `.env.example` 的 `APP_ENV=development`），而 `.env.example` 里这两项默认留空，会导致 `api` 报 `配置校验失败，拒绝启动` 并重启循环，最终 `make monitoring-up` 报 `dependency failed to start: container ...-api-1 is unhealthy`（此时 `prometheus`/`grafana` 只会停留在 `Created` 未启动）。
+>    - 全新空目录可用 README「监控与告警 → 前置条件与启动步骤」中的最小 `.env` 生成块生成；若从 `.env.example` 复制，至少补齐上述三项并把 `JWT_SECRET`/`ENCRYPTION_KEY` 填上。`BOOTSTRAP_SYSADMIN_PASSWORD=password8` 默认能通过启动配置预检，但仅为开发示例口令，非本机隔离环境请改为强密码。
+> 3. **`PYTHON` 是 Makefile 变量，不读 `.env`**：Makefile 设 `PYTHON ?= python3` 且只 `-include .env.test`。没有 `python3` 命令的环境（如多数 Windows 机器只有 `python`）直接 `make monitoring-up` 会在 `monitoring-render` 报 `CreateProcess(...python3...) failed` / `python3: command not found`。请用 `make PYTHON=python monitoring-up` 或 `export PYTHON=python` 传给 make（写进 `.env` 无效）。
+> 4. **隔离项目名一致性**：compose 文件顶层写了 `name: woodpecker`，`COMPOSE_PROJECT_NAME`（或 `docker compose -p <项目名>`）优先级高于它。若使用自定义项目名做隔离验收，有两种稳妥写法任选其一：① 直接在根目录 `.env` 中写入 `COMPOSE_PROJECT_NAME=<项目名>`（Compose 会自动读取该 `.env` 项，跨 shell 不失效，推荐）；② 在执行所有 `make` 与 `docker compose` 命令的**同一个 shell** 中先 `export COMPOSE_PROJECT_NAME=<项目名>`（PowerShell：`$env:COMPOSE_PROJECT_NAME="<项目名>"`），且新开终端执行单条 `docker compose` 时注意不要漏设，否则该条命令会回落到 `woodpecker` 项目，误操作该项目既有容器/网络。
 
 > **`ALERT_WEBHOOK_TIMEOUT` 与 Alertmanager v0.27.0 的真实超时口径（诚实披露）**
 > Alertmanager `v0.27.0` 的 `webhook_configs` 结构体**没有 `timeout` 字段**（写入该字段会被 Alertmanager 直接拒绝，实测报错 `field timeout not found in type config.plain`），`http_config` 也没有 HTTP 响应超时字段。Alertmanager 单次出站通知的超时上下文来自路由的 `group_interval`（且最小不低于 `10s`）。本增量按规格固定 `group_interval: 1m`，因此单次 Webhook 投递的通知上下文超时实际上限为 **1m**（重试间隔由 Alertmanager 内部退避控制）。脚本保留 `ALERT_WEBHOOK_TIMEOUT`（默认 `10s`）作为输入参数格式校验并在 stdout 打印该说明，不把它伪装成已生效的 per-webhook HTTP 超时写入 YAML，也不为迁就它篡改 `group_interval` 规范值。接收端网关应在自身侧控制响应时限。
@@ -158,25 +167,40 @@ flowchart LR
 - **最小网段放行步骤（推荐只放行 Prometheus 出口 IP 的 `/32` 或最小 `/32` 集合）**：
 
 ```bash
-# 1) 首次启动监控栈（若 API 尚未放行 Prometheus IP，此时 Grafana 面板暂无数据属预期，稍等下一步放行后自动恢复）
-export GRAFANA_ADMIN_PASSWORD="$(openssl rand -base64 24)"
-# 把强密码保存到 .env，避免每次 shell 丢失后 recreate 时密码变化
-# echo "GRAFANA_ADMIN_PASSWORD=$GRAFANA_ADMIN_PASSWORD" >> .env
-make monitoring-up   # 若只配置了本机查看可先 ALERT_WEBHOOK_DISABLED=1，生产必须配 ALERT_WEBHOOK_URL
+# 0) 前置：.env 文件已存在且含 POSTGRES_PASSWORD / JWT_SECRET / ENCRYPTION_KEY / GRAFANA_ADMIN_PASSWORD
+#    （干净目录生成方法见 §3.1 提示框与 README 监控章节）。
+#    若使用自定义隔离项目名，确保本 shell 已 export COMPOSE_PROJECT_NAME=<项目名>（后续所有命令保持同一 shell）。
 
-# 2) 查 Prometheus 在 compose 网络里的内网 IP（项目名为 woodpecker）
-PROM_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' woodpecker-prometheus-1)"
+# 0.5) 关键：先从当前源码构建 api 镜像，避免本地旧 woodpecker-server:latest 被直接复用！
+#    普通 up -d / make monitoring-up 不会重建已存在的本地同名镜像；旧镜像可能无 /api/v1/metrics（抓取 404）或无 NB-4 指标。
+#    注意 build 会更新本地 woodpecker-server:latest tag；请勿用早于自研迁移 runner 的旧镜像初始化数据卷后再切新二进制。
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml build api
+
+# 1) 首次启动监控栈（若 API 尚未放行 Prometheus IP，此时 Grafana 面板暂无数据属预期，稍等下一步放行后自动恢复）
+#    把强密码写进 .env（不要只在当前 shell export GRAFANA_ADMIN_PASSWORD 后下次换 shell 时丢失）：
+#    若全新 .env 尚未设置 GRAFANA_ADMIN_PASSWORD，可执行：
+#    echo "GRAFANA_ADMIN_PASSWORD=$(openssl rand -base64 24)" >> .env
+#    若只配置了本机查看可在 .env 写 ALERT_WEBHOOK_DISABLED=1，生产必须配 ALERT_WEBHOOK_URL。
+make monitoring-up   # Windows 无 python3 时执行：make PYTHON=python monitoring-up
+
+# 2) 查 Prometheus 在 compose 网络里的内网 IP（用 compose ps -q 按服务名查容器 ID，兼容任意 COMPOSE_PROJECT_NAME）
+PROM_CID="$(docker compose -f docker-compose.yml -f docker-compose.monitoring.yml ps -q prometheus)"
+PROM_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$PROM_CID")"
 echo "Prometheus IP: ${PROM_IP}"
 
-# 3) 在根 .env 中设置精确白名单（保留回环，仅追加 Prometheus IP/32；若容器重建 IP 可能变，可改为查 docker network inspect 的 compose 子网最小 CIDR 并固定 prometheus IP）
-#    METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128,<PROM_IP>/32
+# 3) 在根 .env 中设置精确白名单（保留回环，仅追加 Prometheus IP/32；若容器重建 IP 可能变，可改为查 docker network inspect 的 compose 子网最小 CIDR）
+#    例如追加/更新一行：METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128,<PROM_IP>/32
+#    注意必须写进 .env 文件！仅 export METRICS_ALLOW_CIDRS=... 不会传入 api 容器（api 通过 env_file: .env 读取它）。
 # 4) 重建 api 使新环境变量生效（注意：仅 docker compose restart api 不会重读 .env 的环境变量变更，必须 up -d 触发 recreate）
+#    由于 api 环境来自 env_file，up -d 检测到容器 Env 变化会自动 recreate api。
 docker compose -f docker-compose.yml up -d api
 
 # 5) 验证：Prometheus 内查询 up == 1；非白名单来源直连 api 返回 403 且伪造 XFF 无效
+#    （若自定义了项目名，确保 COMPOSE_PROJECT_NAME 仍在环境中，或补 -p <项目名>）
 docker compose -f docker-compose.yml -f docker-compose.monitoring.yml exec prometheus \
   wget -qO- http://api:8080/api/v1/metrics >/dev/null && echo "prometheus scrape OK"
 # 从不含在白名单的机器请求 http://<api-host>:8080/api/v1/metrics 应返回 403
+# 若 wget 返回 404 而不是 403，说明 api 跑的是旧镜像（无 /metrics 路由），回到第 0.5 步 build api 后再 up -d api
 ```
 
 如果 Docker 网络 IP 会变，建议在隔离环境/测试编排中为 Prometheus 配置固定内网 `ipv4_address` 并仅放行该 `/32`（或在确保网段不与其他不可信容器共享时放行 compose 子网 CIDR，例如 `172.20.0.0/24`）。**不要把 `METRICS_ALLOW_CIDRS=*` 作为常规默认值。**
@@ -253,11 +277,14 @@ curl -X POST http://127.0.0.1:9090/-/reload
 
 #### 1. `WoodpeckerAPITargetDown`（critical，1m）
 - **含义**：Prometheus 连续 1 分钟抓取 `job="woodpecker"`（`http://api:8080/api/v1/metrics`）失败。
-- **常见原因**：API 进程退出/unhealthy；compose 内网解析或网络异常；`METRICS_ALLOW_CIDRS` 未放行 Prometheus 容器 IP（抓取返回 403）；`api` 容器重建后名字/健康检查异常。
+- **常见原因**：API 进程退出/unhealthy；compose 内网解析或网络异常；`METRICS_ALLOW_CIDRS` 未放行 Prometheus 容器 IP（抓取返回 **403**）；**复用了本地旧版 `woodpecker-server:latest` 镜像导致目标路径不存在（抓取返回 404）**；`api` 容器重建后名字/健康检查异常。
 - **排查步骤**：
-  1. `docker compose ps api prometheus` 确认 `api` 为 `healthy`、`prometheus` 在运行。
-  2. `docker compose logs --tail=100 api` 与 `docker compose logs --tail=50 prometheus` 查看抓取错误（403 还是 connection refused/timeout）。
-  3. 在 Prometheus 内测试抓取：`docker compose -f docker-compose.yml -f docker-compose.monitoring.yml exec prometheus wget -S -O- http://api:8080/api/v1/metrics`（若返回 403，按 §3.3 放行 Prometheus IP/32 并 `up -d api` 重建 API）。
+  1. `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml ps api prometheus` 确认 `api` 为 `healthy`、`prometheus` 在运行（自定义项目名时确认 `COMPOSE_PROJECT_NAME` 已设置，否则命令默认查 `woodpecker` 项目）。
+  2. `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml logs --tail=100 api` 与 `... logs --tail=50 prometheus` 查看启动与抓取错误。典型三类：
+     - `403`：`METRICS_ALLOW_CIDRS` 未放行 Prometheus 出口 IP → 按 §3.3 在 `.env` 配白名单并 `up -d api`。
+     - **`404 Not Found`（如 `server returned HTTP status 404 Not Found`）**：不是白名单问题！说明当前运行的 `api` 二进制早于 `/api/v1/metrics` 路由。常见诱因是本地已有旧 `woodpecker-server:latest` tag，`make monitoring-up` / `up -d api` 未加 `--build` 直接复用了它。修复：先 `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml build api` 再 `up -d api`（或 `up -d --build api`）。若该库此前被旧版迁移 runner 初始化过、换当前二进制后 `api` 日志出现 `执行迁移 schema.up.sql: ... relation "users" already exists` 并重启循环，测试环境请清理**本测试专用项目**的数据卷（`docker compose ... down -v`，仅限专用测试项目）后用当前源码全新初始化。
+     - `connection refused` / `timeout` / `lookup api ... server misbehaving`：API 未监听或容器未在运行/未接入网络（如 `api` 正在重启循环导致 Docker 内嵌 DNS 暂时无记录），先看 `api` 日志定位退出原因。
+  3. 在 Prometheus 内测试抓取：`docker compose -f docker-compose.yml -f docker-compose.monitoring.yml exec prometheus wget -S -O- http://api:8080/api/v1/metrics`。
   4. 恢复后确认收到 Webhook `resolved`。
 - **常用 PromQL**：`up{job="woodpecker"}`、`up`、`scrape_duration_seconds{job="woodpecker"}`。
 
@@ -334,9 +361,10 @@ curl -X POST http://127.0.0.1:9090/-/reload
 
 - 路径：Grafana 左侧 **Dashboards → Woodpecker → Woodpecker Overview**（`uid`：`woodpecker-overview`）。
 - 数据源：provisioning 自动注入的 `Prometheus`（`uid`：`prometheus`，地址 `http://prometheus:9090`）。若面板显示 `No data`：
-  1. 先查 Prometheus `up` 是否为 `1`（若为 0 且返回 403，见 §3.3 配置 `METRICS_ALLOW_CIDRS`）；
-  2. 再查对应指标是否已由后端版本暴露（新增指标依赖 PR-1～PR-4 合入并部署，见文首前提）；
+  1. 先查 Prometheus `up` 是否为 `1`（若为 0 且返回 `403`，见 §3.3 配置 `METRICS_ALLOW_CIDRS`；若返回 **`404`** 为旧镜像无 `/metrics` 路由，见 §4.3 第 1 条重新 `build api`）；
+  2. 再查对应指标是否已由后端版本暴露（新增指标依赖 PR-1～PR-4 合入并部署，见文首前提；若 Prometheus 连基础指标都没抓到或指标族缺失，核对当前容器镜像 ID 是否确实由当前源码构建）；
   3. 注意 histogram `rate` 需要至少 2 个抓取点，刚启动看板约 30–60s 后出曲线。
+  4. **区分「链路无数据」与「业务零事件」**：`up=1` 且指标族已暴露时，19 个面板中大多数（实测干净环境启动后即有 17 个出数）会立即有值；而 `Stage failures by stage/reason`（基于 `woodpecker_stage_failures_total`）与「各阶段 P50/P95 耗时」（基于 `woodpecker_stage_duration_seconds_bucket`）只对**已发生的阶段调用**求 `rate`，全新环境尚未产生 LLM 调用/检索等阶段事件时返回空向量属正常业务零样本，不是监控故障，产生业务请求后自然出曲线。
 - 面板构成（共 19 个面板，递归计数同为 19）：
   - 保留原有 5 个面板（HTTP 状态速率、HTTP P95 按路由、LLM TTFT P95、asynq 队列按状态、旧 `stage_failures_total` 速率）。
   - 新增覆盖 §4.6 全部 7 类要求的视图，另加问答终态耗时与引用越界重试速率：
@@ -436,7 +464,15 @@ ALERT_WEBHOOK_DISABLED=1 make monitoring-up
 1. 渲染命令返回 `0`，stdout 摘要固定打印含 **“未配置外部告警通知”** 的警示文案；
 2. 生成的 `.runtime/monitoring/alertmanager.yml` 中 `route.receiver` 指向无 `webhook_configs` 的本地空接收器 `disabled-local-only`，**不引用任何空 URL Webhook**，也不会生成 `token` 文件（若之前有旧 `token` 文件会被清理）；
 3. Prometheus 与 Alertmanager 仍正常抓取、求值、保存和展示告警（通过 `http://127.0.0.1:9090/alerts` 和 `http://127.0.0.1:9093` 查看），只是不外发。
-4. 恢复外发：从 `.env` 移除 `ALERT_WEBHOOK_DISABLED=1`（或改为非 `"1"`），配置真实 `ALERT_WEBHOOK_URL`，重新执行 `make monitoring-up`。
+4. 恢复外发：从 `.env` 移除 `ALERT_WEBHOOK_DISABLED=1`（或改为非 `"1"`），配置真实 `ALERT_WEBHOOK_URL`，然后**先渲染并强制重建 Alertmanager 容器**（仅重跑 `make monitoring-up` 不够，原因见下）：
+
+   ```bash
+   make monitoring-render   # Windows 无 python3 时：make PYTHON=python monitoring-render
+   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --force-recreate alertmanager
+   ```
+
+   > **为什么仅改 `.env` 里的 URL/Token/`ALERT_WEBHOOK_DISABLED` 后跑 `make monitoring-up` 不生效（AC-14 实测确认）**
+   > `docker-compose.monitoring.yml` 只把宿主机 `./.runtime/monitoring` **只读 bind mount** 到容器 `/etc/alertmanager`，并未把 `ALERT_WEBHOOK_URL` 等变量放进 `alertmanager` 服务的 `environment`。Compose 按服务配置 hash 决定是否重建容器：只改挂载文件内容，compose 服务配置 hash 不变，`make monitoring-up`（内部是普通 `up -d`）会打印 `Container ...-alertmanager-1 Running` 而**原样复用旧容器**。同时 Alertmanager 启动参数没有 `--web.enable-lifecycle`，`POST /-/reload` 不可用（`docker restart` 虽能重读挂载文件，但 compose 文档与配置 hash 不更新，统一推荐上面的 `up -d --force-recreate alertmanager`）。实测改 URL 后直接 `make monitoring-up`：容器 `Created` 时间戳不变、磁盘 YAML 已是新 URL，但测试告警仍投递到**旧 URL**；执行 `up -d --force-recreate alertmanager` 后立即投递到新 URL。同理，从 `ALERT_WEBHOOK_DISABLED=1` 切回外发若不强制重建，Alertmanager 会继续按内存中的 `disabled-local-only` 空接收器运行而**不发任何外部通知**。
 
 ---
 
@@ -469,24 +505,37 @@ docker run --rm --entrypoint promtool \
 python3 -m unittest discover -s scripts/deploy -p "test_render_alertmanager_config.py" -v
 ```
 
+> **平台差异说明**：完整 `make monitoring-test` 是 **Linux/POSIX 门禁**（CI 在 Linux 上执行）：Windows 上即便改用 `make PYTHON=python monitoring-test` 让解释器跑起来，渲染脚本单测中的 `0700`/`0600` 权限断言也会因 NTFS 权限位模拟差异失败（如 `438 != 384` / `511 != 448`），且方式二 `docker run -v "$PWD/..."` 依赖 POSIX 路径风格。Windows 本地如需在宿主机直接跑渲染逻辑检查可单独运行 `python scripts/deploy/render_alertmanager_config.py --help` 或指向临时目录验证渲染输出；完整离线自检请在 Linux 或 CI 中执行。
+
 `alerts_test.yml` 共 40 个测试组、108 个断言点，对 11 条规则每条提供独立命名的 ≥3 个测试块，覆盖阈值内边界（含 `=` 阈值精确边界与计数下限 `n-1`/`n`）、持续 `< for` 不触发、达到 `for` 进入 `firing`（校验精确 `alertname`、`severity` 与 `stage`/`job` 标签及非空 `summary`/`description`），以及规格全部专项边界。测试使用 Prometheus 镜像内 `promtool` 原生执行，不设置 `continue-on-error`、不做失败自动重跑。
 
 ### 7.2 推荐上线顺序（先让指标存在，再切新告警）
 
-1. **确认代码与镜像版本**：确认部署目标包含 PR-1～PR-5，使用含新指标埋点构建的 API 镜像升级（本增量无 SQL 迁移、不改数据库 schema）。若 R-02 升级手册届时已合入，按 `scripts/deploy/linux/upgrade.sh` 及仓库升级手册流程先备份（R-02 手册脚本当前不在 `origin/dev` 上，属尚未合入产物，不在本文中写死链接）。
+1. **确认代码与镜像版本并构建 API 镜像**：确认部署目标包含 PR-1～PR-5，使用含新指标埋点构建的 API 镜像（本增量无 SQL schema 变更）。**Compose 默认只在本地缺少 `woodpecker-server:latest` 时才构建**：若机器上已有旧 tag 镜像，直接 `up -d` 或 `make monitoring-up` 会静默复用旧二进制。源码部署/验收请在仓库根目录先显式构建：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml build api
+# 或在启动时强制构建：docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build api
+```
+
+   若 R-02 升级手册届时已合入，按 `scripts/deploy/linux/upgrade.sh` 及仓库升级手册流程先备份（R-02 手册脚本当前不在 `origin/dev` 上，属尚未合入产物，不在本文中写死链接）。
 2. **确认后端指标与白名单**：
    - `curl -sS http://<host>/api/v1/readyz` 返回 200；
    - 在允许的来源上确认 `/api/v1/metrics` 含 `woodpecker_stage_calls_total`、`woodpecker_qa_terminal_total`、`woodpecker_rerank_step_total`、`woodpecker_retrieval_requests_total` 及新鲜度/窗口 gauge；
-   - 按 §3.3 把 Prometheus 内网出口 IP/32 加入 `METRICS_ALLOW_CIDRS`（若生产启用了白名单），并 `docker compose -f docker-compose.yml up -d api` 生效。
-3. **配置 Webhook 凭据（不入库）**：通过 `.env`（`chmod 600 .env`）或安全环境注入 `ALERT_WEBHOOK_URL`（以及可选 `ALERT_WEBHOOK_BEARER_TOKEN`）和强随机 `GRAFANA_ADMIN_PASSWORD`。若是群机器人，确认 URL 前面已有兼容 Alertmanager JSON 的适配网关。提前通知运维团队端口默认绑定收紧为 `127.0.0.1` 的 BREAKING 变更与 SSH 隧道访问方式。
+   - 按 §3.3 在 `.env` 把 `METRICS_ALLOW_CIDRS` 设为含 Prometheus 内网出口 IP/32（或最小 compose 子网）的列表，并 `docker compose -f docker-compose.yml up -d api` 生效（`up` 会自动 recreate 容器；只 `restart` 不重读环境变量）。
+3. **配置 Webhook 凭据（不入库）**：根目录 **`.env` 文件必须存在**，写入 `ALERT_WEBHOOK_URL`（以及可选 `ALERT_WEBHOOK_BEARER_TOKEN`）和强随机 `GRAFANA_ADMIN_PASSWORD`；干净环境还需在 `.env` 含 `POSTGRES_PASSWORD`、`JWT_SECRET`、32 字节 `ENCRYPTION_KEY`（见 §3.1 提示框）。Linux 下 `chmod 600 .env`。若是群机器人，确认 URL 前面已有兼容 Alertmanager JSON 的适配网关。提前通知运维团队端口默认绑定收紧为 `127.0.0.1` 的 BREAKING 变更与 SSH 隧道访问方式。
 4. **启动监控栈**：
 
 ```bash
 make monitoring-up
+# Windows 无 python3 命令时：make PYTHON=python monitoring-up
+# 若 Alertmanager 此前已在运行，且本次修改了 ALERT_WEBHOOK_URL / ALERT_WEBHOOK_BEARER_TOKEN / ALERT_WEBHOOK_DISABLED，
+# 在 make monitoring-up 之后还必须执行（否则 Alertmanager 仍按内存旧配置投递，见 §6.3）：
+# docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --force-recreate alertmanager
 ```
 
-   内部顺序为：先 `python3 scripts/deploy/render_alertmanager_config.py --check-grafana-password` 检查并渲染 `.runtime/monitoring`（任一检查不过即非零退出，**不会**调用 `docker compose up`），再执行 `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus alertmanager grafana`。`up -d` 会根据配置 hash 变化自动 recreate `prometheus`（加载新 `alerting` 与 11 条规则）、启动 `alertmanager`、更新 Grafana 看板；不要用只 `restart` 替代（改 `.env` 或 compose ports 时只 restart 不会重建容器配置）。
-5. **确认目标与规则健康**：浏览器经 SSH 隧道打开 Prometheus `http://127.0.0.1:9090/targets` 确认 `woodpecker` target 为 `UP`；`http://127.0.0.1:9090/rules` 确认 `woodpecker` group 下 11 条规则全部加载且无错误。打开 Grafana `Woodpecker Overview` 确认既有面板与新增面板出数。
+   内部顺序为：先 `python3 scripts/deploy/render_alertmanager_config.py --check-grafana-password` 检查并渲染 `.runtime/monitoring`（任一检查不过即非零退出，**不会**调用 `docker compose up`），再执行 `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus alertmanager grafana`。`up -d` 会根据配置 hash 变化自动 recreate `prometheus` 与 `api`（环境变量/`env_file` 变化时）、启动 `alertmanager`、更新 Grafana 看板；但**不会仅因挂载的 `alertmanager.yml` 内容变化而 recreate `alertmanager`**。自定义 `COMPOSE_PROJECT_NAME` 时确保与首次启动使用同一个项目名。
+5. **确认目标与规则健康**：浏览器经 SSH 隧道打开 Prometheus `http://127.0.0.1:9090/targets` 确认 `woodpecker` target 为 `UP`（刚启动 15s 内尚未首轮抓取属正常，稍等刷新；若为 `DOWN` 且 `lastError` 是 `404` 说明用了旧镜像，回第 1 步 `build api`）；`http://127.0.0.1:9090/rules` 确认 `woodpecker` group 下 11 条规则全部加载且无错误。打开 Grafana `Woodpecker Overview`（`uid: woodpecker-overview`）确认面板出数（业务零样本面板的 `No data` 见 §5 第 4 条）。
 
 ### 7.3 手动触发一次测试告警（不伪造生产事故）
 
@@ -494,12 +543,25 @@ make monitoring-up
 
 #### 方法 A：直接经 Alertmanager API 验证“Alertmanager → Webhook”外发与鉴权通路（最轻量，不触碰业务容器）
 
-先准备一个本地临时接收器（或复用团队现有接收端后台），在仓库目录外的临时目录运行：
+> **为什么接收器不能简单监听宿主机 `127.0.0.1:18099`？**
+> Alertmanager 在容器中运行，容器里的 `127.0.0.1` 是 **Alertmanager 容器自身的回环网卡**，不是宿主机。若接收器只监听宿主机 `127.0.0.1:18099` 且 `ALERT_WEBHOOK_URL=http://127.0.0.1:18099/...`，Alertmanager 出站请求会在自己容器内得到 `Connection refused`（本环境实测复现）。`alertmanager` 服务默认也没有配置 `host.docker.internal` 的 `extra_hosts` 映射。
+> 最稳的本机做法是把临时接收器作为 **Docker 容器接入监控栈所在的 compose 网络**，用容器别名 `ac14-webhook` 通信；下面命令用 `python -c` 内联运行脚本，**不挂载宿主机文件**（避免 Windows 盘符冒号/非 ASCII 路径导致挂载失败），跨平台 bash 与 PowerShell 均可直接粘贴执行。
 
-```bash
-# 终端 1（仅本机测试用）：监听 127.0.0.1:18099，打印每次 POST 的 status 与收到的 alertname，
-# 以及 Authorization 是否与环境变量 EXPECT_TOKEN 匹配（不打印 token 本身）
-EXPECT_TOKEN="$ALERT_WEBHOOK_BEARER_TOKEN" python3 - <<'PY'
+前置检查：
+- 监控栈已经按 §7.2 启动且 `alertmanager` 容器已创建（`docker compose -f docker-compose.yml -f docker-compose.monitoring.yml ps` 可见 `alertmanager`）。
+- 当前 shell 的项目名设置与启动监控栈时一致（或 `.env` 中写有 `COMPOSE_PROJECT_NAME`）：若启动监控栈时 `export COMPOSE_PROJECT_NAME=xxx` 了，请保持该变量在同一个 shell 生效；未设置则使用默认项目。下面通过 `docker compose ... ps -aq` 自动取实际容器与网络名，**不硬编码 `woodpecker-*` 容器名或网络名**。
+- 先按「无 Bearer 鉴权」跑通默认示例：确认 `.env` 中**没有**非空的 `ALERT_WEBHOOK_BEARER_TOKEN`（若有，删除该行或设为空值，或按后面可选 Bearer 小节同步设置 `EXPECT_TOKEN`）。
+
+启动临时接收容器（根据你的终端从下面两个完整版中**二选一**复制执行）：
+
+PowerShell 完整版（Windows 直接复制这一整块执行）：
+
+```powershell
+$AM_CID = (docker compose -f docker-compose.yml -f docker-compose.monitoring.yml ps -aq alertmanager)
+$MON_NET = (docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' $AM_CID)
+Write-Host "Alertmanager container=$AM_CID network=$MON_NET"
+docker rm -f ac14-webhook 2>$null | Out-Null
+docker run -d --name ac14-webhook --network $MON_NET --network-alias ac14-webhook -e EXPECT_TOKEN= python:3.12-alpine python -c '
 import http.server, json, os
 expected = os.environ.get("EXPECT_TOKEN") or None
 
@@ -509,8 +571,8 @@ class H(http.server.BaseHTTPRequestHandler):
         d = json.loads(body.decode("utf-8"))
         names = [a.get("labels", {}).get("alertname") for a in d.get("alerts", [])]
         auth = self.headers.get("Authorization", "")
-        ok = (auth == f"Bearer {expected}") if expected else (auth == "")
-        print(f"received status={d.get('status')} alertnames={names} bearer_match={ok}", flush=True)
+        ok = (auth == "Bearer " + expected) if expected else (auth == "")
+        print("received status=" + str(d.get("status")) + " alertnames=" + str(names) + " bearer_match=" + str(ok), flush=True)
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"{}")
@@ -518,31 +580,132 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-http.server.ThreadingHTTPServer(("127.0.0.1", 18099), H).serve_forever()
-PY
+http.server.ThreadingHTTPServer(("0.0.0.0", 18099), H).serve_forever()
+'
+docker logs ac14-webhook
 ```
 
-然后临时把 `ALERT_WEBHOOK_URL` 指向该本地测试接收器渲染并启动 Alertmanager（若只想在已有栈上旁路测一条测试规则名，也可直接把现有 `ALERT_WEBHOOK_URL` 指向接收端并在接收端过滤测试 `alertname`）。经 Alertmanager API 投递一条**非生产业务规则名**的测试告警：
+Bash 完整版（Linux / macOS / Git Bash 复制这一整块执行）：
 
 ```bash
+AM_CID="$(docker compose -f docker-compose.yml -f docker-compose.monitoring.yml ps -aq alertmanager)"
+MON_NET="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$AM_CID")"
+echo "Alertmanager container=$AM_CID network=$MON_NET"
+docker rm -f ac14-webhook 2>/dev/null || true
+docker run -d --name ac14-webhook \
+  --network "$MON_NET" --network-alias ac14-webhook \
+  -e EXPECT_TOKEN= \
+  python:3.12-alpine python -c '
+import http.server, json, os
+expected = os.environ.get("EXPECT_TOKEN") or None
+
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        d = json.loads(body.decode("utf-8"))
+        names = [a.get("labels", {}).get("alertname") for a in d.get("alerts", [])]
+        auth = self.headers.get("Authorization", "")
+        ok = (auth == "Bearer " + expected) if expected else (auth == "")
+        print("received status=" + str(d.get("status")) + " alertnames=" + str(names) + " bearer_match=" + str(ok), flush=True)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *args):
+        pass
+
+http.server.ThreadingHTTPServer(("0.0.0.0", 18099), H).serve_forever()
+'
+docker logs ac14-webhook
+```
+
+刚启动时 `docker logs ac14-webhook` 暂无输出属正常（脚本收到首个 POST 才打印日志）；执行 `docker ps --filter name=ac14-webhook` 确认容器状态为 `Up` 即启动成功（若立即退出，用 `docker logs ac14-webhook` 看报错，常见为未整段复制或容器名冲突）。
+
+然后临时把 `.env` 的 `ALERT_WEBHOOK_URL` 指向该接收容器（`http://ac14-webhook:18099/webhook`；若 `.env` 之前有 `ALERT_WEBHOOK_DISABLED=1` 先删除或改为 `0`），**重新渲染并强制重建 Alertmanager** 使新 URL 生效：
+
+```bash
+# 先确保 .env 中 ALERT_WEBHOOK_URL=http://ac14-webhook:18099/webhook（编辑 .env 或按下方命令幂等更新该行）
+```
+
+- PowerShell 更新 `.env` 中 URL 一行（若不存在则追加）：
+  ```powershell
+  $txt = Get-Content .env -Raw
+  if ($txt -match '(?m)^ALERT_WEBHOOK_URL=') {
+    $txt = $txt -replace '(?m)^ALERT_WEBHOOK_URL=.*$', 'ALERT_WEBHOOK_URL=http://ac14-webhook:18099/webhook'
+  } else {
+    $txt = $txt.TrimEnd() + "`nALERT_WEBHOOK_URL=http://ac14-webhook:18099/webhook`n"
+  }
+  $txt = $txt -replace '(?m)^ALERT_WEBHOOK_DISABLED=.*\r?\n?', ''
+  Set-Content -Path .env -Value $txt -Encoding utf8
+  make PYTHON=python monitoring-render
+  docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --force-recreate alertmanager
+  ```
+- Bash 更新 `.env` 中 URL 一行：
+  ```bash
+  sed -i '/^ALERT_WEBHOOK_URL=/d; /^ALERT_WEBHOOK_DISABLED=/d' .env
+  echo 'ALERT_WEBHOOK_URL=http://ac14-webhook:18099/webhook' >> .env
+  make monitoring-render
+  docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --force-recreate alertmanager
+  ```
+
+验证从 Alertmanager 容器能连通接收器（返回 `200 OK` 且日志里出现一条测试 POST 或 `status=None` 属预期，只证明网络与端口可达）：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml exec alertmanager \
+  wget -qO- -T 5 --post-data='{"version":"4","status":"firing","alerts":[]}' http://ac14-webhook:18099/webhook
+```
+
+经 Alertmanager API 投递一条**非生产业务规则名**的测试告警。**请先在同一 shell 会话中执行投递 firing 的部分，等接收器 `docker logs` 打印 `status=firing` 后，再执行第二段带 `endsAt` 的恢复部分**（不要把 `endsAt` 与 `startsAt` 同时设为当前时间直接发——从未激活即过期的告警 Alertmanager 不会按 firing 发送）：
+
+Bash：
+
+```bash
+# 第一段：投递 firing（$NOW 保留在当前 shell 供第二段使用）
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 curl -sS -X POST http://127.0.0.1:9093/api/v2/alerts \
   -H "Content-Type: application/json" \
   -d "[{\"labels\":{\"alertname\":\"WoodpeckerManualWebhookTest\",\"severity\":\"info\"},\"annotations\":{\"summary\":\"manual webhook path test\",\"description\":\"ops manual verification\"},\"startsAt\":\"$NOW\"}]"
-```
 
-约 `group_wait: 30s` 后接收器打印 `status=firing ... bearer_match=True`。发送结束后让接收器收到 resolved（Alertmanager 默认 `resolve_timeout: 5m`，或者直接把上面告警带一个过去时间的 `endsAt` 再 POST 一次）：
+# 等约 group_wait: 30s 后查看接收器输出（另开终端执行，或在当前终端等 35s）：
+# docker logs --tail=10 ac14-webhook
+# 预期看到：received status=firing alertnames=['WoodpeckerManualWebhookTest'] bearer_match=True
 
-```bash
+# 第二段：确认收到 firing 后，再在同一 shell 执行本段恢复（$NOW 沿用第一段）
 END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 curl -sS -X POST http://127.0.0.1:9093/api/v2/alerts \
   -H "Content-Type: application/json" \
   -d "[{\"labels\":{\"alertname\":\"WoodpeckerManualWebhookTest\",\"severity\":\"info\"},\"annotations\":{\"summary\":\"manual webhook path test\",\"description\":\"ops manual verification\"},\"startsAt\":\"$NOW\",\"endsAt\":\"$END\"}]"
+# 约 group_interval: 1m 内 docker logs ac14-webhook 出现：
+# received status=resolved alertnames=['WoodpeckerManualWebhookTest'] bearer_match=True
 ```
 
-约 `group_interval: 1m` 内收到 `status=resolved`，测试完按 `Ctrl+C` 停止临时 Python 接收器。
+PowerShell（请在同一 PowerShell 会话中依次执行；用字符串拼接确保请求体是 JSON 数组 `[...]`，避免 `ConvertTo-Json` 把单元素数组展开成对象导致 400）：
 
-> 注意：方法 A 验证的是 Alertmanager→Webhook（含 Bearer 凭据）通路，告警直接注入 Alertmanager，不经过 Prometheus 规则求值，因此 `WoodpeckerManualWebhookTest` 不会出现在 Prometheus `/api/v1/alerts` 中。
+```powershell
+# 第一段：投递 firing
+$NOW = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+$bodyFire = '[{"labels":{"alertname":"WoodpeckerManualWebhookTest","severity":"info"},"annotations":{"summary":"manual webhook path test","description":"ops manual verification"},"startsAt":"' + $NOW + '"}]'
+Invoke-WebRequest -Uri "http://127.0.0.1:9093/api/v2/alerts" -Method Post -ContentType "application/json" -Body $bodyFire
+
+# 第二段：等 docker logs ac14-webhook 出现 status=firing ... bearer_match=True 后，再执行恢复：
+$END = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+$bodyRes = '[{"labels":{"alertname":"WoodpeckerManualWebhookTest","severity":"info"},"annotations":{"summary":"manual webhook path test","description":"ops manual verification"},"startsAt":"' + $NOW + '","endsAt":"' + $END + '"}]'
+Invoke-WebRequest -Uri "http://127.0.0.1:9093/api/v2/alerts" -Method Post -ContentType "application/json" -Body $bodyRes
+# 随后查看：docker logs --tail=20 ac14-webhook
+```
+
+收到 `resolved` 后清理测试接收容器（不残留容器、不占用宿主机端口）：
+
+```bash
+docker rm -f ac14-webhook
+# 如原先 .env 配的是正式告警网关地址，恢复 .env 中的 ALERT_WEBHOOK_URL 后再次执行：
+# make monitoring-render（Windows: make PYTHON=python monitoring-render）
+# docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --force-recreate alertmanager
+```
+
+> **可选：连 Bearer 鉴权一起验收**：先在 `.env` 设置 `ALERT_WEBHOOK_BEARER_TOKEN=<你的随机token>`，然后在上面 `docker run` 参数里加 `-e EXPECT_TOKEN=<同一个随机token>`（两边值必须完全一致）重建 `ac14-webhook`，再执行 `make monitoring-render` + `up -d --force-recreate alertmanager`。收到投递时 `bearer_match=True` 即证明 `credentials_file` 中的 Bearer token 被正确附带且匹配；`bearer_match=False` 优先检查两侧 token 是否一致、改 `.env` 后是否漏了 `--force-recreate alertmanager`。
+
+> 注意：方法 A 验证的是 Alertmanager→Webhook（含可选 Bearer 凭据）通路，告警直接注入 Alertmanager，不经过 Prometheus 规则求值，因此 `WoodpeckerManualWebhookTest` 不会出现在 Prometheus `/api/v1/alerts` 中。
 
 #### 方法 B：验证完整“Prometheus 规则求值 → Alertmanager → Webhook”真实触发与恢复（用隔离 Compose 环境）
 
@@ -550,16 +713,28 @@ curl -sS -X POST http://127.0.0.1:9093/api/v2/alerts \
 
 ```bash
 export COMPOSE_PROJECT_NAME="wp-r1-obs-manual-$(date +%s)"
-export GRAFANA_ADMIN_PASSWORD="$(openssl rand -base64 24)"
-export ALERT_WEBHOOK_URL="http://127.0.0.1:18099/webhook"   # 指向只映射在本机的测试接收器或内网网关
+# 根目录 .env 必须存在且含 POSTGRES_PASSWORD / JWT_SECRET / ENCRYPTION_KEY / GRAFANA_ADMIN_PASSWORD（见 §3.1）；
+# 若 ALERT_WEBHOOK_URL 写在 .env 中，进程环境变量的 ALERT_WEBHOOK_URL 优先级更高（见 §3.1），两侧保持一致避免混淆。
+export ALERT_WEBHOOK_URL="http://ac14-webhook:18099/webhook"   # 必须是容器内可达的地址！不要填容器视角的 127.0.0.1 宿主机接收器
 ```
 
-- 触发 `WoodpeckerAPITargetDown`（原样 `for: 1m`）：在隔离项目中停止被测的额外 API target 容器（不要停承载接收器的进程），让 Prometheus 抓取失败；约 `for:1m`（最长约 150s 内）收到 `alertname="WoodpeckerAPITargetDown"`、`severity="critical"` 的 firing POST，重新拉起该测试 API 容器后 ≤120s 收到对应 resolved POST。
-- 触发 `WoodpeckerQueueMetricsStale`（原样 `for: 1m`）：在隔离项目中对该测试 project 自己的 Redis 容器做临时网络阻断（`docker pause <本项目Redis容器>`，测试结束 `finally` 中 `docker unpause` 恢复，禁止操作其他 project 容器），超过采集新鲜度阈值与 `for` 后收到 firing；解除暂停恢复 Redis 后收到 resolved。
-- 测试全部结束后清理隔离项目（只清理本测试 project 标签的资源）：
+- **让接收容器在该隔离项目网络可达**：隔离项目的 compose 网络名是 `${COMPOSE_PROJECT_NAME}_default`（以 `docker network inspect` 实际为准）。若复用方法 A 创建的 `ac14-webhook` 容器，先把它接入本隔离项目网络（不要停其它项目容器）：
+  `docker network connect --alias ac14-webhook "${COMPOSE_PROJECT_NAME}_default" ac14-webhook`（或在启动监控栈后按方法 A 在本项目网络内新建接收容器）。若用团队内网已有 Webhook 网关，直接把 `ALERT_WEBHOOK_URL` 填为网关的容器可达 URL。
+- 先构建当前源码镜像再启动（首次在项目内初始化 DB 也应使用当前源码镜像，避免旧迁移格式污染）：
+
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.monitoring.yml build api
+  make monitoring-up   # Windows: make PYTHON=python monitoring-up；若改了 .env 的 ALERT_WEBHOOK_URL 且 Alertmanager 已存在，补 up -d --force-recreate alertmanager
+  ```
+
+  如需先把该项目的 `METRICS_ALLOW_CIDRS` 配好（`.env` 写入 `METRICS_ALLOW_CIDRS` 后 `docker compose -f docker-compose.yml up -d api`），见 §3.3。
+- 触发 `WoodpeckerAPITargetDown`（原样 `for: 1m`）：在隔离项目中停止**本项目自己的** API 容器（`docker compose -f docker-compose.yml -f docker-compose.monitoring.yml stop api`，绝不用 `woodpecker-api-1` 等其它项目容器名），让 Prometheus 抓取失败；约 `for:1m`（实测停止后约 118s、runbook 上限约 150s 内）收到 `alertname="WoodpeckerAPITargetDown"`、`severity="critical"` 的 firing POST；重新拉起本项目 API 容器（`docker compose -f docker-compose.yml -f docker-compose.monitoring.yml start api`）后 ≤120s（实测约 58s）收到对应 resolved POST。
+- 触发 `WoodpeckerQueueMetricsStale`（原样 `for: 1m`）：在隔离项目中对本项目自己的 Redis 容器做临时暂停（`docker pause "$(docker compose -f docker-compose.yml -f docker-compose.monitoring.yml ps -q redis)"`，测试结束务必 `docker unpause` 同一容器恢复，禁止操作其它 project 容器），超过采集新鲜度阈值与 `for` 后收到 firing；恢复后收到 resolved。
+- 测试全部结束后清理隔离项目与临时接收容器（只清理本测试 project 的资源）：
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -p "$COMPOSE_PROJECT_NAME" down -v --remove-orphans
+docker rm -f ac14-webhook
 unset COMPOSE_PROJECT_NAME
 ```
 

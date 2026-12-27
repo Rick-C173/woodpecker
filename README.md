@@ -132,20 +132,72 @@ curl -X POST http://127.0.0.1:8080/api/v1/admin/platform/model-entries -H "Autho
 
 ### 前置条件与启动步骤
 
-1. **Grafana 管理员密码**：在 `.env` 或环境中设置 `GRAFANA_ADMIN_PASSWORD`，必须非空且不能含 `CHANGE_ME` 占位（否则 `make monitoring-up` 前置检查拒绝启动）。
-2. **外部告警接收端**：在 `.env` 或环境中设置 `ALERT_WEBHOOK_URL`（标准 Alertmanager Webhook 地址，`http`/`https`）；若接收端需要鉴权，另设 `ALERT_WEBHOOK_BEARER_TOKEN`（可选）。如只想在本机查看不外发，必须显式设置 `ALERT_WEBHOOK_DISABLED=1`（stdout 会打印含“未配置外部告警通知”的警示）。不设 URL 又不显式禁用时，`make monitoring-up` 在渲染阶段非零退出，不会拉起任何监控容器。
+> **干净目录首跑必读（AC-14 实测踩坑前置说明）**
+> - **`.env` 文件必须在仓库根目录实际存在**，不能只在 shell 里 `export` / `$env:` 设置变量：`docker-compose.yml` 给 `api`/`worker` 配置了 `env_file: .env`，缺少 `.env` 文件时 `docker compose` 会直接报 `env file .../.env not found`。
+> - **`make monitoring-up` 会连带拉起并等待 `api` 健康**：`docker-compose.monitoring.yml` 中 `prometheus` `depends_on` `api`（`service_healthy`），而 `api` 又依赖 `postgres`、`redis` 健康，所以它会一并启动 `postgres`、`redis`、`api`。`.env` 除监控配置外还必须满足业务容器启动条件：
+>   - `POSTGRES_PASSWORD`（非空；`.env.example` **默认没有这一项**，必须自行补上）；
+>   - `JWT_SECRET`（非空强随机串）与 `ENCRYPTION_KEY`（**32 字节**，例如 32 个 ASCII 字符的随机串）——`docker-compose.yml` 给 `api` 固定了 `APP_ENV=production`，这两项为空时 `api` 报 `配置校验失败` 退出，最终 `make monitoring-up` 报 `dependency failed to start`。
+> - **先构建当前代码的 `api` 镜像**：`make monitoring-up` 与 `up -d api` 默认**不会重新构建本地已存在的 `woodpecker-server:latest`**。若本机已有旧 tag 镜像，会直接跑旧二进制（缺 `/api/v1/metrics` 时 Prometheus 报 `404 Not Found`、`up=0`；缺 NB-4 指标时新面板 `No data`）。启动前先执行：
+>   `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml build api`（也可在启动时用 `up -d --build api`）。
+>   请勿在同一数据卷上先用早于自研迁移 runner 的旧镜像初始化库、再换当前二进制（基线迁移重跑可能报 `relation "users" already exists` 并陷入重启循环）。
+
+全新干净目录（非既有生产部署）生成最小可用 `.env` 示例：
+
+```bash
+# Linux / macOS / Git Bash：生成随机密钥（ENCRYPTION_KEY 为恰好 32 个 ASCII 字符 = 32 字节）
+JWT_SECRET_VAL="$(openssl rand -base64 32)"
+ENC_KEY_VAL="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32)"
+PG_PASS_VAL="$(openssl rand -hex 16)"
+cat > .env <<EOF
+POSTGRES_USER=woodpecker
+POSTGRES_DB=woodpecker
+POSTGRES_PASSWORD=${PG_PASS_VAL}
+JWT_SECRET=${JWT_SECRET_VAL}
+ENCRYPTION_KEY=${ENC_KEY_VAL}
+GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)
+# 指向本机测试接收容器（见运行手册 §7.3 方法 A 的容器化接收器示例），生产请换成真实告警网关地址
+ALERT_WEBHOOK_URL=http://ac14-webhook:18099/webhook
+EOF
+```
+
+```powershell
+# Windows PowerShell 等价示例（仅在全新空目录生成 .env，勿覆盖既有生产 .env）
+$rand32 = -join ((48..57 + 65..90 + 97..122) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+@(
+  "POSTGRES_USER=woodpecker",
+  "POSTGRES_DB=woodpecker",
+  "POSTGRES_PASSWORD=$rand32",
+  "JWT_SECRET=$rand32$rand32",
+  "ENCRYPTION_KEY=$rand32",
+  "GRAFANA_ADMIN_PASSWORD=$(-join ((48..57 + 65..90 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }))",
+  "ALERT_WEBHOOK_URL=http://ac14-webhook:18099/webhook"
+) | Set-Content -Path .env -Encoding utf8
+```
+
+按场景补齐其余变量：
+
+1. **Grafana 管理员密码**：在 `.env` 中设置 `GRAFANA_ADMIN_PASSWORD`，必须非空且不能含 `CHANGE_ME` / `change_me` 占位（否则 `make monitoring-up` 前置检查拒绝启动）。
+2. **外部告警接收端**：在 `.env` 中设置 `ALERT_WEBHOOK_URL`（标准 Alertmanager Webhook 地址，`http`/`https`）；若接收端需要鉴权，另设 `ALERT_WEBHOOK_BEARER_TOKEN`（可选）。如只想在本机查看不外发，必须显式设置 `ALERT_WEBHOOK_DISABLED=1`（stdout 会打印含“未配置外部告警通知”的警示）。不设 URL 又不显式禁用时，`make monitoring-up` 在渲染阶段非零退出，不会拉起任何监控容器。
+   - **改 URL / Token / 禁用开关后必须强制重建 Alertmanager**：Alertmanager 通过只读 bind mount 挂载 `.runtime/monitoring` 且未开启 `/-/reload`，仅改这些变量后再跑 `make monitoring-up` **不会重建或重启 Alertmanager**，它仍按内存中的旧配置（旧 URL、旧 token 或旧的本地禁用接收器）投递。改完请先渲染再执行 `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --force-recreate alertmanager`（详见运行手册 §6.3）。
+   - 本地自建接收器注意：Alertmanager 运行在容器中，`ALERT_WEBHOOK_URL` 里的 `127.0.0.1` 指 **Alertmanager 容器自身**而非宿主机；`alertmanager` 服务也未默认配置 `host.docker.internal` 的 `extra_hosts`。本机联调建议把接收器作为容器接入 compose 网络并用服务别名访问（现成命令见运行手册 §7.3 方法 A）。
 3. **指标来源白名单配合**：`/api/v1/metrics` 不需要登录鉴权，但受 `METRICS_ALLOW_CIDRS`（基于 TCP 对端 IP，不信任 `X-Forwarded-For`）限制：
    - 生产环境（`APP_ENV=production`）代码默认白名单是 `127.0.0.1/32,::1/128`（仅本机回环），**跨容器 Prometheus 抓取会被 403 拒绝**。
-   - 使用 Compose Prometheus 抓取时，请在 `.env` 把 `METRICS_ALLOW_CIDRS` 显式设为包含回环与 **Prometheus 容器内网 IP/32（或最小 compose 子网）** 的列表，例如 `METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128,172.20.0.10/32`（具体 IP/网段用 `docker inspect` 或 `docker network inspect` 查询），然后执行 `docker compose -f docker-compose.yml up -d api` 重建 API 生效（仅 `restart` 不会重读 `.env` 环境变量）。
+   - 使用 Compose Prometheus 抓取时，请在 `.env` 把 `METRICS_ALLOW_CIDRS` 显式设为包含回环与 **Prometheus 容器内网 IP/32（或最小 compose 子网）** 的列表，例如 `METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128,172.20.0.10/32`（具体 IP/网段用 `docker inspect` 或 `docker network inspect` 查询），然后执行 `docker compose -f docker-compose.yml up -d api` 重建 API 生效（仅 `restart` 不会重读 `.env` 环境变量；`METRICS_ALLOW_CIDRS` 经 `env_file` 传入容器，改 `.env` 后 `up -d api` 会自动 recreate `api`）。若 `METRICS_ALLOW_CIDRS` 只在命令行环境临时设置而未写进 `.env`，`api` 容器内同样读不到——必须写进 `.env` 或通过 compose `environment` 注入。
+   - 区分 `403` 与 `404`：抓取返回 **`403`** 是白名单未放行；返回 **`404`** 说明目标二进制根本没有 `/api/v1/metrics` 路由（多为复用了本地旧 `woodpecker-server:latest` 镜像），放行白名单无效，须先 `build api` 重建镜像。
    - 仓库 [nginx 模板](scripts/deploy/nginx/woodpecker.conf.template) 对公网路径 `/api/v1/metrics` 固定返回 `404`，Prometheus 请直接抓取 API 端口而非经 nginx 抓取。
+4. **本机验收/隔离测试的项目名与 Python 命令**：
+   - 仓库两个 compose 文件均写了顶层 `name: woodpecker`。若本机已有项目名为 `woodpecker` 的业务容器/数据卷，默认 `make monitoring-up` 会复用该项目网络与命名卷并可能按当前配置重建既有容器。隔离测试请在同一 shell 中先设置 `COMPOSE_PROJECT_NAME`（如 `wp-r1-obs-ac14`）后再执行所有 `make` / `docker compose` 命令（`COMPOSE_PROJECT_NAME` 优先级高于 compose 文件顶层 `name:`）。
+   - `Makefile` 默认 `PYTHON ?= python3`。没有 `python3` 命令的系统（如多数 Windows 环境只有 `python`）请执行 `make PYTHON=python monitoring-up`（或 `export PYTHON=python` / `$env:PYTHON="python"` 注入 make 进程环境；**写在 `.env` 里对 make 无效**，因为 Makefile 不加载 `.env`）。
 
 ### 命令与访问入口（默认仅绑回环，BREAKING）
 
 ```bash
-make monitoring-test   # 离线自检：渲染脚本单测 + 与 compose 同镜像 promtool check config / rules 及 test rules
-make monitoring-up     # 先渲染并预检配置到 .runtime/monitoring，再 up -d prometheus alertmanager grafana
-make monitoring-down   # 停止监控三件套（保留数据卷与配置）
+make monitoring-test   # 离线自检（Linux/POSIX 门禁）：渲染脚本单测 + 与 compose 同镜像 promtool check config / rules 及 test rules
+make monitoring-up     # 先渲染并预检配置到 .runtime/monitoring，再 up -d prometheus alertmanager grafana（会连带确保 api 健康）
+make monitoring-down   # 停止监控三件套（保留数据卷与配置；不会停止被连带拉起的 api/postgres/redis）
 ```
+
+> Windows 无 `python3` 时把上面 `make monitoring-*` 改为 `make PYTHON=python monitoring-*`。另外 `make monitoring-test` 的单测断言 POSIX `0700`/`0600` 权限位，在 Windows 原生文件系统上会因权限位模拟差异失败，请在 Linux / CI / Linux 容器中运行。`make monitoring-down` 仅 `stop` 监控三件套，彻底清理本次测试全部资源（含连带拉起的 `api`/`postgres`/`redis`、数据卷与网络）请在**同一项目名**下执行 `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml -p <项目名> down -v --remove-orphans`（确认该项目确为本次测试专用，勿对共享/生产项目执行 `down -v`）。
 
 - `make monitoring-up` 会先用标准库 Python 脚本 [scripts/deploy/render_alertmanager_config.py](scripts/deploy/render_alertmanager_config.py) 把 Alertmanager 配置渲染到 `.runtime/monitoring/`（目录 `0700`、`alertmanager.yml` 与 `token` 文件 `0600`）。根 `.gitignore` 已忽略 `/.runtime/`；Bearer token 只写入独立的 `0600` token 文件并由 YAML 的 `credentials_file` 引用，不内联进 YAML。
 - **默认宿主机端口只绑定 `127.0.0.1`**：`3000`（Grafana）、`9090`（Prometheus）、`9093`（Alertmanager）。从其它机器远程访问优先使用 SSH 隧道：
