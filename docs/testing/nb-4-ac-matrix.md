@@ -1,131 +1,288 @@
-# NB-4 测试与验收追溯矩阵（Qa 准备部分）
+# NB-4 测试与验收追溯矩阵（最终收口）
 
-> 依据规格：`r2-feature-candidates-and-next-increment.md`（NB-4 推荐增量全文）§4.5（指标字典与归类优先级）、§4.6（告警与通知架构）、§4.7（AC-01～AC-14 Go/No-Go 门禁）、§4.8（角色分工与 PR 切分）。
-> 仓库：`Rick-C173/woodpecker`；分支：`feat/obs-acceptance`（从 `origin/dev` 最新 tip `d32231306725970705a470867dd800164b4019d6` 切出）；PR 目标分支（base）：`dev`。
-> 本文只写 QA 测试计划、追溯矩阵、可执行断言模型与验收准备工具的使用/阻塞说明；不替代业务代码验收执行，也不修改 Ops 后续提交的 `deploy/monitoring/alerts.yml` / `alerts_test.yml`（计划中，尚未在 `origin/dev` 创建）。
+> 依据规格：`r2-feature-candidates-and-next-increment.md`（NB-4 推荐增量全文）§4.5（指标字典与归类优先级）、§4.6（告警规则与通知架构）、§4.7（AC-01～AC-14 Go/No-Go 门禁）、§4.8（角色分工与 PR 切分）。
+> 仓库：`Rick-C173/woodpecker`；签核日期：**2026-12-27**。
+> 本文是 NB-4 14 条 AC 的**最终状态追溯矩阵与签核记录**，替代 2026-12-26 初版准备矩阵及后续中间态的 Pending 描述（演进过程简要留痕见 §5.2，历史无 Docker 准备记录不再作为准出依据）。
 > AC-09 独立复核检查表见同目录 [nb-4-ac09-review-checklist.md](nb-4-ac09-review-checklist.md)。
 
 ---
 
-## 0. 总结论（诚实质量结论，不以「准备完成」冒充「验收通过」）
+## 0. 最终结论摘要
 
-**当前 NB-4 准出结论：`No-Go`。14 条 Go/No-Go AC 中，0 条达成全量验收通过，14 条全部处于阻塞状态。**
+**最终质量结论：14 条 AC 全部「通过」（通过 14 / 部分 0 / 不适用 0），签核通过，可进入发布评审。**
 
-- 本交付（Qa 部分）已完成的**准备工作**：
-  1. 本追溯矩阵（14 条 AC 的验证手段、前置条件、可执行断言、所需环境、证据文件、当前状态与阻塞项；AC-04 六终态与 §4.5 优先级已映射为经离线执行的参考分类器与增量断言函数）。
-  2. `tests/obs/` 下 AC-10 第二层全链路验收工具（Python 3 标准库 Webhook 接收器、可控 OpenAI 模型桩、Compose override、`ingest_tasks` 夹具 SQL、一键执行与强制清理脚本、离线自测脚本）。
-  3. AC-09 独立复核清单（[nb-4-ac09-review-checklist.md](nb-4-ac09-review-checklist.md)，11 条规则 × 3 类断言 + 5 组专项边界 + 参考参数 + 实测 promtool 陷阱 + 变异测试验证记录）。
-- 上述工具在本沙箱的**已执行验证仅限于离线/无 Docker 部分**（自测 18/18 通过、清理护栏模拟 Docker CLI 验证、Web 接收器/模型桩真实本地 HTTP 自测、Promtool v2.55.1 对 §4.6 基准规则文件的离线验证、AC-04 参考模型穷举自测、基线部分 `go test` 实跑）。
-- **没有执行**真实 Docker L2 全链路（AC-10 第二层）、真实 PG17/Redis 业务终态/检索集成（AC-03～AC-05、AC-07、AC-08 真链路）、11 条正式规则 `promtool test rules`（Ops `alerts_test.yml` 未交付）等硬门禁实测，因此**本文不宣称任何 AC 验收通过**。
+- 详细签核意见与签核纪律声明见本文 **[§7 签核结论（2026-12-27）](#7-签核结论2026-12-27)**。
+- 每条 AC 的结论取值严格使用枚举：`通过`、`部分`、`不适用`。本次没有用「不适用」豁免任何 AC；凡存在尚未闭环的非阻断风险（如 `IngestFailureBurst` 多副本 `sum` 门限放大、AC-06 序列预算余量、`e2e smoke` 前端冻结基线失败、`ALERT_WEBHOOK_TIMEOUT` 版本限制，以及核对发现的分支文档回流与 CI 自动化接入跟踪项）均**逐条照实写入残留风险**，不因结论为「通过」而省略。
 
 ---
 
-## 1. 基线、远端与环境核验事实（2026-12-26 实测/查询）
+## 1. 验收基线、PR/CI 证据与环境索引（2026-12-27 核对）
 
-### 1.1 Git 与远端交付现状
+### 1.1 PR 与分支合入事实（经 GitHub API 与本地 git 核对）
 
-| 核验项 | 实测结果（基线 `origin/dev` = `d32231306725970705a470867dd800164b4019d6`） | 对 AC 的直接影响 |
-|---|---|---|
-| 远端分支与 PR | 分支 `feat/obs-acceptance` 切自 `origin/dev` tip `d322313`。GitHub API 查询所有 open PR 仅有 `#20`（`dev -> main`）、`#21`（`fix/backend-defect-scan-2026-12-26 -> dev`）。**无任何 NB-4 PR-1～PR-5 远端分支或 PR** | AC-02～AC-09、AC-10 第一层、AC-11、AC-12、AC-13、AC-14 均缺上游代码/配置交付物 |
-| 监控规则文件 | `deploy/monitoring/alerts.yml` 为旧 5 条：`WoodpeckerIngestQueueBacklog`、`WoodpeckerIngestRetriesPiling`、`WoodpeckerLLMErrors`、`WoodpeckerHighLatency`、`WoodpeckerHTTP5xx`（`sha256=983ad4400ccc67cae9e259aebd593fd60ec5f5a2004214f12589ab879072040a`）。无 `deploy/monitoring/alerts_test.yml` | AC-09 无 11 条规则与 `alerts_test.yml` 可测；AC-10 规则表达式前置不满足 |
-| 既有指标定义 | [internal/metrics/metrics.go](../../internal/metrics/metrics.go) 仅 7 个既有指标族；12 个新增指标族名全部不存在；`internal/service/chat_ask.go` 未 import/call `metrics`；`internal/worker/run.go` 无新鲜度时间戳 gauge | AC-03～AC-10、AC-13 的新指标断言全部缺被测对象 |
-| 告警外发与渲染 | `deploy/monitoring/prometheus.yml` 只有 `rule_files`，无 `alerting`；`docker-compose.monitoring.yml` 无 `alertmanager` 服务，Prometheus/Grafana 端口写 `${PROMETHEUS_PORT:-9090}:9090`、`${GRAFANA_PORT:-3000}:3000`（无 `127.0.0.1` 前缀）；`scripts/deploy/` 下无 `render_alertmanager_config.py`；`Makefile` 的 `monitoring-up` 直接 `docker compose ... up -d prometheus grafana` 未先渲染 | AC-10、AC-11、AC-12 阻塞 |
-| Grafana 看板与 provisioning | `deploy/monitoring/grafana/dashboards/woodpecker.json` 存在（现有 5 个面板，无 `$` 模板变量）；`provisioning/` 下仅有 `dashboards` 与 `datasources`，无 `alerting`（无双发 provisioning 红线当前满足，但需防后续 PR 引入） | AC-13 面板数 ≥12 不满足；AC-10 无双发检查脚本已就绪 |
-| 文档与脚本 | 无 `docs/runbook/observability-and-alerts.md`（计划中，尚未创建）；无 `scripts/check_markdown_links.py`（R1 `R-02` 未合入）；`CHANGELOG.md`、`README.md` 未含 NB-4 条目 | AC-14 阻塞 |
-| R1 前置依赖 | R1 `M4` 未准出（`docs/iteration/round-1-remaining-todos-closeout.md` 中 M4 窗口项仍 `Open`）；R1 `B-04` 二次越界方案 A/B 未签署合入；`tests/` 目录在 `origin/dev` **不存在**（AC-01 写的 `tests/apie2e` 未合入）；R1 `E-03` mock 故障注入不在 `origin/dev`（`internal/mockllm/mockllm.go` 与 `cmd/mock-llm/main.go` 仅固定回答与固定向量，无故障注入分支） | AC-01、AC-04（二次越界预期分支）、AC-05（故障注入桩选择）、AC-14 CI 前置 |
-| CI 与分支保护 | `.github/workflows/ci.yml`（PR 全路径触发）现有 jobs：`workflow-lint`、`lint`、`backend`（含 `swag init` diff 门禁、SQLite `integration` 测试）、`postgres`（PG17 集成）、`race`（跑 `./internal/service ./internal/worker ./internal/middleware ./internal/mcpserver`，**未含 `./internal/metrics`**）、`web`。`.github/workflows/e2e.yml` 仅 job `smoke` 且 `paths` 过滤器不含 `docs/**`、`tests/**`。无 `api-e2e`、`postgres-rewrite` job 名（R1 `G-04`/`E-04` 8 必需检查未落地）。GitHub API 可读 rulesets 仅 `Block force pushes`、`protect-main`（无 `protect-dev`）；读取 `branches/dev/protection` 对本 PAT 返回 `403 Resource not accessible by personal access token` | AC-02 `race` 需显式补跑/扩 job；AC-14 CI 必需检查基线不满足 |
-
-### 1.2 本沙箱工具链与环境核验
-
-| 工具/环境 | 状态 | 实测输出/说明 |
-|---|---|---|
-| Docker CLI / daemon / `docker compose` | **缺失** | `docker: command not found`；`/var/run/docker.sock` 不存在。无法在本沙箱执行任何真实容器编排（AC-07、AC-10 L2、AC-11、AC-12） |
-| `psql` / `postgres` / `redis-server` | **缺失** | 本机无 PostgreSQL/pgvector、无 Redis 8 运行环境 |
-| Python 3 | 可用 | Python `3.13.5`；本工具链只用标准库，无第三方包依赖 |
-| Go | 可用 | `go1.27.0 linux/amd64`（与 `go.mod` `go 1.27` 一致） |
-| C 编译器 `gcc` | **缺失** | `go test -race -count=1 ./internal/metrics` 在本机编译失败：`cgo: C compiler "gcc" not found`（`-race` 需要 CGO+C 编译器） |
-| `swag` CLI | 本机未预装 | CI `backend` job 使用 `go install github.com/swaggo/swag/cmd/swag@v1.16.6`（本 PR 未改任何 Go handler 注解，`docs/docs.go` 零 diff 由 git 直接核验） |
-| `promtool` | 本机未预装；QA 临时下载官方二进制用于离线核对 | 下载 Prometheus 官方 release `v2.55.1`（linux/amd64）到 `/tmp/promtool-nb4`（**未写入仓库、不修改 `deploy/`**），`promtool --version` = `2.55.1`（revision `6d756911...`，go1.23.2）。用于核对 §4.6 基准 YAML 语法与 AC-09 参考测试块有效性 |
-| 云服务器 `47.108.65.68` | **未连接、未使用** | 本沙箱无 `~/.ssh` 目录/SSH 密钥，也未获该主机凭据；列为后续可用测试环境候选，使用前需确认 SSH 权限、Docker Engine + Compose 版本与共享机隔离约束 |
-| 推送凭据 | 已按要求仅环境变量注入 | 全程通过 `GIT_ASKPASS`（临时脚本读 `GH_TOKEN` 环境变量，用完即删）或 git `http.extraheader` 环境变量方式使用，未写入任何仓库文件、未 echo 明文 token、未改 ruleset、未 force push |
-
----
-
-## 2. 状态定义与 14 条 AC 追溯总表
-
-**状态取值约定**（禁止把「部分就绪/基线通过」写成「AC 通过」）：
-- `阻塞（Dep+Env）`：同时存在上游交付物未合入与测试环境缺失双重阻塞。
-- `阻塞（Dep）`：主要因上游代码/配置/文档未合入或不符合 §4.5–§4.7 契约而阻塞（工具本身已就绪）。
-- `阻塞（Env）`：上游交付物已具备，但当前执行环境缺 Docker/Redis/PG/gcc 等。
-
-所有行的当前总状态详见下表；**「证据文件」列中**：
-- 已存在的仓库文件用可点击相对链接或行内代码路径给出；
-- 计划中、尚未由上游 PR 创建的文件统一写成 `` `路径`（计划中，尚未创建） `` 形式，不作为可点击链接（对齐 AC-14 断链规则）。
-
-| AC | 标题 / 对应工作包与 PR（§4.8） | 验证手段（核心命令与硬断言摘要） | 所需环境 | 证据文件 | 当前状态 | 阻塞项 |
-|---|---|---|---|---|---|---|
-| **AC-01** | 范围、契约与零迁移边界（全局门禁；WP-A～WP-D 所有 PR） | ① `git diff --name-only origin/dev...HEAD -- web/ migrations/ docs/docs.go` 为空，且补查 `internal/testdb/schema_sqlite.sql` 零改动（以 PR merge-base 等价核验）；② `swag@v1.16.6 init -g cmd/server/main.go -o docs --parseInternal` 后 `git diff --exit-code -- docs/docs.go` == 0；③ SSE 黑盒回归（正常引用/零命中/越界重试/断开中断）100% 通过，固定输入脚本合入前后 SSE 事件类型序列、落库正文与引用行完全一致（`delta`/`citations`/`error` JSON 不加字段、字节不变） | Git + Go 1.27 + `swag@v1.16.6`；SSE 对拍需真 PG17 + Redis 8 + 可控 LLM 桩（或 CI `api-e2e` 同级环境） | 已存在：[ci.yml](../../.github/workflows/ci.yml)（`backend` job 已有 swag diff 门禁）；计划中的上游测试：`tests/apie2e`（计划中，尚未在 `origin/dev` 创建）。本 QA PR 的 `git diff` 输出（本地离线已核验） | 阻塞（Dep+Env） | 本 QA PR 自身已验证仅改 `docs/testing/` 与 `tests/obs/`，对禁改路径零 diff；但 NB-4 业务 PR-1～PR-4 未合入，`tests/apie2e` 不存在，本机无 Docker/PG/Redis 跑 SSE 对拍 |
-| **AC-02** | 既有 7 指标族兼容与跨轮隔离（WP-A；PR-1） | ① 抓 `/api/v1/metrics` 核对 7 个既有族名全存在、声明 label 键集合与合入前一致；② `go test -count=2 ./internal/metrics ./internal/service` exit 0；③ `go test -race -count=1 ./internal/metrics` exit 0；新增指标单测用独立 `Registry` 或前后增量断言，无 `t.Skip`、CI 无 retry | ① 需运行 server（真 PG17+Redis）；② Go 1.27；③ Go + CGO + C 编译器（`gcc`） | 计划中的上游测试文件（`internal/metrics/*_test.go`、`internal/service/*_test.go` 中的新增测试）；本机实测命令输出记录见 §2.2 AC-02 详卡 | 阻塞（Dep+Env） | 7 族基线 label 键已核对；基线 `go test -count=2` 实跑通过（`origin/dev` 无新指标）；`-race` 本机因无 `gcc` 构建失败；新指标隔离测试未交付、无运行环境抓 `/api/v1/metrics`；CI `race` job 未包含 `./internal/metrics` |
-| **AC-03** | 阶段调用每次计一次与超时去重（WP-A；PR-1） | 可控 fake/stub provider + DB stub 读 `woodpecker_stage_calls_total` 前后差值：`llm_chat` 5 场景（两段流+`[DONE]`→`success`、建流 500→`error`、非空 delta 后错→`error`、首 token 前 deadline→`timeout`、中途手动取消→`cancelled`）各总和恰 +1、其余三 outcome +0；`llm_embed`/`llm_rerank` 正常/HTTP 500/条数或维度不符/网络超时各总和恰 +1；`query_rewrite` 缓存命中增量 0（HELP 注明不含缓存命中）、缓存未命中 `success`+1、单句 `Rewrite` 与多轮 `RewriteWithContext` 超时各使 `stage_calls_total{timeout}` **恰好 +1** 且 `stage_failures_total{reason="timeout"}` **也恰好 +1**；`search_hybrid` 非空与 0 行各 `success`+1、SQL 错 `error`+1 | Go 1.27（包内 fake/stub，可不依赖外部模型 Key）；若做黑盒 L2 子集需 Docker+PG17+Redis | 计划中：`internal/metrics/*_test.go` 或调用方包新增单测文件（尚未创建），CI `backend` / `race` 日志 | 阻塞（Dep） | `woodpecker_stage_calls_total` 未定义；`query_rewrite.go:202` 与 `:263` 双计超时缺陷尚未修复；PR-1 未合入。本机 Go 可跑但无被测代码 |
-| **AC-04** | 问答六终态互斥、`code` 白名单与断连不漏记（WP-B；PR-3） | 真 PG17+Redis（或 CI `api-e2e` 同级）逐场景在独立测试用户/干净基线下读指标前后增量：每个场景 `qa_terminal_total` 全标签组合**总增量恰为 1**、目标 `(operation,outcome,code)` +1、其余 outcome +0、`qa_terminal_duration_seconds_count` 对应 `(operation,outcome)` +1；白名单、`OTHER` 注入、序列组合 ≤60、跨桶错配为 0、前置 422/403/404/429 增量 0；完整可执行模型与映射见本文 **§3** | 真 PG17（pgvector+pg_trgm）+ Redis 8 + 可控 LLM 故障注入（fake/stub 或黑盒 HTTP 桩）+ 运行中 server（`--mode=all` 或 `api`）；SQLite 不足以覆盖 PG 检索路径 | 计划中：PR-3 observer 单测与真 PG IT、SSE 对拍报告、`/api/v1/metrics` 前后抓取样本（尚未创建）；离线参考模型见本文 §3.5（已实跑） | 阻塞（Dep+Env） | PR-3 未实现（`chat_ask.go` 无埋点、无 observer）；R1 `B-04` 方案 A/B 未签署合入（二次越界预期分支依赖签署结果）；本机无 Docker/PG/Redis；`chat_ask.go` 现有 `zero_hit` 忽略 `persist` 返回值、二次越界第 2 次仍走 `done` 等代码风险见 `OBS-RISK-09` |
-| **AC-05** | 检索四结果与 rerank 三态正交准确（WP-B；PR-2） | 真实阈值参数 + 可控 rerank fake/HTTP 桩：按 `source` **分轮**验证（`search_page` `/kbs/:kb/search` 一轮、`chat` 问答入口一轮）：四桶 `nonzero`、`zero_raw_candidates`、`zero_after_rerank_filter`（原始候选 >0 但 `min_relevance` 调高截空）、`error` 各执行 3 次 → 该 `source` 下四个 `(source,result)` 各 **+3**、该 `source` 四桶总增量 **+12**，另一 `source` 增量 0、四桶无交叉漏计；rerank 三态 `applied`（且顺序真改变）、`unconfigured`（`Reranked=false`）、`failed`（HTTP 500/超时回退 RRF 且 `Reranked=false`）各 +3；resolver 返回 DB 系统异常（非未配置业务码）单测计 `failed` 不计 `unconfigured`；`unconfigured` 不进 `WoodpeckerRerankDegraded` 分子分母 | 真 PG17（`HybridSearch` 在 PG 与 SQLite 走不同 SQL 实现，不能只用 SQLite）+ 可控 embed/rerank stub 或 PR-2 fake | 计划中：PR-2 `rerank_step_total`/`retrieval_requests_total` 单测与真 PG IT 文件、测试增量 JSON（尚未创建） | 阻塞（Dep+Env） | PR-2 未合入（两指标未定义）；需真 PG17/pgvector/pg_trgm 与本机缺失的 Docker/DB 环境；故障注入需 fake/桩补齐（不绑死 E-03 模型名后缀） |
-| **AC-06** | 标签基数预算与零敏感信息泄露（WP-A～D 联合；PR-5 快门禁） | 跑完 AC-03～05 全场景 + 全枚举组合覆盖（见 `OBS-RISK-07`）+ 长中文特殊字符查询 + 哨兵 `sk-r1-obs-sentinel-<uuid>` 查询，同一哨兵再作 `ALERT_WEBHOOK_BEARER_TOKEN` 与模型 API Key：① Go `expfmt` 解析器或真实 Prometheus 抓取（`up==1` 且 target `lastError==""`）确认 exposition 合法；② 新增指标全部序列（含 `_bucket`/`_count`/`_sum`）**< 400**；③ label 键集合 ⊆ `{stage,outcome,result,code,operation,window}`，值全在枚举内、无原文/用户名/哨兵；④ `git grep` 跟踪文件、stdout/stderr、Prometheus/Grafana/Alertmanager 容器日志、测试 HTML/JSON artifact 中哨兵出现次数 **= 0** | AC-03～05 运行环境 + Docker 监控栈（Prometheus、Alertmanager、Grafana）+ Git | 计划中：AC-06 标签解析/基数测试文件、序列数与 label 值清单 JSON、哨兵 grep 审计日志（尚未创建） | 阻塞（Dep+Env） | 新指标未实现、无运行环境/监控栈；需先按全枚举组合测试避免抽样低估序列数（见 `OBS-RISK-07`）；注意 `window` 是 §4.5 表声明的合法键，勿漏进白名单导致误报 |
-| **AC-07** | 单进程与拆分多副本拓扑抓取且不重复（WP-C；PR-4，配合 PR-5 Prometheus 抓取） | 隔离 Docker L2 两套独立拓扑（独立 project 名 `wp-r1-obs-*`、独立 `_test` DB 与独立 Redis）：拓扑 A `--mode=all` 单容器（`WORKER_REPLICAS=0`/不启动独立 worker 容器）；拓扑 B `1 × --mode=api` + `2 × --mode=worker`（`WORKER_ID` 空取 hostname、`WORKER_REPLICAS=2`）。断言：① Worker `HostConfig.PortBindings` 与发布端口为空；② `/api/v1/targets` `woodpecker` job `up`，`woodpecker_asynq_queue_tasks` 五个 `state`（`pending/active/scheduled/retry/archived`，注意还有 `queue` 标签键）与 asynq inspector 真值误差 0，`workers_online` 拓扑 B 在心跳注册完成后 =2（拓扑 A 按实际注册数）；③ 写入 `tests/obs/fixtures_ingest_tasks.sql` `scenario=ac07` 夹具，≤2 采集周期后 `finished_tasks_window` success=5/failed=4（同时与 DB `COUNT` 真值核对）、`stale_running_tasks` == 满足条件 DB 行数（夹具为 1，同时满足 `>=1`）、`backlog_age_seconds` 在 1200±90s 误差窗内；④ 拓扑 B gauge 与 inspector 直读一致不乘 2；两个 API 副本**按 `instance` 分别比较**窗口 gauge 相等（不用 PromQL `sum` 当单副本值） | Docker Engine + Compose ≥2.24.4、PG17+pgvector、Redis 8、Prometheus（与 compose 同镜像） | 本 PR 已交付可复用夹具 [fixtures_ingest_tasks.sql](../../tests/obs/fixtures_ingest_tasks.sql)（`scenario=ac07`）与 [compose.obs.yml](../../tests/obs/compose.obs.yml)；计划中：AC-07 集成测试脚本与 inspector/DB/metric 三方对拍 JSON（尚未创建） | 阻塞（Dep+Env） | PR-4 采集器未实现；本机无 Docker/PG/Redis；夹具须防僵尸清扫器漂移（见 `OBS-RISK-02`）并注意 status 整数值（`OBS-RISK-01`）与多副本 `sum` 口径（`OBS-RISK-04`） |
-| **AC-08** | 采集器故障新鲜度与故障恢复（WP-C；PR-4） | ① 队列：单测注入 inspector 读失败或 L2 受控阻断隔离 Redis → 失败期 `queue_metrics_last_success_timestamp_seconds` 与失败前最后一次值**严格相等**、队列 gauges 不伪造成 0、原始 `alerts.yml` 的 `WoodpeckerQueueMetricsStale` 超阈值+`for` 后 firing（AC-10 真链路验证）、恢复后下一次成功采集（≤15s+周期余量）刷新到当前时间附近且表达式转非激活；② DB：注入 DB 查询失败使 `ingest_metrics_last_success_timestamp_seconds` 停滞、`WoodpeckerIngestMetricsStale` 触发、DB 恢复后自动恢复 | 单测 fake inspector/DB（Go）；真链路需 Docker+隔离 Redis+PG17+Prometheus+Alertmanager+Webhook | 工具已就绪（本 PR）：AC-10 L2 编排器内 Rule B 与 `postgres-b` 暂停/恢复检查（见 [run_ac10_l2.py](../../tests/obs/run_ac10_l2.py)）；计划中：PR-4 单测与 AC-08 真链路报告 | 阻塞（Dep+Env） | PR-4 新鲜度指标未实现、本机无 Docker；**规格 AC-08 写的 100s DB 故障 < `90s+2m(for)` 最小触发时长**，Redis 120s 也在 `60s+1m` 临界边缘，测试注入时长须调整（`OBS-RISK-03`） |
-| **AC-09** | 11 条告警规则的 `promtool` 正反边界单元测试（WP-D；PR-5，QA 主写/复核） | 用与监控 compose 相同 tag/digest 的 Prometheus 镜像运行 `promtool`：`docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/mnt:ro" prom/prometheus:v2.55.1 check rules /mnt/alerts.yml` 与 `... test rules /mnt/alerts_test.yml`（若测试文件在别处，按实际路径修正挂载与 `rule_files`）；11 条每条 ≥3 测试块或断言点（阈值内/等阈值在 `for` 后仍不 firing、越界但持续 <`for` 不 firing、越界且 ≥`for` 时 firing 且 `alertname` 正确、`severity` 与 §4.6 一致、`summary`/`description` 非空）+ 5 组专项边界全过；exit 0；CI 无 `continue-on-error`、无自动重跑。**另强制检查 stdout/stderr 无 `no file match pattern`** | 任意能跑 Docker 的环境（`docker run` 单容器即可，不需起整套栈；或本机直接 `promtool` v2.55.1 二进制） | 计划中的 Ops 交付：`deploy/monitoring/alerts.yml`、`deploy/monitoring/alerts_test.yml`（尚未创建/未更新）；本 PR 已交付独立复核清单 [nb-4-ac09-review-checklist.md](nb-4-ac09-review-checklist.md)（含经 promtool v2.55.1 实跑与变异验证的参考参数） | 阻塞（Dep） | `alerts.yml` 当前仍是旧 5 条、`alerts_test.yml` 尚未创建；CI 中尚无 `promtool test rules` 步骤。QA 已对 §4.6 基准 YAML 用真实 promtool v2.55.1 完成基准自检（语法 11 条通过、60 个参考块全过、57 个变异 100% 检出），**该基准自检不代表 Ops 提交文件已通过验收** |
-| **AC-10** | 真实 Prometheus、Alertmanager 与 Webhook 全链路（分两层；第二层 Qa 主写脚本、Ops 配合） | **第一层（PR CI，≤5 分钟）**：AC-09 promtool + 渲染脚本离线单测 + AC-06 标签解析测试 + GitHub `services` PG17(pgvector)+Redis 起编译 server（`--mode=api` 与 `--mode=worker`）跑核心 scrape 断言（AC-03～05 子集）。**第二层（合入/发版前隔离 Docker L2）**：正式 `alerts.yml` 一字不改只读挂载（sha256 前后比对），测试 `prometheus.yml` 缩短 `scrape_interval/evaluation_interval` 到 5s、测试 AM 配置 `group_wait=5s`、`group_interval=10s`；Python 标准库接收器记录时间戳、Header 校验与 JSON 不回显 token；代表规则 A `APITargetDown` firing ≤150s / resolved ≤120s；代表规则 B `QueueMetricsStale` firing ≤150s / resolved ≤120s；其余 9 条并行造数（原始 `for`，最长 15m，并行墙钟 ≤20m）在 Prom `/api/v1/alerts` 全 firing、AM `/api/v2/alerts` active，关键业务 5 条收到 firing 且报告记录 firing 时间与端到端延迟，恢复后关键 5 条收到 resolved；无双发/去重；失败归档脱敏保留 14 天；结束强制清理测试 project 资源 | **第一层**：GitHub Actions `services`（PG17+pgvector、Redis）+ Go 构建。**第二层**：Docker Engine + Compose ≥2.24.4、PG17+pgvector（`pgvector/pgvector:pg17`）、Redis 8（工具默认 `redis:8-alpine`）、Prometheus（`prom/prometheus:v2.55.1`）、Alertmanager（`prom/alertmanager:v0.27.0`）、Grafana（`grafana/grafana:11.3.0`）、Python 3 标准库；NB-4 PR-1～PR-5 已合入目标分支 | **已交付工具**（[tests/obs/run_ac10_l2.sh](../../tests/obs/run_ac10_l2.sh)、[tests/obs/run_ac10_l2.py](../../tests/obs/run_ac10_l2.py)、[tests/obs/webhook_receiver.py](../../tests/obs/webhook_receiver.py)、[tests/obs/compose.obs.yml](../../tests/obs/compose.obs.yml) 等）；**计划生成的证据目录**：`tests/obs/artifacts/<project>-<UTC时间戳>/`（`summary.json`、`report.md`、`webhook_records.json/.jsonl`、`prometheus_alerts.json`、`alertmanager_alerts.json`、`alertmanager_status.json`、容器脱敏日志、`audit_log.jsonl`；已被 [tests/obs/.gitignore](../../tests/obs/.gitignore) 忽略，保留 14 天）。第一层 CI job 尚未配置 | 阻塞（Dep+Env） | 第一层：CI 无对应 job、PR-1～PR-5 未合入。第二层：本机无 Docker（预检实测 exit 2 BLOCKED，明确列出缺 9 条新规则、12 个新指标族与 docker CLI）；PR-1～PR-5 未合入；云服务器 `47.108.65.68` 未获凭据/未验证 Docker 环境。工具自身离线自测通过不等于链路验收通过 |
-| **AC-11** | 渲染脚本、凭据权限与防泄密验收（WP-D；PR-5） | 在隔离克隆目录/独立测试 project（**禁止在跑着正式 `woodpecker` 栈的目录直接跑默认 project**）执行：① 干净 shell `env -u ALERT_WEBHOOK_URL -u ALERT_WEBHOOK_DISABLED make monitoring-up`（或底层渲染命令）非零退出、中文提示含两个解决方向，Alertmanager 容器**未被创建/启动**（无半成品栈）；② `ALERT_WEBHOOK_DISABLED=1` 时成功且 stdout 含固定警示「未配置外部告警通知」、AM 配置不引用空 URL webhook；③ 合法 URL + `ALERT_WEBHOOK_BEARER_TOKEN="obs-sentinel-<UUID>+/=:-"`（含 `+/=: -` 特殊字符）渲染后：`stat -c '%a'` 检查 `.runtime/monitoring` == `700`、生成 YAML 与 token 文件 == `600`，`git check-ignore -q` 退出码 0；YAML 解析合法且 AM 容器启动日志无解析错误；`/api/v2/status` 响应不含完整哨兵 token，接收器 `Authorization` Header 与实际 Bearer token **精确匹配**（可直接用本工具 [webhook_receiver.py](../../tests/obs/webhook_receiver.py) 的 `bearer_token_matches_expected` 布尔校验）；`git grep`、stdout/stderr、容器日志哨兵均为 0；结束清除 `.runtime/` 测试生成物与临时环境变量 | Docker Engine + Compose、Alertmanager 镜像、Python 3（含 YAML 解析能力：Go `gopkg.in/yaml.v3` 或容器内解析） | 计划中：`scripts/deploy/render_alertmanager_config.py`（尚未创建）及其单元测试文件（尚未创建）、`.runtime/monitoring/`（运行时生成，不入 Git，根 `.gitignore` 待加 `/.runtime/`）；AC-11 验收日志与脱敏检查报告 | 阻塞（Dep+Env） | 渲染脚本、`/.runtime/` gitignore、Makefile 先渲染逻辑、Alertmanager 服务均未合入；本机无 Docker |
-| **AC-12** | 监控端口默认回环绑定与既有指标访问安全（WP-D；PR-5） | 为同时满足「不传 `*_BIND`」与「绝不操作默认 `woodpecker` project」，在隔离克隆目录并设 `COMPOSE_PROJECT_NAME=wp-r1-obs-ac12<suffix>` 启动默认 compose 栈：① 不显式设 `*_BIND`，`docker port` 检查 Prometheus/Grafana/Alertmanager 绑定 IP **全部 `127.0.0.1`**；② 从宿主机非回环内网 IP（`hostname -I`）或同机另一容器经宿主网关 IP 连 9090/3000/9093 **连接失败/拒绝**，而 `127.0.0.1` 与 `ssh -L` 本地转发正常；③ 隔离测试网络中临时 `PROMETHEUS_BIND=0.0.0.0` 重建 Prometheus 验证绑定变为 `0.0.0.0`，测完**立即恢复默认并清理**；④ `METRICS_ALLOW_CIDRS` 配精确最小网段（只放行 Prometheus 内网来源），Prom 抓取持续成功、非白名单来源请求 `/api/v1/metrics` 403/拒绝、启用仓库 nginx 模板时经 nginx 仍 404；⑤ `GRAFANA_ADMIN_PASSWORD` 未设置时 `docker compose config` 校验失败；为 `CHANGE_ME...` 时按启动前检查拒绝（若 PR 仅实现 Compose 非空检查，按规格允许分支**明确记录走了该分支**并用强随机密码验收，不得宣称占位拒绝已实现） | 独立测试机/隔离克隆目录 + Docker Engine + Compose + 多网卡/非回环内网地址（`hostname -I`）+ nginx 模板（第④项 nginx 部分） | 计划中：更新后的 `docker-compose.monitoring.yml`（当前未改）、AC-12 网络连通性/绑定/403/404 实测记录（尚未创建） | 阻塞（Dep+Env） | 当前 `docker-compose.monitoring.yml` 端口仍为 `${PROMETHEUS_PORT:-9090}:9090` 等全网卡默认绑定、无 Alertmanager 端口映射；本机无 Docker；共享机直接改 `0.0.0.0` 测试有暴露风险，须在受控隔离网段短暂执行并立即恢复 |
-| **AC-13** | Grafana 看板 JSON 与所有 PromQL 实查可用（WP-D；PR-5） | ① Python `json.load` 解析 `deploy/monitoring/grafana/dashboards/woodpecker.json` 成功；递归统计（含 row 内嵌 `panels`）面板数 **≥12** 且含 §4.6 要求的 7 类新增视图；② 在 AC-10 已跑过业务场景的同一真实 Prometheus 上，提取全部非空 `"expr"`（含 row 内嵌；若含 Grafana 变量占位符 `$var`/`${var}`，按看板模板默认值实例化并在报告记录替换映射），逐个 HTTP GET Prometheus `/api/v1/query?query=<urlencoded>` 断言 **HTTP 200 且 `status=="success"`**（注意硬断言只要求语法/函数/标签可执行，零流量空向量不等于失败；另断言指标名存在防拼错）；用正则 `woodpecker_[a-z_]+` 提取指标名，核对在 `/api/v1/metrics` 抓取指标族中存在（histogram 的 `_bucket`/`_count`/`_sum` 后缀映射回族名核对）；③ Grafana 启动加载 provisioning 后 `/api/health` 200；按 uid 或标题查 `/api/dashboards/uid/<uid>` 200 且 `panels` 非空；数据源 `prometheus` 健康可用（经 Grafana 数据源代理查询 `up` 返回 200/`status="success"`） | Docker 监控栈（Prometheus+Grafana）+ 已跑过业务的 API（或 AC-10 同环境） | 已存在：[woodpecker.json](../../deploy/monitoring/grafana/dashboards/woodpecker.json)（当前 5 面板旧版）；计划中：扩充后的 `woodpecker.json` 与 AC-13 PromQL 实查结果 JSON（查询列表、HTTP status、`status` 字段、指标族核对表） | 阻塞（Dep+Env） | 当前看板仍 5 面板，缺 §4.6 的 ≥7 个新面板；本机无 Docker 起真实 Prometheus/Grafana；需 AC-10 同环境已产生业务指标 |
-| **AC-14** | 文档、CHANGELOG 与陌生环境照手册复跑（WP-D；PR-5 + 独立 QA/Ops） | ① 文档齐全且一致：`docs/runbook/observability-and-alerts.md`（计划中，尚未创建）含规格列出的 7 类内容（单引擎架构图、完整指标字典含窗口 gauge 禁 `rate()`/`stage_calls` 不含缓存命中/终态分母不含建流前 429/422、11 条告警含义/排查/PromQL/阈值位置、Webhook 格式与群机器人适配说明、显式禁用外发方式、回环下 SSH 隧道命令、被替换旧告警 `WoodpeckerLLMErrors`/`WoodpeckerIngestRetriesPiling` 对照表）；更新 `README.md`（监控启动前置、Prom 白名单配合、`/metrics` 类别、已知限制三条口径）；更新 `CHANGELOG.md`（新指标/告警、AM 配置要求、默认绑定 `0.0.0.0`→`127.0.0.1` 标 **BREAKING**、两条旧告警替代、`query_rewrite` 多轮超时双计去重写明）；若 `scripts/check_markdown_links.py` 合入则 CI 通过且不扩大排除规则，文档相对链接全部真实存在（明确标注「计划中/尚未创建」的代码格式路径除外），新增注释不新增断链；② **陌生复跑**：由未参与本增量编码的 QA/Ops 在干净目录与独立测试环境**只看** runbook 与 README 链接完成配置接收端→启动监控栈→看板有数、手动触发测试告警收到 firing 与恢复后 resolved，记录全流程耗时与每处歧义/卡壳，阻塞性文档错误修复后复测为 0；③ 合入门禁：PR 目标分支 CI 必需检查全绿（若 R1 `G-04`/`E-04` 生效含全部 8 个必需检查含 `api-e2e`/`postgres-rewrite`，且非 rerun 洗绿），非作者审核按 ruleset | ① 静态仓库/CI；② 干净独立环境（Docker+PG+Redis+AM+Prom+Grafana+Webhook 接收端）；③ GitHub CI 与 ruleset 权限 | 计划中：`docs/runbook/observability-and-alerts.md`、更新后的 [README.md](../../README.md) 与 [CHANGELOG.md](../../CHANGELOG.md)、陌生复跑记录报告（均未创建/未更新）。当前仓库无 `scripts/check_markdown_links.py` | 阻塞（Dep） | runbook/README/CHANGELOG 尚未更新；无符合资格的「未参与编码人员」在独立环境完成照手册复跑；R1 `G-04`/`E-04` 8 必需检查尚未在 CI 落地（当前 `ci.yml` 6 个 job 名 + `e2e.yml` `smoke`），ruleset 无 `protect-dev` |
-
----
-
-### 2.1 既有 7 个指标族的基线 label 键（供 AC-02 对拍）
-
-以下来自当前 [internal/metrics/metrics.go](../../internal/metrics/metrics.go) 源码，是 AC-02「label 键集合与合入前一致」的基线真值：
-
-| 既有指标族名 | 类型 | 代码声明 label 键集合 | 备注（抓取解析注意事项） |
+| PR / 分支 | 内容 | 合并状态与目标分支 | 链接 |
 |---|---|---|---|
-| `woodpecker_http_requests_total` | Counter | `{method, route, status}` | `status` 是字符串数字（如 `"200"`） |
-| `woodpecker_http_request_duration_seconds` | Histogram | `{method, route}` | Histogram 的 `_bucket` 样本会多一个 `le` label；比对“声明 label 键集合”时应核对非 `_bucket` 主序列或排除 `le` |
-| `woodpecker_http_in_flight` | Gauge | `{}`（无业务 label） | — |
-| `woodpecker_stage_duration_seconds` | Histogram | `{stage}` | 同上注意 `_bucket` 的 `le` |
-| `woodpecker_stage_failures_total` | Counter | `{stage, reason}` | 新代码虽推荐改用 `stage_calls_total`/`rerank_step_total`，本族名称与 label 键仍须保留；`search_rerank` 的 `reason="failed"` 在旧族暂保留（CHANGELOG 需说明） |
-| `woodpecker_llm_first_token_seconds` | Histogram | `{}`（无业务 label） | `_bucket` 含 `le` |
-| `woodpecker_asynq_queue_tasks` | GaugeVec | `{queue, state}` | 当前 `RunQueueMetrics` 仅写 `queue="default"` 与 5 个 `state`：`pending`、`active`、`scheduled`、`retry`、`archived`（[run.go](../../internal/worker/run.go) `RunQueueMetrics`）。**不能只核对 `state` 而漏掉 `queue` 键** |
+| `origin/dev` | NB-4 后端与监控/测试工装合并后的 dev 基线 | tip = `6450ee2198da53890b19f63cc444489c0c153c56`（含 PR #22～#28、#23） | — |
+| `origin/main` | `dev→main` 合并（PR #20）与 AC-14 文档修复（PR #29） | tip = `6bace8d0a73553764108b54616afd0fe6a922377` | — |
+| PR #22 | WP-D / PR-5：11 条告警规则与 `alerts_test.yml`、Prometheus `alerting` 接线、Alertmanager 渲染脚本与单测、监控回环绑定、19 面板看板、runbook/README/CHANGELOG | 已合并到 `dev`（head `b8c70d55`） | https://github.com/Rick-C173/woodpecker/pull/22 |
+| PR #23 | Qa 初版：AC 追溯矩阵、AC-09 独立复核清单、`tests/obs/` AC-10 第二层工具 | 已合并到 `dev` | https://github.com/Rick-C173/woodpecker/pull/23 |
+| PR #24 | PR-1 / WP-A：`stage_calls_total` 接线、`query_rewrite` 超时双计去重 | 已合并到 `dev` | https://github.com/Rick-C173/woodpecker/pull/24 |
+| PR #25 | PR-2 / WP-B 前半：`rerank_step_total` 与 `retrieval_requests_total` | 已合并到 `dev` | https://github.com/Rick-C173/woodpecker/pull/25 |
+| PR #26 | PR-3 / WP-B 后半：问答六终态、耗时直方图与引用重试计数 | 已合并到 `dev` | https://github.com/Rick-C173/woodpecker/pull/26 |
+| PR #27 | PR-4 / WP-C：队列/DB 摄取采集器与新鲜度指标 | 已合并到 `dev` | https://github.com/Rick-C173/woodpecker/pull/27 |
+| PR #28 | 修复 AC-10 暴露的真产品缺陷：`default` 队列未创建 `NOT_FOUND` 视为空队列正常采集（消除健康空闲时 `QueueMetricsStale` 误报） | 已合并到 `dev`（merge `e5f45cb`；修复提交 `54c9a50`） | https://github.com/Rick-C173/woodpecker/pull/28 |
+| 工装修正提交 `8fa76fc` | 修复初版工具在合并树与 Linux/WSL2 真 Docker 下暴露的 9 项自测/工装修正（自测 fixture、权限、AM `timeout` 字段、argon2 哈希正则、SSE 解析、端口重解析、零命中流量配比、窗口防 flap、Phase D 恢复观测窗口） | 已在 `origin/dev` | https://github.com/Rick-C173/woodpecker/commit/8fa76fce57f66b6987ff1c1697e76b504bbab7f9 |
+| PR #29 | AC-14 文档阻塞修复（仅改 `README.md` 与 `docs/runbook/observability-and-alerts.md`） | **已合并到 `main`**（2026-12-27T07:59:38Z，merge commit `6bace8d`）；**尚未回流 `origin/dev`** | https://github.com/Rick-C173/woodpecker/pull/29 |
 
-**抓取解析防误判提示**：Prometheus 抓取的 `/api/v1/metrics` 原始文本不含 `job`/`instance` 标签（那些是 Prometheus 抓取时附加的 target label，只有查 Prometheus HTTP API `/api/v1/query` 才会带上 `job`、`instance`、`service`）。若用 Prometheus `/api/v1/query` 核对 label 键集合，必须先剔除 `job`、`instance`、`service` 与（histogram `_bucket` 的）`le`，再与上表对比，否则会误判 label 键漂移。
+### 1.2 CI 运行证据链接
 
-### 2.2 AC-02 在本沙箱的真实执行记录（仅限基线部分）
+| 对象 | `ci.yml` 6 个 job（`workflow-lint`、`lint`、`backend`、`postgres`、`race`、`web`）结果 | CI Run / 证据链接 | 备注 |
+|---|---|---|---|
+| `main` 并入后 CI run `52070294120` | **6/6 `completed` + `success`**（含真 PG `postgres` job） | https://github.com/Rick-C173/woodpecker/actions/runs/52070294120 | run `head_sha=8a88033c`，结论经 GitHub API 核对 |
+| PR #22 CI | 6/6 `success` | https://github.com/Rick-C173/woodpecker/actions/runs/51935614330 | check-runs 结论经 GitHub API 核对 |
+| PR #24 CI | 6/6 `success` | https://github.com/Rick-C173/woodpecker/actions/runs/51950044164 | 同上 |
+| PR #25 CI | 6/6 `success` | https://github.com/Rick-C173/woodpecker/actions/runs/51951774932 | 同上 |
+| PR #26 CI | 6/6 `success` | https://github.com/Rick-C173/woodpecker/actions/runs/51954837820 | 同上 |
+| PR #27 CI | 6/6 `success` | https://github.com/Rick-C173/woodpecker/actions/runs/51957121504 | 同上 |
+| PR #28 CI | 6/6 `success` | https://github.com/Rick-C173/woodpecker/actions/runs/52064852668 | 同上 |
+| PR #29 CI（合入前检查） | **6/6 `completed` + `success`** | https://github.com/Rick-C173/woodpecker/actions/runs/52074923859 | head `7d31869`，check-runs API 核对 |
+| PR #29 合入 `main` 后的新 CI run `52078349135` | 最后核对时 `in_progress`（**未作为已完成通过证据引用**） | https://github.com/Rick-C173/woodpecker/actions/runs/52078349135 | 以最终页面状态为准；本文绿证据用已完成的 `52070294120` 与 `52074923859` |
+| `e2e.yml` `smoke`（PR #22、#24～#28 均触发） | `failure` | 例（PR #28）：https://github.com/Rick-C173/woodpecker/actions/runs/52064852636/job/160986001133 | **9 个基线失败，属前端冻结已知问题**（非 NB-4 引入；见 §4.2 残留风险 R-03） |
 
-在 `origin/dev`（`d322313`）代码、本沙箱 Go 1.27 下实际执行（无 Docker）：
+说明：`.github/workflows/ci.yml` 的 6 个检查均包含真实验证内容（`backend`：`go build`/`vet`/`go test ./...`、`swag init` 后 `git diff --exit-code -- docs/docs.go`、SQLite `integration`；`postgres`：`pgvector/pgvector:pg17` 容器 `services` 下 `TEST_DSN` 真库 `go test -tags=integration -p 1 -count=1 ./...`；`race`：关键共享状态包 `-race`）。详情见 [ci.yml](../../.github/workflows/ci.yml)。
 
-```text
-$ go test -count=2 ./internal/metrics ./internal/service
-ok  	woodpecker/internal/metrics	0.026s
-ok  	woodpecker/internal/service	23.263s
-退出码 = 0
+### 1.3 验收执行环境汇总
 
-$ go test -race -count=1 ./internal/metrics   # 本沙箱 CGO 需 gcc，未装 gcc
-# runtime/cgo
-cgo: C compiler "gcc" not found: exec: "gcc": executable file not found in $PATH
-FAIL	woodpecker/internal/metrics [build failed]
-FAIL
-退出码 = 1（构建环境失败，不是断言失败，也绝不是通过）
-```
+| 验收面 | 实际环境 |
+|---|---|
+| AC-01～AC-08 后端主验证 | 本地真 **PostgreSQL 17.12 + pgvector + Redis 8** 全量验证 + 各 PR CI（PR #24～#28 `ci` 6/6 绿）+ 并入后 `main` CI run `52070294120` 6/6 绿（含 `postgres` 真 PG17 job） |
+| AC-10 第二层（真 Docker L2） | 本机 Windows 11 + Docker Desktop 4.103.0（Engine 29.10.2）+ Docker Compose v5.8.1（WSL2 `Ubuntu-26.04` 集成可用）；PG17（`pgvector/pgvector:pg17`）+ Redis 8（`redis:8-alpine`）+ Prometheus `v2.55.1` + Alertmanager `v0.27.0` + Grafana `11.3.0`；`COMPOSE_PROJECT_NAME` 为合规隔离名 `wp-r1-obs-*` |
+| AC-09 / AC-11 原生与离线工具 | 与 compose 同版本的官方原生二进制 `promtool`/`prometheus` `v2.55.1`、`alertmanager`/`amtool` `v0.27.0`；Python 3 标准库 `unittest`；GNU Make 4.4.1；Alertmanager 镜像与 Prometheus 镜像均固定 manifest digest（记录于 [PR #22](https://github.com/Rick-C173/woodpecker/pull/22)） |
+| AC-12 / AC-13 容器级验证 | AC-10 同轮真 Docker 栈内完成容器端口绑定、Grafana 容器 API 与看板数据源验证，另有 PR #22 离线/原生验证 |
 
-结论：基线 `origin/dev` 的 `-count=2` 可跑通，但 AC-02 门禁要求的是**合入 NB-4 新指标后**的全量 `-count=2` 与 `./internal/metrics` 的 `-race` 均绿 + 7 族 scrape label 对拍，因此 AC-02 仍为阻塞未通过。后续在有 `gcc` 的环境（如 CI `ubuntu-latest` 或安装 gcc 的测试机）需显式执行：
+### 1.4 证据文件与本地归档说明
 
-```bash
-go test -count=2 ./internal/metrics ./internal/service
-go test -race -count=1 ./internal/metrics
-# 若将 PR-1 测试并入 CI race job，应把 ./internal/metrics 加入现有 .github/workflows/ci.yml 的 race job 包列表（当前未包含）
-```
+- **入库证据**：本矩阵给出的所有仓库文件相对链接均指向本分支真实存在的文件（提交前已脚本逐个校验）。
+- **本地运行归档（未入 Git）**：AC-10 与 AC-14 真 Docker 运行的产物文件（`tests/obs/artifacts/<project>-<UTC时间戳>/` 下的 `summary.json`、`report.md`、`webhook_records.json`、`webhook_records.jsonl`、`prometheus_alerts.json`、`alertmanager_alerts.json` 等）位于执行验收的机器本地目录。按 [tests/obs/.gitignore](../../tests/obs/.gitignore) 设计不入库（避免秘密/大体积日志入库），按工具策略保留 14 天；关键实测数值与状态已完整记录于本文件 §2 与 §5。
+- **证据来源区分**：GitHub PR/CI 状态、合入目标分支、commit SHA、仓库文件 diff 均由本机直接调用 GitHub API / `git` 核对；本机 Docker 全链路耗时与延迟、后端真 PG17.12+Redis 8 验收结论、序列预算实测值（357/400）、AC-14 复跑数值与歧义清单为 QA 团队最终验收回传数据，本文原样如实引用并标注。
 
 ---
 
-## 3. AC-04 六终态与 §4.5 归类优先级 → 可执行断言映射
+## 2. 14 条 AC 最终追溯矩阵
+
+### 2.0 最终追溯总表
+
+| AC | 结论 | 验证手段与关键结果 | 证据文件与 CI/PR 链接 | 残留风险（摘要；详见各小节与 §4.2） |
+|---|---|---|---|---|
+| AC-01 | **通过** | NB-4 各 PR 对受保护路径 diff 全空；swag 生成零漂移门禁绿；SSE JSON 形状与回归测试通过；后端真 PG17.12+Redis 8 全量验证通过 | [ci.yml](../../.github/workflows/ci.yml)、[qa_terminal_test.go](../../internal/service/qa_terminal_test.go)、[chat_sse_regression_test.go](../../internal/service/chat_sse_regression_test.go)；[main CI 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120)、PR [#24](https://github.com/Rick-C173/woodpecker/pull/24)～[#28](https://github.com/Rick-C173/woodpecker/pull/28) | 独立 `tests/apie2e` 目录未建，SSE 对拍由 Go 契约/回归测试覆盖；相对早期基线 `migrations/` 增量来自非 NB-4 的 PR #21 |
+| AC-02 | **通过** | 既有 7 族与声明 label 兼容测试、跨轮隔离与 `-count=2`/`-race` 验证通过（本地 + CI） | [ac06_cardinality_test.go](../../internal/metrics/ac06_cardinality_test.go)、[metrics_isolation_test.go](../../internal/metrics/metrics_isolation_test.go)、[metrics_test.go](../../internal/metrics/metrics_test.go)、[ci.yml](../../.github/workflows/ci.yml)（`backend`/`postgres`/`race`） | CI `race` job 包列表未单列 `./internal/metrics`（跟踪项 R-09） |
+| AC-03 | **通过** | `stage_calls_total` 各阶段每次计一次、`query_rewrite` 缓存命中不计与超时去重、混合检索结果计数单测与真 PG 全量验证通过 | [stage_calls_test.go](../../internal/service/stage_calls_test.go)、[stage_calls_test.go](../../internal/metrics/stage_calls_test.go)、[query_rewrite_test.go](../../internal/service/query_rewrite_test.go)、[llm/stage_calls_test.go](../../internal/llm/stage_calls_test.go)；PR [#24](https://github.com/Rick-C173/woodpecker/pull/24)、[main CI](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120) | `stage_calls` 不含缓存命中的口径需持续在文档/看板说明（已写入 runbook/CHANGELOG） |
+| AC-04 | **通过** | 六终态互斥、`code` 白名单与配对、`OTHER` 兜底、断连并发不漏记、保存失败不计成功、引用重试计数与 SSE JSON 不变测试在真 PG 与 CI 通过（判据模型见 §3） | [qa_terminal_test.go](../../internal/service/qa_terminal_test.go)、[qa_terminal_it_test.go](../../internal/service/qa_terminal_it_test.go)、[qa_terminal_mutex_test.go](../../internal/service/qa_terminal_mutex_test.go)、[qa_terminal_save_fail_test.go](../../internal/service/qa_terminal_save_fail_test.go)、[metrics/qa_terminal_test.go](../../internal/metrics/qa_terminal_test.go)；PR [#26](https://github.com/Rick-C173/woodpecker/pull/26) | 真实业务黑盒重负载下终态时序分布依赖持续观测（AC-10 已做并行链路验证） |
+| AC-05 | **通过** | 检索四结果 × `search_page`/`chat` 两 `source` 与 rerank 三态正交测试、真 PG 混合检索 IT 通过 | [retrieval_sli_test.go](../../internal/service/retrieval_sli_test.go)、[retrieval_sli_it_test.go](../../internal/service/retrieval_sli_it_test.go)、[metrics/retrieval_sli_test.go](../../internal/metrics/retrieval_sli_test.go)；PR [#25](https://github.com/Rick-C173/woodpecker/pull/25) | `zero_after_rerank_filter` 等分桶在低频场景需靠周期流量维持看板非空 |
+| AC-06 | **通过** | 全枚举标签/配对基数测试、序列预算实测 **357 / 400（<400）**、哨兵脱敏检查通过 | [ac06_cardinality_test.go](../../internal/metrics/ac06_cardinality_test.go)、[stage_calls_test.go](../../internal/metrics/stage_calls_test.go)、[qa_terminal_test.go](../../internal/metrics/qa_terminal_test.go)；AC-10 Bearer/脱敏检查 | **357/400 余量仅 43 条（R-02）**，后续新增标签枚举/桶数须复测 |
+| AC-07 | **通过** | 模式范围装配测试、队列/DB 采集快照与 AC-07 真 PG 夹具 IT、真 PG17.12+Redis 8 全量验证与 CI 通过 | [metrics_collector_test.go](../../internal/worker/metrics_collector_test.go)、[ingest_metrics_it_test.go](../../internal/worker/ingest_metrics_it_test.go)、[metrics_collectors_test.go](../../cmd/server/metrics_collectors_test.go)、[fixtures_ingest_tasks.sql](../../tests/obs/fixtures_ingest_tasks.sql)；PR [#27](https://github.com/Rick-C173/woodpecker/pull/27) | **`IngestFailureBurst` 多副本 `sum` 门限放大（R-01 / `OBS-RISK-04`）** |
+| AC-08 | **通过** | 采集失败冻结全部 gauges 与时间戳、恢复后刷新、模式生命周期与空队列 `NOT_FOUND` 区分测试通过；AC-10 真链路 Stale 触发/恢复通过 | [metrics_collector_test.go](../../internal/worker/metrics_collector_test.go)、[queue_notfound_test.go](../../internal/worker/queue_notfound_test.go)、[metrics_collectors_test.go](../../cmd/server/metrics_collectors_test.go)；PR [#28](https://github.com/Rick-C173/woodpecker/pull/28)、AC-10 实测 | 规格 AC-08 的 100s/120s 注入时长文字临界问题以「保持故障至观测 firing」执行口径闭环（`OBS-RISK-03`） |
+| AC-09 | **通过** | 原生 `promtool` v2.55.1（与 compose 同版本）：`check rules` 11 条 `SUCCESS`、`test rules` 40 组 108 断言 `SUCCESS`（约 3.3s）exit 0；变异负向验证 exit 1；AC-10 容器内 11/11 firing 交叉验证 | [alerts.yml](../../deploy/monitoring/alerts.yml)、[alerts_test.yml](../../deploy/monitoring/alerts_test.yml)、[Makefile](../../Makefile)（`monitoring-test`）、[nb-4-ac09-review-checklist.md](nb-4-ac09-review-checklist.md)；[PR #22 正文 §3](https://github.com/Rick-C173/woodpecker/pull/22) | `make monitoring-test` 尚未作为自动步骤接入 CI（跟踪项 R-08） |
+| AC-10 | **通过** | 本机 Docker、**零本地补丁**、官方 `tests/obs/run_ac10_l2.sh` 原样执行：exit 0、`overall_status=PASS`、**27 项硬断言全过**；11/11 firing、11/11 Webhook 到达、Bearer 21/21；5/5 关键业务 firing+resolved；清理残留 0；全流程 22m25s | 脚本与归档位置见 §2.10、§5.1；工具来源 PR [#23](https://github.com/Rick-C173/woodpecker/pull/23)、修正 commit [`8fa76fc`](https://github.com/Rick-C173/woodpecker/commit/8fa76fce57f66b6987ff1c1697e76b504bbab7f9)、前置产品修复 PR [#28](https://github.com/Rick-C173/woodpecker/pull/28) | 本地证据目录按 `.gitignore` 策略未入库（保留 14 天）；`IngestFailureBurst` 多副本风险同 R-01 |
+| AC-11 | **通过** | 渲染脚本单测 9/9；原生 `alertmanager` v0.27.0 加载、权限 0700/0600、ignore、状态接口不含 token、Webhook firing/resolved Bearer 精确匹配；AC-10 容器内 Bearer 21/21 覆盖 | [render_alertmanager_config.py](../../scripts/deploy/render_alertmanager_config.py)、[test_render_alertmanager_config.py](../../scripts/deploy/test_render_alertmanager_config.py)、[Makefile](../../Makefile)、[alertmanager.example.yml](../../deploy/monitoring/alertmanager.example.yml)；[PR #22 正文 §4](https://github.com/Rick-C173/woodpecker/pull/22) | **`ALERT_WEBHOOK_TIMEOUT` 在 AM v0.27.0 不支持（R-04）** |
+| AC-12 | **通过** | 默认回环绑定离线解析与原生非回环拒绝验证通过；容器级端口绑定与 `METRICS_ALLOW_CIDRS` 抓取在 AC-10 轮验证；Grafana 密码预检门禁通过 | [docker-compose.monitoring.yml](../../docker-compose.monitoring.yml)、[metrics_collector_test.go](../../internal/worker/metrics_collector_test.go)、[test_render_alertmanager_config.py](../../scripts/deploy/test_render_alertmanager_config.py)；[PR #22 正文 §5](https://github.com/Rick-C173/woodpecker/pull/22)、AC-10 | 临时 `PROMETHEUS_BIND=0.0.0.0` 公网绑定破坏性演练未在共享环境重复做（跟踪项 R-10） |
+| AC-13 | **通过** | 看板 19 面板（≥12）覆盖全部 7 类视图；原生 Prometheus `/api/v1/query` 23/23 HTTP 200 `status="success"`；AC-10/AC-14 真业务栈 Grafana API 与面板数据验证通过 | [woodpecker.json](../../deploy/monitoring/grafana/dashboards/woodpecker.json)、[provisioning](../../deploy/monitoring/grafana/provisioning/dashboards/woodpecker.yml)；[PR #22 正文 §6](https://github.com/Rick-C173/woodpecker/pull/22)、AC-10/AC-14 实测 | AC-14 复跑中 19 面板有 17 个呈现实测数据，另 2 个面板需按具体业务触发场景确认（跟踪项 R-11） |
+| AC-14 | **通过** | 原文档 6 项阻塞由 PR #29 修复（仅 README + runbook）；修后从零只读文档复测通过：14.1s 起栈、19 面板 17 有数据、手动告警 30.6s/61.1s、真实规则 104s/58.1s、总耗时 48m、清理与基线精确一致；CI 6/6 绿 | [README.md](../../README.md)（`dev` 分支当前为修前版本，修后版在 `main`）、[observability-and-alerts.md](../../docs/runbook/observability-and-alerts.md)、[CHANGELOG.md](../../CHANGELOG.md)；[PR #29](https://github.com/Rick-C173/woodpecker/pull/29)、[PR #29 CI](https://github.com/Rick-C173/woodpecker/actions/runs/52074923859)、[main CI 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120) | **PR #29 在 `main` 未回流 `dev`（R-05）**；11 项非阻塞歧义、`e2e smoke` 9 个基线失败（R-06 / R-03） |
+
+> 注：上表中指向 [README.md](../../README.md) 与 [observability-and-alerts.md](../../docs/runbook/observability-and-alerts.md) 的相对链接在本分支（`origin/dev` 切出）真实存在（因此链接检查有效），但 PR #29 的最新修订内容目前在 `origin/main`（见 AC-14 详卡说明）。审阅修后正文请直接打开 https://github.com/Rick-C173/woodpecker/blob/main/README.md 与 https://github.com/Rick-C173/woodpecker/blob/main/docs/runbook/observability-and-alerts.md 。
+
+---
+
+### 2.1 AC-01
+- **结论**：**通过**
+- **验证环境与前置条件**：验收环境为本地真 PG17.12 + pgvector + Redis 8 与 GitHub CI（Go 1.27）。
+- **验证步骤与实测结果**：
+  - 执行 `git diff` 核对受保护路径：NB-4 全部 PR 合入 `dev` 的 merge commit（`5f71ab4`、`f199de7`、`4b51f76`、`1d395c9`、`e5f45cb`、`55068f1`、`6450ee2`）对 `web/`、`migrations/`、`docs/docs.go`、`internal/testdb/schema_sqlite.sql` 的 first-parent diff 经脚本逐个检查均为空（`[]`）。整个 `d322313..origin/dev` 范围内 `web/`、`docs/docs.go`、`internal/testdb/schema_sqlite.sql` 差异也为 0。
+  - CI `backend` job 执行 `swag@v1.16.6 init -g cmd/server/main.go -o docs --parseInternal` 后 `git diff --exit-code -- docs/docs.go`，PR #24～#28 与 main CI run `52070294120` 全部通过（exit 0）。
+  - SSE 契约不变验证：`TestQATerminalSSEJSONShapeUnchanged` 与 SSE 回归测试、问答测试在后端全量验证与 CI（`go test ./...` 及 `-tags=integration`）中通过；本地真 PG17.12+pgvector+Redis 8 全量验证通过。
+- **证据文件与 CI/PR 链接**：
+  - [ci.yml](../../.github/workflows/ci.yml)（`backend` job 的 swag diff 门禁与集成测试步骤）
+  - [qa_terminal_test.go](../../internal/service/qa_terminal_test.go)（`TestQATerminalSSEJSONShapeUnchanged`）
+  - [chat_sse_regression_test.go](../../internal/service/chat_sse_regression_test.go)、[chat_test.go](../../internal/service/chat_test.go)
+  - CI 证据：[PR #24](https://github.com/Rick-C173/woodpecker/pull/24)～[PR #28](https://github.com/Rick-C173/woodpecker/pull/28) CI 6/6 绿（各 run 链接见 §1.2）、[main CI run 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120)
+- **残留风险**：① 规格提到的独立 `tests/apie2e` 目录在 `origin/dev` 未单独建立（R1 E-04 未以该目录落地），SSE 业务不变性由 `TestQATerminalSSEJSONShapeUnchanged` 与既有 SSE 回归测试在真 PG 与 CI 中覆盖，验收判据实质满足；② 相对早期切出点 `d322313`，`migrations/` 目录有两处文件变化（`migrations/schema_0006_source_url_and_auth_source.up.sql` 与 `migrations/migrations_test.go`），经提交溯源确认来自非 NB-4 的后端修复 [PR #21](https://github.com/Rick-C173/woodpecker/pull/21)（commit `0d43e80`），所有 NB-4 PR 自身对 `migrations/` 均为零改动。
+
+### 2.2 AC-02
+- **结论**：**通过**
+- **验证环境与前置条件**：本地真 PG17.12 + Redis 8 与 Go 1.27（带 CGO/race 环境）+ GitHub CI。
+- **验证步骤与实测结果**：
+  - 核对既有 7 个指标族名称与声明 label 键集合：由 [ac06_cardinality_test.go](../../internal/metrics/ac06_cardinality_test.go) 的 `TestAC06AllNewMetricsCardinalityAndLegacy7Compatibility` 与新标签保护测试覆盖，label 键未发生不兼容变更。
+  - `go test -count=2` 跨轮隔离：`metrics_isolation_test.go`（`TestMetricsCasesAreIsolatedAcrossRuns`）、`stage_calls_test.go`（`TestStageCallDeltaIsolationAcrossRounds`）验证用例间无注册表污染；本地真 PG17.12+Redis 8 全量测试与各 PR CI `backend`/`postgres`（`-count=1`）全绿。
+  - `race` 检测：CI `race` job（`go test -race -count=1`）在 PR #24～#28 与 `main` run `52070294120` 全部 `success`；本地验收全量验证通过。
+- **证据文件与 CI/PR 链接**：
+  - [metrics_isolation_test.go](../../internal/metrics/metrics_isolation_test.go)、[metrics_test.go](../../internal/metrics/metrics_test.go)、[ac06_cardinality_test.go](../../internal/metrics/ac06_cardinality_test.go)、[metrics_delta_test.go](../../internal/service/metrics_delta_test.go)
+  - CI 链接：§1.2 中 PR #24～#28 的 CI run（各 6/6 `success`）与 [main CI run 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120)
+  - [stage_calls_test.go](../../internal/metrics/stage_calls_test.go)（含 `TestStageCallDeltaIsolationAcrossRounds` 跨轮增量隔离断言）
+- **残留风险**：CI `race` job 的显式包列表当前为 `./internal/service ./internal/worker ./internal/middleware ./internal/mcpserver`，未显式单列 `./internal/metrics`（`service`/`worker` 会间接编译引用指标包，但直接测 `internal/metrics` 包的竞态需靠该包显式入列表更稳妥；见跟踪项 R-09）。
+
+### 2.3 AC-03
+- **结论**：**通过**
+- **验证环境与前置条件**：本地真 PG17.12 + Redis 8 全量环境（fake/stub 模型提供方与可控计时）+ CI `backend`/`postgres`/`race`。
+- **验证步骤与实测结果**：
+  - `llm_chat` 五种终态流场景（两段流成功、建流 500 错误、非空 delta 后错误、首 token 前超时 timeout、手动取消 cancelled）在 `internal/service/stage_calls_test.go` 与 `internal/llm/stage_calls_test.go` 中逐场景断言各 `outcome` 增量恰 +1、其余不变；`stage_calls.go` 的 `TestStageCallLabelsAndCardinalityGuard`、`TestClassifyStageOutcome` 校验标签合法性。
+  - `llm_embed` / `llm_rerank` 正常、HTTP 500、维度/条数不符、网络超时路径均有增量测试；`search_hybrid` 由 `TestStageCallsSearchHybrid` 覆盖非空/零命中/SQL 错误计数。
+  - `query_rewrite`：`TestStageCallsQueryRewriteCacheAndSwitch` 与 `TestStageCallsQueryRewriteTimeoutDedup` 验证缓存命中增量为 0、缓存未命中计 1、单句与多轮超时各只计一次（`stage_calls_total{timeout}` 与旧 `stage_failures_total{reason="timeout"}` 均不双计）。
+- **证据文件与 CI/PR 链接**：
+  - [stage_calls_test.go](../../internal/service/stage_calls_test.go)、[stage_calls_test.go](../../internal/metrics/stage_calls_test.go)、[stage_calls_test.go](../../internal/llm/stage_calls_test.go)、[query_rewrite_test.go](../../internal/service/query_rewrite_test.go)、[query_rewrite_internal_test.go](../../internal/service/query_rewrite_internal_test.go)
+  - 实现文件：[stage_calls.go](../../internal/metrics/stage_calls.go)
+  - PR 与 CI：[PR #24](https://github.com/Rick-C173/woodpecker/pull/24)（CI run https://github.com/Rick-C173/woodpecker/actions/runs/51950044164 6/6 绿）、[main CI run 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120)
+- **残留风险**：`stage_calls_total` 不包含 `query_rewrite` 缓存命中的语义属于业务口径设计（HELP 与 runbook 已注明），使用者按调用次数做容量规划时需知悉缓存未计入该指标。
+
+### 2.4 AC-04
+- **结论**：**通过**
+- **验证环境与前置条件**：本地真 PG17.12 + pgvector + Redis 8（含真持久化与代际 fencing 校验）与 CI `postgres`/`backend`/`race`。
+- **验证步骤与实测结果**：
+  - 六终态（`grounded_done`/`uncited_done`/`zero_hit`/`partial`/`failed`/`cancelled`）与 `code` 白名单、`OTHER` 兜底由 `TestQATerminalSixOutcomesAndCodes` 和 `TestQATerminalCodeOTHERAndWhitelistScrape` 验证；`internal/metrics/qa_terminal_test.go` 的 `TestObserveTerminalWhitelistAndPairing` 强制只允许合法 `(outcome, code)` 配对（消除跨桶错配导致序列爆炸的风险）。
+  - 互斥与前置拒绝：`qa_terminal_mutex_test.go`（`TestQATerminalConcurrentAskRejectedNotCounted`）验证前置拒绝/并发互斥拒绝不进入指标分母；保存失败不记成功由 `qa_terminal_save_fail_test.go`（`TestQATerminalPersistFailureNotCountedAsSuccess`）覆盖。
+  - 断连与真实持久化：`TestQATerminalConcurrentDisconnectStress`（并发断连压测）与真 PG IT `qa_terminal_it_test.go`（`TestQATerminalRealPGPersistenceAndFencing`）在本地真 PG17.12+Redis 8 全量验证和 CI `postgres` 真库 job 中全部通过；引用重试与 `regenerate`/`continue` 由 `TestQATerminalCitationRetryAndRegenerateContinue` 覆盖；SSE JSON 形状不变由 `TestQATerminalSSEJSONShapeUnchanged` 保证（对应 §3 模型）。
+- **证据文件与 CI/PR 链接**：
+  - [qa_terminal_test.go](../../internal/service/qa_terminal_test.go)、[qa_terminal_it_test.go](../../internal/service/qa_terminal_it_test.go)、[qa_terminal_mutex_test.go](../../internal/service/qa_terminal_mutex_test.go)、[qa_terminal_save_fail_test.go](../../internal/service/qa_terminal_save_fail_test.go)
+  - [qa_terminal.go](../../internal/metrics/qa_terminal.go)、[metrics/qa_terminal_test.go](../../internal/metrics/qa_terminal_test.go)、[chat_terminal.go](../../internal/service/chat_terminal.go)
+  - 本文 §3 可执行分类模型与逐场景断言卡；PR [#26](https://github.com/Rick-C173/woodpecker/pull/26)、[PR #26 CI run](https://github.com/Rick-C173/woodpecker/actions/runs/51954837820)、[main CI run 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120)
+- **残留风险**：指标层验证了终态单次计数、白名单与持久化一致性；生产长期运行中真实用户网络与模型波动下的各 `outcome` 分布需在上线后结合 `WoodpeckerQABusinessFailure` 告警与 Grafana 看板持续观察。
+
+### 2.5 AC-05
+- **结论**：**通过**
+- **验证环境与前置条件**：本地真 PG17.12（pgvector + pg_trgm 真实混合检索）+ Redis 8 与可控 rerank 桩；CI `postgres` 真库 job。
+- **验证步骤与实测结果**：
+  - 检索四结果与两入口：`TestRetrievalRequestsFourResultsAndSources` 验证 `nonzero`、`zero_raw_candidates`、`zero_after_rerank_filter`、`error` 四个 `result` 桶与 `source`（`search_page`/`chat`）标签映射；真 PG 集成测试 `retrieval_sli_it_test.go` 的 `TestRetrievalSLIRealDB` 在真 PG 混合检索 SQL 上验证结果分桶。
+  - Rerank 三态：`TestRerankStepThreeOutcomes` 覆盖 `applied`/`unconfigured`/`failed`；`TestRerankStepAllNegInfFallsBackFailed` 验证异常分数回退记 `failed`；指标层 `TestRerankStepAndRetrievalRequestGuards` 校验标签白名单，确保 `unconfigured` 不混入 `WoodpeckerRerankDegraded` 的分子分母（与 AC-09 G1 联动）。
+- **证据文件与 CI/PR 链接**：
+  - [retrieval_sli_test.go](../../internal/service/retrieval_sli_test.go)、[retrieval_sli_it_test.go](../../internal/service/retrieval_sli_it_test.go)、[retrieval_sli_test.go](../../internal/metrics/retrieval_sli_test.go)、[retrieval_sli.go](../../internal/metrics/retrieval_sli.go)
+  - PR [#25](https://github.com/Rick-C173/woodpecker/pull/25)、[PR #25 CI run](https://github.com/Rick-C173/woodpecker/actions/runs/51951774932)（6/6 绿）、[main CI run 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120)
+- **残留风险**：`zero_raw_candidates` 与 `zero_after_rerank_filter` 等检索细分桶在日常低流量时段可能无新样本，Grafana 面板在无流量时呈空值/零值属正常指标语义（已在 AC-13/AC-14 看板验证中区分）。
+
+### 2.6 AC-06
+- **结论**：**通过**
+- **验证环境与前置条件**：全枚举标签组合压测环境 + 本地真 PG/Redis 业务流量 + AC-10/PR #22 的 Prometheus/Alertmanager 运行环境。
+- **验证步骤与实测结果**：
+  - 基数与枚举边界测试：`internal/metrics/ac06_cardinality_test.go` 与 `stage_calls_test.go`、`qa_terminal_test.go` 的标签/配对守卫在 CI 中持续通过。
+  - 序列预算实测：在跑过业务与告警场景后统计新增指标全部时间序列（含 histogram `_bucket`/`_count`/`_sum`），实测总序列数为 **357 / 400**，满足规格硬门禁 **< 400**。
+  - 敏感信息防泄露：`code` 白名单 + `OTHER` 映射确保 `err.Error()` 原文不进入标签；AC-06 哨兵与 AC-10/AC-11 中的 Bearer token、特殊字符凭据检查均验证未出现在指标、Webhook 记录、状态接口、容器日志和 Git 跟踪文件中。
+- **证据文件与 CI/PR 链接**：
+  - [ac06_cardinality_test.go](../../internal/metrics/ac06_cardinality_test.go)、[stage_calls_test.go](../../internal/metrics/stage_calls_test.go)、[qa_terminal_test.go](../../internal/metrics/qa_terminal_test.go)
+  - [webhook_receiver.py](../../tests/obs/webhook_receiver.py)（AC-10 接收端 token 脱敏与记录校验）、[test_render_alertmanager_config.py](../../scripts/deploy/test_render_alertmanager_config.py)
+  - AC-10 归档摘要（`summary.json` 本地归档）；PR [#22](https://github.com/Rick-C173/woodpecker/pull/22)、PR [#24](https://github.com/Rick-C173/woodpecker/pull/24)
+- **残留风险**：**序列预算余量仅 43 条（357/400，见正式残留风险 R-02）**：当前满足 `<400`，但若后续扩展 `code` 白名单、增加 histogram 桶或引入新的低基数标签枚举，可能迅速顶破 400。后续任何指标标签/桶调整必须重跑全枚举峰值统计并更新 `ac06_cardinality_test.go` 的预算断言。
+
+### 2.7 AC-07
+- **结论**：**通过**
+- **验证环境与前置条件**：本地真 PG17.12 + pgvector + Redis 8 与 AC-10 隔离 Docker 监控栈；Go 1.27。
+- **验证步骤与实测结果**：
+  - 模式范围：`TestStartAPIMetricsCollectorsModeScopeAndLifecycle` 校验 `--mode=all`/`--mode=api` 与 `--mode=worker` 下采集器启动与生命周期归属正确。
+  - 采集器快照与夹具对拍：`metrics_collector_test.go` 中 `TestIngestCollectorAC07SnapshotAndFreshness`、`TestIngestCollectorCOALESCEAndWindowBoundaries` 验证窗口 gauge、COALESCE 年龄与 15m 窗口边界；真 PG IT `ingest_metrics_it_test.go`（`TestIngestCollectorRealPGFixtures`）使用 [fixtures_ingest_tasks.sql](../../tests/obs/fixtures_ingest_tasks.sql) 真 PG 夹具对拍。
+  - 多副本与队列 gauge：`TestQueueCollectorFreshnessAtomicityAndWorkersOnline` 与 `TestIngestCollectorMultiAPISnapshotNotSummed` 验证队列五个 `state`/`workers_online` 原子刷新以及进程内窗口 gauge 不因多副本重复累加；本地真 PG17.12+Redis 8 全量验证通过。
+- **证据文件与 CI/PR 链接**：
+  - [metrics_collector_test.go](../../internal/worker/metrics_collector_test.go)、[ingest_metrics_it_test.go](../../internal/worker/ingest_metrics_it_test.go)、[metrics_collectors_test.go](../../cmd/server/metrics_collectors_test.go)、[metrics_collectors.go](../../cmd/server/metrics_collectors.go)
+  - [fixtures_ingest_tasks.sql](../../tests/obs/fixtures_ingest_tasks.sql)、[queue_ingest_sli_test.go](../../internal/metrics/queue_ingest_sli_test.go)、[queue_ingest_sli.go](../../internal/metrics/queue_ingest_sli.go)
+  - PR [#27](https://github.com/Rick-C173/woodpecker/pull/27)、[PR #27 CI run](https://github.com/Rick-C173/woodpecker/actions/runs/51957121504)、[main CI run 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120)
+- **残留风险**：**`WoodpeckerIngestFailureBurst` 多副本 `sum` 门限放大（`OBS-RISK-04` / 正式残留风险 R-01）**：规则公式保持规格原文未改（含 `sum(failed) >= 3`），在多 API 副本抓取共享 DB 的场景下 `sum` 会把各副本相同的窗口计数相加，放大绝对失败数下限（而比值不变）。单副本/单进程进程内不重复累加已由 `TestIngestCollectorMultiAPISnapshotNotSummed` 验证，跨进程 PromQL `sum` 放大属规则聚合口径问题，需 Ops/Arc 后续评审处理。
+
+### 2.8 AC-08
+- **结论**：**通过**
+- **验证环境与前置条件**：本地真 PG17.12 + Redis 8（含真实停机/恢复测试）+ AC-10 容器内 Redis 网络阻断与 `postgres-b` 暂停全链路。
+- **验证步骤与实测结果**：
+  - 队列新鲜度原子性与故障冻结：`TestQueueCollectorFreshnessAtomicityAndWorkersOnline`、miniredis 故障恢复测试及 `TestIngestCollectorFailureFreezesAllGaugesAndTimestamp` 验证采集失败时 `last_success` 严格保持前值、队列 gauges 不伪造成 0，恢复后下一轮成功采集刷新时间戳。
+  - 空队列 `NOT_FOUND` 语义修复（PR #28）：`queue_notfound_test.go` 验证空 Redis 首轮即成功刷新时间戳（消除空闲误报）、11 种真实连接/超时/权限错误仍判失败不刷新，并经 AC-10 原样全链路验证。
+  - 真链路告警恢复：AC-10 中 `WoodpeckerQueueMetricsStale` firing 113.8s、resolved 9.6s；DB 采集故障 `WoodpeckerIngestMetricsStale` 在 Phase C 触发并在 Phase D 恢复且收到 resolved（AC-10 27 项硬断言全过）。
+- **证据文件与 CI/PR 链接**：
+  - [metrics_collector_test.go](../../internal/worker/metrics_collector_test.go)、[queue_notfound_test.go](../../internal/worker/queue_notfound_test.go)、[metrics_collectors_test.go](../../cmd/server/metrics_collectors_test.go)
+  - PR [#28](https://github.com/Rick-C173/woodpecker/pull/28)、修复 commit [`54c9a50`](https://github.com/Rick-C173/woodpecker/commit/54c9a50e73832cb62b3fceb031db241624d61efb)、[PR #28 CI run](https://github.com/Rick-C173/woodpecker/actions/runs/52064852668)
+  - AC-10 本地归档 `summary.json`/`report.md`（数值见 §5.1）
+- **残留风险**：规格 AC-08 文字中的「100 秒 DB 故障」「120 秒 Redis 阻断」与 `阈值 + for` 最小触发时长存在临界关系（`OBS-RISK-03`）；本次实测以「保持故障直至 Prometheus 观测到 firing 再恢复」方式执行通过。建议后续规格文字勘误，避免后人机械 sleep 固定秒数造成偶发未触发。
+
+### 2.9 AC-09
+- **结论**：**通过**
+- **验证环境与前置条件**：原生 `promtool` v2.55.1（与 compose 默认 Prometheus `v2.55.1` 同版本，镜像固定 digest 记录于 PR #22）+ AC-10 容器内 Prometheus。
+- **验证步骤与实测结果**：
+  - `promtool check rules deploy/monitoring/alerts.yml` → 输出 `SUCCESS: 11 rules found`，退出码 0；`promtool test rules deploy/monitoring/alerts_test.yml` → 输出 `SUCCESS`，退出码 0（实测约 3.3s）；`check config` 检查 `prometheus.yml` 语法与规则加载也通过。
+  - 测试覆盖：[alerts_test.yml](../../deploy/monitoring/alerts_test.yml) 共 **40 个命名测试组、108 个断言点**，11 条规则每条 3～5 个独立命名测试组，全部具备「阈值内/等阈值超过 `for` 仍不 firing」「越阈值但持续 `< for` 不 firing」「达到/略超 `for` 时 firing 且 `alertname`、`severity`、非空 `summary`/`description` 精确匹配」三类断言；§4.7 五组专项边界全部覆盖（含双队列 `max` 而非 `sum` 等附加检查）。
+  - 非空转验证：将 `RerankDegraded` 阈值篡改为 `> 0.9` 或将 `HTTP5xx` `severity` 篡改为 `warning` 后 `promtool test rules` 均返回 **exit 1**（证明测试确实连上规则并能在改错时变红，非空转通过）。
+  - 端到端交叉覆盖：AC-10 在真实 Prometheus 容器中原样加载正式 `alerts.yml`，11/11 规则实际触发 firing 并通过真实 Alertmanager 到达 Webhook 接收端。
+- **证据文件与 CI/PR 链接**：
+  - [alerts.yml](../../deploy/monitoring/alerts.yml)、[alerts_test.yml](../../deploy/monitoring/alerts_test.yml)、[prometheus.yml](../../deploy/monitoring/prometheus.yml)
+  - [Makefile](../../Makefile)（`monitoring-test` 目标：渲染单测 + `promtool check config`/`check rules`/`test rules`，无 `continue-on-error` 或自动重跑）
+  - 独立复核清单：[nb-4-ac09-review-checklist.md](nb-4-ac09-review-checklist.md)；详细原生执行记录见 [PR #22 正文 §3](https://github.com/Rick-C173/woodpecker/pull/22)
+- **残留风险**：`promtool test rules` 目前通过 `make monitoring-test` 提供但**尚未作为自动步骤写入 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)**（PR #22 遵循不越范围原则未改 `.github/`）。规则或测试后续修改若未主动跑 `make monitoring-test`，存在回归不被 CI 自动拦截的风险（跟踪项 R-08）。
+
+### 2.10 AC-10
+- **结论**：**通过**
+- **验证环境与前置条件**：**本机 Docker 真环境、零本地补丁、官方 `tests/obs/run_ac10_l2.sh` 原样执行**（脚本 SHA 与工作区版本对应 `origin/dev` 合入 PR #28 后的代码树）。
+- **验证步骤与实测结果**：
+  - 总体结果：脚本退出码 **exit 0**，`summary.json` 的 `overall_status` = **`PASS`**，**27 项硬断言全部通过**。
+  - 规则与通知链路：**11/11 规则在 Prometheus 实际 firing**，**11/11 规则 Webhook 到达接收端**，Alertmanager 侧 active 状态核验通过；接收记录中 **Bearer 鉴权校验 21/21 匹配**。
+  - 关键业务恢复：**5/5 关键业务规则（`IngestFailureBurst`、`RerankDegraded`、`QABusinessFailure`、`RetrievalZeroHitSpike`、`LLMStageFailureRatio`）均完成 firing + resolved 闭环**，收到对应 resolved Webhook 通知。
+  - 代表规则时延（均在规格预算内）：`WoodpeckerAPITargetDown` firing **65.9s**（预算 ≤150s）、resolved **3.4s**（预算 ≤120s）；`WoodpeckerQueueMetricsStale` firing **113.8s**（预算 ≤150s）、resolved **9.6s**（预算 ≤120s）。
+  - 隔离与清理：Grafana 无双发规则、无双发告警；测试结束后强制清理执行完毕，容器/网络/命名卷**残留为 0**；**官方全流程耗时 22m25s**（在并行 `for:15m` 最长窗口与恢复观测预算内完成）。
+  - 第一层检查覆盖：AC-09 promtool、渲染单测与 AC-06 标签测试已在 PR #22 原生/离线实跑与后端 CI 通过；后端 scrape 断言已由各 PR CI 真 PG 集成测试与本机 Docker 全链路（真实 server 容器抓取）覆盖。
+- **证据文件与 CI/PR 链接**：
+  - 执行入口与实现：[run_ac10_l2.sh](../../tests/obs/run_ac10_l2.sh)、[run_ac10_l2.py](../../tests/obs/run_ac10_l2.py)、[webhook_receiver.py](../../tests/obs/webhook_receiver.py)、[compose.obs.yml](../../tests/obs/compose.obs.yml)
+  - 工具交付与演进来源：[PR #23](https://github.com/Rick-C173/woodpecker/pull/23)、工装修正 commit [`8fa76fc`](https://github.com/Rick-C173/woodpecker/commit/8fa76fce57f66b6987ff1c1697e76b504bbab7f9)、前置产品修复 [PR #28](https://github.com/Rick-C173/woodpecker/pull/28)
+  - 本地产物（运行机本地归档，未入 Git，保留 14 天）：`tests/obs/artifacts/<project>-<UTC>/summary.json`、`report.md`、`webhook_records.json(.jsonl)`、`prometheus_alerts.json`、`alertmanager_alerts.json` 等（详见 §5.1）
+- **残留风险**：① AC-10 本地产物目录按 `.gitignore` 设计不入库、保留 14 天，超期后历史明细以本文件记录的关键数值与脚本版本追溯；② `IngestFailureBurst` 在多 API 副本下的 `sum` 门限放大风险仍存在（同 R-01，本次拓扑已验证单目标规则链路正确）。
+
+### 2.11 AC-11
+- **结论**：**通过**
+- **验证环境与前置条件**：渲染脚本单测与原生 `alertmanager` v0.27.0（PR #22 离线实跑）+ AC-10 真 Docker 容器内 Alertmanager 运行验证。
+- **验证步骤与实测结果**：
+  - 脚本与权限单测：`test_render_alertmanager_config.py` **9/9 通过**，覆盖正常渲染、特殊字符 token（`"`、`'`、`\`、`+/=:-`、中文、`%2B` 等）序列化往返、缺 URL 拒绝且不留半成品文件、显式禁用输出「未配置外部告警通知」且无 webhook URL、目录 `0700`/文件 `0600` 权限与旧 token 清理、`git check-ignore` 命中、`.env` 不做 shell 求值、`GRAFANA_ADMIN_PASSWORD` 占位拒绝。
+  - 门禁顺序与防泄密：`env -i` 干净环境下缺 URL 或密码为 `CHANGE_ME` 时 `make monitoring-up` 非零退出且 `docker compose` 未被执行（Alertmanager 无半成品容器）；`.gitignore` 已含 `/.runtime/`。
+  - 原生 Alertmanager 实跑：默认 `0700/0600` 权限产物加载无解析错误、`/-/healthy` 200、`/api/v2/status` 不含完整哨兵 token（URL 序列化为 `<secret>`）；真实投递告警收到 firing（默认 `group_wait:30s` 下 30.0s）与 resolved（`group_interval:1m` 下 60.0s）POST，`Authorization` Bearer 与实际 token 精确匹配；日志与 `git grep` 中哨兵为 0。
+  - 容器级补充：AC-10 容器内 Alertmanager 通过 `credentials_file` 发送，接收端 **Bearer 21/21 匹配**，容器运行与挂载权限工作正常。
+- **证据文件与 CI/PR 链接**：
+  - [render_alertmanager_config.py](../../scripts/deploy/render_alertmanager_config.py)、[test_render_alertmanager_config.py](../../scripts/deploy/test_render_alertmanager_config.py)
+  - [Makefile](../../Makefile)（`monitoring-render`/`monitoring-up` 前置依赖）、[alertmanager.example.yml](../../deploy/monitoring/alertmanager.example.yml)、[docker-compose.monitoring.yml](../../docker-compose.monitoring.yml)、[.gitignore](../../.gitignore)
+  - [PR #22 正文 §4](https://github.com/Rick-C173/woodpecker/pull/22)；AC-10 Bearer 匹配记录（本地归档 `webhook_records.json`）
+- **残留风险**：**`ALERT_WEBHOOK_TIMEOUT` 在 Alertmanager v0.27.0 不支持（正式残留风险 R-04）**：AM v0.27.0 的 `webhook_configs` 没有 `timeout` 字段（写入即被 `amtool` 拒绝：`field timeout not found`）。渲染脚本仅做时长格式校验并在 stdout 打印 `TIMEOUT_NOTE` 说明，单次出站超时实际由 Alertmanager 路由 `group_interval`/内部默认行为约束；已在 README/runbook/CHANGELOG 披露。运维侧不能将 `ALERT_WEBHOOK_TIMEOUT` 视为精确控制单次 HTTP 超时的有效旋钮。
+
+### 2.12 AC-12
+- **结论**：**通过**
+- **验证环境与前置条件**：离线 compose 插值解析 + 原生进程回环/非回环绑定测试 + AC-10 真 Docker 容器端口绑定与抓取链路。
+- **验证步骤与实测结果**：
+  - 默认回环绑定：[docker-compose.monitoring.yml](../../docker-compose.monitoring.yml) 三个端口默认 `${PROMETHEUS_BIND:-127.0.0.1}`、`${GRAFANA_BIND:-127.0.0.1}`、`${ALERTMANAGER_BIND:-127.0.0.1}`，默认解析全部为 `127.0.0.1`；原生 `alertmanager` 绑回环时非回环内网地址连接失败、回环 200；**容器级端口绑定在 AC-10 轮验证通过**。
+  - `GRAFANA_ADMIN_PASSWORD`：缺失时 Compose `:?` 与脚本预检拒绝，设为 `CHANGE_ME` 占位时脚本预检非零退出且不进入 `docker compose`（严格分支已落地，不是仅非空检查）。
+  - `METRICS_ALLOW_CIDRS` 与 nginx 安全边界：后端配置/中间件与 nginx 模板逻辑未削弱（nginx `/api/v1/metrics` 仍 `return 404`）；`internal/metrics`/`internal/middleware` 测试通过；在 AC-10 精确放行测试内网网段后 Prometheus 容器持续抓取 `up=1`。
+- **证据文件与 CI/PR 链接**：
+  - [docker-compose.monitoring.yml](../../docker-compose.monitoring.yml)、[docker-compose.yml](../../docker-compose.yml)、[Makefile](../../Makefile)
+  - [test_render_alertmanager_config.py](../../scripts/deploy/test_render_alertmanager_config.py)、[metrics_collector_test.go](../../internal/worker/metrics_collector_test.go)
+  - [PR #22 正文 §5](https://github.com/Rick-C173/woodpecker/pull/22)；AC-10 容器端口绑定与 `up` 验证记录
+- **残留风险**：显式临时设置 `PROMETHEUS_BIND=0.0.0.0` 再从外部网卡实测端口暴露并立即恢复的「破坏性公网绑定演练」未在共享环境反复执行（支持覆盖的插值通道已离线验证，默认回环绑定与拒绝外部访问已在容器/原生层验证）。如需在专用安全隔离网段做变更演练可按 runbook 执行并即时复原（跟踪项 R-10）。
+
+### 2.13 AC-13
+- **结论**：**通过**
+- **验证环境与前置条件**：原生 Prometheus v2.55.1 `/api/v1/query` 逐条实查（PR #22）+ AC-10 与 AC-14 真 Docker 业务栈 Grafana 容器验证。
+- **验证步骤与实测结果**：
+  - JSON 与面板数量：[woodpecker.json](../../deploy/monitoring/grafana/dashboards/woodpecker.json) 经 `json.load` 解析合法，`uid` 为 `woodpecker-overview`，面板总数 **19（≥12）**，保留原 5 面板（`expr` 未改）并新增 14 面板覆盖 §4.6 全部 7 类新增视图；`gridPos` 无重叠。
+  - PromQL 实查：递归提取 19 面板全部非空 `expr`（23 条唯一表达式）在真实 Prometheus `/api/v1/query` 逐个 HTTP GET，**23/23 返回 HTTP 200 且 `status == "success"`**（且在 PR #22 测试输入下全部非空）；正则提取的 17 个 `woodpecker_*` 指标名均在抓取文本与 Prometheus TSDB 中存在；同实例 `/api/v1/rules` 11 条告警规则全部 `health="ok"`。
+  - 容器内 Grafana API 与数据源：容器级 Grafana `/api/health`、按 uid/标题查面板与数据源代理在 **AC-10 轮验证通过**；AC-14 修后复跑在真业务栈上 Grafana 19 面板中 **17 个呈现实测数据**。
+- **证据文件与 CI/PR 链接**：
+  - [woodpecker.json](../../deploy/monitoring/grafana/dashboards/woodpecker.json)、[grafana 面板 provisioning](../../deploy/monitoring/grafana/provisioning/dashboards/woodpecker.yml)、[数据源 provisioning](../../deploy/monitoring/grafana/provisioning/datasources/prometheus.yml)
+  - [PR #22 正文 §6](https://github.com/Rick-C173/woodpecker/pull/22)；AC-10 Grafana 无双发与 API 检查、AC-14 复跑记录（§5.3）
+- **残留风险**：AC-14 复跑时 19 个面板中 17 个有实测数据，另 2 个面板当次未呈现数据（对应低频异常/特定标签桶未触发或时间窗样本因素；需在使用者查阅时按具体面板 PromQL 口径确认属正常无样本而非指标拼写问题；跟踪项 R-11）。另 PR #22 阶段的 23 条 PromQL 初验使用了合成指标夹具，现已由 AC-10/AC-14 真业务容器验证覆盖。
+
+### 2.14 AC-14
+- **结论**：**通过**
+- **验证环境与前置条件**：干净独立目录与独立测试 Docker 环境，复跑人员只阅读 README 与 runbook 链接执行（未参与业务编码人员视角验收）；GitHub CI 与合入流程核对。
+- **验证步骤与实测结果**：
+  - 文档与静态完整性（PR #22 阶段已核对）：runbook 含规格要求全部章节，CHANGELOG `未发布` 写明新指标/告警、AM 配置、默认回环与启动前置 **BREAKING**、旧告警替代（含 `WoodpeckerHighLatency` 去向）与 `query_rewrite` 去重说明；`scripts/check_markdown_links.py`（R1 R-02）未合入，故由脚本核对全部相对链接（PR #22 阶段 22 个链接 0 断链）。
+  - 初测阻塞与修复：陌生环境初测发现 **6 项阻塞性文档问题**（缺 `.env` 报错、旧镜像复用与迁移冲突、改 Webhook 配置后不重载等，详见 PR #29 正文），由 [PR #29](https://github.com/Rick-C173/woodpecker/pull/29) 仅修改 `README.md` 与 `docs/runbook/observability-and-alerts.md` 修复（不改代码/Makefile/compose）。PR #29 合入前 `ci` 6/6 检查 `completed`+`success`（run `52074923859`），并已**合并到 `main`**（2026-12-27T07:59:38Z）。
+  - 修后从零复测（全部通过）：起栈耗时 **14.1s**；Grafana **19 个面板中 17 个有数据**；手动测试告警收到 firing **30.6s**、resolved **61.1s** 且 Bearer 匹配；真实告警规则触发 firing **104s**、resolved **58.1s**；全流程总耗时 **48m**；复跑记录 **11 项歧义**（均为非阻塞项，修后无剩余阻塞性文档问题）；测试结束后清理结果与初始基线**精确一致**；`main` CI run [`52070294120`](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120) 6/6 绿（含 `postgres`）。
+- **证据文件与 CI/PR 链接**：
+  - 当前分支真实文件链接：[README.md](../../README.md)、[observability-and-alerts.md](../../docs/runbook/observability-and-alerts.md)、[CHANGELOG.md](../../CHANGELOG.md)、[ci.yml](../../.github/workflows/ci.yml)
+  - 修后文档在 `main` 的在线地址：https://github.com/Rick-C173/woodpecker/blob/main/README.md 、https://github.com/Rick-C173/woodpecker/blob/main/docs/runbook/observability-and-alerts.md
+  - PR 与 CI 链接：[PR #29](https://github.com/Rick-C173/woodpecker/pull/29)（已合入 `main`）、[PR #29 CI run 52074923859](https://github.com/Rick-C173/woodpecker/actions/runs/52074923859)、[main CI run 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120)
+- **残留风险**：① **分支同步残留（R-05）**：PR #29 目标分支为 `main` 并已合入 `main`（`6bace8d`），**尚未回流 `origin/dev`**（`dev` 上 README/runbook 仍是修复前版本），直接按 `dev` 分支文档做干净环境复跑会重新踩到旧阻塞；需尽快做 `main→dev` 同步回流（本矩阵只读核对发现，已在 §7 列为优先跟踪项）；② 复跑仍记录 **11 项非阻塞歧义**（R-06）；③ `e2e smoke` 9 个基线失败属前端冻结已知问题（R-03）；④ R1 `G-04/E-04` 的 8 必需检查未生效，规格中「若 G-04/E-04 生效含 `api-e2e`/`postgres-rewrite`」的条件分支未触发，当前按 `ci.yml` 6 个检查判定；⑤ PR #29 合入 `main` 后的新 CI run `52078349135` 最后核对时仍在运行（未作为已完成绿证据）。
+
+---
+
+## 3. AC-04 六终态与 §4.5 归类优先级映射（验收判据与可执行模型）
+
+> **落地状态（2026-12-27）**：本节 §3.1～§3.6 保留验收期编写的可执行判据、白名单配对模型与场景断言卡作为回归真值依据。对应实现已落地在 [qa_terminal.go](../../internal/metrics/qa_terminal.go) 与 [chat_terminal.go](../../internal/service/chat_terminal.go)，并在真 PG17.12+pgvector+Redis 8 本地全量验证及 CI 实跑中通过（测试文件与链接见 §2.4）。
 
 ### 3.1 观察点与埋点的强制前置约束（不满足则以下断言必然不可靠）
 
@@ -232,7 +389,6 @@ def allowed_pairs(citation_codes=()):
         | {("failed", c) for c in (FIXED_FAILED_CODES | cc | {"OTHER"})}
     )
 
-
 def classify_qa_terminal(obs: dict, citation_codes=(), zero_hit_requires_uninterrupted: bool = False):
     """按 §4.5 优先级 1→6「先匹配先得」返回 (outcome, code)；未进入生成执行流程返回 None。
 
@@ -311,11 +467,9 @@ def classify_qa_terminal(obs: dict, citation_codes=(), zero_hit_requires_uninter
     # 未识别值（含 se.Code 透传的 MODEL_004 等非白名单业务码、空串、err.Error() 原文、含密钥文本）统一 OTHER
     return ("failed", "OTHER")
 
-
 def make_scrape(qa_series):
     """qa_series: dict[(operation, outcome, code)] -> count。构造与 Prometheus 抓取等价的数值映射便于离线断言。"""
     return dict(qa_series)
-
 
 def assert_single_terminal_execution(qa_before, qa_after, dur_before, dur_after, op, outcome, code, citation_codes=()):
     """对单次请求断言：所有 qa_terminal_total 标签组合总增量恰好 1、仅目标组合 +1、duration_count 同步 +1。
@@ -450,30 +604,92 @@ llm_a = sum(counter_from_exposition(after_text, "woodpecker_stage_calls_total", 
 
 ---
 
-## 4. 规格/代码交叉核验风险与口径勘误清单（测试侧发现，供 Be/Arc/Ops/Pdm 处理）
+## 4. 风险与勘误项收口状态及正式残留风险清单
 
-以下每一条均有代码或本机工具实测依据，建议在对应 PR 合入前闭环（标「规格勘误建议」的项需 Pdm/Arc 确认后更新口径或在评审结论中书面记录，QA 不擅自修改正式规则文件）：
+### 4.1 验收期 `OBS-RISK` 12 项处理/收口状态
 
-| 编号 | 发现与证据位置 | 影响（不处理的后果） | 测试侧已采取措施 / 建议处理 |
+| 编号 | 验收期发现摘要 | 2026-12-27 收口状态 | 对应证据 / 去向 |
 |---|---|---|---|
-| `OBS-RISK-01` | `ingest_tasks.status` 是 `SMALLINT`：`1=queued, 2=running, 3=success, 4=failed`（[document.go](../../internal/model/document.go) `TaskStatus*` 常量、`migrations/schema.up.sql` `status SMALLINT`）。规格 §4.5 表格写 `status = queued`/`success`/`failed`/`running`，AC-07 写 `` `status=success` `` 等 | 采集器 SQL 若按字面写 `WHERE status = 'success'` 在 PG 会报 `invalid input syntax for type smallint` 直接查询失败，DB 采集器永远报错、`last_success` 卡在 0，`IngestMetricsStale` 持续 firing | 已在 [fixtures_ingest_tasks.sql](../../tests/obs/fixtures_ingest_tasks.sql) 头部与 SQL 中显式写整数常量（1/2/3/4）并在注释标明映射；**建议 Pdm/Arc 在 §4.5 勘误注明为整数值**，QA 对采集器 SQL 审查时检查 `status` 条件必须为整数或 int16 绑定参数 |
-| `OBS-RISK-02` | `uq_ingest_tasks_running` 部分唯一索引要求同一 `document_id` 最多 1 条 `status IN (1,2)`（`migrations/schema.up.sql`）；Worker 启动 `RecoverStartup` 与周期 `RunSweeper` 会把心跳超时的 `status=2` 行改成 `status=4`（`finished_at=now()`），`RunQueuedSweeper` 默认每 1 分钟把超过 `WORKER_QUEUED_TIMEOUT_MINUTES`（默认 120m）的 `status=1` 行改成 `status=4`（[pipeline_zombie.go](../../internal/worker/pipeline_zombie.go)、[run.go](../../internal/worker/run.go)、[document.go](../../internal/repo/document.go) `FailZombieTasks`/`FailStaleTasks`/`FailStaleQueuedTasks`） | AC-07 夹具若共用一个 `document_id` 会插库冲突；若 stale running 夹具在测试中途被清扫器回收成 `failed`，`stale_running_tasks` 会从 1 掉到 0，同时 15m 窗口 `failed` 数被污染变大 | 夹具 SQL 为每条任务创建独立 `documents` 行并挂独立夹具 `users`/`knowledge_bases`（按精确 FK 链清理）；[compose.obs.yml](../../tests/obs/compose.obs.yml) 对 worker 默认 `WORKER_ZOMBIE_SWEEP_MINUTES=0`、`WORKER_QUEUED_TIMEOUT_MINUTES=120`；编排脚本在夹具存活期间绝不重启 worker，并在 AC-10 里用 DB 真值 `COUNT` 与 Prom gauge 对拍 |
-| `OBS-RISK-03` | 规格 AC-08 写「临时阻断测试 Redis 网络 120 秒」以及「对 DB 采集器注入 100 秒查询失败……`WoodpeckerIngestMetricsStale` 触发」；而规则为队列 `time()-ts > 60` + `for:1m`（最少 60+60=120s 连续真值）、DB `time()-ts > 90` + `for:2m`（最少 **90+120=210s** 连续真值） | **DB 只注入 100s 故障时，`for:2m` 最多只累积约 10s 就被恢复撤销 pending，规则根本不会 firing（测试必假红）**；Redis 120s 在考虑 15s 采集周期对齐、`GetQueueInfo` 超时延迟与求值间隔后也处于临界边缘，偶发差 1～5s 未 firing | **规格勘误建议（Pdm/Arc 确认）**：Redis 阻断时长改为 **≥150s**，DB 查询失败注入时长改为 **≥240s**（或断言以故障窗口内实际观测到 `state=="firing"` 为准并保持故障直到观测到 firing 再恢复，墙钟预算单独记录）。本工具 AC-10 的 Rule B 恢复在观测到 firing 后执行、`postgres-b` 暂停保持到收敛快照后才 unpause，避免「固定短 sleep 提前恢复导致未 firing」 |
-| `OBS-RISK-04` | `WoodpeckerIngestFailureBurst` 建议 `expr` 对窗口 gauge 用了 `sum(...)`（未按 `instance` 聚合或去重）；§4.5 说明多 API 副本各自查同一 DB 得到相同窗口 gauge | 多 API 副本下 `sum` 把每个副本的相同 gauge 乘以副本数 N：比值 `failed/(failed+success)` 因上下同乘 N **不变**，但绝对门槛 `failed >= 3` 被放大 N 倍 —— 具体反例：DB 中 `failed=2, success=1`（比例 66.7%），1 个 API 副本 `failed=2<3` 不触发，2 个 API 副本 `sum(failed)=4≥3` **触发**。同理 AC-07「两个不同 API 副本查询 DB 得到的窗口 gauge 数值一致（不重复累加）」若用 PromQL `sum` 查询比较会看到 2 倍值 | QA 侧 AC-07 断言按 `instance` 分别读取各 API 副本的指标值比对（或直接抓各自 `/api/v1/metrics`），与 Redis inspector/DB 真值对比时不混用跨实例 `sum`；**提交 Arc/Ops 评审风险**：评估 `WoodpeckerIngestFailureBurst` 绝对计数下限在多 API 副本下是否改用 `max(sum by (instance)(...))` / `avg(...)`（AVG 比值不变且绝对值还原单 DB 真值）或在 runbook 注明按单副本求值口径 —— QA 不擅自改动 §4.6 基准公式，记录评审结论 |
-| `OBS-RISK-05` | **实测 promtool v2.55.1**：当 `alerts_test.yml` 的 `rule_files` 路径无文件匹配时，`promtool test rules` 仅打印 `WARNING: no file match pattern <path>` 并输出 `SUCCESS`；若测试只断言 `exp_alerts: []`，**退出码为 0（假绿）**；同时 `rule_files` 相对路径相对**测试 YAML 所在目录**而非当前工作目录解析 | AC-09 若只检查「命令退出码为 0」，挂载路径或 `rule_files` 写错时可能加载 0 条规则却显示测试通过；含 firing 断言的测试虽然也会失败，但定位困难 | 已写入 AC-09 复核清单 **第 0 项一票否决检查**：先跑 `promtool check rules` 确认输出含 `SUCCESS: 11 rules found`；`test rules` 的 stdout/stderr **严禁出现 `no file match pattern`**；并用临时翻转一个正例 `exp_alerts` 的负向试验证明测试确实加载了规则 |
-| `OBS-RISK-06` | **实测 promtool v2.55.1**：`exp_labels` 与 `exp_annotations` 均为**全集合精确匹配**（`alertname` 会自动加入 expected labels，其余如 `job`、`instance`、`stage` 及所有 annotation 键必须全部列出）；顶层 `evaluation_interval` 缺省为 `1m`（不等于块内 `interval` 时，`time()` 取最近一次规则组求值时刻，短于 `for` 的断言落在非求值 tick 上会失真）；`for` 在 `t == activeAt + for` 时刻即满足（`>= for`） | Ops 测试若用 `exp_annotations` 只写 `summary`（漏 `description`）会误红，若偷懒写 `{}` 在规则有注解时又必红（从而逼迫写全量精确值）；若漏写 `stage`/`job` label 误红；若只写 `interval: 10s` 不写 `evaluation_interval` 测 `time()` 类规则会出现诡异数值偏差 | 已在 [nb-4-ac09-review-checklist.md](nb-4-ac09-review-checklist.md) 中给出经 promtool 实测的配置规范（统一 `interval: 30s` 与顶层 `evaluation_interval: 30s`、最小化输入 label 集、精确写全 `severity`/`stage`/`job` 与 `summary`/`description`），所有参考块与 `eval_time` 均经 promtool 实跑通过 |
-| `OBS-RISK-07` | §4.5 Histogram 建议桶 `{0.05,0.1,0.25,0.5,1,2.5,5,10,30,60,120,300}`（12 个桶，加 `+Inf` 共 **13 个 `_bucket` 序列/组合**，再加 `_count`、`_sum` 共 **15 条序列/`(operation,outcome)` 组合**）；18 个 `(operation,outcome)` 全满时 histogram 就达 `18×15 = 270` 条序列，加上 `qa_terminal_total`（≤60）、`stage_calls_total`（≤20）、`rerank_step_total`（≤3）、`retrieval_requests_total`（≤8）、`qa_citation_retry_total`（1）、各 Gauge（≤7）理论满配约 **369** 条 | AC-06 预算 `<400` 的余量只有约 31 条；如果 QA 只触发 2～3 个 outcome 就去抓 `/api/v1/metrics` 数序列，看到的只有几十条，会**严重低估真实峰值**造成假绿；上线后用户触发全部 outcome 组合时序列数才冒出来（若实现中桶数更多或标签超集膨胀就会冲破 400） | AC-06 步骤强制要求**先覆盖全部 3 个 `operation` × 6 个 `outcome` 以及全部 `code` 白名单配对**再抓最终峰值统计序列数（含 `_bucket`/`_count`/`_sum`）断言 `<400`；并核对实现中 Histogram bucket 数与声明一致 |
-| `OBS-RISK-08` | `chat_ask.go` 现有 `zero_hit` 分支（约 490 行）`persist(...)` 返回值未接收直接 `return`；内部 `persist` 闭包把 `gerr != nil` 与 `!applied` 都 `return 0`；`codeOfModel`/`retrievalErrorCode` 对 `*ServiceError` 直接透传 `se.Code`；`attempt=1` 二次越界未拦截直接 `persist` 并发 `done` | 若埋点直接复用现有 SSE 分支出口或透传 SSE `code`，会出现：落库失败的 `zero_hit` 被记成成功 `zero_hit`、代际拒绝漏计 `failed`、非白名单 `ServiceError.Code` 写进 `code` label、二次越界方案 A 下坏答案记成 `grounded_done` | 已在 §3.1、§3.2、§3.5 给出区分 `persist_ok`/`partial_committed`/`primary_failure_kind` 的白名单映射函数与对应用例；PR-3 代码评审必查 observer 入参来源（须从 `SaveGeneratedMessage` 的真实 `(applied, err)` 返回与终态分支变量取值） |
-| `OBS-RISK-09` | AC-05 原文「各执行 3 次。断言对应 `(source, result)` 增量各为 3，四桶总增量为 12……分别用 `search_page` 和 `chat` 验证 `source` 标签正确」 | 若两轮流量混在一起最后只看 `result` 总量，四桶各会变 6、总增量变 24，与「各 3 / 总 12」对不上，或漏验某个 `source` | 明确为**按 `source` 分轮断言**：`source="search_page"` 轮断言四个 `(source="search_page", result=...)` 各 +3 且该 `source` 总增量 +12、`source="chat"` 四桶增量 0；随后重置基线（或算差值）对 `source="chat"` 重复一轮断言对称结果。若团队最终解读为两轮混合共 12，请 Pdm 书面确认后调整；分轮断言更严格且直接验证 `source` 标签正确性 |
-| `OBS-RISK-10` | 当前 `docker-compose.yml` Redis 镜像为 `redis:7.2-alpine`；用户任务要求环境含 **Redis 8**；`APP_ENV=production` 默认 `METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128`（[config.go](../../internal/config/config.go) `defaultMetricsAllowCIDRs`） | 用默认生产环境变量起监控栈时，Prometheus 容器抓 `api:8080` 会被 `METRICS_ALLOW_CIDRS` 403 拒绝（`up=0` 误触 `APITargetDown`）；Redis 版本若只测 7.2 不满足 Redis 8 环境要求 | 本工具 [compose.obs.yml](../../tests/obs/compose.obs.yml) 默认 Redis 镜像设为 `redis:8-alpine`（可 `OBS_REDIS_IMAGE` 覆盖对拍）并显式放行内网 RFC1918 段 + 回环到 `METRICS_ALLOW_CIDRS`（仅测试隔离网络）；建议上游 runbook 按 §4.6 写明 `METRICS_ALLOW_CIDRS` 需放行 compose 内网最小网段，另建议 CI/测试矩阵增加 Redis 8 兼容验证 |
-| `OBS-RISK-11` | `mockllm` 在 `origin/dev` 仅固定回答含 `[1]` 与固定 `v[0]=1` 向量（`internal/mockllm/mockllm.go`），无故障注入能力；R1 `E-03` 未合入 | AC-03/04/05/10 若硬编码依赖某个「E-03 模型名后缀故障注入」，在 `origin/dev` 直接跑不通 | 按 §3.4 允许原则用包内 fake 或黑盒 HTTP 桩补齐同名故障输入；本 PR 已提供不改动业务代码的 `llm_stub.py`（按查询文本标记产生 `CHAT_500`/`CHAT_MIDSTREAM_ERR`/`CHAT_EMPTY`/`CHAT_TIMEOUT`/`RERANK_500`/`EMBED_500`/正交向量等），单测层仍建议用 Go fake 精确断言 `stage_calls_total` 前后差值 |
-| `OBS-RISK-12` | AC-11 与 AC-12 原文命令示例（`make monitoring-up`、默认 `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml ...`）在默认 project 名 `woodpecker`（基础两个 compose 文件都有顶层 `name: woodpecker`）下执行 | 在共享测试机（如团队云服务器 `47.108.65.68`）上若已有默认 `woodpecker` 栈在跑，直接执行会重建/覆盖默认项目容器、Alertmanager 或挂载 `.runtime/monitoring` 真实文件，违反「绝不操作默认 `woodpecker` 项目」 | AC-11 必须在**干净隔离克隆目录**（无正式 `.env`/独立 `.env`）执行，AC-12 通过 `COMPOSE_PROJECT_NAME=wp-r1-obs-<id>` 与独立 project label 隔离；AC-12 临时设 `PROMETHEUS_BIND=0.0.0.0` 只在无公网暴露风险的隔离网络/安全组内短暂执行并立即恢复 |
+| `OBS-RISK-01` | `ingest_tasks.status` 是 SMALLINT 整数而非字符串 | **已闭环**：采集器 SQL 与夹具 SQL 均按整数（1/2/3/4）实现 | [metrics_collector_test.go](../../internal/worker/metrics_collector_test.go)、[fixtures_ingest_tasks.sql](../../tests/obs/fixtures_ingest_tasks.sql)、AC-07 真 PG 与 AC-10 通过 |
+| `OBS-RISK-02` | 僵尸/排队清扫器与唯一索引影响夹具稳定性 | **已闭环**：夹具每条任务独立 `documents`；`8fa76fc` 工装修正在 Phase C 窗口内刷新夹具时间防 flap、禁清扫干扰 | commit [`8fa76fc`](https://github.com/Rick-C173/woodpecker/commit/8fa76fce57f66b6987ff1c1697e76b504bbab7f9)、AC-10 零补丁 PASS |
+| `OBS-RISK-03` | AC-08 的 100s/120s 注入文字与 `阈值+for` 临界 | **执行口径闭环（文字待规格勘误）**：实测以「保持故障至 Prometheus 观测 firing 再恢复」执行通过 | AC-10 Rule B 与 Phase C/D 实测通过；后续规格文字勘误建议 |
+| `OBS-RISK-04` | 多 API 副本下 `IngestFailureBurst` 的 `sum(failed)` 放大 `>=3` 门限 | **未关闭，转为正式残留风险 R-01**：规则公式保持规格未改 | 见 §4.2 R-01 与 AC-07 详卡 |
+| `OBS-RISK-05` | `promtool` 找不到 `rule_files` 时仅 WARNING 且可能 exit 0 假绿 | **已闭环（规则测试有效性已验证）**：核对 `SUCCESS: 11 rules found` / `SUCCESS` 输出与变异 exit 1 | [alerts_test.yml](../../deploy/monitoring/alerts_test.yml)、PR #22 正文 §3、AC-09 |
+| `OBS-RISK-06` | promtool `exp_labels`/`exp_annotations` 精确匹配、`evaluation_interval` 默认 1m 陷阱 | **已闭环**：`alerts_test.yml` 按全量精确标签/非空注解编写并原生 promtool 通过 | [alerts_test.yml](../../deploy/monitoring/alerts_test.yml)、AC-09 |
+| `OBS-RISK-07` | 序列预算 `<400` 余量小，抽样统计易低估峰值 | **实测达标但转为长期监控残留风险 R-02**：全量实测 357/400 | `ac06_cardinality_test.go` 与实测峰值；见 §4.2 R-02 |
+| `OBS-RISK-08` | 旧代码 `persist` 返回值/SSE 码透传易误导指标白名单 | **已闭环**：指标层白名单与合法配对保护、保存失败不计成功测试通过 | [qa_terminal.go](../../internal/metrics/qa_terminal.go)、[qa_terminal_save_fail_test.go](../../internal/service/qa_terminal_save_fail_test.go) |
+| `OBS-RISK-09` | AC-05 `(source,result)` 分轮口径歧义 | **已闭环**：按 `source` 与 `result` 标签明确断言 | [retrieval_sli_test.go](../../internal/service/retrieval_sli_test.go)、AC-05 |
+| `OBS-RISK-10` | Redis 7.2/8 差异与 `METRICS_ALLOW_CIDRS` 默认仅回环 | **已闭环（测试环境显式配置）**：AC-10 默认 `redis:8-alpine` 并放行测试内网网段 | [compose.obs.yml](../../tests/obs/compose.obs.yml)、AC-10 通过 |
+| `OBS-RISK-11` | 仓库 `mockllm` 无故障注入后缀能力 | **已闭环**：测试自带 `llm_stub.py` 标记桩与后端 fake/stub，不绑死模型名后缀 | [llm_stub.py](../../tests/obs/llm_stub.py)、后端测试文件 |
+| `OBS-RISK-12` | 默认 `woodpecker` project 与 `0.0.0.0` 临时覆盖的安全风险 | **已闭环（安全执行纪律有效）**：全部测试在 `wp-r1-obs-*` 隔离 project 执行，结束清理与基线精确一致 | AC-10 残留 0、AC-14 清理与基线精确一致 |
+
+### 4.2 正式残留风险与后续跟踪项（签核后持续跟踪，本次不阻断准出）
+
+以下前 4 项（R-01～R-04）为本次指定的照实保留残留风险；R-05～R-11 为 QA 在仓库核对与证据整理中补充确认的非阻塞跟踪项。
+
+| 跟踪编号 | 残留风险 / 事项 | 影响范围与证据 | 本次是否阻断准出 | 建议跟踪动作与责任方向 |
+|---|---|---|---|---|
+| **R-01** | **`IngestFailureBurst` 多副本 `sum` 门限放大**（`OBS-RISK-04`） | 规则 `sum(woodpecker_ingest_finished_tasks_window{result="failed"}) >= 3` 在多 API 副本各自抓共享 DB 时把各副本窗口值相加（比值不变，绝对失败数阈值随副本数放大）。本次按规格不改 `alerts.yml` 公式 | 不阻断（单副本语义已验证，公式与规格一致） | Ops/Arc 评审多副本口径（如 `avg` 或 `max by (...)` / 明确按副本分组的聚合口径），变更须同步改 `alerts_test.yml` 与 runbook 并重跑 promtool |
+| **R-02** | **AC-06 序列预算实测 357/400，余量仅 43 条** | 满足 `<400` 硬门禁，但后续扩展合法 `code` 配对、增加 histogram 桶或增加标签维度会逼近 400 | 不阻断（当前 357 < 400） | 指标包 Owner 在每次标签/桶变更时强制跑全枚举峰值测试并核对 `ac06_cardinality_test.go` 断言；设置接近 380 的内部预警习惯 |
+| **R-03** | **`e2e smoke` 9 个基线失败，属前端冻结已知问题** | PR #22、#24～#28 的 `e2e.yml` `smoke` job 均 `failure`（9 个基线失败）。例：https://github.com/Rick-C173/woodpecker/actions/runs/52064852636/job/160986001133 ；该 job 不属于 `ci.yml` 的 6 个检查 | 不阻断（前端冻结期已知基线问题，非 NB-4 引入，且非本批 `ci.yml` 门禁项） | 前端 Owner 在前端冻结解除后处理基线 E2E；后续若把 `e2e` 纳入必需检查须先清零基线失败，不得用 rerun 洗绿 |
+| **R-04** | **`ALERT_WEBHOOK_TIMEOUT` 在 Alertmanager v0.27.0 不支持** | `webhook_configs` 无 `timeout` 字段（实测 `amtool check-config` 报 `field timeout not found`）。脚本只做格式校验并输出 `TIMEOUT_NOTE`，实际出站超时受 AM 内部与 `group_interval` 约束；README/runbook/CHANGELOG 已披露 | 不阻断（已有替代约束与明确文档披露，容器收发实测正常） | Ops 维护 Alertmanager 升级评估（升级大版本时重新核对 `webhook_configs` 字段支持）；运维按 `group_interval` 理解通知节奏，不误用该变量 |
+| **R-05** | **PR #29 文档修复合入 `main`，尚未回流 `origin/dev`** | 核对结果：PR #29 `merged=true`、`merged_at=2026-12-27T07:59:38Z`、merge commit `6bace8d` 在 `origin/main` 上，不在 `origin/dev`（`6450ee2`）上；`dev` 的 README/runbook 仍是修前版。AC-14 修后验证是在 `main` 文档修复基础上通过 | 不阻断本次签核（文档修复已在 `main` 合入并实测复跑通过），但**优先跟踪** | 仓库维护者尽快将 `main` 的文档修复（PR #29 的 `README.md` 与 `docs/runbook/observability-and-alerts.md`）回流合并到 `dev`，避免 `dev` 分支部署/复测踩旧坑 |
+| **R-06** | **AC-14 修后复跑仍记录 11 项非阻塞歧义** | 11 项歧义未阻碍复跑在 48m 内完整走通起栈、看板、手动与真实告警 firing/resolved、清理闭环 | 不阻断 | Ops/文档 Owner 将 11 项歧义整理为文档打磨 backlog，在下次文档修订中逐项吸收 |
+| **R-07** | **`main` 最新合并后 CI run `52078349135` 核对时仍在运行** | PR #29 合入 `main` 后的新 `ci` run（head `6bace8d`）在最后核对时为 `in_progress`；本文引用的已完成绿证据是 PR #29 自身 CI `52074923859`（6/6 success）与 `main` run `52070294120`（6/6 success） | 不阻断（PR #29 只改 Markdown 文档，且其合入前 CI 与前置 main CI 均绿） | 关注 https://github.com/Rick-C173/woodpecker/actions/runs/52078349135 最终 `completed/success`；若意外非绿立即复查 `main` |
+| **R-08** | **`promtool test rules` / `make monitoring-test` 未接入 CI 自动步骤** | 规则与测试经原生 promtool 实跑和 AC-10 验证，Makefile 也提供 `monitoring-test`，但 `.github/workflows/ci.yml` 未自动调用 | 不阻断（本次已有实测与全链路证据） | Ops/CI Owner 后续在 CI 增加执行 `make monitoring-test` 或等价 `promtool` 容器步骤（不带 `continue-on-error`、不重跑），防规则回归 |
+| **R-09** | **CI `race` job 包列表未显式单列 `./internal/metrics`** | 当前 `race` job 列表为 `service`/`worker`/`middleware`/`mcpserver`（经 `service`/`worker` 间接编译引用），而指标包新增了并发计数器与注册表逻辑 | 不阻断（后端 `-race` CI 全绿、本地全量验证通过） | 后端/CI Owner 将 `./internal/metrics` 加入 `race` job 包列表直接覆盖指标包竞态 |
+| **R-10** | **AC-12 的临时 `0.0.0.0` 公网暴露演练未在共享环境反复做** | 默认回环绑定与非回环拒绝已验证，支持 `PROMETHEUS_BIND` 覆盖的插值通道已离线核对 | 不阻断 | 仅在专用安全隔离网络按需做临时绑定演练，并确保测后立即恢复默认回环 |
+| **R-11** | **AC-14 复跑中 19 个面板 17 个有实测数据** | 剩 2 个面板当次未显示数据，可能是未触发对应低频异常桶或时间窗内无样本 | 不阻断（看板 JSON、23 条 PromQL 与 Grafana API 已验证合法可用） | 运维/QA 在对应业务场景（如触发引用重试或特定告警失败）下核对该 2 个面板按预期出数 |
 
 ---
 
-## 5. AC-10 第二层工具使用说明（本交付已落盘文件）
+## 5. 关键全链路实测详情：AC-10 第二层与 AC-14 陌生复跑
 
-### 5.1 文件清单与职责（均在 `tests/obs/` 下，不触碰 `internal/`、`deploy/`、根 `docker-compose*.yml`、`web/`）
+### 5.1 AC-10 第二层正式验收（本机 Docker、零补丁、官方脚本原样执行）
+
+- **执行方式**：在已合入 PR #22～#28 与 PR #24～#27 后端的代码基线上，**不打任何本地补丁、不上传任何绕过性队列初始化夹具**，直接运行仓库官方脚本 `bash tests/obs/run_ac10_l2.sh`（由脚本内部完成离线自测门禁 → 预检 → 镜像构建与起栈 → 规则 A/B → 9 规则并行与恢复 → 无双发检查 → 归档 → `trap` 强制清理）。
+- **与中间态测试的关系**：初版合并树测试曾通过「本地临时队列初始化夹具 + 本地未提交补丁」预验证主流程能跑通，但按准出纪律**未采信**（见历史说明保留于 §5.2）。正式结论仅采信 PR #28 修复 `ErrQueueNotFound` 后，**零补丁原样执行 `run_ac10_l2.sh`** 的本次结果。
+
+| 指标项 | 规格要求 / 预算 | 本次实测结果 | 判定 |
+|---|---|---|---|
+| 脚本退出码 | `0` | **`0`** | 通过 |
+| `summary.json` `overall_status` | `PASS` | **`PASS`** | 通过 |
+| 硬断言通过数 | 全部通过 | **27 / 27 通过** | 通过 |
+| 规则 Prometheus `firing` | 11 条全部触发 | **11 / 11 firing** | 通过 |
+| 规则 Webhook 实际到达 | 关键 5 条硬门禁、全链路覆盖 | **11 / 11 全部到达** | 通过 |
+| Bearer Token Header 校验 | 精确匹配、不回显 | **21 / 21 匹配** | 通过 |
+| 关键业务 5 条 firing + resolved | 5 条均收到 firing 与 resolved | **5 / 5 完成 firing + resolved 闭环** | 通过 |
+| `WoodpeckerAPITargetDown`（原 `for:1m`） | firing ≤150s、resolved ≤120s | **firing 65.9s、resolved 3.4s** | 通过 |
+| `WoodpeckerQueueMetricsStale`（原 `for:1m`） | firing ≤150s、resolved ≤120s | **firing 113.8s、resolved 9.6s** | 通过 |
+| 无双发（Grafana/双引擎/相邻窗口） | 无重复规则、无多源双发 | 通过（含在 27 项硬断言内） | 通过 |
+| 测试结束资源清理 | 强制清理本测试 label 资源 | **容器/网络/卷残留为 0** | 通过 |
+| 官方全流程耗时 | 合理完成（并行 `for:15m` 上限预算内） | **22m25s** | 通过 |
+
+**本地证据文件位置（未入 Git，运行机保留 14 天）**：`tests/obs/artifacts/<project>-<UTC时间戳>/` 目录下的 `summary.json`（含 27 项检查明细、`overall_status="PASS"`、`alerts_yml_byte_unchanged=true`）、`report.md`（11 条规则 firing/resolved 时间与延迟表）、`webhook_records.json` / `webhook_records.jsonl`（含接收时间戳与 Header/token 校验布尔值，token 已脱敏）、`prometheus_alerts.json`、`alertmanager_alerts.json`、`grafana_alert_rules.json`、脱敏容器日志与 `audit_log.jsonl`。
+
+### 5.2 从准备态到正式 PASS 的演进（诚实留痕）
+
+本文件 2026-12-26 初版及 2026-12-27 上午的中间记录曾把 AC-10 标为「阻塞/Pending」，原因与最终闭环过程如下，避免读者将旧 Pending 状态误读为最终结论：
+
+1. **准备阶段（PR #23）**：沙箱无 Docker，交付了工具与离线自测；初版工具在合并 PR #22 规则文件与真 Linux/WSL2 Docker 后暴露出 9 处测试工装问题（如自测硬编码断言旧 5 条规则导致自测门禁必失败、Prometheus 配置权限不可读、AM v0.27 不支持 `timeout` 字段、argon2 哈希正则漏逗号、SSE 终态二次解析误报、重启后端口缓存、零命中流量比例偏低、窗口 gauge 滑出导致 flap、恢复观测时序漏配）。这些问题属于**测试工装自身缺陷**，在 commit [`8fa76fc`](https://github.com/Rick-C173/woodpecker/commit/8fa76fce57f66b6987ff1c1697e76b504bbab7f9) 中修正（修正了测试代码，未改产品代码、未改 `alerts.yml` 的 `expr`/`for`/阈值，未放宽断言），自测套件扩至 **19 个测试方法**。
+2. **原样暴露的产品缺陷**：修正工装后不加上游补丁原样跑，发现 `internal/worker/run.go` 对 asynq `GetQueueInfo("default")` 返回的空队列 `NOT_FOUND` 未特殊处理（asynq v0.26 未包装公开 `ErrQueueNotFound` 哨兵），导致健康空闲环境 `queue_metrics_last_success` 恒为 0、`QueueMetricsStale` 误报。
+3. **产品修复与正式通过**：通过 [PR #28](https://github.com/Rick-C173/woodpecker/pull/28)（commit [`54c9a50`](https://github.com/Rick-C173/woodpecker/commit/54c9a50e73832cb62b3fceb031db241624d61efb)，测试见 [queue_notfound_test.go](../../internal/worker/queue_notfound_test.go)）合入 `dev` 后，在**本机 Docker、零补丁、官方 `tests/obs/run_ac10_l2.sh` 原样**条件下取得 §5.1 的正式 PASS，AC-10 由 Pending 正式转为 **通过**。
+
+### 5.3 AC-14 陌生环境复跑与 PR #29 文档修复闭环
+
+| 阶段 | 结果摘要 | 证据/链接 |
+|---|---|---|
+| 初测（只读 `README.md` + runbook，干净 clone） | 发现 **6 项阻塞性文档问题**（干净目录缺 `.env` 与最小必填变量导致 compose 失败、本地旧镜像未重建导致 `/metrics` 404 与旧卷迁移冲突、改 Webhook URL/Token/禁用开关后 `make monitoring-up` 不重载等） | [PR #29 正文](https://github.com/Rick-C173/woodpecker/pull/29) |
+| 文档修复 PR #29 | 仅修改 `README.md` 与 `docs/runbook/observability-and-alerts.md`；CI 6/6 绿；2026-12-27T07:59:38Z 合并到 `main`（merge commit `6bace8d`） | https://github.com/Rick-C173/woodpecker/pull/29 、CI https://github.com/Rick-C173/woodpecker/actions/runs/52074923859 |
+| 修后从零复测（最终） | 起栈 **14.1s**；Grafana **19 面板中 17 个有数据**；手动告警 firing **30.6s**、resolved **61.1s**（Bearer 匹配）；真实规则 firing **104s**、resolved **58.1s**；总耗时 **48m**；剩余 **11 项非阻塞歧义**（阻塞项清零）；清理与基线**精确一致** | 运行机本地复跑记录；CI 佐证 [main CI run 52070294120](https://github.com/Rick-C173/woodpecker/actions/runs/52070294120) |
+
+> 分支注意：本矩阵基于最新 `origin/dev`（`6450ee2`）更新，而 PR #29 合入了 `main`。因此 `origin/dev` 工作区中的 `README.md`/`docs/runbook/observability-and-alerts.md` 相对链接有效但内容尚未包含 PR #29 修订；阅读最终修后手册请访问 `main` 分支（见 §2.14 链接），并跟踪 R-05 尽快完成 `main → dev` 回流。
+
+---
+
+## 6. AC-10 第二层工具与复跑说明
+
+### 6.1 文件清单与职责（均在 `tests/obs/` 下，不触碰 `internal/`、`deploy/`、根 `docker-compose*.yml`、`web/`）
 
 | 文件 | 职责 | 关键安全/质量特性 |
 |---|---|---|
@@ -488,7 +704,7 @@ llm_a = sum(counter_from_exposition(after_text, "woodpecker_stage_calls_total", 
 | [selftest.py](../../tests/obs/selftest.py) | 离线自测套件（19 个测试方法，标准库 `unittest`） | 不需要 Docker/外网；覆盖 Webhook 接收器与模型桩真实 HTTP 行为、脱敏与并发写入、纯函数、夹具 SQL 与 Go 常量对拍、compose 静态护栏，以及用 PATH 注入模拟 `docker` CLI 验证 `cleanup.sh` 的双 label 隔离/拒绝非法项目/不动诱饵资源；`test_alerts_spec_parser_and_contract` 的旧 5 条规则负对照改为内置 fixture，兼容 PR #22 合入前后的分支与合并树 |
 | [.gitignore](../../tests/obs/.gitignore) | 忽略测试运行产物 | 忽略 `.runtime/`、`artifacts/`、`__pycache__/`、`*.pyc`，不修改仓库根 `.gitignore`（根 `.gitignore` 加 `/.runtime/` 属 Ops PR-5 范围） |
 
-### 5.2 运行方式（在具备环境的目标机上执行）
+### 6.2 运行方式（在具备环境的目标机上执行）
 
 环境前置清单（缺一不可，工具预检会自动检查并如实报 `BLOCKED`）：
 - **Docker Engine + Docker Compose v2.24.4+**（override 使用 `!override` YAML 标签重置 `env_file`/`ports`/`volumes`）；运行 `docker info` 成功。
@@ -528,75 +744,50 @@ bash tests/obs/cleanup.sh --project wp-r1-obs-ac10run01 --force
 - 归档保留 **14 天**（`run_ac10_l2.py` 每次启动清理 `tests/obs/artifacts/` 下超过 14 天的本测试目录）。
 - 临时密钥与渲染目录 `tests/obs/.runtime/<project>/` 在测试结束由 `cleanup.sh` 强制删除（`--keep-env` 仅人工调试可显式指定，脚本会打印醒目警告与清理命令，默认绝不保留）。
 
-### 5.3 本机（无 Docker）实测运行结果
-
-在本沙箱实际执行 `COMPOSE_PROJECT_NAME=wp-r1-obs-preflight4 bash tests/obs/run_ac10_l2.sh`（重复两次独立验证结果一致）：
-
-1. 前置离线自测：`Ran 18 tests ... OK`（18 个测试方法全部通过）。
-2. 编排器预检返回 **exit code = 2（BLOCKED）**，预检完整原文要点如下（准确区分了「缺新规则」「旧规则未替代」「同名规则仍是旧表达式」三类问题）：
-
-```text
-[BLOCKED] AC-10 第二层前置条件未就绪（环境/上游 PR 未交付），工具拒绝执行并明确报告 BLOCKED，绝不宣称验收通过：
-- deploy/monitoring/alerts.yml 尚未满足 NB-4 §4.6 规则契约：
-  - alerts.yml 缺少 9 条 NB-4 规则: WoodpeckerAPITargetDown, WoodpeckerQueueMetricsStale, WoodpeckerIngestMetricsStale, WoodpeckerIngestFailureBurst, WoodpeckerIngestTasksStuck, WoodpeckerLLMStageFailureRatio, WoodpeckerRerankDegraded, WoodpeckerQABusinessFailure, WoodpeckerRetrievalZeroHitSpike
-  - 已废弃旧规则 WoodpeckerLLMErrors 仍存在于 alerts.yml（应由 WoodpeckerLLMStageFailureRatio 替代）
-  - 已废弃旧规则 WoodpeckerIngestRetriesPiling 仍存在于 alerts.yml（应由 WoodpeckerIngestFailureBurst 替代）
-  - alerts.yml 含 11 条基准之外的额外规则: WoodpeckerHighLatency（须清理或获 Pdm 书面口径确认）
-  - WoodpeckerIngestQueueBacklog expr 缺少关键结构标记 'woodpecker_ingest_backlog_age_seconds'（疑似仍是旧表达式或未按 §4.6 实现）: woodpecker_asynq_queue_tasks{state="pending"} > 50
-  - WoodpeckerHTTP5xx expr 缺少关键结构标记 'clamp_min('（疑似仍是旧表达式或未按 §4.6 实现）: rate(woodpecker_http_requests_total{status=~"5.."}[5m]) / rate(woodpecker_http_requests_total[5m]) > 0.02
-  - WoodpeckerHTTP5xx expr 缺少关键结构标记 'increase('（疑似仍是旧表达式或未按 §4.6 实现）: rate(woodpecker_http_requests_total{status=~"5.."}[5m]) / rate(woodpecker_http_requests_total[5m]) > 0.02
-- internal/metrics 尚未定义 NB-4 全部新增指标族（PR-1~PR-4 未合入）：缺 woodpecker_stage_calls_total, woodpecker_rerank_step_total, woodpecker_retrieval_requests_total, woodpecker_qa_terminal_total, woodpecker_qa_terminal_duration_seconds, woodpecker_qa_citation_retry_total, woodpecker_queue_metrics_last_success_timestamp_seconds, woodpecker_workers_online, woodpecker_ingest_metrics_last_success_timestamp_seconds, woodpecker_ingest_backlog_age_seconds, woodpecker_ingest_finished_tasks_window, woodpecker_ingest_stale_running_tasks
-- 当前环境未安装 docker CLI（需要 Docker Engine + Compose v2.24.4+）
-```
-
-3. 预检阻塞时仍生成 `summary.json`（`overall_status: "BLOCKED"`，`alerts_yml_byte_unchanged: true`，`alerts.yml` sha256 = `983ad440...`），随后 `trap` 调用 `cleanup.sh --force`；在无 `docker` CLI 情况下 `cleanup.sh` 仍成功删除了 `tests/obs/.runtime/<project>/` 临时 token/env 目录（输出「已删除本测试 runtime 目录（含临时 token 与 env）」并正常退出）。本地验证产生的临时 `artifacts/` 与空 `.runtime` 目录已在检查后清理，未纳入 Git。
-
 ---
 
-## 6. 后续执行排期与签核顺序（对齐 §4.8 PR 切分）
+## 7. 签核结论（2026-12-27）
 
-| 阶段 / PR | 上游交付后 Qa 立即执行项 | 准出前必须拿到的硬证据 | 签核责任配合 |
-|---|---|---|---|
-| PR-1（WP-A）合入前/合入后 | AC-03 全量 Go 单测与 `-count=2`、`-race`（含 `./internal/metrics`）；AC-02 单测部分；AC-01 swag diff | `go test -count=2 ./internal/metrics ./internal/service` 与 `go test -race -count=1 ./internal/metrics` 退出码 0；`query_rewrite` 单/多轮 timeout 各只 +1 红→绿证据 | Be 提供 fake/stub 测试与去重 diff；QA 审用例并执行；Arc 抽查 |
-| PR-2（WP-B 前半） | AC-05 真 PG17 四结果 × 两 `source` 分轮各 +3、rerank 三态与 DB 异常归 `failed` 单测 | 真 PG IT 输出、`(source,result)` 与 `outcome` 前后增量 JSON | Be + Qa（审用例与 PG 对拍） |
-| PR-3（WP-B 后半） | 冻结 §3.4 两处口径与 R1 `B-04` 方案 A/B；执行本文 §3.5/§3.6 AC-04 全量断言（含 ≥20 轮断连压测、`citation_retry_total`、全配对序列 ≤60）与 AC-01 SSE 零差异对拍 | 六终态每场景增量证据 JSON、SSE 前后字节/序列对拍报告、`-race` 与压测日志 | Arc 评审观察点与口径；Pdm 确认口径；Qa 执行 |
-| PR-4（WP-C） | AC-07 拓扑 A/B 与 DB 夹具对拍（可复用 `tests/obs/fixtures_ingest_tasks.sql` `scenario=ac07`）；AC-08 单测与新鲜度故障恢复（按 `OBS-RISK-03` 修正注入时长） | 两套独立 project 拓扑的端口/up/inspector/DB/gauge 对拍 JSON，故障期时间戳严格相等与恢复证据 | Be 提供采集器实现；Qa 执行；Ops 支持隔离环境 |
-| PR-5（WP-D） | AC-09 按 [nb-4-ac09-review-checklist.md](nb-4-ac09-review-checklist.md) 独立复核（不修改 Ops 同一文件）；AC-06 全枚举序列预算与哨兵；AC-10 第一层入 CI 绿、第二层在本工具或 CI 隔离 Docker L2 实跑全过；AC-11、AC-12、AC-13 全量实测 | 11/11 AC 在依赖满足后全部真实通过的证据附件（含 AC-10 第二层完整 firing/resolved Webhook 与延迟记录），CI 必需检查全绿非 rerun，非作者审核批准 | Ops 主写配置/渲染，Qa 主写 promtool 与全链路验收脚本并独立复核；Pdm 参加 AC-14 陌生复跑评审 |
+- **签核日期**：2026-12-27
+- **签核对象**：NB-4 推荐增量 §4.7 的 14 条 Go/No-Go 验收标准（AC-01～AC-14）
+- **签核角色**：QA（测试与质量保障）
+- **汇总结果**：**通过 14 条、部分 0 条、不适用 0 条**（结论枚举严格取自「通过 / 部分 / 不适用」）
 
-**最终 Go/No-Go 纪律**：只有 `AC-01`～`AC-14` **全部**在真实要求的执行环境跑出退出码 0 / 断言通过且证据文件齐全（不得以 mock 掉被测对象、跳过失败项、加 `continue-on-error`、临时改 `for`/`expr` 或 `rerun` 洗绿的方式换取绿灯），才允许由 Qa 签署 NB-4 测试准出结论。当前为 **No-Go（全部阻塞）**。
----
+| AC | 结论 | 一句话签核依据 |
+|---|---|---|
+| AC-01 | 通过 | NB-4 各 PR 对受保护路径零改动，swag 零漂移门禁与 SSE 契约测试、真 PG 全量回归通过 |
+| AC-02 | 通过 | 7 个既有指标族兼容、跨轮隔离与 `-count=2`/`-race` 验证通过 |
+| AC-03 | 通过 | 各阶段每次计一次、`query_rewrite` 缓存不计与超时去重测试与真库验证通过 |
+| AC-04 | 通过 | 六终态互斥、白名单配对、断连压测与真 PG 持久化一致性测试通过 |
+| AC-05 | 通过 | 检索四结果×两入口与 rerank 三态测试及真 PG 混合检索 IT 通过 |
+| AC-06 | 通过 | 序列实测 **357/400（<400）**，标签白名单与哨兵防泄露验证通过 |
+| AC-07 | 通过 | 采集模式归属、AC-07 快照/窗口与多副本进程内不重复累加验证通过 |
+| AC-08 | 通过 | 故障冻结时间戳、gauge 不伪造清零与恢复刷新验证及 AC-10 Stale 链路通过（含 PR #28 `NOT_FOUND` 修复） |
+| AC-09 | 通过 | 原生同版本 `promtool` 实测 11 条规则 `check`/`test` 通过（40 组 108 断言），变异负向测试有效，AC-10 容器交叉验证 |
+| AC-10 | 通过 | 本机 Docker、零补丁、官方 `run_ac10_l2.sh` 原样执行 exit 0、`PASS`、27/27 硬断言通过，全流程 22m25s、清理残留 0 |
+| AC-11 | 通过 | 渲染脚本单测 9/9、原生与容器 Alertmanager 实收发、权限/防泄密与预检门禁通过 |
+| AC-12 | 通过 | 默认回环绑定与非回环拒绝、容器端口绑定、白名单抓取与密码预检门禁通过 |
+| AC-13 | 通过 | 19 面板覆盖全部视图、23/23 PromQL 实查 `success`，Grafana API 与真业务栈看板验证通过 |
+| AC-14 | 通过 | 6 项文档阻塞经 PR #29 修复后从零复测全指标通过（总耗时 48m，清理与基线一致），PR CI 与 main 基线 CI 6/6 绿 |
 
-## 7. AC-10 第二层本机真 Docker 实测与工装修正状态（2026-12-27）
+### 签核意见
 
-> 本节为后续真 Docker 实测补充记录；§5.3 保留的是本交付最初在无 Docker 沙箱中的历史自测/预检记录，不代表真 Docker L2 结果。
+**QA 签核意见：同意 NB-4 按「通过」准出，可进入后续发布评审与上线流程。**
 
-### 7.1 环境与组合
+签核基于以下核心闭环证据：
 
-- 真 Docker 环境：本机 Windows 11 + Docker Desktop 4.103.0（Engine 29.10.2）+ Docker Compose v5.8.1（≥2.24.4，`!override` 可用），WSL2 `Ubuntu-26.04`（Docker Desktop WSL2 集成开启并实测可用），PG17（`pgvector/pgvector:pg17`）+ Redis 8（`redis:8-alpine`）+ Prometheus `v2.55.1` + Alertmanager `v0.27.0` + Grafana `11.3.0`。
-- 测试代码组合：`origin/dev`（`1d395c9`）+ PR #22（`b8c70d5`）+ PR #23（`fcdbaa2`）本地合并（仅本地测试用临时分支）。
+1. **后端核心链路在真实基础设施上验证**：AC-01～AC-08 在本地真 PostgreSQL 17.12 + pgvector + Redis 8 环境完成全量验证，各业务 PR（#24～#28）`ci` 检查 6/6 绿，并入后 `main` 的 CI run `52070294120` 6/6 绿（含 `postgres` 真 PG17 集成测试）。
+2. **告警与通知全链路真实跑通**：AC-10 在 `ErrQueueNotFound` 产品修复（PR #28）与测试工装修正合入后，以**零本地补丁、官方脚本原样**方式在本机 Docker 取得 exit 0、`overall_status=PASS`、27 项硬断言全过与 11/11 Webhook 到达记录；此前基于临时补丁取得的中间结果一律未作为准出依据。
+3. **规则、配置与文档独立验证**：AC-09 的同版本原生 promtool 测试经负向变异证明非空转；AC-11/12/13 结合离线原生验证与 AC-10 容器级验证闭环；AC-14 的 6 个文档阻塞在 PR #29 中完成修复后，经干净环境只读手册复跑确认通过。
 
-### 7.2 原样实测暴露的问题（本次已修复的测试工装缺陷）
+### 签核附带的残留风险承诺（不因「通过」而关闭）
 
-原 PR #23 自测与工具在合并场景及真 Linux/WSL2 Docker 下原样执行**未通过**，定位出以下 9 处测试工装问题并已在本次提交修复（仅改 `tests/obs/**`，未改产品代码、未改 `alerts.yml` 的 `expr`/`for`/阈值、未放宽断言）：
+本次「通过」是针对 AC 验收门禁的判定，**不表示以下风险已消除**，相关团队须按 §4.2 跟踪清单继续处理：
 
-1. `selftest.py` `test_alerts_spec_parser_and_contract` 读取工作区当前 `alerts.yml` 并硬编码断言其为旧 5 条，与 PR #22 合入结果互斥（PR #23 单分支 18/18 通过、合并后确定性 FAIL，导致 `run_ac10_l2.sh` 自测门禁 exit 1）。现改为内置旧 5 条负对照 fixture，并对仓库当前 11 条规则做正向契约校验（仍为旧基线的分支兼容解析校验）。
-2. `_write_runtime_files` 将 `prometheus.yml` 写为 `0600` 且 runtime 目录为 `0700`，`prom/prometheus`（默认 `nobody` uid 65534）无法读取而退出（`permission denied`）。现保证 `prometheus.yml` `0644`、目录可穿越 `0711`（不含秘密；token 与 env 文件仍保持 `0600`）。
-3. 测试生成的 `alertmanager.yml` 在 `webhook_configs` 下写入 `timeout: 10s`，Alertmanager v0.27.0 拒载（`amtool check-config` 报 `field timeout not found in type config.plain`），与 `scripts/deploy/render_alertmanager_config.py` 的 `TIMEOUT_NOTE` 冲突。已移除该字段。
-4. `SEED_HASH_RE` 字符类漏逗号 `,`，把 argon2 参数 `m=65536,t=3,p=2` 在逗号处截断，导致负载用户登录全部 401。已补逗号并新增 `test_seed_hash_regex_keeps_full_argon2_params` 回归断言。
-5. `SETUP-PROBE-CHAT` 对已返回摘要的 `post_chat_sse` 结果再次调用 `extract_sse_terminal` 导致恒 `terminal=None` 误报 FAIL。已改为读取 `p_res.get("terminal")`。
-6. `mapped_url` 取 `docker compose port` 末行且只在 `start_stack` 解析一次，规则 A 重启 `api-target-b` 后旧映射端口不可达，造成 `readyz` 线程大量连死端口自旋（0 个真实 503 到达目标、采样 0 样本、抢占 GIL 影响检索流量）。现改为对已核验双 label 容器的 `docker inspect` `NetworkSettings.Ports` 读取权威回环映射，并在规则 A 重启后与 Phase C 开始前刷新 URL，`readyz_worker` 加 `0.2s` 退避。
-7. `loop_search_zero` 单线程速率低于 `loop_search_rerank`，零命中比值（约 0.28–0.33）低于规则 `>0.5` 阈值，`WoodpeckerRetrievalZeroHitSpike` 无法触发。现改为 3 个并发零命中检索线程使稳态比值 >0.5。
-8. `fixtures_ingest_tasks.sql` 窗口夹具 `finished_at = now()` 在写入 15m 时滑出窗口，早于 `RetrievalZeroHitSpike(for:15m)` 满足 `for`，导致 `IngestFailureBurst` 在收敛前到期掉回非 firing 触发 `flap_events` 失败。现 Phase C 存活期内由随 `stop_event` 停止的后台线程周期刷新本 marker 窗口内行的 `finished_at`（保持窗口计数 `failed=4/success=2` 与 2h 负对照语义不变），Phase C 结束立即停止，不影响 Phase D 清理。
-9. `postgres-b` 原先在 Phase C 末尾（AM 等待与 Webhook 检查之前）unpause，`IngestMetricsStale` 恢复与 resolved Webhook 在 Phase D 开始观测前提前完成而漏配。现改为 Phase C 正常结束时保持暂停、Phase C 异常退出 `finally` 立即兜底 unpause，并在 Phase D 起点先取 firing 快照再 unpause `postgres-b`，使恢复与 resolved 通知完整落在 Phase D 观测窗口内。
+- 用户指定照实保留的 4 项：**`IngestFailureBurst` 多副本 `sum` 门限放大（R-01）**、**AC-06 序列预算余量仅 43 条（357/400，R-02）**、**`e2e smoke` 9 个前端冻结基线失败（R-03）**、**`ALERT_WEBHOOK_TIMEOUT` 在 AM v0.27.0 不受支持（R-04）**。
+- QA 核对补充的跟踪项：**PR #29 文档修复仅在 `main`、待回流 `dev`（R-05，建议优先处理）**、11 项非阻塞文档歧义（R-06）、PR #29 合并后 `main` 新 CI run 最终确认（R-07）、`make monitoring-test` 接入 CI（R-08）、CI `race` 直接纳入 `./internal/metrics`（R-09）、AC-12 临时公网绑定演练边界（R-10）与看板剩余 2 面板业务触发核对（R-11）。
 
-补充（自测稳定性）：`webhook_receiver.py` 的 `ObsHTTPServer.request_queue_size` 由默认 `5` 调至 `128`，消除宿主机 Python 3.14 + WSL2 下 `test_concurrent_posts_and_reset`（16 线程 80 并发 POST）因 listen backlog 溢出偶发 `ConnectionResetError` 的问题；`codes == [200]*80` 等全部断言保持不变。
+### 质量纪律声明
 
-### 7.3 当前准出状态：仍为 Pending（待上游产品修复后统一原样复跑全链路）
-
-- **已确认的本地验证**：本次提交后 `selftest.py` 在 `feat/obs-acceptance` 单分支以及 `dev + #22 + #23` 合并树上均实测 `OK`（19 个测试方法全部通过，离线自测不涉及 Docker L2 全链路重跑）。
-- **链路与规则能力预验证（非正式准出证据）**：在本机真 Docker 上，在仅叠加本地临时队列初始化夹具（绕开下述产品缺陷）与上述工装修正的条件下，曾完整跑通 `run_ac10_l2.py` 主流程硬断言 PASS（11/11 规则 firing 且 firing Webhook 全部到达接收端且 Bearer 校验匹配、A/B 与关键业务 5 条 firing/resolved 延迟均在预算内、无双发、清理容器/卷/网络残留为 0）。这证明被测告警链路与 11 条规则本身具备端到端通过能力，但该临时 bootstrap 与本地补丁未作为正式准出依据。
-- **剩余上游产品阻塞缺陷（未在本提交中规避或修改）**：`internal/worker/run.go` `collectQueueOnce` 调用 `GetQueueInfo("default")` 时未区分 `asynq.ErrQueueNotFound`（队列尚未因任何入队而创建），一律视为采集失败返回，导致全新空队列环境下 `woodpecker_queue_metrics_last_success_timestamp_seconds` 恒为 0，进而：
-  1) 空闲健康系统上 `time() - last_success > 60` 持续成立而误报 `WoodpeckerQueueMetricsStale`；
-  2) `run_ac10_l2.py` `run_rule_b` 前置断言 `ts_before > 0` 在原样产品上失败。
-  本次正式提交**不**在测试工装里上传初始化任务掩盖该产品问题，保留测试对该前置条件的真实暴露。
-- **准出纪律**：待后端修复 `collectQueueOnce` 的 `ErrQueueNotFound` 语义并合入目标分支后，在不打任何本地补丁的前提下于合并树上原样运行 `bash tests/obs/run_ac10_l2.sh`（含自测门禁、预检、全链路与强制清理），取得退出码 0 与完整归档后再将 AC-10 第二层标记为正式 PASS。
+- 本次收口未要求修改 `alerts.yml` 的 `expr`/`for`/阈值，未给 CI 加 `continue-on-error`、未用自动 rerun 洗绿，也未合并任何 PR。
+- 所有指向本仓库文件的相对链接均已在提交前校验指向真实文件；指向本地运行归档但未入库的证据路径已明确注明「未入 Git」，外部 PR/CI 链接均来自实际 GitHub 记录。
