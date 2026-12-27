@@ -1,15 +1,26 @@
-# 可选监控栈（P1-C）：Prometheus + Grafana，不改变主 compose 默认启动行为。
-# 用法：
-#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
-#   # 或 make monitoring-up
-# 前提：主栈（至少 api）已启动；Prometheus 通过 compose 网络抓取 api:8080。
-# 生产必须设置 GRAFANA_ADMIN_PASSWORD；指标端点如配置了 METRICS_ALLOW_CIDRS，
-# 需放行 compose 网络网段（通常是 172.16.0.0/12，按实际网络调整）。
+# 可选监控栈：Prometheus（唯一告警求值）+ Alertmanager（分组/去重/Webhook 外发）+ Grafana（只读看板）。
+# 不改变主 compose 默认启动行为。
+#
+# 推荐启动方式（先渲染 .runtime/monitoring 配置并做强前置检查，再拉起三个服务）：
+#   1. 在 .env 或环境变量中配置 GRAFANA_ADMIN_PASSWORD（不得含 CHANGE_ME）；
+#      若 APP_ENV=production 使用默认 METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128，
+#      需把 compose 内网网段或 Prometheus 出口 IP/32 加入 METRICS_ALLOW_CIDRS（api 环境变量），否则抓取 403。
+#   2. 配置外部告警接收端 ALERT_WEBHOOK_URL（标准 Alertmanager Webhook JSON），可选 ALERT_WEBHOOK_BEARER_TOKEN；
+#      或显式设置 ALERT_WEBHOOK_DISABLED=1 确认仅本机查看、不外发。
+#   3. make monitoring-up
+#      等价于先执行 python3 scripts/deploy/render_alertmanager_config.py --check-grafana-password，
+#      再执行 docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus alertmanager grafana
+#
+# 安全默认（BREAKING）：Prometheus / Grafana / Alertmanager 宿主机端口默认仅绑定 127.0.0.1。
+# 远程访问优先使用 SSH 隧道：ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 user@host
+# 确需从其他机器直连时必须显式设置 PROMETHEUS_BIND / GRAFANA_BIND / ALERTMANAGER_BIND（如 0.0.0.0），
+# 并自行配置防火墙白名单或前置鉴权反代（Prometheus 与 Alertmanager 本身无登录鉴权，且 Alertmanager 配置含接收端 URL）。
 name: woodpecker
 
 services:
   prometheus:
-    image: prom/prometheus:v2.55.1
+    # 官方 quay.io 镜像并固定 manifest digest（与 prom/prometheus:v2.55.1 同源发布）；可用 PROMETHEUS_IMAGE 覆盖
+    image: ${PROMETHEUS_IMAGE:-quay.io/prometheus/prometheus:v2.55.1@sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3}
     restart: unless-stopped
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -21,10 +32,28 @@ services:
       - ./deploy/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "${PROMETHEUS_BIND:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
     depends_on:
       api:
         condition: service_healthy
+      alertmanager:
+        condition: service_started
+
+  alertmanager:
+    image: quay.io/prometheus/alertmanager:v0.27.0@sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5
+    restart: unless-stopped
+    # 镜像默认 USER nobody，而宿主机 .runtime/monitoring（0700）与 token（0600）归执行渲染的运维账号所有；
+    # 容器内以 uid 0 运行以只读方式读取 0600 配置与 credentials_file，不改动宿主机文件权限。
+    # Alertmanager 宿主机端口默认只绑 127.0.0.1，数据仅写入命名卷 alertmanager_data。
+    user: "0:0"
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    volumes:
+      - ./.runtime/monitoring:/etc/alertmanager:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "${ALERTMANAGER_BIND:-127.0.0.1}:${ALERTMANAGER_PORT:-9093}:9093"
 
   grafana:
     image: grafana/grafana:11.3.0
@@ -38,10 +67,11 @@ services:
       - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+      - "${GRAFANA_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
     depends_on:
       - prometheus
 
 volumes:
   prometheus_data:
+  alertmanager_data:
   grafana_data:

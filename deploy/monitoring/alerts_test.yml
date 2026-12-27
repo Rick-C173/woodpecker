@@ -1,0 +1,990 @@
+# promtool 单元测试（NB-4 / WP-D）：11 条告警规则的正反边界与专项条件覆盖。
+# 运行方式（与 docker-compose.monitoring.yml 相同镜像，见 Makefile monitoring-test）：
+#   docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/mnt:ro" <prometheus-image> check rules /mnt/alerts.yml
+#   docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/mnt:ro" <prometheus-image> test rules /mnt/alerts_test.yml
+# 口径：evaluation_interval=15s 与 prometheus.yml 一致；比例阈值取 > 严格大于，计数下限取 >=。
+# 每组 tests 内同时包含 for 未满不 firing（exp_alerts: []）与达到 for 后 firing 断言时，断言按 eval_time 升序排列，
+# 由 promtool 在同一个连续时间轴上先验证 pending 抑制、再验证 firing，避免只测静态阈值而漏掉 for 语义。
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # WoodpeckerAPITargetDown :: targetdown_01_阈值内up为1不触发
+  - name: targetdown_01_阈值内up为1不触发
+    interval: 15s
+    input_series:
+      - series: "up{job=\"woodpecker\"}"
+        values: "1x50"
+    alert_rule_test:
+      # 阈值内：up=1，超过 for 仍不 firing
+      - eval_time: 60s
+        alertname: WoodpeckerAPITargetDown
+        exp_alerts: []
+      # 阈值内：持续 10m 不 firing
+      - eval_time: 600s
+        alertname: WoodpeckerAPITargetDown
+        exp_alerts: []
+
+  # WoodpeckerAPITargetDown :: targetdown_02_持续59秒不足for不触发_满1m与1m15s触发
+  - name: targetdown_02_持续59秒不足for不触发_满1m与1m15s触发
+    interval: 15s
+    input_series:
+      - series: "up{job=\"woodpecker\"}"
+        values: "0x16"
+    alert_rule_test:
+      # for 前最后一个评估刻度 45s，不 firing
+      - eval_time: 45s
+        alertname: WoodpeckerAPITargetDown
+        exp_alerts: []
+      # 持续 59s < for(1m)，不 firing
+      - eval_time: 59s
+        alertname: WoodpeckerAPITargetDown
+        exp_alerts: []
+      # 达到 for(1m)，进入 firing
+      - eval_time: 60s
+        alertname: WoodpeckerAPITargetDown
+        exp_alerts:
+          - exp_labels:
+              job: "woodpecker"
+              severity: "critical"
+            exp_annotations:
+              summary: "Woodpecker API 指标抓取目标不可用"
+              description: "Prometheus 连续抓取 woodpecker job 失败，检查 API 进程、容器网络与 METRICS_ALLOW_CIDRS。"
+      # 超过 for 后持续 firing
+      - eval_time: 90s
+        alertname: WoodpeckerAPITargetDown
+        exp_alerts:
+          - exp_labels:
+              job: "woodpecker"
+              severity: "critical"
+            exp_annotations:
+              summary: "Woodpecker API 指标抓取目标不可用"
+              description: "Prometheus 连续抓取 woodpecker job 失败，检查 API 进程、容器网络与 METRICS_ALLOW_CIDRS。"
+
+  # WoodpeckerAPITargetDown :: targetdown_03_其它job为0不误报本job
+  - name: targetdown_03_其它job为0不误报本job
+    interval: 15s
+    input_series:
+      - series: "up{job=\"woodpecker\"}"
+        values: "1x30"
+      - series: "up{job=\"other-service\"}"
+        values: "0x30"
+    alert_rule_test:
+      # 非 woodpecker job 的 up=0 不触发本告警
+      - eval_time: 300s
+        alertname: WoodpeckerAPITargetDown
+        exp_alerts: []
+
+  # WoodpeckerQueueMetricsStale :: queuestale_01_启动后时间戳为0_60秒阈值边界不触发_满for触发
+  - name: queuestale_01_启动后时间戳为0_60秒阈值边界不触发_满for触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_queue_metrics_last_success_timestamp_seconds"
+        values: "0x22"
+    alert_rule_test:
+      # 阈值边界：time()-ts 恰好等于 60（非 >60），不 firing
+      - eval_time: 60s
+        alertname: WoodpeckerQueueMetricsStale
+        exp_alerts: []
+      # 越过阈值后持续 45s（t=120s，起点 t=75s）< for(1m)，不 firing
+      - eval_time: 120s
+        alertname: WoodpeckerQueueMetricsStale
+        exp_alerts: []
+      # 越过阈值且持续达到 for(1m)（t=135s），进入 firing
+      - eval_time: 135s
+        alertname: WoodpeckerQueueMetricsStale
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "队列指标采集超时未更新"
+              description: "队列深度 gauge 超过 60 秒未刷新，检查 Redis 连通与采集器状态，勿把当前展示值当成实时积压。"
+      # 持续 firing
+      - eval_time: 180s
+        alertname: WoodpeckerQueueMetricsStale
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "队列指标采集超时未更新"
+              description: "队列深度 gauge 超过 60 秒未刷新，检查 Redis 连通与采集器状态，勿把当前展示值当成实时积压。"
+
+  # WoodpeckerQueueMetricsStale :: queuestale_02_时间戳等于now不触发
+  - name: queuestale_02_时间戳等于now不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_queue_metrics_last_success_timestamp_seconds"
+        values: "0+15x50"
+    alert_rule_test:
+      # 时间戳随 now() 同步推进，差值为 0
+      - eval_time: 60s
+        alertname: WoodpeckerQueueMetricsStale
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 600s
+        alertname: WoodpeckerQueueMetricsStale
+        exp_alerts: []
+
+  # WoodpeckerQueueMetricsStale :: queuestale_03_时钟轻微超前_负差不触发
+  - name: queuestale_03_时钟轻微超前_负差不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_queue_metrics_last_success_timestamp_seconds"
+        values: "300+15x30"
+    alert_rule_test:
+      # 时间戳比 now() 快 300s，time()-ts=-300，不触发
+      - eval_time: 300s
+        alertname: WoodpeckerQueueMetricsStale
+        exp_alerts: []
+
+  # WoodpeckerIngestMetricsStale :: ingeststale_01_时间戳为0_90秒阈值边界不触发_满2mfor触发
+  - name: ingeststale_01_时间戳为0_90秒阈值边界不触发_满2mfor触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_metrics_last_success_timestamp_seconds"
+        values: "0x26"
+    alert_rule_test:
+      # 阈值边界：time()-ts 恰好等于 90（非 >90），不 firing
+      - eval_time: 90s
+        alertname: WoodpeckerIngestMetricsStale
+        exp_alerts: []
+      # 越过阈值后持续 105s（t=210s，起点 t=105s）< for(2m)，不 firing
+      - eval_time: 210s
+        alertname: WoodpeckerIngestMetricsStale
+        exp_alerts: []
+      # 越过阈值且持续达到 for(2m)（t=225s），进入 firing
+      - eval_time: 225s
+        alertname: WoodpeckerIngestMetricsStale
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "摄取任务指标采集超时未更新"
+              description: "摄取窗口指标超过 90 秒未刷新，检查数据库查询超时与采集器运行状态。"
+      # 持续 firing
+      - eval_time: 240s
+        alertname: WoodpeckerIngestMetricsStale
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "摄取任务指标采集超时未更新"
+              description: "摄取窗口指标超过 90 秒未刷新，检查数据库查询超时与采集器运行状态。"
+
+  # WoodpeckerIngestMetricsStale :: ingeststale_02_时间戳为now不触发
+  - name: ingeststale_02_时间戳为now不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_metrics_last_success_timestamp_seconds"
+        values: "0+15x70"
+    alert_rule_test:
+      # 采集每 15s 成功，时间戳=now()
+      - eval_time: 300s
+        alertname: WoodpeckerIngestMetricsStale
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 900s
+        alertname: WoodpeckerIngestMetricsStale
+        exp_alerts: []
+
+  # WoodpeckerIngestMetricsStale :: ingeststale_03_延迟恰好60秒在阈值90秒内不触发
+  - name: ingeststale_03_延迟恰好60秒在阈值90秒内不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_metrics_last_success_timestamp_seconds"
+        values: "-60+15x50"
+    alert_rule_test:
+      # time()-ts 恒为 60s（<90s），不触发
+      - eval_time: 600s
+        alertname: WoodpeckerIngestMetricsStale
+        exp_alerts: []
+
+  # WoodpeckerIngestQueueBacklog :: backlog_01_边界pending恰好50与最老排队恰好600不触发_验证max非sum
+  - name: backlog_01_边界pending恰好50与最老排队恰好600不触发_验证max非sum
+    interval: 15s
+    input_series:
+      - series: "woodpecker_asynq_queue_tasks{state=\"pending\", queue=\"ingest\"}"
+        values: "50x130"
+      - series: "woodpecker_asynq_queue_tasks{state=\"pending\", queue=\"default\"}"
+        values: "45x130"
+      - series: "woodpecker_ingest_backlog_age_seconds"
+        values: "600x130"
+    alert_rule_test:
+      # pending max=50（两队列 sum=95 也不误触）且 age=600，均未越过 >50 / >600
+      - eval_time: 600s
+        alertname: WoodpeckerIngestQueueBacklog
+        exp_alerts: []
+      # 长期维持边界值仍不触发
+      - eval_time: 1800s
+        alertname: WoodpeckerIngestQueueBacklog
+        exp_alerts: []
+
+  # WoodpeckerIngestQueueBacklog :: backlog_02_pending为51持续9m不足for_满10m触发
+  - name: backlog_02_pending为51持续9m不足for_满10m触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_asynq_queue_tasks{state=\"pending\"}"
+        values: "51x52"
+      - series: "woodpecker_ingest_backlog_age_seconds"
+        values: "30x52"
+    alert_rule_test:
+      # 持续 9m < for(10m)，不 firing
+      - eval_time: 540s
+        alertname: WoodpeckerIngestQueueBacklog
+        exp_alerts: []
+      # for 前 15s 仍不 firing
+      - eval_time: 585s
+        alertname: WoodpeckerIngestQueueBacklog
+        exp_alerts: []
+      # 满 for(10m) firing
+      - eval_time: 600s
+        alertname: WoodpeckerIngestQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "摄取队列积压或任务长时间排队"
+              description: "pending 超过 50 持续 10 分钟，或最老排队任务超过 600 秒，检查 Worker 在线数与 embedding 配额。"
+      # 持续 firing
+      - eval_time: 630s
+        alertname: WoodpeckerIngestQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "摄取队列积压或任务长时间排队"
+              description: "pending 超过 50 持续 10 分钟，或最老排队任务超过 600 秒，检查 Worker 在线数与 embedding 配额。"
+
+  # WoodpeckerIngestQueueBacklog :: backlog_03_pending正常但最老排队601秒满for触发
+  - name: backlog_03_pending正常但最老排队601秒满for触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_asynq_queue_tasks{state=\"pending\"}"
+        values: "20x50"
+      - series: "woodpecker_ingest_backlog_age_seconds"
+        values: "601x50"
+    alert_rule_test:
+      # age=601 持续 9m 不足 for，不 firing
+      - eval_time: 540s
+        alertname: WoodpeckerIngestQueueBacklog
+        exp_alerts: []
+      # age=601 满 for(10m) firing
+      - eval_time: 600s
+        alertname: WoodpeckerIngestQueueBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "摄取队列积压或任务长时间排队"
+              description: "pending 超过 50 持续 10 分钟，或最老排队任务超过 600 秒，检查 Worker 在线数与 embedding 配额。"
+
+  # WoodpeckerIngestFailureBurst :: ingestburst_01_failed4_success2窗口gauge直接触发_满5mfor
+  - name: ingestburst_01_failed4_success2窗口gauge直接触发_满5mfor
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"failed\"}"
+        values: "4x30"
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"success\"}"
+        values: "2x30"
+    alert_rule_test:
+      # 66.7% 且 failed=4，持续 4m < for(5m)，不 firing
+      - eval_time: 240s
+        alertname: WoodpeckerIngestFailureBurst
+        exp_alerts: []
+      # for 前 15s 不 firing
+      - eval_time: 285s
+        alertname: WoodpeckerIngestFailureBurst
+        exp_alerts: []
+      # 满 for(5m) firing（窗口 gauge 直接判定，不用 rate）
+      - eval_time: 300s
+        alertname: WoodpeckerIngestFailureBurst
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "摄取任务近期失败占比突增"
+              description: "近 15 分钟完成且当前失败的摄取任务不少于 3 个且占比过半，检查认证、仓库超限、出站拒绝与模型向量化错误。"
+
+  # WoodpeckerIngestFailureBurst :: ingestburst_02_failed2_success20不触发
+  - name: ingestburst_02_failed2_success20不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"failed\"}"
+        values: "2x90"
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"success\"}"
+        values: "20x90"
+    alert_rule_test:
+      # failed=2, success=20（占比<50% 且 failed<3），不触发
+      - eval_time: 300s
+        alertname: WoodpeckerIngestFailureBurst
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 1200s
+        alertname: WoodpeckerIngestFailureBurst
+        exp_alerts: []
+
+  # WoodpeckerIngestFailureBurst :: ingestburst_03_失败占比2除以3超50%但failed小于3不触发
+  - name: ingestburst_03_失败占比2除以3超50%但failed小于3不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"failed\"}"
+        values: "2x90"
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"success\"}"
+        values: "1x90"
+    alert_rule_test:
+      # ratio=2/3>50% 但 failed=2<3，计数下限拦截不触发
+      - eval_time: 300s
+        alertname: WoodpeckerIngestFailureBurst
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 1200s
+        alertname: WoodpeckerIngestFailureBurst
+        exp_alerts: []
+
+  # WoodpeckerIngestFailureBurst :: ingestburst_04_失败占比恰好0.5边界不触发
+  - name: ingestburst_04_失败占比恰好0.5边界不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"failed\"}"
+        values: "6x50"
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"success\"}"
+        values: "6x50"
+    alert_rule_test:
+      # ratio=0.5（非 >0.5）且 failed=6>=3，阈值边界不触发
+      - eval_time: 600s
+        alertname: WoodpeckerIngestFailureBurst
+        exp_alerts: []
+
+  # WoodpeckerIngestFailureBurst :: ingestburst_05_全零窗口clamp_min防除零不触发
+  - name: ingestburst_05_全零窗口clamp_min防除零不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"failed\"}"
+        values: "0x50"
+      - series: "woodpecker_ingest_finished_tasks_window{window=\"15m\",result=\"success\"}"
+        values: "0x50"
+    alert_rule_test:
+      # failed=0, success=0 无 NaN/Inf 误报
+      - eval_time: 600s
+        alertname: WoodpeckerIngestFailureBurst
+        exp_alerts: []
+
+  # WoodpeckerIngestTasksStuck :: stuck_01_边界stale为0不触发
+  - name: stuck_01_边界stale为0不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_stale_running_tasks"
+        values: "0x90"
+    alert_rule_test:
+      # stale=0 未越过 >0
+      - eval_time: 600s
+        alertname: WoodpeckerIngestTasksStuck
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 1200s
+        alertname: WoodpeckerIngestTasksStuck
+        exp_alerts: []
+
+  # WoodpeckerIngestTasksStuck :: stuck_02_stale为1持续9m不足for_满10m触发
+  - name: stuck_02_stale为1持续9m不足for_满10m触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_stale_running_tasks"
+        values: "1x50"
+    alert_rule_test:
+      # stale=1 持续 9m < for(10m)，不 firing
+      - eval_time: 540s
+        alertname: WoodpeckerIngestTasksStuck
+        exp_alerts: []
+      # for 前 15s 不 firing
+      - eval_time: 585s
+        alertname: WoodpeckerIngestTasksStuck
+        exp_alerts: []
+      # 满 for(10m) firing
+      - eval_time: 600s
+        alertname: WoodpeckerIngestTasksStuck
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "存在超时的运行中摄取任务未被回收"
+              description: "running 任务心跳时间已超僵尸阈值且持续 10 分钟未被清扫，检查 Worker 心跳与僵尸清扫器。"
+
+  # WoodpeckerIngestTasksStuck :: stuck_03_stale为3满for触发
+  - name: stuck_03_stale为3满for触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_ingest_stale_running_tasks"
+        values: "3x50"
+    alert_rule_test:
+      # stale=3 持续 5m 不足 for
+      - eval_time: 300s
+        alertname: WoodpeckerIngestTasksStuck
+        exp_alerts: []
+      # 满 for(10m) firing
+      - eval_time: 600s
+        alertname: WoodpeckerIngestTasksStuck
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "存在超时的运行中摄取任务未被回收"
+              description: "running 任务心跳时间已超僵尸阈值且持续 10 分钟未被清扫，检查 Worker 心跳与僵尸清扫器。"
+
+  # WoodpeckerLLMStageFailureRatio :: llmfail_01_专项_llm_chat错误50%与llm_embed错误0%并存_仅chat触发
+  - name: llmfail_01_专项_llm_chat错误50%与llm_embed错误0%并存_仅chat触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_stage_calls_total{stage=\"llm_chat\",outcome=\"success\"}"
+        values: "0+15x90"
+      - series: "woodpecker_stage_calls_total{stage=\"llm_chat\",outcome=\"error\"}"
+        values: "0+15x90"
+      - series: "woodpecker_stage_calls_total{stage=\"llm_embed\",outcome=\"success\"}"
+        values: "0+30x90"
+      - series: "woodpecker_stage_calls_total{stage=\"llm_embed\",outcome=\"error\"}"
+        values: "0x90"
+    alert_rule_test:
+      # 越过阈值未满 for：t=15s（预计 t=615s 触发）不 firing
+      - eval_time: 15s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+      # 越过阈值未满 for：t=315s（预计 t=615s 触发）不 firing
+      - eval_time: 315s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+      # 越过阈值未满 for：t=600s（预计 t=615s 触发）不 firing
+      - eval_time: 600s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+      # 达到 for（t=615s）进入 firing
+      - eval_time: 615s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              stage: "llm_chat"
+            exp_annotations:
+              summary: "模型调用错误与超时占比超过 20%"
+              description: "llm_chat 或 llm_embed 阶段近 10 分钟错误加超时比例超过 20% 且调用量达标，检查供应商状态、限流与密钥。"
+      # 超过 for 持续 firing（t=630s）
+      - eval_time: 630s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              stage: "llm_chat"
+            exp_annotations:
+              summary: "模型调用错误与超时占比超过 20%"
+              description: "llm_chat 或 llm_embed 阶段近 10 分钟错误加超时比例超过 20% 且调用量达标，检查供应商状态、限流与密钥。"
+
+  # WoodpeckerLLMStageFailureRatio :: llmfail_02_边界_llm_chat含timeout错误占比恰好0.2不触发
+  - name: llmfail_02_边界_llm_chat含timeout错误占比恰好0.2不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_stage_calls_total{stage=\"llm_chat\",outcome=\"success\"}"
+        values: "0+12x130"
+      - series: "woodpecker_stage_calls_total{stage=\"llm_chat\",outcome=\"error\"}"
+        values: "0+2x130"
+      - series: "woodpecker_stage_calls_total{stage=\"llm_chat\",outcome=\"timeout\"}"
+        values: "0+1x130"
+    alert_rule_test:
+      # error+timeout 占比恰好 0.2（非 >0.2），不 firing
+      - eval_time: 900s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 1800s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+
+  # WoodpeckerLLMStageFailureRatio :: llmfail_03_专项_错误占比50%但10m调用量恰好19小于20不触发
+  - name: llmfail_03_专项_错误占比50%但10m调用量恰好19小于20不触发
+    interval: 60s
+    input_series:
+      - series: "woodpecker_stage_calls_total{stage=\"llm_chat\",outcome=\"error\"}"
+        values: "0+0.95x50"
+      - series: "woodpecker_stage_calls_total{stage=\"llm_chat\",outcome=\"success\"}"
+        values: "0+0.95x50"
+    alert_rule_test:
+      # 10m 调用量 increase=19（20-1 边界）<20，即使错误率 50% 也不触发
+      - eval_time: 1200s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+      # 长期仍不足 20 次
+      - eval_time: 2400s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+
+  # WoodpeckerLLMStageFailureRatio :: llmfail_04_边界_10m调用量恰好20达到下限且错误率50%满for触发
+  - name: llmfail_04_边界_10m调用量恰好20达到下限且错误率50%满for触发
+    interval: 60s
+    input_series:
+      - series: "woodpecker_stage_calls_total{stage=\"llm_chat\",outcome=\"error\"}"
+        values: "0+1x40"
+      - series: "woodpecker_stage_calls_total{stage=\"llm_chat\",outcome=\"success\"}"
+        values: "0+1x40"
+    alert_rule_test:
+      # 越过阈值未满 for：t=600s（预计 t=1200s 触发）不 firing
+      - eval_time: 600s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+      # 越过阈值未满 for：t=900s（预计 t=1200s 触发）不 firing
+      - eval_time: 900s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+      # 越过阈值未满 for：t=1185s（预计 t=1200s 触发）不 firing
+      - eval_time: 1185s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts: []
+      # 达到 for（t=1200s）进入 firing
+      - eval_time: 1200s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              stage: "llm_chat"
+            exp_annotations:
+              summary: "模型调用错误与超时占比超过 20%"
+              description: "llm_chat 或 llm_embed 阶段近 10 分钟错误加超时比例超过 20% 且调用量达标，检查供应商状态、限流与密钥。"
+      # 超过 for 持续 firing（t=1215s）
+      - eval_time: 1215s
+        alertname: WoodpeckerLLMStageFailureRatio
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+              stage: "llm_chat"
+            exp_annotations:
+              summary: "模型调用错误与超时占比超过 20%"
+              description: "llm_chat 或 llm_embed 阶段近 10 分钟错误加超时比例超过 20% 且调用量达标，检查供应商状态、限流与密钥。"
+
+  # WoodpeckerRerankDegraded :: rerank_01_专项_大量unconfigured而failed为0不触发
+  - name: rerank_01_专项_大量unconfigured而failed为0不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_rerank_step_total{outcome=\"unconfigured\"}"
+        values: "0+150x170"
+      - series: "woodpecker_rerank_step_total{outcome=\"applied\"}"
+        values: "0x170"
+      - series: "woodpecker_rerank_step_total{outcome=\"failed\"}"
+        values: "0x170"
+    alert_rule_test:
+      # unconfigured 高频出现但 failed=0，不计入分母也不触发
+      - eval_time: 600s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 2400s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts: []
+
+  # WoodpeckerRerankDegraded :: rerank_02_专项_failed占30%但样本总数仅5次小于10不触发
+  - name: rerank_02_专项_failed占30%但样本总数仅5次小于10不触发
+    interval: 60s
+    input_series:
+      - series: "woodpecker_rerank_step_total{outcome=\"applied\"}"
+        values: "0+0.35x50"
+      - series: "woodpecker_rerank_step_total{outcome=\"failed\"}"
+        values: "0+0.15x50"
+      - series: "woodpecker_rerank_step_total{outcome=\"unconfigured\"}"
+        values: "0+10x50"
+    alert_rule_test:
+      # applied+failed 10m 样本=5(<10) 且 failed 占比 30%，不触发
+      - eval_time: 1200s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts: []
+      # 长期样本不足 10
+      - eval_time: 2400s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts: []
+
+  # WoodpeckerRerankDegraded :: rerank_03_专项_样本20次且failed6占30%满for触发
+  - name: rerank_03_专项_样本20次且failed6占30%满for触发
+    interval: 60s
+    input_series:
+      - series: "woodpecker_rerank_step_total{outcome=\"applied\"}"
+        values: "0+1.4x40"
+      - series: "woodpecker_rerank_step_total{outcome=\"failed\"}"
+        values: "0+0.6x40"
+    alert_rule_test:
+      # 越过阈值未满 for：t=300s（预计 t=900s 触发）不 firing
+      - eval_time: 300s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts: []
+      # 越过阈值未满 for：t=600s（预计 t=900s 触发）不 firing
+      - eval_time: 600s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts: []
+      # 越过阈值未满 for：t=885s（预计 t=900s 触发）不 firing
+      - eval_time: 885s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts: []
+      # 达到 for（t=900s）进入 firing
+      - eval_time: 900s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "Rerank 失败降级比例超过 20%"
+              description: "已配置 rerank 的检索中超过 20% 降级回 RRF 序，回答引用质量可能下降；未配置 rerank 不计入本告警。"
+      # 超过 for 持续 firing（t=915s）
+      - eval_time: 915s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "Rerank 失败降级比例超过 20%"
+              description: "已配置 rerank 的检索中超过 20% 降级回 RRF 序，回答引用质量可能下降；未配置 rerank 不计入本告警。"
+
+  # WoodpeckerRerankDegraded :: rerank_04_边界_failed占比恰好0.2且样本充足不触发
+  - name: rerank_04_边界_failed占比恰好0.2且样本充足不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_rerank_step_total{outcome=\"applied\"}"
+        values: "0+12x130"
+      - series: "woodpecker_rerank_step_total{outcome=\"failed\"}"
+        values: "0+3x130"
+    alert_rule_test:
+      # failed/(applied+failed) = 0.2（非 >0.2），不触发
+      - eval_time: 900s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 1800s
+        alertname: WoodpeckerRerankDegraded
+        exp_alerts: []
+
+  # WoodpeckerQABusinessFailure :: qafail_01_专项_大量cancelled而failed为0不触发
+  - name: qafail_01_专项_大量cancelled而failed为0不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_qa_terminal_total{operation=\"ask\",outcome=\"cancelled\",code=\"CLIENT_CANCEL\"}"
+        values: "0+150x130"
+      - series: "woodpecker_qa_terminal_total{operation=\"ask\",outcome=\"failed\",code=\"LLM_001\"}"
+        values: "0x130"
+    alert_rule_test:
+      # 大量 CLIENT_CANCEL 被取消分母排除且 failed=0，不触发
+      - eval_time: 300s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 1800s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts: []
+
+  # WoodpeckerQABusinessFailure :: qafail_02_专项_failed比例75%但非取消样本仅10不足20不触发
+  - name: qafail_02_专项_failed比例75%但非取消样本仅10不足20不触发
+    interval: 60s
+    input_series:
+      - series: "woodpecker_qa_terminal_total{operation=\"ask\",outcome=\"failed\",code=\"LLM_001\"}"
+        values: "0+0.75x50"
+      - series: "woodpecker_qa_terminal_total{operation=\"ask\",outcome=\"grounded_done\",code=\"OK\"}"
+        values: "0+0.25x50"
+      - series: "woodpecker_qa_terminal_total{operation=\"ask\",outcome=\"cancelled\",code=\"CLIENT_CANCEL\"}"
+        values: "0+5x50"
+    alert_rule_test:
+      # 非取消样本 increase=10(<20)，即使 failed 占比 75% 也不触发
+      - eval_time: 1200s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts: []
+      # 长期样本不足
+      - eval_time: 2400s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts: []
+
+  # WoodpeckerQABusinessFailure :: qafail_03_边界_failed占比恰好0.2不触发
+  - name: qafail_03_边界_failed占比恰好0.2不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_qa_terminal_total{operation=\"ask\",outcome=\"failed\",code=\"LLM_001\"}"
+        values: "0+3x130"
+      - series: "woodpecker_qa_terminal_total{operation=\"ask\",outcome=\"grounded_done\",code=\"OK\"}"
+        values: "0+12x130"
+    alert_rule_test:
+      # failed/(非 cancelled)=0.2（非 >0.2），不触发
+      - eval_time: 600s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 1800s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts: []
+
+  # WoodpeckerQABusinessFailure :: qafail_04_failed占比50%_持续不足5m不触发_满5m触发
+  - name: qafail_04_failed占比50%_持续不足5m不触发_满5m触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_qa_terminal_total{operation=\"ask\",outcome=\"failed\",code=\"LLM_001\"}"
+        values: "0+5x70"
+      - series: "woodpecker_qa_terminal_total{operation=\"continue\",outcome=\"grounded_done\",code=\"OK\"}"
+        values: "0+5x70"
+    alert_rule_test:
+      # 越过阈值未满 for：t=30s（预计 t=330s 触发）不 firing
+      - eval_time: 30s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts: []
+      # 越过阈值未满 for：t=180s（预计 t=330s 触发）不 firing
+      - eval_time: 180s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts: []
+      # 越过阈值未满 for：t=315s（预计 t=330s 触发）不 firing
+      - eval_time: 315s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts: []
+      # 达到 for（t=330s）进入 firing
+      - eval_time: 330s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "问答业务失败比例超过 20%"
+              description: "排除客户端主动取消后的问答终态中失败比例超过 20%（含 HTTP 200 SSE 内的 error 终态），结合 code 标签排查。"
+      # 超过 for 持续 firing（t=345s）
+      - eval_time: 345s
+        alertname: WoodpeckerQABusinessFailure
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "问答业务失败比例超过 20%"
+              description: "排除客户端主动取消后的问答终态中失败比例超过 20%（含 HTTP 200 SSE 内的 error 终态），结合 code 标签排查。"
+
+  # WoodpeckerRetrievalZeroHitSpike :: zerohit_01_边界_两类零命中合计占比恰好0.5不触发
+  - name: zerohit_01_边界_两类零命中合计占比恰好0.5不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_retrieval_requests_total{source=\"search_page\",result=\"zero_raw_candidates\"}"
+        values: "0+2x190"
+      - series: "woodpecker_retrieval_requests_total{source=\"search_page\",result=\"zero_after_rerank_filter\"}"
+        values: "0+2x190"
+      - series: "woodpecker_retrieval_requests_total{source=\"search_page\",result=\"nonzero\"}"
+        values: "0+4x190"
+    alert_rule_test:
+      # 零命中/(非 error)=0.5（非 >0.5），不触发
+      - eval_time: 1800s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 2700s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+
+  # WoodpeckerRetrievalZeroHitSpike :: zerohit_02_零命中占75%但非错误检索数小于20不触发
+  - name: zerohit_02_零命中占75%但非错误检索数小于20不触发
+    interval: 60s
+    input_series:
+      - series: "woodpecker_retrieval_requests_total{source=\"chat\",result=\"zero_raw_candidates\"}"
+        values: "0+0.375x70"
+      - series: "woodpecker_retrieval_requests_total{source=\"chat\",result=\"nonzero\"}"
+        values: "0+0.125x70"
+      - series: "woodpecker_retrieval_requests_total{source=\"chat\",result=\"error\"}"
+        values: "0+20x70"
+    alert_rule_test:
+      # 非 error 检索 30m 仅 15 次（<20，error 不计入分母），零命中 75% 也不触发
+      - eval_time: 1800s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+      # 长期样本不足
+      - eval_time: 3600s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+
+  # WoodpeckerRetrievalZeroHitSpike :: zerohit_03_zero_raw_candidates飙升75%且分母排除error_满15mfor触发
+  - name: zerohit_03_zero_raw_candidates飙升75%且分母排除error_满15mfor触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_retrieval_requests_total{source=\"chat\",result=\"zero_raw_candidates\"}"
+        values: "0+30x250"
+      - series: "woodpecker_retrieval_requests_total{source=\"chat\",result=\"nonzero\"}"
+        values: "0+10x250"
+      - series: "woodpecker_retrieval_requests_total{source=\"chat\",result=\"error\"}"
+        values: "0+50x250"
+    alert_rule_test:
+      # 越过阈值未满 for：t=15s（预计 t=915s 触发）不 firing
+      - eval_time: 15s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+      # 越过阈值未满 for：t=465s（预计 t=915s 触发）不 firing
+      - eval_time: 465s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+      # 越过阈值未满 for：t=900s（预计 t=915s 触发）不 firing
+      - eval_time: 900s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+      # 达到 for（t=915s）进入 firing
+      - eval_time: 915s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "检索零命中率超过 50%"
+              description: "非错误检索中零命中超过一半并持续 15 分钟，查看检索结果分布区分原始候选为零还是被 rerank 阈值截空。"
+      # 超过 for 持续 firing（t=930s）
+      - eval_time: 930s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "检索零命中率超过 50%"
+              description: "非错误检索中零命中超过一半并持续 15 分钟，查看检索结果分布区分原始候选为零还是被 rerank 阈值截空。"
+
+  # WoodpeckerRetrievalZeroHitSpike :: zerohit_04_zero_after_rerank_filter单独超50%满15mfor触发
+  - name: zerohit_04_zero_after_rerank_filter单独超50%满15mfor触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_retrieval_requests_total{source=\"search_page\",result=\"zero_after_rerank_filter\"}"
+        values: "0+20x250"
+      - series: "woodpecker_retrieval_requests_total{source=\"search_page\",result=\"zero_raw_candidates\"}"
+        values: "0x250"
+      - series: "woodpecker_retrieval_requests_total{source=\"search_page\",result=\"nonzero\"}"
+        values: "0+10x250"
+    alert_rule_test:
+      # 越过阈值未满 for：t=15s（预计 t=915s 触发）不 firing
+      - eval_time: 15s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+      # 越过阈值未满 for：t=465s（预计 t=915s 触发）不 firing
+      - eval_time: 465s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+      # 越过阈值未满 for：t=900s（预计 t=915s 触发）不 firing
+      - eval_time: 900s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts: []
+      # 达到 for（t=915s）进入 firing
+      - eval_time: 915s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "检索零命中率超过 50%"
+              description: "非错误检索中零命中超过一半并持续 15 分钟，查看检索结果分布区分原始候选为零还是被 rerank 阈值截空。"
+      # 超过 for 持续 firing（t=930s）
+      - eval_time: 930s
+        alertname: WoodpeckerRetrievalZeroHitSpike
+        exp_alerts:
+          - exp_labels:
+              severity: "warning"
+            exp_annotations:
+              summary: "检索零命中率超过 50%"
+              description: "非错误检索中零命中超过一半并持续 15 分钟，查看检索结果分布区分原始候选为零还是被 rerank 阈值截空。"
+
+  # WoodpeckerHTTP5xx :: http5xx_01_边界_5xx占比恰好0.02且请求量充足不触发
+  - name: http5xx_01_边界_5xx占比恰好0.02且请求量充足不触发
+    interval: 15s
+    input_series:
+      - series: "woodpecker_http_requests_total{status=\"500\"}"
+        values: "0+1x130"
+      - series: "woodpecker_http_requests_total{status=\"200\"}"
+        values: "0+49x130"
+    alert_rule_test:
+      # 5xx/全部=1/50=0.02（非 >0.02），不触发
+      - eval_time: 600s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts: []
+      # 长期不触发
+      - eval_time: 1800s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts: []
+
+  # WoodpeckerHTTP5xx :: http5xx_02_请求量边界_5m恰好9次小于10即使5xx占33%也不触发
+  - name: http5xx_02_请求量边界_5m恰好9次小于10即使5xx占33%也不触发
+    interval: 60s
+    input_series:
+      - series: "woodpecker_http_requests_total{status=\"500\"}"
+        values: "0+0.6x30"
+      - series: "woodpecker_http_requests_total{status=\"200\"}"
+        values: "0+1.2x30"
+    alert_rule_test:
+      # 5m 请求 increase=9（10-1 边界）<10，即使 5xx 占比 33% 也不触发
+      - eval_time: 1200s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts: []
+
+  # WoodpeckerHTTP5xx :: http5xx_03_请求量边界_5m恰好10次达到下限且5xx超2%触发
+  - name: http5xx_03_请求量边界_5m恰好10次达到下限且5xx超2%触发
+    interval: 60s
+    input_series:
+      - series: "woodpecker_http_requests_total{status=\"500\"}"
+        values: "0+1x40"
+      - series: "woodpecker_http_requests_total{status=\"200\"}"
+        values: "0+1x40"
+    alert_rule_test:
+      # 越过阈值未满 for：t=300s（预计 t=600s 触发）不 firing
+      - eval_time: 300s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts: []
+      # 越过阈值未满 for：t=450s（预计 t=600s 触发）不 firing
+      - eval_time: 450s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts: []
+      # 越过阈值未满 for：t=585s（预计 t=600s 触发）不 firing
+      - eval_time: 585s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts: []
+      # 达到 for（t=600s）进入 firing
+      - eval_time: 600s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+            exp_annotations:
+              summary: "HTTP 5xx 比例超过 2%"
+              description: "5xx 比例超过 2% 且 5 分钟内请求量不少于 10，检查 API 日志与依赖服务；SSE 内业务错误另看问答业务失败告警。"
+      # 超过 for 持续 firing（t=615s）
+      - eval_time: 615s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+            exp_annotations:
+              summary: "HTTP 5xx 比例超过 2%"
+              description: "5xx 比例超过 2% 且 5 分钟内请求量不少于 10，检查 API 日志与依赖服务；SSE 内业务错误另看问答业务失败告警。"
+
+  # WoodpeckerHTTP5xx :: http5xx_04_5xx占比4%持续不足5m不触发_满5m触发且severity为critical
+  - name: http5xx_04_5xx占比4%持续不足5m不触发_满5m触发且severity为critical
+    interval: 15s
+    input_series:
+      - series: "woodpecker_http_requests_total{status=\"502\"}"
+        values: "0+2x70"
+      - series: "woodpecker_http_requests_total{status=\"200\"}"
+        values: "0+48x70"
+    alert_rule_test:
+      # 越过阈值未满 for：t=15s（预计 t=315s 触发）不 firing
+      - eval_time: 15s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts: []
+      # 越过阈值未满 for：t=165s（预计 t=315s 触发）不 firing
+      - eval_time: 165s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts: []
+      # 越过阈值未满 for：t=300s（预计 t=315s 触发）不 firing
+      - eval_time: 300s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts: []
+      # 达到 for（t=315s）进入 firing
+      - eval_time: 315s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+            exp_annotations:
+              summary: "HTTP 5xx 比例超过 2%"
+              description: "5xx 比例超过 2% 且 5 分钟内请求量不少于 10，检查 API 日志与依赖服务；SSE 内业务错误另看问答业务失败告警。"
+      # 超过 for 持续 firing（t=330s）
+      - eval_time: 330s
+        alertname: WoodpeckerHTTP5xx
+        exp_alerts:
+          - exp_labels:
+              severity: "critical"
+            exp_annotations:
+              summary: "HTTP 5xx 比例超过 2%"
+              description: "5xx 比例超过 2% 且 5 分钟内请求量不少于 10，检查 API 日志与依赖服务；SSE 内业务错误另看问答业务失败告警。"

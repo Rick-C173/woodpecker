@@ -33,6 +33,9 @@ md/
 # 用户上传附件与私有交接材料（可能含私有评审报告原文）严禁提交进主仓库
 /.attachments/
 
+# 本地运行时生成的监控配置与凭据（Alertmanager webhook URL/token，0600/0700，严禁入库）
+/.runtime/
+
 # web (M8 起生效)
 web/node_modules/
 web/dist/

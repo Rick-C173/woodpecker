@@ -1,0 +1,28 @@
+# Alertmanager 脱敏参考配置（不含任何真实地址或凭据）。
+#
+# 注意：docker-compose.monitoring.yml 默认挂载的是渲染产物 ./.runtime/monitoring/alertmanager.yml
+# （由 python3 scripts/deploy/render_alertmanager_config.py 生成），不是本示例文件。
+# 本文件仅供不使用 Makefile 的高级用户参考路由/分组字段：
+#   - 接收端 URL 建议写入单独的 0600 文件并用 url_file 引用（或用 url 字段），避免明文散落在多处；
+#   - Bearer Token 必须通过 http_config.authorization.credentials_file 引用 0600 凭据文件，
+#     不要在 YAML 中内联 credentials/bearer_token（否则 /api/v2/status 的 config.original 会回显明文 token）；
+#   - 不使用 Bearer 鉴权时删除整个 http_config.authorization 段（http_config 本身可整体省略）。
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: example-webhook
+  group_by: ['alertname', 'severity']
+  group_wait: 30s
+  group_interval: 1m
+  repeat_interval: 4h
+
+receivers:
+  - name: example-webhook
+    webhook_configs:
+      - url: "https://webhook-receiver.example.invalid/alertmanager"  # RFC 2606 保留 .invalid 域，仅为占位示例
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/token

@@ -33,6 +33,17 @@
 - **检索页不再展示 RRF 融合分**：重排后它与展示顺序无关；按名次展示相关度档位。
 - `/design` 演示页只在开发构建注册。
 
+### 可观测性与告警（NB-4）
+
+- **监控栈升级与告警外发**：`docker-compose.monitoring.yml` 从「Prometheus + Grafana」扩展为「Prometheus（唯一告警求值引擎）+ Alertmanager（分组/去重/Webhook 外发）+ Grafana（只读看板）」。Prometheus `prometheus.yml` 新增 `alerting` 指向内网 `alertmanager:9093`；Alertmanager 使用固定 digest 的官方镜像与命名卷持久化，通过 `webhook_configs`（`send_resolved: true`）向外部标准 Alertmanager Webhook 接收端发送 JSON（顶层 `status` 为 `firing`/`resolved`，`alerts` 元素含非空 `alertname` 与 `severity`）。默认分组：`group_by: ['alertname', 'severity']`、`group_wait: 30s`、`group_interval: 1m`、`repeat_interval: 4h`。
+- **11 条告警规则与 `promtool` 测试**：`deploy/monitoring/alerts.yml` 落盘 11 条规则（`WoodpeckerAPITargetDown`、`WoodpeckerQueueMetricsStale`、`WoodpeckerIngestMetricsStale`、`WoodpeckerIngestQueueBacklog`、`WoodpeckerIngestFailureBurst`、`WoodpeckerIngestTasksStuck`、`WoodpeckerLLMStageFailureRatio`、`WoodpeckerRerankDegraded`、`WoodpeckerQABusinessFailure`、`WoodpeckerRetrievalZeroHitSpike`、`WoodpeckerHTTP5xx`），阈值均为未经真实业务标定的试点初值。新增 `deploy/monitoring/alerts_test.yml`（40 个测试组、108 个断言点），逐条覆盖阈值边界、`< for` 抑制与 `>= for` 触发及规格专项用例。
+- **凭据渲染与不入库**：新增纯 Python 3 标准库脚本 `scripts/deploy/render_alertmanager_config.py`（及离线单测 `test_render_alertmanager_config.py`），把 `ALERT_WEBHOOK_URL`（可选 `ALERT_WEBHOOK_BEARER_TOKEN`）渲染到 `.runtime/monitoring/`（目录 `0700`、文件 `0600`）。Bearer token 写入独立 `token` 文件并通过 `http_config.authorization.credentials_file` 引用，不内联进 YAML，也不打印到 stdout/stderr。根 `.gitignore` 新增 `/.runtime/`。缺 `ALERT_WEBHOOK_URL` 且未显式设 `ALERT_WEBHOOK_DISABLED=1` 时拒绝渲染；`make monitoring-up` 先执行渲染与 `GRAFANA_ADMIN_PASSWORD` 非占位检查，通过后才执行 `docker compose up`。
+- **Grafana 看板扩充**：`deploy/monitoring/grafana/dashboards/woodpecker.json`（`uid: woodpecker-overview`）保留原有 5 个面板，新增 14 个面板（总 19 个），覆盖问答六终态速率与占比、失败/部分答案 `code` 分布、检索四分类比例与速率、rerank 三态占比、摄取近 15m 窗口结果与最老排队时长、在线 Worker 与队列积压及采集新鲜度单值面板、阶段调用成功率与 P50/P95 耗时，另补充问答终态耗时与引用越界重试速率；不在 Grafana provisioning 创建同名告警规则。
+- **NB-4 新增指标族与 `query_rewrite` 超时去重口径说明**（指标埋点与去重代码随 NB-4 前序 PR `PR-1`～`PR-4` 引入，监控规则/看板在 PR-5 消费这些指标；PR-5 合入前必须确认前序 PR 已合入后端代码）：
+  - 新增指标包括：`woodpecker_stage_calls_total`（`query_rewrite` 只计真正发起模型改写的调用，不含本地缓存命中与开关关闭）、`woodpecker_rerank_step_total`（区分 `applied`/`unconfigured`/`failed`）、`woodpecker_retrieval_requests_total`（四结果桶）、`woodpecker_qa_terminal_total` 与 `woodpecker_qa_terminal_duration_seconds`（问答六终态与耗时，不含进入生成前 422/403/404/429）、`woodpecker_qa_citation_retry_total`，以及队列/摄取采集新鲜度时间戳、`woodpecker_workers_online`、最老排队年龄、窗口快照 gauge 与僵尸运行任务数等。`woodpecker_ingest_finished_tasks_window` 为窗口快照 gauge，禁止对其使用 `rate()`。
+  - **`query_rewrite` 多轮超时计数去重**（PR-1 代码修复，CHANGELOG 同步口径）：修复前多轮查询改写 `RewriteWithContext` 超时会被内部 `drain` 与外层 `RewriteWithContext` 各记录一次 `woodpecker_stage_failures_total{stage="query_rewrite", reason="timeout"}`（一次超时计 2 次）；修复后一次超时只增加 **1** 次 `stage_failures_total`（对应新指标 `stage_calls_total{stage="query_rewrite", outcome="timeout"}` 也只增加 **1** 次）。旧 `woodpecker_stage_failures_total` 指标保留用于兼容既有查询（`search_rerank` 的 `reason="failed"` 暂保留），新代码请优先使用 `woodpecker_stage_calls_total` 与 `woodpecker_rerank_step_total`。
+- **Makefile 与运行手册**：更新 `make monitoring-up`、`monitoring-down`，新增 `monitoring-render` 与 `monitoring-test`；新增 `docs/runbook/observability-and-alerts.md`，并在 `README.md` 补充监控前置条件、`METRICS_ALLOW_CIDRS` 配合、`/api/v1/metrics` 指标类别与已知限制。
+
 ### 工程
 
 - **数据库迁移**：迁移文件按 SHA-256 校验和防篡改，已发布文件只增不改（`schema_0001_描述.up.sql`）；advisory lock 保证并发启动安全。
@@ -42,6 +53,9 @@
 
 ### 升级注意 **BREAKING**
 
+- **监控 compose 默认端口绑定收紧到回环地址（BREAKING）**：`docker-compose.monitoring.yml` 中 Prometheus、Grafana、Alertmanager 的宿主机映射端口默认值由未指定 IP（绑定所有网卡）改为 `127.0.0.1`：`${PROMETHEUS_BIND:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090`、`${GRAFANA_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000`、`${ALERTMANAGER_BIND:-127.0.0.1}:${ALERTMANAGER_PORT:-9093}:9093`。升级前若从其它机器直接访问 `http://<服务器IP>:9090` 或 `:3000`，升级后会被拒绝连接。推荐改用 SSH 隧道（`ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 user@host`）；确需直连须显式设置 `PROMETHEUS_BIND` / `GRAFANA_BIND` / `ALERTMANAGER_BIND` 并自行配置防火墙白名单或前置鉴权反代。
+- **监控启动前置条件与 `METRICS_ALLOW_CIDRS` 配合（BREAKING 运维流程变化）**：`make monitoring-up` 现在必须先通过渲染脚本与密码预检——未配置 `ALERT_WEBHOOK_URL` 且未显式设 `ALERT_WEBHOOK_DISABLED=1` 会拒绝启动（避免拉起“在跑但永远发不出告警”的栈）；`GRAFANA_ADMIN_PASSWORD` 缺失或为 `CHANGE_ME` 占位值同样拒绝。新增 `alertmanager` 容器挂载本地 `.runtime/monitoring`（不存在时须先由 `make monitoring-up` 渲染生成）。生产 `METRICS_ALLOW_CIDRS` 默认仅 `127.0.0.1/32,::1/128`，跨容器 Prometheus 抓取前必须把 Prometheus 内网 IP/32（或最小 compose 子网）加入 `METRICS_ALLOW_CIDRS` 并 `docker compose -f docker-compose.yml up -d api` 重建生效（只 `restart` 不重读 `.env`）。
+- **旧告警名替代与规则调整（BREAKING 告警订阅变更）**：`WoodpeckerLLMErrors` 与 `WoodpeckerIngestRetriesPiling` 被移除，分别由 `WoodpeckerLLMStageFailureRatio` 与 `WoodpeckerIngestFailureBurst` 替代；若外部路由或排班系统按旧 `alertname` 匹配告警，必须同步改为新名称。`WoodpeckerIngestQueueBacklog` 与 `WoodpeckerHTTP5xx` 保留原名但表达式增强（增加 `max` 聚合、最老排队年龄维度或 `clamp_min` 与最小请求量保护）。原 `WoodpeckerHighLatency` 未纳入本批 11 条规则清单（首 token P95 仍保留在 Grafana 看板面板中）。
 - **内网页面 / 内网 Git 接入**：升级后需要在 API 与 worker 上配置 `FETCH_ALLOW_CIDRS`（如 `10.0.0.0/8`）放行网段，否则接入报「地址不允许访问」。`169.254.0.0/16` 不支持放行。
 - **反向代理部署**：在 nginx / 网关后面时配置 `TRUSTED_PROXIES`（同机 nginx 填 `127.0.0.1`），否则所有客户端会被当成同一个 IP，限流与审计失真。
 - **旧 runner 建的库**：迁移记录没有校验和，默认拒绝启动。确认库结构与当前迁移文件一致时，设 `MIGRATIONS_TRUST_UNCHECKSUMMED=true` 启动一次回填校验和。
