@@ -194,7 +194,8 @@ echo "Prometheus IP: ${PROM_IP}"
 #    注意必须写进 .env 文件！仅 export METRICS_ALLOW_CIDRS=... 不会传入 api 容器（api 通过 env_file: .env 读取它）。
 # 4) 重建 api 使新环境变量生效（注意：仅 docker compose restart api 不会重读 .env 的环境变量变更，必须 up -d 触发 recreate）
 #    由于 api 环境来自 env_file，up -d 检测到容器 Env 变化会自动 recreate api。
-docker compose -f docker-compose.yml up -d api
+#    带上两个 -f 文件可避免把同项目的 prometheus/grafana/alertmanager 报为 orphan；切勿在只带单个 -f 时加 --remove-orphans（会误删监控三件套）！
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d api
 
 # 5) 验证：Prometheus 内查询 up == 1；非白名单来源直连 api 返回 403 且伪造 XFF 无效
 #    （若自定义了项目名，确保 COMPOSE_PROJECT_NAME 仍在环境中，或补 -p <项目名>）
@@ -523,7 +524,7 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml build api
 2. **确认后端指标与白名单**：
    - `curl -sS http://<host>/api/v1/readyz` 返回 200；
    - 在允许的来源上确认 `/api/v1/metrics` 含 `woodpecker_stage_calls_total`、`woodpecker_qa_terminal_total`、`woodpecker_rerank_step_total`、`woodpecker_retrieval_requests_total` 及新鲜度/窗口 gauge；
-   - 按 §3.3 在 `.env` 把 `METRICS_ALLOW_CIDRS` 设为含 Prometheus 内网出口 IP/32（或最小 compose 子网）的列表，并 `docker compose -f docker-compose.yml up -d api` 生效（`up` 会自动 recreate 容器；只 `restart` 不重读环境变量）。
+   - 按 §3.3 在 `.env` 把 `METRICS_ALLOW_CIDRS` 设为含 Prometheus 内网出口 IP/32（或最小 compose 子网）的列表，并 `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d api` 生效（`up` 会自动 recreate 容器；只 `restart` 不重读环境变量）。
 3. **配置 Webhook 凭据（不入库）**：根目录 **`.env` 文件必须存在**，写入 `ALERT_WEBHOOK_URL`（以及可选 `ALERT_WEBHOOK_BEARER_TOKEN`）和强随机 `GRAFANA_ADMIN_PASSWORD`；干净环境还需在 `.env` 含 `POSTGRES_PASSWORD`、`JWT_SECRET`、32 字节 `ENCRYPTION_KEY`（见 §3.1 提示框）。Linux 下 `chmod 600 .env`。若是群机器人，确认 URL 前面已有兼容 Alertmanager JSON 的适配网关。提前通知运维团队端口默认绑定收紧为 `127.0.0.1` 的 BREAKING 变更与 SSH 隧道访问方式。
 4. **启动监控栈**：
 
@@ -622,11 +623,7 @@ docker logs ac14-webhook
 
 刚启动时 `docker logs ac14-webhook` 暂无输出属正常（脚本收到首个 POST 才打印日志）；执行 `docker ps --filter name=ac14-webhook` 确认容器状态为 `Up` 即启动成功（若立即退出，用 `docker logs ac14-webhook` 看报错，常见为未整段复制或容器名冲突）。
 
-然后临时把 `.env` 的 `ALERT_WEBHOOK_URL` 指向该接收容器（`http://ac14-webhook:18099/webhook`；若 `.env` 之前有 `ALERT_WEBHOOK_DISABLED=1` 先删除或改为 `0`），**重新渲染并强制重建 Alertmanager** 使新 URL 生效：
-
-```bash
-# 先确保 .env 中 ALERT_WEBHOOK_URL=http://ac14-webhook:18099/webhook（编辑 .env 或按下方命令幂等更新该行）
-```
+然后临时把 `.env` 的 `ALERT_WEBHOOK_URL` 指向该接收容器（`http://ac14-webhook:18099/webhook`；若 `.env` 之前有 `ALERT_WEBHOOK_DISABLED=1` 先删除或改为 `0`），**重新渲染并强制重建 Alertmanager** 使新 URL 生效。按你的终端二选一执行下面的幂等更新块：
 
 - PowerShell 更新 `.env` 中 URL 一行（若不存在则追加）：
   ```powershell
@@ -649,11 +646,11 @@ docker logs ac14-webhook
   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --force-recreate alertmanager
   ```
 
-验证从 Alertmanager 容器能连通接收器（返回 `200 OK` 且日志里出现一条测试 POST 或 `status=None` 属预期，只证明网络与端口可达）：
+验证从 Alertmanager 容器能连通接收器（命令输出 `{}` 且退出码为 0 即网络与端口可达；接收器日志会多一行 `status=probe alertnames=[]` 的连通性探针记录，与后面的测试告警互不干扰）：
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.monitoring.yml exec alertmanager \
-  wget -qO- -T 5 --post-data='{"version":"4","status":"firing","alerts":[]}' http://ac14-webhook:18099/webhook
+  wget -qO- -T 5 --post-data='{"version":"4","status":"probe","alerts":[]}' http://ac14-webhook:18099/webhook
 ```
 
 经 Alertmanager API 投递一条**非生产业务规则名**的测试告警。**请先在同一 shell 会话中执行投递 firing 的部分，等接收器 `docker logs` 打印 `status=firing` 后，再执行第二段带 `endsAt` 的恢复部分**（不要把 `endsAt` 与 `startsAt` 同时设为当前时间直接发——从未激活即过期的告警 Alertmanager 不会按 firing 发送）：
