@@ -136,7 +136,8 @@ curl -X POST http://127.0.0.1:8080/api/v1/admin/platform/model-entries -H "Autho
 > - **`.env` 文件必须在仓库根目录实际存在**，不能只在 shell 里 `export` / `$env:` 设置变量：`docker-compose.yml` 给 `api`/`worker` 配置了 `env_file: .env`，缺少 `.env` 文件时 `docker compose` 会直接报 `env file .../.env not found`。
 > - **`make monitoring-up` 会连带拉起并等待 `api` 健康**：`docker-compose.monitoring.yml` 中 `prometheus` `depends_on` `api`（`service_healthy`），而 `api` 又依赖 `postgres`、`redis` 健康，所以它会一并启动 `postgres`、`redis`、`api`。`.env` 除监控配置外还必须满足业务容器启动条件：
 >   - `POSTGRES_PASSWORD`（非空；`.env.example` **默认没有这一项**，必须自行补上）；
->   - `JWT_SECRET`（非空强随机串）与 `ENCRYPTION_KEY`（**32 字节**，例如 32 个 ASCII 字符的随机串）——`docker-compose.yml` 给 `api` 固定了 `APP_ENV=production`，这两项为空时 `api` 报 `配置校验失败` 退出，最终 `make monitoring-up` 报 `dependency failed to start`。
+>   - `JWT_SECRET`（非空强随机串）与 `ENCRYPTION_KEY`（**32 字节**，例如 32 个 ASCII 字符的随机串）——`docker-compose.yml` 给 `api` 固定了 `APP_ENV=production`，这两项为空时 `api` 报 `配置校验失败` 退出，最终 `make monitoring-up` 报 `dependency failed to start`；
+>   - 空库管理员引导配置：`BOOTSTRAP_MODE` 缺省为 `env`，空库首次启动必须配齐 `BOOTSTRAP_SYSADMIN_USERNAME` / `BOOTSTRAP_SYSADMIN_PASSWORD` / `BOOTSTRAP_SYSADMIN_EMAIL` 与 `BOOTSTRAP_TENANT_ADMIN_USERNAME` / `BOOTSTRAP_TENANT_ADMIN_PASSWORD` / `BOOTSTRAP_TENANT_ADMIN_EMAIL`，否则 `api` 迁移后报 `首次启动引导配置不完整` 退出；若监控联调不需要创建业务管理员，也可在 `.env` 显式写 `BOOTSTRAP_MODE=disabled`（二选一）。
 > - **先构建当前代码的 `api` 镜像**：`make monitoring-up` 与 `up -d api` 默认**不会重新构建本地已存在的 `woodpecker-server:latest`**。若本机已有旧 tag 镜像，会直接跑旧二进制（缺 `/api/v1/metrics` 时 Prometheus 报 `404 Not Found`、`up=0`；缺 NB-4 指标时新面板 `No data`）。启动前先执行：
 >   `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml build api`（也可在启动时用 `up -d --build api`）。
 >   请勿在同一数据卷上先用早于自研迁移 runner 的旧镜像初始化库、再换当前二进制（基线迁移重跑可能报 `relation "users" already exists` 并陷入重启循环）。
@@ -155,6 +156,13 @@ POSTGRES_PASSWORD=${PG_PASS_VAL}
 JWT_SECRET=${JWT_SECRET_VAL}
 ENCRYPTION_KEY=${ENC_KEY_VAL}
 GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 16)
+BOOTSTRAP_MODE=env
+BOOTSTRAP_SYSADMIN_USERNAME=sysadmin
+BOOTSTRAP_SYSADMIN_EMAIL=sysadmin@woodpecker.local
+BOOTSTRAP_SYSADMIN_PASSWORD=$(openssl rand -hex 16)
+BOOTSTRAP_TENANT_ADMIN_USERNAME=tenant_admin
+BOOTSTRAP_TENANT_ADMIN_EMAIL=tenant@woodpecker.local
+BOOTSTRAP_TENANT_ADMIN_PASSWORD=$(openssl rand -hex 16)
 # 指向本机测试接收容器（见运行手册 §7.3 方法 A 的容器化接收器示例），生产请换成真实告警网关地址
 ALERT_WEBHOOK_URL=http://ac14-webhook:18099/webhook
 EOF
@@ -163,6 +171,8 @@ EOF
 ```powershell
 # Windows PowerShell 等价示例（仅在全新空目录生成 .env，勿覆盖既有生产 .env）
 $rand32 = -join ((48..57 + 65..90 + 97..122) | Get-Random -Count 32 | ForEach-Object { [char]$_ })
+$bootPass1 = -join ((48..57 + 65..90 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
+$bootPass2 = -join ((48..57 + 65..90 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
 @(
   "POSTGRES_USER=woodpecker",
   "POSTGRES_DB=woodpecker",
@@ -170,6 +180,13 @@ $rand32 = -join ((48..57 + 65..90 + 97..122) | Get-Random -Count 32 | ForEach-Ob
   "JWT_SECRET=$rand32$rand32",
   "ENCRYPTION_KEY=$rand32",
   "GRAFANA_ADMIN_PASSWORD=$(-join ((48..57 + 65..90 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }))",
+  "BOOTSTRAP_MODE=env",
+  "BOOTSTRAP_SYSADMIN_USERNAME=sysadmin",
+  "BOOTSTRAP_SYSADMIN_EMAIL=sysadmin@woodpecker.local",
+  "BOOTSTRAP_SYSADMIN_PASSWORD=$bootPass1",
+  "BOOTSTRAP_TENANT_ADMIN_USERNAME=tenant_admin",
+  "BOOTSTRAP_TENANT_ADMIN_EMAIL=tenant@woodpecker.local",
+  "BOOTSTRAP_TENANT_ADMIN_PASSWORD=$bootPass2",
   "ALERT_WEBHOOK_URL=http://ac14-webhook:18099/webhook"
 ) | Set-Content -Path .env -Encoding utf8
 ```
