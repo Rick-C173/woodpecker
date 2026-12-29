@@ -1,11 +1,11 @@
 # R1 `E-01` 隔离测试环境独立验收报告
 
-> - **文档版本**：v2.0（2026-12-29 非部署人正式独立验收与签署版；v1.0 于 2026-12-25 环境未交付时的首次初查存档保留于 §2 前半部分并明确标为历史）
-> - **本次正式实测与证据封存时间**：**2026-12-29 15:32–16:25（Asia/Shanghai，UTC+8）**；签字时间见 §0.3 与 §5.3
+> - **文档版本**：v2.1（2026-12-29 非部署人正式独立验收终版：`ENV-04` 按轻量应用服务器防火墙口径复核转 PASS，总体 **8/8 PASS** 并签署环境全量放行；v2.0 于 16:31 签署 7 PASS / 1 BLOCKED；v1.0 于 2026-12-25 环境未交付时的首次初查存档保留于 §2 前半部分并明确标为历史）
+> - **正式实测、补充复核与证据封存时间**：首轮正式实测 **2026-12-29 15:32–16:25**；`ENV-04` 云防火墙补充复核与外部复探 **2026-12-29 17:31–17:37**（Asia/Shanghai，UTC+8）；签字时间见 §0.3 与 §5.3
 > - **验收执行人（测试工程师 `QA`）**：测试工程师（QA，`🧊Cold🧊` 团队测试 Agent），**非部署人**。QA 从自己的笔记本以已配置的 SSH 密钥免密直连 `ssh root@47.108.65.68`（OS 登录账号同为 `root`，但与部署执行属不同人员/不同机器会话，委托方已明确确认此「同机不同人」模式符合非部署人要求）独立完成全部实测与计时，全程未向 `Ops` 口头求助操作步骤（求助次数 **0**）。报告推送仅使用笔记本已登录的 `gh` keyring 凭据，未把任何 PAT 写入命令或文件。
 > - **被验收交付方（运维工程师 `Ops`）**：`PR #35`（源分支 `ops/e01-test-env-20261229`，目标分支 `dev`，交付 HEAD `659b46486d40cb76b5e966470bc790b5f7f2f348`）；交付文档为 `deploy/test/README.md`、`docs/runbook/e01-cloud-test-env-runbook.md`、非密摘要 `/root/e01-ops-20261229/e01-evidence/handoff-summary-nonsecret.env` 与 `0600` 权限 `runtime.env` 路径指针。
 > - **后端代码与构建基线**：PR #35 声明后端代码提交 `ce53803467593c4d532ca902221462f94ac154b3`。QA 本地用 `git diff` 核对 `ce53803` 与 PR #35 HEAD `659b464` 在 `cmd/`、`internal/`、`migrations/`、`go.mod`、`go.sum`、`web/src/`、`web/package.json` **差异为 0**；后续提交仅改 `deploy/test` 证据、文档与 `.gitattributes`。
-> - **被测环境标识**：云服务器 `47.108.65.68`（阿里云地域 `cn-chengdu`，可用区 `cn-chengdu-b`，ECS 实例 `i-2vcj20dqarznw1sm1dz2`，VPC `vpc-2vcfq7db38ye1w1lshwbr`，VSwitch `vsw-2vcubh6ew23fc6dm1c6pr`）；Ubuntu 24.04（内核 `6.8.0-63-generic`），**2 vCPU / 1613 MiB RAM / 2047 MiB swap**，Docker Engine `29.10.2`、Compose `v5.8.1`。
+> - **被测环境标识**：云服务器 `47.108.65.68`（**阿里云轻量应用服务器**，Ubuntu；控制台路径「轻量应用服务器 → 服务器 → Ubuntu → 防火墙」页签；元数据只读返回值：实例 ID `i-2vcj20dqarznw1sm1dz2`、地域 `cn-chengdu`、可用区 `cn-chengdu-b`、VPC `vpc-2vcfq7db38ye1w1lshwbr`、VSwitch `vsw-2vcubh6ew23fc6dm1c6pr`——实例 ID 虽为 `i-...` 形态，但产品形态是轻量应用服务器而非 ECS 安全组管辖，已于 v2.1 纠正）；Ubuntu 24.04（内核 `6.8.0-63-generic`），**2 vCPU / 1613 MiB RAM / 2047 MiB swap**，Docker Engine `29.10.2`、Compose `v5.8.1`。
 > - **改动纪律声明**：本次验收**未修改** `Ops` 的 `deploy/test/` 文件（含服务器 `/opt/wp-r1-e01/src/deploy/test` 与 git 内文件），**未修改**任何 Go 与前端代码，`web/`、`migrations/` **零改动**；QA 脚本均放在服务器 `/tmp` 临时路径或 `/root` 私有目录（用后已清理 `/tmp` 脚本），计时重建严格使用全新干净目录与全新 `wp-r1-rebuild-*` project。测试后已复核 `/opt/wp-r1-e01/src` 566 个文件与 `659b464` blob（CRLF 归一化）**566/566 一致**，`/opt/wp-r1-e01/prebuilt` 两个二进制 SHA-256 不变。
 > - **关联交付**：[PR #35 隔离测试环境](https://github.com/Rick-C173/woodpecker/pull/35)、[R1 测试策略与验收追踪表 v1](./r1-test-strategy-and-acceptance-matrix-v1.md)、[E-02 测试库护栏说明](./r1-e02-testdb-guardrails.md)。
 
@@ -13,16 +13,18 @@
 
 ## 0. 验收结论与签字（置顶结论）
 
-### 0.1 总体结论：**BLOCKED（7 项 PASS / 0 项 FAIL / 1 项 BLOCKED；QA 已签署独立验收事实与结论，不签署环境全量放行）**
+### 0.1 总体结论：**PASS（8 项 PASS / 0 项 FAIL / 0 项 BLOCKED；QA 已签署独立验收结论与环境全量放行）**
 
-- **E-01 环境独立验收总体状态**：**BLOCKED — 7/8 项实测 PASS，唯一阻塞项为 `ENV-04` 中的「阿里云安全组入方向规则导出」缺控制台权限**。
-- **为什么 `ENV-04` 判 `BLOCKED` 而不是 `PASS`**：
-  - `ENV-04` 的**外部端口不可达、回环绑定、宿主防火墙与 SSH 隧道正向访问**已由 QA 本人从笔记本实测**全部通过**（公网侧仅 `22` 有真实 OpenSSH 应用 banner，39 个非邮件测试/常用端口 `open_tcp_ports=[]`，宿主机非回环 TCP 监听仅 `22`；详见 §5.2.4）。宿主机 UFW 也仅放行 `22/tcp`。
-  - 但本报告 `ENV-04` 判据同时包含「云安全组……导出不放行 DB/Redis/mock/metrics」，委托方明确要求：**拿不到阿里云控制台权限时如实标 `BLOCKED` 并写清需要 owner 提供什么，不得以防火墙自查替代**。
-  - QA 已实证本机与云实例均无阿里云控制台/API 授权能力：笔记本和服务器均无 `aliyun` CLI、无 `~/.aliyun` 配置、无 `ALICLOUD/ALIYUN` 凭据环境变量；云实例未绑定 RAM 角色（元数据 `ram/security-credentials/` 返回 `404`）。因此不虚构安全组导出结论，`ENV-04` 整体标 **`BLOCKED`**，外部探测等已通过的子证据完整保留在 §5.2.4 供复核抵扣重测范围（owner 补规则导出后只需复核安全组规则并做一次 30 秒外部复探即可关闭）。
+- **E-01 环境独立验收总体状态**：**PASS — 8/8 项验收通过**。`ENV-04` 已于 2026-12-29 17:31–17:37 按**轻量应用服务器防火墙**口径完成复核转为 `PASS`，原唯一阻塞项 `E01-BLK-SG` 关闭，全部阻塞项清零。
+- **为什么 `ENV-04` 现在判 `PASS`（取证口径纠正与判据达成）**：
+  - **取证口径纠正**：这台机器是**阿里云轻量应用服务器**，公网入方向端口放行由控制台「轻量应用服务器 → 服务器 → 防火墙」页签的**轻量应用服务器防火墙**规则集控制，**不是 ECS 安全组**。v2.0 因实例元数据返回 `i-...` 形态实例 ID 误判为 ECS 安全组、按 ECS 安全组 API/CLI 写取证路径，属于产品形态误判；v2.1 已按轻量应用服务器防火墙重写 `ENV-04` 判据与取证路径，**不再引用 ECS 安全组 API/CLI**。宿主机 UFW 仍仅作辅助交叉核对，不以 UFW 替代云侧防火墙规则核对。
+  - **控制台实测规则（owner 提供两轮原始截图，QA 亲自逐行目视核对并哈希封存）**：删除前共 **6 条**：`TCP 80`、`TCP 443`、`TCP 22`、`ICMP -1（全部）`、`TCP 7000`（备注 `frp`）、`UDP 7000`（备注 `frp`），来源均 `0.0.0.0/0`，状态均「已启用」；owner 已在控制台删除 `7000 TCP` 与 `7000 UDP`，删除后共 **4 条**：`TCP 80`、`TCP 443`、`TCP 22`、`ICMP -1（全部）`，来源均 `0.0.0.0/0`，状态均「已启用」。两图页脚分别为「共 6 条」「共 4 条」，均为第 1 页、`10 条/页`，单页完整展示无漏页。
+  - **规则判据达成（白名单模型）**：轻量应用服务器防火墙按「已启用规则」放行入站，未命中的端口在云侧默认丢弃。删除后的 4 条规则**不含 `5432、6379、9999、9090、18080、15432、16379、19999`**，也不含 `7000`（TCP/UDP 均已移除）及任何高位映射端口（如 `28180–28183` 等），故上述端口在云防火墙层面**均未被放行**。
+  - **QA 独立外部复探与宿主机交叉核验（不引用运维结论）**：QA 于防火墙删除后 **`2026-12-29T17:34:01+08:00`** 从笔记本清代理直连复探 39 个非邮件端口：正对照 `22` `OPEN_TCP`（0.032s，真实 `OpenSSH_9.6p1` banner），39 个端口**全部 `TIMEOUT_BLOCKED`**、`open_tcp_ports=[]`、`pass=true`（与 16:22 首轮 39 端口结果一致）；同时刻服务器 `ss` 非回环 TCP 监听仅 `22`（`80/443` 无监听、无 `frp` 进程/systemd 单元/容器、UDP 7000 无监听），4 个 Docker 发布端口仍全绑 `127.0.0.1`，UFW 仍仅放行 `22/tcp`。
+  - **两项保留事实按委托列为非阻塞风险建议（不判 FAIL，见 `E01-OBS-07`）**：① `22` 仍对 `0.0.0.0/0` 放行（缓解事实：`sshd -T` 实测 `passwordauthentication no`、`permitrootlogin without-password`，仅密钥登录；建议按办公出口收敛 `/32`）；② `80/443` 云防火墙已放行但当前宿主机无监听（`ss` 无监听、UFW 未放行、外探超时；未来若在 80/443 启动公网服务会立即暴露，建议闲置时移除或保持最小化）。
 - **其余 7 项均为 QA 亲自实测 PASS**：`ENV-01`（命名与隔离）、`ENV-02`（探针与重启后 AES-GCM 密文解密）、`ENV-03`（9 组弱密钥拒绝 + 强密钥正向对照 + 弱种子禁用）、`ENV-05`（伪造 XFF/X-Real-IP 第 61 次起 429 且审计 IP 为真实非回环 IP）、`ENV-06`（`_test` 分库、扩展、E-02 与 `envctl.sh` 防误清护栏及真实 `IT_DB` `TRUNCATE` 验证）、`ENV-07`（metrics 白名单与无密钥/种子泄露）、`ENV-08`（非部署人干净环境错峰 ≤20 分钟**可重复**重建，两轮全链冒烟均通过）。
-- **签字口径说明（重要）**：本报告 **§0.3 与 §5.3 已由 QA 签署「独立验收执行过程、逐项结论与证据真实性」**，对 8 项实测结论负责；但报告门禁规则要求「8 大项全部实测通过方可签署环境放行」，故**环境全量放行 / M0 环境门关闭签字保持未签署**，直至 owner 补齐阿里云安全组导出且 QA 复核关闭 `E01-BLK-SG`。
-- **真实性承诺**：§2.4 与 §5 只收录本次由 QA 本人执行的命令与真实返回（明确区分实测、静态核对、模板勘误和测试过程中 QA 自身脚本失误的恢复记录）；所有结论均可用服务器私有证据归档（`0700`/`0600`）与 `SHA256SUMS.txt` 复算验证。运维自测结论只作为线索，不作为任何一项的 PASS 依据（`Ops` 证据集另由 QA 独立做了哈希清单与密钥泄漏复核，见 §5.2.7）。
+- **签字口径说明（v2.1 更新）**：8 大项现已全部实测 PASS，满足本报告「8 大项全部实测通过方可签署环境放行」的门禁规则。QA 在 **§0.3 与 §5.3 同时签署「独立验收事实与结论」与「环境全量放行」**。`Ops`（运维交接确认）、`Arc`（安全端口与代理边界抽查）与 `Pmo`（M0 门禁登记）栏仍由对应角色本人签署/登记，QA 不代签；`Pmo` 可据 QA 已签署的放行结论办理 M0 环境门关闭登记。
+- **真实性承诺与证据封存完整性**：§2.4 与 §5 收录 QA 亲自执行的命令、真实返回及对原始截图的逐行目视核验记录（明确区分本人实测、owner 控制台截图提供、模板勘误与过程异常恢复）。首轮已封存的 47 文件清单 `/root/e01-qa-acceptance-20261229/SHA256SUMS.txt` **原样保留未改动**（复核仍 47/47 OK，SHA-256 `a91b7e55...`）；v2.1 新增证据单独封存于子目录 `firewall-supplement-20261229/`（独立 `SHA256SUMS.txt` 6/6 OK），实现只追加、不改写已签证据。
 
 ### 0.2 验收项状态总览
 
@@ -31,36 +33,39 @@
 | `ENV-01` | 交接卡完整性与命名空间隔离（`^wp-r1-` project、无固定 `container_name`、独立卷/Redis/唯一 `WORKER_ID`、`APP_ENV`、资源上限、`git`） | **PASS** | project `wp-r1-e01-20261229`、5 容器 label 一致、无顶层 `name`/`container_name`、3 独立卷 + 1 独立 bridge 网络 + 专属 Redis 实例/卷 + 独立镜像 tag、`WORKER_ID=wp-r1-e01-20261229-w1`、`APP_ENV=production`、`TRUSTED_PROXIES=""`、cgroup 限额生效、`git 2.43.0`、`runtime.env` 0600/父目录 0700（§5.2.1） |
 | `ENV-02` | 探针与生产姿态（`healthz`/`readyz` 200、`docs` 404、SPA 与重启后密文可解密） | **PASS** | `healthz`/`readyz` 200 字段精确匹配，`docs` 与 `docs/index.html` 404 `NOT_FOUND`；模型 API Key 加密落库，重启 API（`readyz` 1.01s 恢复）与 Worker 后 `test_connection` 对 chat/embedding/rerank 全返回 `ok`、`ENCRYPTION_KEY` 容器内指纹不变、密文未变；原密码哈希与首登标记已精确复原（§5.2.2） |
 | `ENV-03` | 弱口令/强密钥拒绝启动与强密钥正向对照 | **PASS** | 干净 `env -i` + `--network none` 下 9/9 负向用例均 `rc=1`（0.316–0.439s）且输出“配置校验失败，拒绝启动”、无 DB 拨号干扰；引导口令为 32 位随机 hex 非弱种子；专用临时 `_test` 库 + 合法空闲 Redis DB 11 下正向对照 `readyz` 200 且直接 SIGTERM 退出码 `0`、无 OOM、临时资源清零（§5.2.3） |
-| `ENV-04` | 外部端口不可达与回环绑定（含阿里云安全组入方向规则导出） | **BLOCKED** | **已实测通过部分**：笔记本外探仅 22 可达（SSH banner），39 个非邮件端口全不可达，宿主机非回环 TCP 监听仅 22，4 个发布端口全绑 `127.0.0.1`、UFW 仅放行 22，SSH 隧道四服务全通；QA 临时重建栈 `28180–28183` 运行时也全不可达。**阻塞部分**：阿里云安全组入方向规则导出因无控制台/RAM/API 权限未获取（按委托要求不以 UFW 替代），待 owner 补交（§1.1、§5.2.4） |
+| `ENV-04` | 外部端口不可达与回环绑定（含阿里云**轻量应用服务器防火墙**规则核对） | **PASS** | 轻量应用服务器「防火墙」页签删除 `7000 TCP/UDP` 后共 4 条（TCP 80/443/22、ICMP -1，`0.0.0.0/0` 已启用），**不含 5432/6379/9999/9090/18080/15432/16379/19999、7000 及任何高位映射端口**；QA 笔记本外探仅 22 有真实 SSH banner，17:34 删除后最新复探与 16:22 复探的 39 个非邮件端口均全 `TIMEOUT_BLOCKED`（`open_tcp_ports=[]`）；宿主机非回环 TCP 监听仅 22、4 个发布端口全绑 `127.0.0.1`、UFW 仅放行 22、SSH 隧道四服务全通；QA 重建栈 `28180–28183` 运行时也全不可达。22 对全网放行与 80/443 放行但无监听按事实保留为非阻塞风险建议 `E01-OBS-07`（§5.2.4） |
 | `ENV-05` | `TRUSTED_PROXIES` 直连伪造 `X-Forwarded-For`/`X-Real-IP` 限流与审计 IP | **PASS** | `TRUSTED_PROXIES=""`、`PUBLIC_RATE_LIMIT_PER_MIN=60`；临时容器以独立真实 bridge IP `172.18.0.7` 跨 65 个新 TCP 连接、每次换不同合法伪造 XFF/X-Real-IP：第 1–60 次全 `401 AUTH_001`、第 **61–65** 次全 `429 RATE_LIMITED`（`Retry-After: 60`）；60 条 `auth.login_failed` 审计 `ip` 全为 `172.18.0.7`，伪造前缀命中 0（§5.2.5） |
 | `ENV-06` | 测试库名与防误清（`_test`、双库分离、`vector`/`pg_trgm`、清表护栏、`git`） | **PASS** | `APP_DB`/`IT_DB` 均含 `_test` 且不同，`psql` `current_database()` 一致，两库 `vector=1.0.0`、`pg_trgm=1.6` 就位，`TESTDB_ALLOW_NON_TEST_DB` 未设；E-02 连接前拦截与 `TruncateAll` 非 `_test` 零 `TRUNCATE` 单测、`envctl.sh` 库名/同名/覆盖/二次确认护栏全过；真实 `IT_DB` 执行 `TRUNCATE` 死锁恢复与连接回收测试通过且 `APP_DB` 零影响（§5.2.6） |
 | `ENV-07` | `/api/v1/metrics` 白名单与无密钥/种子泄露 | **PASS** | 真实 TCP 回环（容器内 `127.0.0.1:8080`）200 且为 Prometheus 文本；跨容器非回环来源伪造 `XFF/X-Real-IP=127.0.0.1` 为 403 `FORBIDDEN`；宿主机映射端口与 SSH 隧道因 `docker-proxy` 转发后对端为网关 `172.18.0.1`，也均 403（包内 `check_surface.py` 明确判为预期）；`METRICS_ALLOW_CIDRS` 非 `*`；PR #35 证据清单 26/26 哈希匹配、43 个已提交文件及 QA 46 个私有归档文件对真实密钥扫描均 0 命中（§5.2.7） |
 | `ENV-08` | 非部署人按交接卡 ≤20 分钟干净环境可重复重建与核心冒烟 | **PASS** | QA 本人照 README 方式 B 从干净 `git archive` 目录自编译预编译二进制并在全新 project/端口/卷/密钥下重建，且拉起前**停掉常驻 5 容器（错峰、无双栈并存）**：第 1 轮主计时到就绪 **367.20s**、到冒烟完成 **371.28s**（服务器干净段 38.31s）；第 2 轮重复验证主计时 **121.08s / 125.26s**（服务器段 32.26s），均远小于 1200s；两轮「登录改密→mock 模型 chat/embedding→上传 `.md` 至 `ready`→检索命中」冒烟全过，QA 临时资源清理归零，常驻栈恢复（§5.2.8） |
-| **总体** | **8 大项全部 PASS 方可签署环境放行** | **BLOCKED（7 PASS / 0 FAIL / 1 BLOCKED）** | 唯一未关闭项：阿里云安全组入方向规则导出（owner 提供后复核关闭） |
+| **总体** | **8 大项全部 PASS 方可签署环境放行** | **PASS（8 PASS / 0 FAIL / 0 BLOCKED）** | 8 大项全部通过，QA 已签署环境全量放行（`E01-BLK-SG` 已关闭；`E01-OBS-07` 为非阻塞风险建议） |
 
 ### 0.3 签字栏
 
-- **验收结论勾选**：☐ 通过（放行）　☐ 有条件通过　☑ **独立验收执行完成、结论 BLOCKED（拒绝签署当前全量放行；上述 7 项 PASS 结论与证据属实）**
-- **QA 独立验收事实与结论签字（已签署）**：测试工程师（QA，`🧊Cold🧊` 团队测试 Agent；电子签署标识 `QA-Independent-Acceptance-Agent/session-20261229-e01`）　**签署时间**：`2026-12-29T16:31:30+08:00`（Asia/Shanghai）　**证据清单哈希**（`/root/e01-qa-acceptance-20261229/SHA256SUMS.txt` 的 SHA-256）：`a91b7e55939ff6b1493bd005ca74eb311faf42423a47dd3cc74b065a0a440f15`
-  - 签署声明：本人（非部署人角色）已按本报告判据亲自执行全部 8 项独立验收并核对证据，`§5.2` 所列 8 项结论与原始输出真实、无运维结论替代、无私钥/PAT/密码泄露。本次签署是对**验收执行与事实结论**的确认，**不视为 8/8 PASS 的环境放行签字**。
-- **环境放行通过签字（须 8/8 PASS 后方可签署）**：**未签署（阻塞于 `E01-BLK-SG`：阿里云安全组入方向规则导出）**；解除阻塞后由 QA 复核安全组规则并将 `ENV-04` 与总体转为 `PASS`、补签本栏。
-- **运维交接确认（`Ops`）**：`待签署`（建议同时确认非阻塞交接文档补强项 `E01-OBS-03/06`；初始交付事实已由 PR #35 与服务器交接文件佐证，QA 不代签）
-- **架构师安全端口与代理边界抽查（`Arc`）**：`待签署`（建议抽查点：`TRUSTED_PROXIES=""` 下 65 伪造头限流与审计 IP `172.18.0.7` 证据、`docker-proxy` 下 metrics 白名单语义、`ENV-04` 外部端口与补齐后的安全组规则）
-- **PMO M0 门禁记录（`Pmo`）**：`待登记`（当前 M0 环境门第⑤项建议维持 **未关闭 / BLOCKED**，待 `E01-BLK-SG` 关闭且 QA 补签环境放行后更新）
+- **验收结论勾选**：☑ **通过（放行）**　☐ 有条件通过　☐ 不通过
+- **QA 独立验收事实与结论签字（已签署）**：测试工程师（QA，`🧊Cold🧊` 团队测试 Agent；电子签署标识 `QA-Independent-Acceptance-Agent/session-20261229-e01`）　**首轮签署时间**：`2026-12-29T16:31:30+08:00`　**v2.1 复核更新签署时间**：`2026-12-29T17:41:29+08:00`（Asia/Shanghai）
+  - **证据清单哈希**：① 首轮原清单（未改动，47/47 OK）`/root/e01-qa-acceptance-20261229/SHA256SUMS.txt` SHA-256 = `a91b7e55939ff6b1493bd005ca74eb311faf42423a47dd3cc74b065a0a440f15`；② v2.1 防火墙补充证据独立清单（6/6 OK）`/root/e01-qa-acceptance-20261229/firewall-supplement-20261229/SHA256SUMS.txt` SHA-256 = `50fd1f17ee90286e67d5242036b890ca56f2a4fa8330fe9def9a0800cfb8ae16`。
+  - 签署声明：本人（非部署人角色）已按本报告判据独立执行全部 8 项验收并核对证据。`ENV-04` 云侧规则证据为 owner 在其已登录控制台截取的两轮原始截图，QA 未将其当作运维测试结论直接引用，而是亲自目视核对原始图片每一行规则、状态与分页总数、核验原文件哈希并封存，再以本人笔记本外部复探和服务器现场 `ss`/UFW/Docker/sshd 状态独立交叉验证一致后判 `PASS`；其余 7 项全部由 QA 亲自命令实测。`§5.2` 所列 8 项结论真实、无私钥/PAT/密码泄露。
+- **环境放行通过签字（8/8 PASS 已达成，准予放行）**：**已签署 —— 环境全量放行（PASS）**。签署人：测试工程师（QA，电子签署标识 `QA-Independent-Acceptance-Agent/session-20261229-e01`）；签署时间：`2026-12-29T17:41:29+08:00`（Asia/Shanghai）。放行范围：`47.108.65.68` 上 `wp-r1-e01-20261229` 隔离测试环境可用于 R1 后续集成 / E2E 测试。附带非阻塞风险提醒（不影响放行效力，见 `E01-OBS-07`）：`22` 对 `0.0.0.0/0` 放行（已禁密码登录仅密钥认证），`80/443` 云防火墙已放行但当前宿主机无监听且 UFW 未放行。
+- **运维交接确认（`Ops`）**：`待签署`（建议同时确认非阻塞交接文档补强项 `E01-OBS-03/06/07`；初始交付事实已由 PR #35 与服务器交接文件佐证，QA 不代签）
+- **架构师安全端口与代理边界抽查（`Arc`）**：`待签署`（建议抽查点：`TRUSTED_PROXIES=""` 下 65 伪造头限流与审计 IP `172.18.0.7` 证据、`docker-proxy` 下 metrics 白名单语义、`ENV-04` 轻量应用服务器防火墙 4 条规则与 22/80/443 非阻塞风险项）
+- **PMO M0 门禁记录（`Pmo`）**：`待登记`（QA 环境验收与环境放行已于 v2.1 签署通过，建议 `Pmo` 据本报告登记 M0 环境门第⑤项验收通过并按团队流程关闭；本栏仍由 `Pmo` 本人填写）
 
 ---
 
 ## 1. 阻塞项登记与非阻塞发现（责任人、恢复条件与恢复材料）
 
-### 1.1 当前唯一未解除的门禁阻塞项
+### 1.1 门禁阻塞项处置状态（当前未解除阻塞项：**0 个**；原 `E01-BLK-SG` 已关闭核销）
 
-| 阻塞 ID | 阻塞内容（已实证原因） | 影响验收项 | 阻塞责任人（协同） | 解除阻塞所需交付（owner 必须提供的具体材料） | 恢复条件 / QA 复核动作 |
-|---|---|---|---|---|---|
-| `E01-BLK-SG` | **阿里云安全组入方向规则导出缺失**：QA 无阿里云控制台账号或 RAM 授权；笔记本与服务器均无 `aliyun` CLI、`~/.aliyun` 配置、`ALICLOUD/ALIYUN` AccessKey 环境变量；ECS 实例未绑定 RAM 角色（元数据 `/latest/meta-data/ram/security-credentials/` 返回 HTTP `404` XML 页面）。UFW/`ss` 属宿主机自查，按委托要求**不能替代**云安全组导出。 | `ENV-04` 及总体放行结论 | **环境 Owner / 阿里云账号持有人**（`Pmo` 跟踪，`Ops` 协同提供实例绑定关系） | **定位参数（QA 已从只读元数据核实）**：Region `cn-chengdu`（可用区 `cn-chengdu-b`）、实例 `i-2vcj20dqarznw1sm1dz2`、VPC `vpc-2vcfq7db38ye1w1lshwbr`、VSwitch `vsw-2vcubh6ew23fc6dm1c6pr`、公网 IP `47.108.65.68`。<br>**owner 二选一提供**：<br>**方式 A（推荐，直接给导出文件）**：由有控制台权限的人确认该实例网卡（ENI）绑定的**全部安全组 ID**（一台实例可绑多个安全组，需全部导出），导出每个安全组**完整入方向（Ingress）规则**，交 CSV/JSON 原文 + 控制台规则列表完整截图（截图须包含分页全部规则与「授权策略/优先级/协议类型/端口范围/授权对象(源 CIDR，含 IPv4 与 IPv6)/描述」列）。API/CLI 等价命令（owner 在有权限环境执行）：<br>`aliyun ecs DescribeSecurityGroupAttribute --RegionId cn-chengdu --SecurityGroupId <sg-xxx> --Direction ingress`（另附 `DescribeInstances` 或控制台「实例详情→安全组」证明这些 `sg-xxx` 确为该实例绑定的全部安全组）。<br>**方式 B（授权 QA 自己拉取）**：给 QA 专用临时 RAM 身份/角色授予 `cn-chengdu` 范围最小只读权限 `ecs:DescribeInstances`、`ecs:DescribeSecurityGroups`、`ecs:DescribeSecurityGroupAttribute`（建议仅允许该实例/安全组资源或限定 IP 条件），凭据通过 root-only `0600` 文件或临时角色安全交付（**禁止把 AK 明文贴进 PR、Issue 或群消息**），QA 自行导出后立即吊销临时授权。<br>**规则核对判据**：安全组入方向不得对公网/非受控网段放行 DB/Redis/mock/metrics/测试端口（尤其 `5432,6379,9999,9090,15432,16379,19999,18080` 及高位映射端口）；确认 `22` 的授权源 CIDR（当前外部实测对 QA 出口开放，若安全组对全网 `0.0.0.0/0` 放行 `22`，请 owner 明确是否接受现状或收敛至办公出口 `/32`）。非密导出可入库至后续 PR 或存入服务器 `0700` 私有目录并给出指针。 | owner 交付后，QA 在约 10 分钟内：① 核对安全组 ID 与实例绑定关系及全部入方向规则；② 从笔记本再跑一次 §4.3 外部直连探针（确认安全组复核期间无漂移）；③ 将 `ENV-04` 改为 `PASS`（若规则暴露测试端口则改 `FAIL` 并要求先收口），并补签 §0.3/§5.3 环境放行签字。 |
+**截至 v2.1（`2026-12-29T17:41:29+08:00`），无任何未解除门禁阻塞项。** 原 `E01-BLK-SG` 已按正确的「轻量应用服务器防火墙」取证路径完成闭环，处置档案如下（不再引用任何 ECS 安全组 API/CLI 取证要求）：
+
+| 阻塞 ID | 当前状态 | 原阻塞原因与口径纠正 | 实际收到的解锁材料与 QA 独立复核 | 关闭后结论 |
+|---|---|---|---|---|
+| `E01-BLK-SG` | **已关闭（CLOSED，2026-12-29 17:37 前后由 QA 核销）** | v2.0 登记为「云侧入方向规则未取证」，并误按 ECS 安全组口径要求导出。经 owner 提供控制台截图证实：本机是**阿里云轻量应用服务器**，入方向由控制台「防火墙」页签的**轻量应用服务器防火墙**管理，不存在 ECS 安全组取证问题。 | owner 于 `2026-12-29 17:31` 通过团队消息转交两轮控制台截图：① 删除前 6 条（TCP 80/443/22、ICMP -1、TCP 7000、UDP 7000，均 `0.0.0.0/0` 已启用，7000 备注 `frp`）；② 用户已在控制台删除 `7000 TCP` 与 `7000 UDP` 后为 4 条（TCP 80/443/22、ICMP -1，`0.0.0.0/0` 已启用）。QA 独立目视核对原图每行与页脚「共 6 条」「共 4 条」分页完整性，确认 4 条白名单不含任何 DB/Redis/mock/metrics/测试/高位映射端口；并于 **17:34:01** 从本人笔记本重新外探 39 个非邮件端口全部 `TIMEOUT_BLOCKED`（正对照 22 有真实 SSH banner）、核对服务器 `ss`/UFW/Docker 现场无漂移。证据封存于 `/root/e01-qa-acceptance-20261229/firewall-supplement-20261229/`（独立清单 SHA-256 `50fd1f17...`）。 | `ENV-04` → **PASS**；总体 → **8/8 PASS**；QA 已签署 §0.3/§5.3 环境全量放行。 |
 
 > **v1.0 历史阻塞项 `E01-BLK-01`～`E01-BLK-05` 处置说明**：交付物、端口/拓扑、密钥注入路径、双库分离和 SSH 登录通道在 PR #35 部署完成后均已具备，QA 已于 2026-12-29 实测逐项核销（分别落入 `ENV-01/02/05/06/08` 的 PASS 证据中）。原 `E01-BLK-04` 担心的「只交付一个库」未发生：`APP_DB` 与 `IT_DB` 是两个真实独立数据库。历史阻塞表原文不再作为当前状态重复展示，其文字仍可从 git 历史 `d5f02f8` 查阅。
 
-### 1.2 非阻塞发现、模板勘误与加固建议（不阻塞上述 7 项 PASS）
+### 1.2 非阻塞发现、模板勘误与加固建议（不阻塞上述验收 PASS 与环境放行）
 
 | 编号 | 类型 | 事实与证据 | 影响与建议（责任方） |
 |---|---|---|---|
@@ -70,6 +75,7 @@
 | `E01-OBS-04` | PG 角色最小权限加固机会 | `POSTGRES_USER=woodpecker_test` 是官方 postgres 镜像初始化的超级用户（实测 `rolsuper=true, rolcreatedb=true, rolcreaterole=true`），同时用于服务 `APP_DB` 与集成测试 `IT_DB` 连接。缓解条件：PG 仅绑宿主 `127.0.0.1:15432`、独立 project 专用实例、密码 48 位随机 hex、`APP_DB` 与 `IT_DB` 物理分库且 E-02 护栏拦截非 `_test`、真实 `IT_DB` 清表对 `APP_DB` 零影响。 | `ENV-06` 判据全部满足故 `PASS`；建议后续演进为单独 superuser 仅预建扩展、服务与测试角色改为非 superuser 库所有者，进一步降低误操作爆炸半径。（`Ops` + 后端） |
 | `E01-OBS-05` | 错峰恢复后常驻镜像 tag 指向说明（非数据/二进制变化） | 两轮重建后 QA 均用 runbook §6.1 官方命令 `envctl.sh up --topology b` 恢复常驻。该脚本内部会执行一次 `docker compose build api`，把常驻 tag `wp-r1-e01-20261229-app:e01` 从原镜像 ID `f2322650b696...` 重指向新打包出的 `fb7747f4ff25`；但 `up -d --no-build` 未重建运行中容器，**3 个应用容器当前仍实际引用原镜像 `f2322650b696...`**。QA 实测新 tag 镜像内二进制 SHA-256 与原镜像完全一致（`woodpecker` `3121f7d9...`、`mock-llm` `f331381b...`），数据卷、`runtime.env` SHA-256/mtime、容器内二进制也全部不变。QA 按安全红线未执行 `prune`，原 `f232...` 未打 tag 但仍被运行中容器引用。 | 环境完全可用且字节级数据/配置/二进制未变（QA 私有 JSON 中 `image_id_unchanged=false` 仅是“tag 解析到的镜像 ID”比较项，报告已说明原因，不能误读为镜像内程序变了）。后续正常重启容器使用当前 tag 也运行同一 SHA-256 二进制；无需处理，更不可执行 `image prune`。（QA 说明，`Ops` 知悉） |
 | `E01-OBS-06` | QA 自编译预编译二进制与 `Ops` 预编译哈希对比说明 | QA 从干净 `git archive 659b464`（纯 LF blob）执行 README 方式 B 交叉编译：`mock-llm` SHA-256 **`f331381b8ecbcf3e34863e26b5d5894d404ce28805826d8af701103c9703e13a` 与 `Ops` 预编译文件字节级完全相同**；`woodpecker` 为 `82207d982ae20bb992dcf4b64b708f48b7a615444b9e84678468575bc1a30e0e`（`Ops` 预编译为 `3121f7d9...`）。 | `mock-llm` 不含内嵌前端，证明 QA 的 Go 1.27.4、`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 -trimpath -ldflags '-s -w'` 编译链与 `Ops` 完全等价；`woodpecker` 哈希差异来自内嵌前端产物（`Ops` 源码目录 159 个非 `.gitattributes` 管控的 `web/` 文本文件为 Windows CRLF，QA 从 git blob 导出为 LF，构建产物哈希随之不同）。QA 两轮重建均使用 **QA 自己编译的这套二进制**（非复用 `Ops` 二进制）独立通过全部冒烟。 |
+| `E01-OBS-07` | **保留的云防火墙暴露面风险建议（按委托事实保留、不判 FAIL）**：① 22 对全网放行；② 80/443 已放行但当前无监听 | 轻量应用服务器「防火墙」删除后保留的 4 条规则来源全部为 `0.0.0.0/0`（另含 ICMP `-1` 全部）：<br>① **`TCP 22` 仍对 `0.0.0.0/0` 放行**：外网任意来源均可触达 SSH 端口（QA 笔记本外探确认 22 有 `OpenSSH_9.6p1` banner）。QA 于 17:34 实测 `sshd -T` 有效配置：`passwordauthentication no`、`permitrootlogin without-password`、`pubkeyauthentication yes`，即**已禁用密码登录、仅允许密钥认证**，暴力破解密码风险已被配置层抑制（主机未装 fail2ban，纯密钥模式下非必需）。<br>② **`TCP 80` 与 `TCP 443` 已在云防火墙放行但当前宿主机无监听**：17:32–17:34 实测 `ss` 无 80/443 监听（清机后原 nginx 业务已不在），宿主机 UFW 未放行 80/443，QA 笔记本外探 `80/443` 均 `TIMEOUT_BLOCKED`。**潜在风险在于未来**：一旦有人在宿主机 `0.0.0.0` 或 Docker `0.0.0.0` 上启动 80/443 服务（如临时调试 Web），云防火墙规则会立即允许公网直接访问。 | ① 与 ② 均按委托作为风险建议单列，**不因此判 `ENV-04` FAIL**。建议 `owner`/`Ops`：a) 若团队办公/笔记本出口 IP 相对固定，将 `TCP 22` 的 `来源IP` 从 `0.0.0.0/0` 收敛为办公出口 `/32`（或堡垒机 `/32`），收敛后 QA 复探时的正对照端口需改用仍在白名单内的来源可达方式确认；b) `80/443` 若无明确公网服务计划，建议在控制台删除这两条规则，仅保留 SSH（22）与 ICMP；若确需保留作未来 Web 入口，请在交接文档注明「80/443 已预放行，起服务即对公网开放」，并在 Docker 映射非 80/443 服务时继续强制 `127.0.0.1` 绑定。（`owner`/`Ops`） |
 
 ## 2. 核验记录总览：12-25 历史初查存档（§2.1–§2.3）与 12-29 正式交叉核验（§2.4）
 
@@ -240,7 +246,7 @@ strict-transport-security: max-age=31536000
 ---
 ### 2.4 2026-12-29 正式独立验收交叉核验、方法学校准与过程异常透明记录
 
-> 本节与 §5 是 **2026-12-29 环境交付后的正式独立验收记录**；上方 §2.1–§2.3 为 2026-12-25 交付前初查存档（其中“无 SSH/无 Docker/80 与 443 被 nginx 占用/测试端口未知”均只反映 12-25 当时状态，**不代表当前状态**：当前 SSH 直连正常、Docker 29.10.2 在跑、80/443 外部实测均超时不可达且宿主机未监听）。
+> 本节与 §5 是 **2026-12-29 环境交付后的正式独立验收记录**；上方 §2.1–§2.3 为 2026-12-25 交付前初查存档（其中“无 SSH/无 Docker/80 与 443 被 nginx 占用/测试端口未知”均只反映 12-25 当时状态，**不代表当前状态**：当前 SSH 直连正常、Docker 29.10.2 在跑、80/443 外部实测均超时不可达且宿主机未监听）。**术语口径提示**：历史存档 §2.1–§2.3 中泛称的“云安全组”系按当时未交付前假定书写，按 v2.1 核实的产品形态，本机实际指**阿里云轻量应用服务器防火墙**（控制台「防火墙」页签），不是 ECS 安全组。
 
 #### 2.4.1 被测源码、预编译产物与运行容器的对应关系（QA 自算，不引用运维结论）
 
@@ -254,25 +260,31 @@ strict-transport-security: max-age=31536000
    - 镜像：被测应用镜像原 ID `sha256:f2322650b69659d0a5c7da469b9a2c6de70cffe7524c541f67da0bce5c297511`；`pgvector/pgvector:pg17` ID `sha256:5b07d56d9dff...`（digest `pgvector/pgvector@sha256:5b07d56d9dff...`），`redis:7.2-alpine` ID `sha256:2f66de68111e...`。
    - `go buildinfo` 解析：两个二进制均为 `go1.27.4` 编译，模块 `woodpecker (devel)`，无 `vcs.*` 构建戳（与 `WP_BUILD_COMMIT=unknown` 一致，见 `E01-OBS-03/06`）。
 
-#### 2.4.2 阿里云安全组权限核查（为什么判 BLOCKED 而非用防火墙替代）
+#### 2.4.2 阿里云轻量应用服务器防火墙口径纠正与控制台取证核验（v2.1 重写）
 
-QA 在笔记本与云服务器分别执行了以下只读核查（真实返回摘录）：
+1. **产品形态与取证口径纠正（v2.0 为什么写错）**：
+   - v2.0 时 QA 读到实例元数据 `instance-id=i-2vcj20dqarznw1sm1dz2`、`region-id=cn-chengdu`、`vpc-id=vpc-2vcfq7db38ye1w1lshwbr` 等字段（轻量应用服务器底层同样暴露这组元数据），先入为主认定本机按 ECS 安全组管理，并因本机与服务器无云 API 凭据（无云 CLI、无配置文件、无凭据环境变量、元数据 RAM 角色路径 404）将云侧规则子项标为 `BLOCKED`。
+   - **v2.1 经 owner 提供的控制台原图核实**：本机控制台左侧导航为「轻量应用服务器」（含「服务器 / 快照 / 镜像 / 域名 / 密钥对 / **防火墙模板** / 命令助手 / 内网互通 / 配额管理」），面包屑为「轻量应用服务器 / 服务器 / Ubuntu」，实例标题 `Ubuntu`、`IPv4 47.108.65.68`，当前高亮页签为「**防火墙**」。因此本机的云侧公网入站规则集是**轻量应用服务器防火墙**，正确取证路径是控制台「服务器 → 防火墙」页签的规则列表截图/导出，**不是 ECS 安全组**。ECS 安全组 API/CLI 不适用于该产品页签的防火墙规则，本报告自 v2.1 起在判据、取证路径与复核动作中**不再引用 ECS 安全组 API/CLI**。
+2. **取证独立性说明（诚实边界）**：QA 笔记本与服务器均无已登录的阿里云控制台会话或云 API 凭据，因此两张控制台截图由 **owner 在自己已登录的控制台截取并提供**；QA **未直接照抄 owner 或转述者的文字结论**，而是：
+   - 用图像读取工具亲自打开两张原始 PNG，逐行核对「协议 / 端口范围 / 来源IP / 状态 / 标签 / 备注」与底部「共 N 条 / 页码 / 每页条数」，并核验附件原始文件与归档副本 SHA-256 完全一致；
+   - 独立在删除后的现场（17:32–17:34）从本人笔记本执行外部 TCP 直连复探，并登录服务器只读核查 `ss`、`ufw status`、`docker inspect`、`ps`、`systemctl` 与 `sshd -T`，交叉验证规则效果与环境状态吻合。
+3. **控制台两轮规则截图逐行核对结果**：
 
-```text
-# 本地：Get-Command aliyun -> 无输出；Test-Path ~/.aliyun -> False；环境变量名过滤 ALIYUN|ALICLOUD|ACCESS_KEY -> 无
-# 远端 SSH 会话：
-env | cut -d= -f1 | grep -Ei 'ALIYUN|ALICLOUD|ACCESS_KEY|RAM_' || echo 'none'
-none
-command -v aliyun || true            -> （无输出，未安装）
-curl -sS -m 3 http://100.100.100.200/latest/meta-data/ram/security-credentials/
-<!DOCTYPE html PUBLIC ...> <title>404 - Not Found</title> ...
-curl -sS http://100.100.100.200/latest/meta-data/instance-id   -> i-2vcj20dqarznw1sm1dz2
-curl -sS http://100.100.100.200/latest/meta-data/region-id     -> cn-chengdu
-curl -sS http://100.100.100.200/latest/meta-data/vpc-id        -> vpc-2vcfq7db38ye1w1lshwbr
-curl -sS http://100.100.100.200/latest/meta-data/vswitch-id    -> vsw-2vcubh6ew23fc6dm1c6pr
-```
+| 序号 | 删除前规则（原图 1，共 6 条） | 删除后规则（原图 2，共 4 条） | 来源 IP | 状态 | 备注 / 变化 |
+|---|---|---|---|---|---|
+| 1 | TCP `80` | TCP `80` | `0.0.0.0/0` | 已启用 | 保留（当前宿主机无 80 监听） |
+| 2 | TCP `443` | TCP `443` | `0.0.0.0/0` | 已启用 | 保留（当前宿主机无 443 监听） |
+| 3 | TCP `22` | TCP `22` | `0.0.0.0/0` | 已启用 | 保留（SSH 仅密钥登录） |
+| 4 | ICMP `-1（全部）` | ICMP `-1（全部）` | `0.0.0.0/0` | 已启用 | 保留（ICMP 协议，非 TCP/UDP 端口） |
+| 5 | TCP `7000` | **已删除，不存在** | 原为 `0.0.0.0/0` | 原已启用 | 原备注 `frp`，本轮已移除 |
+| 6 | UDP `7000` | **已删除，不存在** | 原为 `0.0.0.0/0` | 原已启用 | 原备注 `frp`，本轮已移除 |
+| **页脚** | **共 6 条，第 1 页，10 条/页** | **共 4 条，第 1 页，10 条/页** | — | — | 两图均单页容纳全部规则（6 < 10、4 < 10），分页器均只显示第 1 页，**无第 2 页隐藏规则** |
 
-结论：QA 没有任何可调用阿里云 ECS 安全组只读 API 的身份，云实例自身也未被授予实例 RAM 角色；浏览器自动化亦无已登录阿里云控制台会话授权。因此**不伪造 `DescribeSecurityGroupAttribute` 返回、不以 UFW 规则冒充安全组导出**，`ENV-04` 安全组导出子项如实标 `BLOCKED`。
+   - **画面完整性透明说明**：原图 1（`console-firewall-before-delete-6-rules.png`）为完整控制台页面（含实例名 `Ubuntu`、`IPv4 47.108.65.68` 与「防火墙」高亮页签）；原图 2（`console-firewall-after-delete-4-rules.png`）为同一规则表格区域的裁剪截图（表头七列名称、顺序、行样式与页脚分页组件完全一致，顶部服务器 IP 栏未包含在裁剪框内）。两张图规则顺序、字体、列宽与操作列按钮一致，且原图 2 恰好只比原图 1 少掉备注 `frp` 的两行 `7000`；结合 owner 消息明确说明删除的是 `7000 TCP/UDP`、以及 QA 删除后实测 `7000` 不可达且宿主机无监听，可相互印证原图 2 对应 `47.108.65.68` 删除后的同一规则表。另两张截图画面内不含拍摄时钟，变更时间窗由 owner `17:31` 消息送达时间与 QA `17:32–17:34` 现场复测结果共同夹逼确认。
+
+4. **轻量应用服务器防火墙规则判据核对结论（PASS）**：
+   - 轻量应用服务器「防火墙」采用白名单规则放行：只有「已启用」规则匹配的协议/端口/来源流量才会被云侧放行，未命中的入站流量默认丢弃。
+   - 删除后仅有的 TCP 放行端口为 **`80`、`443`、`22`**（外加 ICMP `-1`，仅 ICMP 非 TCP/UDP 端口）。因此委托要求核对的 **`5432、6379、9999、9090、18080、15432、16379、19999`** **全部不在放行规则中，云防火墙均未放行**；`7000`（TCP 与 UDP）已删除放行；**所有高位映射端口**（包括 QA 重建测试使用过的 `28180–28183`、`28080/25432/26379/29999` 等）也均未被放行。宿主机 UFW 仅作辅助交叉核对（同样只放行 22），判据达成不依赖 UFW 替代云侧规则。
 
 #### 2.4.3 公网端口探测方法学校准：直连可用、但邮件端口 25/110/143 存在本机出口透明劫持
 
@@ -288,7 +300,7 @@ curl -sS http://100.100.100.200/latest/meta-data/vswitch-id    -> vsw-2vcubh6ew2
      3) **RFC 5737 不可路由保留测试地址对照铁证**：向根本不存在真实主机的文档保留 IP `192.0.2.123`、`198.51.100.77`、`203.0.113.99` 连接 `25/110/143`，同样全部在 **0–16ms** `connect` 成功且随后 **4s 超时无任何 banner**（9/9 全部如此）！
    - **结论**：笔记本所在出口网络存在针对邮件端口 `25/110/143` 的透明 SYN 代理/劫持中间设备（对任意目标 IP 都代答 SYN-ACK 然后静默）。因此本探测机上**有真实应用层响应证明可达的公网端口只有 `22`**；排除这 3 个已被对照实验证明的劫持端口后，正式探测的 32 个端口（§4.3 脚本，rc=0）与最终 39 个端口（含常驻与 QA 临时重建端口，均不含邮件端口）全部不可建立 TCP 连接（`open_tcp_ports=[]`）。
    - 原始证据：`broad-port-scan.json`（SHA-256 `9d0e930ed4a1f177ca6244706c759cebc366d1de7fa4ed26fd440c05b3681b11`）与 `doc-ip-mail-intercept-proof.json`（SHA-256 `e5b729e2b20f679ec4eadfa76273d04c6dc2b92688d0a41854f63260699fac31`），均已归档至私有证据目录。
-   - **残余限制**：外部端口实测代表 QA 笔记本出口视角；要证明所有来源网段的云侧规则仍需阿里云安全组规则导出（即 `E01-BLK-SG`）。若 owner 希望额外消除本机出口中间盒因素，可从另一台干净外网主机复跑 §4.3 脚本（辅助项，不替代安全组导出）。
+   - **与全来源网段规则的互补关系（v2.1 更新）**：外部端口实测代表 QA 笔记本出口视角，而轻量应用服务器「防火墙」规则列表中的 4 条规则来源均为 `0.0.0.0/0`（面向所有 IPv4 来源同一规则），因此「规则列表全量核对（白名单不含测试/高位端口）+ 外部实测（测试端口不可达、22 正对照可达）」两者互证。若未来 `22` 收敛到特定办公 `/32` 导致非办公来源探测 22 也不通，应换用交接卡指定且探测机来源已被放行的正对照端口。若 owner 希望额外消除本机出口中间盒因素，可从另一台干净外网主机复跑 §4.3 脚本（非阻塞辅助项）。
 
 #### 2.4.4 QA 测试脚本自身过程异常与恢复记录（非产品缺陷，完整披露）
 
@@ -905,7 +917,7 @@ def main():
     ctrl = probe_tcp(host, ctrl_port, timeout=4.0)
     print("CONTROL_PROBE:", json.dumps(ctrl, ensure_ascii=False))
     if ctrl["state"] != "OPEN_TCP":
-        print("INCONCLUSIVE: 正对照端口（已知应对探测机开放的端口，如 SSH 22 或运维指定端口）都不可达，说明探测机到云机的网络/安全组路径本身不通，不能据此宣布测试端口‘安全’！")
+        print("INCONCLUSIVE: 正对照端口（已知应对探测机开放的端口，如 SSH 22 或运维指定端口）都不可达，说明探测机到云机的网络/云平台防火墙路径本身不通，不能据此宣布测试端口‘安全’！")
         sys.exit(3)
     ports = sorted({int(x) for x in ports_csv.split(",") if x.strip()})
     results = []
@@ -935,11 +947,16 @@ if __name__ == "__main__":
 env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy \
   python3 ext_port_probe.py 47.108.65.68 22 "8080,18080,5432,5433,6379,6380,15432,16379,9999,19999,3000,9090,<ports_from_handover_card>"
 ```
-- **判据 PASS**：`CONTROL_PROBE` 显示正对照端口为 `OPEN_TCP`（证明探测机确实能穿过公网到达这台云机的开放端口），且所有测试相关端口状态均为 `TIMEOUT_BLOCKED`（安全组 DROP）或 `REFUSED_CLOSED`（主机防火墙 REJECT / 未监听），**`open_tcp_ports` 为空列表**，退出码 **0**。
+- **判据 PASS**：`CONTROL_PROBE` 显示正对照端口为 `OPEN_TCP`（证明探测机确实能穿过公网到达这台云机的开放端口），且所有测试相关端口状态均为 `TIMEOUT_BLOCKED`（轻量应用服务器防火墙 DROP）或 `REFUSED_CLOSED`（主机防火墙 REJECT / 未监听），**`open_tcp_ports` 为空列表**，退出码 **0**。
 - **判据 FAIL**：任一 PG/Redis/mock/metrics/测试 API 端口为 `OPEN_TCP` → 退出码 **1**：
-  - 若暴露的是 PG/Redis（尤其 `banner` 显示 Redis `+PONG` 或 `-NOAUTH`）或 mock 管理面，立即按 **P0/P1 安全缺陷**登记（公网暴露数据/模型服务），**第一时间通知 Ops 关闭安全组/停止公网映射（无需等 30 分钟 SLA 才止损）**，关闭后重新运行本探针确认 `open_tcp_ports` 为空再复验。
-- **判据 INCONCLUSIVE**：正对照端口也非 `OPEN_TCP`（退出码 **3**）→ **不得判 PASS**，需换一台外网出口正常的机器或换用交接卡指定的正确正对照端口（若云安全组把 22 收敛到办公白名单，则正对照端口应选探测机所在出口 IP 已被放行的端口，由交接卡写明）。
-- **补充协议级外部直连证据**：对确认应可达的 API（若安全组临时放行办公 `/32` 直连）用 `curl --noproxy '*' -m 5` 验证；对 PG/Redis 若端口意外开放，脚本已发 `PING` 辅助识别 Redis（不会在云机上执行写操作）。同时要求 `Ops` 提供**云安全组入方向规则导出截图/文本**与**云机宿主机防火墙规则只读导出**（`sudo iptables -S` 或 `sudo nft list ruleset`）作为辅助归档（导出规则本身不替代外部实测）。
+  - 若暴露的是 PG/Redis（尤其 `banner` 显示 Redis `+PONG` 或 `-NOAUTH`）或 mock 管理面，立即按 **P0/P1 安全缺陷**登记（公网暴露数据/模型服务），**第一时间通知 owner/Ops 在轻量应用服务器「防火墙」页签删除对应放行规则并停止公网映射（无需等 30 分钟 SLA 才止损）**，关闭后重新运行本探针确认 `open_tcp_ports` 为空再复验。
+- **判据 INCONCLUSIVE**：正对照端口也非 `OPEN_TCP`（退出码 **3**）→ **不得判 PASS**，需换一台外网出口正常的机器或换用交接卡指定的正确正对照端口（若轻量应用服务器防火墙把 22 收敛到办公白名单，则正对照端口应选探测机所在出口 IP 已被放行的端口，由交接卡写明）。
+- **补充协议级外部直连证据与云侧规则取证（v2.1 按轻量应用服务器防火墙口径）**：对确认应可达的 API（若轻量应用服务器防火墙临时放行办公 `/32` 直连）用 `curl --noproxy '*' -m 5` 验证；对 PG/Redis 若端口意外开放，脚本已发 `PING` 辅助识别 Redis（不会在云机上执行写操作）。同时要求 `owner`/`Ops` 提供**阿里云轻量应用服务器控制台「服务器 → 防火墙」页签的全部规则列表截图或导出文本**（须含表头「协议 / 端口范围 / 来源IP / 状态 / 备注」与底部「共 N 条 / 页码 / 每页条数」完整分页信息，多页时必须包含全部页）与**云机宿主机防火墙规则只读导出**（`sudo ufw status` 或 `sudo nft list ruleset`）作为交叉核对归档（宿主机规则不替代云防火墙规则，云防火墙规则也不替代外部实测）。
+- **`ENV-04` 云侧「轻量应用服务器防火墙」判据（v2.1 明确化）**：
+  1. 控制台「防火墙」页签全部「已启用」规则中，**不得包含**对 `0.0.0.0/0` 或非受控网段放行 `5432、6379、9999、9090、18080、15432、16379、19999` 及任何测试/联调高位映射端口（TCP 或 UDP）的规则（即未列入白名单即为云侧未放行）；
+  2. 截图/导出必须覆盖**全部规则页**（核对「共 N 条」与页码，`10 条/页` 下 N ≤ 10 时单页即完整）；
+  3. `22` 若对 `0.0.0.0/0` 放行：核对 sshd 认证姿态（如 `passwordauthentication no` 仅密钥认证），事实保留并作为风险收敛建议单列，**不因此判 FAIL**；
+  4. `80/443` 若已在防火墙放行但当前宿主机无监听且外部实测不可达：事实保留并作为「未来起服务即暴露」风险建议单列，**不因此判 FAIL**（若实测当时已有非授权公网服务监听并可达，则按实际暴露面另判）。
 
 ### 4.4 拓扑 B 补充命令与 `ENV-07` metrics 白名单检查
 
@@ -1077,6 +1094,8 @@ PGCONNECT_TIMEOUT=5 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off -c \
 | QA 私有证据归档路径与清单哈希 | **服务器私有归档**：`/root/e01-qa-acceptance-20261229/`（目录权限 `0700`，全部文件 `0600`；owner 仅限服务器 root 读取）。`SHA256SUMS.txt` 收录 **47 个**证据文件，实测 `cd /root/e01-qa-acceptance-20261229 && sha256sum -c SHA256SUMS.txt` → **`rc=0`、47/47 `: OK`**。`SHA256SUMS.txt` 自身的 SHA-256 = `a91b7e55939ff6b1493bd005ca74eb311faf42423a47dd3cc74b065a0a440f15`。**防篡改说明**：原始日志先算 SHA-256 再生成清单，封存后未再改动清单内任何文件（下方关键哈希可直接对照） |
 | QA 私有归档密钥泄漏扫描 | 封存前 QA 脚本读取常驻 `runtime.env` 全部密钥值（`PASSWORD`/`SECRET`/`KEY` 且长度 ≥12）逐字节扫描私有归档 **46 个文件**（不含二进制误报排查后确认 0），结果：`resident_secret_hits=0`、`jwt_like_files=[]`；扫描通过后才执行 `chmod` 与生成 `SHA256SUMS.txt` |
 | `ext-port-probe-result.json` 归档与哈希 | 最终外部探测归档：`/root/e01-qa-acceptance-20261229/ext-port-probe-final.json`（笔记本生成后经 `scp` 上传，**本地与远端 SHA-256 一致**），SHA-256 = `57e3e6df19aa2d1c0989995d66608507a01608862ecf326e05ee0ab7a114b5c7`；SSH 隧道对照 `ssh-tunnel-positive-check.json` SHA-256 = `70001972b51fddd984127bc1c51876d38630e8f53f59648fef44f890e966110d` |
+| 轻量应用服务器防火墙补充证据归档（v2.1 新增，独立清单不改写原 47 文件清单） | **目录**：`/root/e01-qa-acceptance-20261229/firewall-supplement-20261229/`（权限 `0700`，文件均 `0600`）。含 owner 控制台两轮原始截图 PNG（与上传原始附件字节一致、SHA-256 相同）、QA 目视逐行转录与来源说明 `firewall-console-provenance.json`、删除后 QA 笔记本外部复探 `ext-port-probe-post-firewall-delete.json`、服务器现场快照 `server-snapshot-post-firewall-delete.txt` 与 `server-socket-binding-summary.json`。目录内独立 `SHA256SUMS.txt` 收录 **6 个文件**，实测 `sha256sum -c` **6/6 `: OK`**，清单自身 SHA-256 = **`50fd1f17ee90286e67d5242036b890ca56f2a4fa8330fe9def9a0800cfb8ae16`**。原 `/root/e01-qa-acceptance-20261229/SHA256SUMS.txt` **未改动**，复核仍 **47/47 `: OK`**，哈希仍为 `a91b7e55939ff6b1493bd005ca74eb311faf42423a47dd3cc74b065a0a440f15`。补充目录 5 个文本/JSON 文件对 `runtime.env` 真实密钥扫描 **0 命中**；2 张 PNG 经 QA 目视确认仅含端口、IP/CIDR、协议与状态，无账号密码或密钥。 |
+| 防火墙补充证据各文件 SHA-256（位于上述 `firewall-supplement-20261229/` 目录） | `console-firewall-after-delete-4-rules.png`：`88628d08f0f9a81ea3b7fe3f2ff5716c9c913d13a4ed0154f4181d978a9ef9ba`<br>`console-firewall-before-delete-6-rules.png`：`1f407fcdc30c4631b8e204a5caf433d9870111a15d32b8adba39d9a46e7d3ae3`<br>`ext-port-probe-post-firewall-delete.json`：`f67246565add13a341d512fdd312e171ec66ee698cc29ca68c0b4aecf1566405`<br>`firewall-console-provenance.json`：`0af93018c3057f059e612e9c582b622289fffcf6130c6417dfa91f7d38e06efb`<br>`server-snapshot-post-firewall-delete.txt`：`e7c1d04838d6e1735842e3f5eb86811b91c483d025b8ccbc04213153dc8b849e`<br>`server-socket-binding-summary.json`：`703a6dbc925d6ac4a16bffe1d8ef6f3450658839c5e614ca987f7c5ec87c20b7` |
 | 关键分证据文件 SHA-256（均位于上述私有归档根目录） | `env02-resident-v2-result.json`：`10f4bb2d0aba67d54d0c3b73f95df9ac98669cdbb2c7e5d204f02768d71ed7f2`<br>`env03-and-guards-clean.log`：`908b3cf97fc20bca5ad1679ff3930308a682cdac552916c3827da3043f4b721c`<br>`env03-positive-control-v2.json`：`a9427f4631303a9684aa3334c69b5c641112ccc40858903974036eb0a0db49ef`<br>`env05-result.json`：`9e78ccff1e0d15643b651da9612ed6d4946b1344f73d4d791ab02e49c27daa7b`<br>`env08-run1-summary-12291603.json`：`34e592d3add026f0fcae8f59ddcbecc952f243bcf71bddcce287ad1fde0411ed`<br>`env08-run1-local-transcript.log`：`2f5b4265e4eadd8e53bbd27057d52f01d6fc91bd380c0be5a3ca75532f5e700c`<br>`env08-run2-summary-12291616.json`：`424a1644a7664a5fe5827eceecff3fa0203abd1adf01955a2ce79f84134b2d74`<br>`env08-run2-local-transcript.log`：`a0da6a5721cd8021e0540166b13a4ebc322f22322febff5dab0397bc9ae3792f` |
 | 私有归档内日志命名口径说明 | 因两轮重建的远端分步日志输出名相同（如 `04-up-topology-b.log`），私有归档内 `rebuild-artifacts/` 保留的是**第二轮（12291616）**覆盖写入后的各分步完整日志；**第一轮**的完整命令输出、里程碑与最终结果已完整保存在 `env08-run1-local-transcript.log` 与 `env08-run1-summary-12291603.json`（另第二轮对应文件为 `env08-run2-*`），两轮证据均可独立完整复核 |
 
@@ -1089,7 +1108,7 @@ PGCONNECT_TIMEOUT=5 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off -c \
 | `ENV-01` 命名隔离与运行配置 | PASS | project 匹配 `^wp-r1-`、label 一致、无保留固定容器名、`APP_ENV=production/prod`、无重复 `WORKER_ID`、`git` 可用 | 5 容器 label project 全为 `wp-r1-e01-20261229`，compose 无顶层 `name`/`container_name`；独立 3 卷 + 1 网络 + 专属 Redis/卷 + 独立 tag；`APP_ENV=production`、`WORKER_ID=wp-r1-e01-20261229-w1`、`TRUSTED_PROXIES=""`；cgroup 限额生效，`git 2.43.0`，`runtime.env` 0600。见 `§5.2.1` | 无需恢复（PASS） |
 | `ENV-02` 探针与生产姿态 | PASS | `healthz` 200 `status=ok`；`readyz` 200 `status/db/redis` 全 up/ok；`/api/v1/docs/index.html` 404 `NOT_FOUND`；重启后加密配置可正常调用 | 三项探针/文档断言全过，SPA `/` 200 HTML；加密 API Key 服务在 `docker restart` api 与 worker 后 `test_connection` 返回 `{"chat":"ok","embedding":"ok","rerank":"ok"}`，`readyz` 1.01s 恢复，`ENCRYPTION_KEY` 指纹 `8dd71d19929f` 不变；原密码哈希与 `must_change_password=t` 复原且卡面密码登录 200。见 `§5.2.2`（含首轮 QA 脚本中断恢复透明记录） | 无需恢复（PASS） |
 | `ENV-03` 强密钥拒绝启动与弱种子禁用 | PASS | 9 组负向用例全部 `rc=1` 且日志含 `配置校验失败，拒绝启动`；强密钥正向对照 `readyz` 200 且 SIGTERM 退出码 0；无 `root/root`、`password8` | 9/9 在 `0.316–0.439s` 内 `rc=1` 且含规定原文、无 `dial tcp`；弱种子检查通过（32 位 hex 随机）；专用临时 `_test` 库 + 合法空闲 Redis DB 11 正向对照 `readyz` 200 `{"db":"up","redis":"up","status":"ok"}`，PID 1 直接收 SIGTERM 后 `docker wait` 退出码 `0`、OOMKilled `false`、临时资源清理为 0。见 `§5.2.3` | 无需恢复（PASS）；模板 `REDIS_DB=57` 越界已在报告内勘误 |
-| `ENV-04` 外部端口不可达与回环绑定 | BLOCKED | `docker` 端口绑定无敏感端口非回环映射；外部机器探针正对照 `OPEN_TCP` 且测试端口 `open_tcp_ports=[]`；云安全组/防火墙导出不放行 DB/Redis/mock/metrics | **外部/绑定/宿主防火墙子项全部实测 PASS**：正对照 22 `OPEN_TCP` 有 SSH banner，最终 39 个测试端口 `open_tcp_ports=[]`（全 `TIMEOUT_BLOCKED`），QA 重建端口 `28180–28183` 运行时也外探不通；`ss` 非回环监听仅 22，4 端口均绑 `127.0.0.1`，UFW 仅放行 22，SSH 隧道四服务全通。**BLOCKED 子项**：阿里云安全组入方向规则导出无权限获取（不以 UFW 顶替）。见 `§5.2.4` | 责任人：**环境 owner / 阿里云账号持有人**（`Pmo` 跟踪）；恢复材料与动作见 `§1.1 E01-BLK-SG`（owner 提供导出后 QA 10 分钟内复核，不设运维单方可控的虚假时间承诺） |
+| `ENV-04` 外部端口不可达与回环绑定 | PASS | `docker` 端口绑定无敏感端口非回环映射；外部机器探针正对照 `OPEN_TCP` 且测试端口 `open_tcp_ports=[]`；**轻量应用服务器「防火墙」已启用规则**不放行 DB/Redis/mock/metrics 及测试/高位端口（不以宿主机 UFW 替代云侧规则核对） | **轻量应用服务器防火墙**：删除 `7000 TCP/UDP` 后共 4 条已启用规则（TCP 80、443、22 与 ICMP -1，来源均 `0.0.0.0/0`，单页「共 4 条」无漏页），**不含 `5432,6379,9999,9090,18080,15432,16379,19999`、7000 或任何高位映射端口**；QA 逐行目视核对原图并哈希封存。**外部/绑定子项**：正对照 22 `OPEN_TCP` 有 SSH banner，16:22 与防火墙删除后 17:34:01 两轮 39 个非邮件端口均全 `TIMEOUT_BLOCKED`（`open_tcp_ports=[]`），QA 重建端口 `28180–28183` 运行时也外探不通；`ss` 非回环 TCP 监听仅 22（无 `frp` 进程/服务/容器），4 端口均绑 `127.0.0.1`，UFW 仅放行 22，SSH 隧道四服务全通。22 对全网放行（已禁密码登录）与 80/443 放行但当前无监听作为非阻塞风险建议保留（`E01-OBS-07`）。见 `§2.4.2`、`§5.2.4` | 无需恢复（PASS）；风险收敛建议见 `E01-OBS-07`（owner/Ops 酌情处理） |
 | `ENV-05` 直连伪造 XFF 限流与审计 IP | PASS | `TRUSTED_PROXIES=""` 下前 `limit` 次 401，第 `limit+1` 次 429 `RATE_LIMITED`，后续伪造新 XFF 仍 429；审计 `ip` 非伪造 `203.0.113.*` | `limit=60`，65 个不同伪造 XFF（`203.0.113.*`）与不同伪造 X-Real-IP（`198.51.100.*`）跨 65 个新 TCP 连接：#1–60 全 `401 AUTH_001`、#61–65 全 `429 RATE_LIMITED`（`Retry-After: 60`）；SQL 实查该 run 60 条 `auth.login_failed` 审计 `ip` 全部为真实来源 `172.18.0.7`，伪造 IP 0 条。见 `§5.2.5` | 无需恢复（PASS） |
 | `ENV-06` 测试库名与防误清 | PASS | `DATABASE_URL`、`TEST_DSN` 库名均含 `_test` 且不同；`psql` `current_database()` 一致；`vector`、`pg_trgm` 均存在；（E-02 已合入）防误清护栏有效 | `APP_DB=wp_r1_e01_20261229_app_test`、`IT_DB=wp_r1_e01_20261229_it_test` 均含 `_test` 且不同，`current_database()` 一致，两库 `vector=1.0.0`/`pg_trgm=1.6`；E-02 DSN 连接前拦截与 `TruncateAll` 拦截单测、真实 `IT_DB` `TRUNCATE` 与连接回收集成测试全过，`APP_DB` 前后计数不变；`envctl.sh` 库名/同名/弱密钥/CIDR/命名空间/二次确认/防覆盖拒绝全过；`git 2.43.0`。见 `§5.2.6` | 无需恢复（PASS）；非阻塞加固建议 `E01-OBS-04` |
 | `ENV-07` metrics 白名单 | PASS | loopback `200`；非白名单来源（含伪造 XFF=127.0.0.1）返回 `403 FORBIDDEN`；`METRICS_ALLOW_CIDRS` 非 `*`；无密钥/种子泄露 | 真实 TCP loopback（API 容器内 `127.0.0.1:8080`）200 Prometheus；跨容器非回环来源伪造 `XFF/X-Real-IP: 127.0.0.1` → 403 `FORBIDDEN`；宿主机映射端口与 SSH 隧道因 `docker-proxy` 对端为网关 `172.18.0.1` 亦 403（包内检查脚本明确判为预期）；`METRICS_ALLOW_CIDRS=127.0.0.1/32,::1/128`；`Ops` 证据哈希 26/26 与密钥扫描 43 文件 0 命中、QA 私有归档 46 文件 0 命中。见 `§5.2.7` | 无需恢复（PASS） |
@@ -1262,7 +1281,7 @@ ENV03_POSITIVE_SUMMARY = {
 
 ---
 
-#### 5.2.4 `ENV-04` 外部端口、回环绑定与安全组导出 —— BLOCKED（仅安全组导出阻塞）
+#### 5.2.4 `ENV-04` 外部端口、回环绑定与轻量应用服务器防火墙 —— PASS（v2.1 复核转 PASS）
 
 **(A) 外部端口探测子项（QA 从笔记本实测）—— PASS**
 
@@ -1275,6 +1294,26 @@ ENV03_POSITIVE_SUMMARY = {
   control = {"port": 22, "state": "OPEN_TCP", "connect_s": 0.188, "banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20\r\n"}
   ```
 - **QA 临时重建栈运行时外探（两轮重建各做一次，QA 栈在线、常驻暂停）**：针对 QA 实际映射端口 `28180,28181,28182,28183` 和常驻端口 `18080,15432,16379,19999` 从笔记本并发外探，控制端口 `22` `OPEN_TCP` 且有 OpenSSH banner，其余 8 个端口全部 `TIMEOUT_BLOCKED`，两轮均 `pass=True`、`open_non22=[]`。
+- **v2.1 防火墙规则删除后 QA 最新外部复探（`2026-12-29T17:34:01+08:00`，轻量应用服务器防火墙已删 `7000 TCP/UDP` 之后执行）**：QA 在笔记本清除代理环境变量后直接运行原始 TCP connect 探针（与 16:22 同一组 39 个非邮件端口，每条 timeout 4s，并发 39），结果全部 `TIMEOUT_BLOCKED`：
+  ```json
+  {
+    "probed_at": "2026-12-29T17:34:01+08:00",
+    "vantage": "qa-laptop direct_tcp (proxy env cleared)",
+    "target": "47.108.65.68",
+    "control": {"port": 22, "state": "OPEN_TCP", "connect_s": 0.032, "banner": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20\r\n"},
+    "tested_count": 39,
+    "open_tcp_ports": [],
+    "required_check_ports": [5432, 6379, 9999, 9090, 18080, 15432, 16379, 19999],
+    "required_check_all_unreachable": true,
+    "p80_p443_unreachable": true,
+    "p7000_tcp_unreachable": true,
+    "high_mapped_ports_28180_28183_unreachable": true,
+    "elapsed_s": 4.05,
+    "pass": true,
+    "state_counts": {"TIMEOUT_BLOCKED": 39}
+  }
+  ```
+  归档文件 `firewall-supplement-20261229/ext-port-probe-post-firewall-delete.json`（SHA-256 `f67246565add13a341d512fdd312e171ec66ee698cc29ca68c0b4aecf1566405`）。
 - 邮件端口 `25/110/143` 假阳性说明与 RFC 5737 对照铁证见 `§2.4.3`（结论：本机出口中间盒代答 SYN，并非云机监听；真实应用端口只有 22）。
 
 **(B) 宿主机绑定、UFW 与 SSH 隧道交叉验证子项 —— PASS**
@@ -1295,7 +1334,7 @@ worker  : {"8080/tcp":null}
 
 宿主机非回环内网 IP 直连测试：curl --noproxy '*' http://172.19.1.47:18080/api/v1/metrics -> curl: (7) Failed to connect ... (0 ms)（网络层不可达）
 
-ufw status（宿主机防火墙，仅作辅助，明确不替代安全组导出）：
+ufw status（宿主机防火墙，仅作辅助交叉核对，不替代 (C) 的轻量应用服务器防火墙规则核对）：
 Status: active
 To                         Action      From
 22/tcp                     ALLOW       Anywhere
@@ -1311,11 +1350,51 @@ Redis 经隧道：无密码发 PING 收到 "-NOAUTH Authentication required."（
 结论：直连公网全不通、经 SSH 加密隧道全部可用，符合“回环绑定 + SSH 隧道受控访问”设计。
 ```
 
-**(C) 阿里云安全组入方向规则导出子项 —— BLOCKED**
+**(C) 阿里云轻量应用服务器防火墙规则子项 —— PASS（v2.1 重写判据与取证路径）**
 
-- 权限缺失实证见 §2.4.2（无控制台授权、无 CLI、无 AccessKey、实例无 RAM 角色）。
-- 云安全组位于宿主机 `eth0` 入包路径上游，**UFW active 或容器回环绑定均不能证明云安全组入方向规则没有放行其他端口**（例如安全组可能放行了某端口只是恰好当前无进程监听，或源 CIDR 仅对特定网段开放而 QA 恰好不在其中）。因此按委托纪律不以 UFW 顶替，本子项标 `BLOCKED`。
-- owner 需补什么、放到哪里、QA 如何复核，逐条见 **§1.1 `E01-BLK-SG`**。
+- **口径纠正**：本机为**阿里云轻量应用服务器**，入方向公网端口控制以控制台「轻量应用服务器 → 服务器 → 防火墙」页签规则为准，**不按 ECS 安全组取证、不引用 ECS 安全组 API/CLI**。取证方式与原始截图逐行核验记录见 `§2.4.2`。
+- **删除后生效的完整规则集（共 4 条，页脚「共 4 条」、第 1 页、`10 条/页`，全部单页可见）**：
+  - `TCP 80`　来源 `0.0.0.0/0`　状态「已启用」
+  - `TCP 443`　来源 `0.0.0.0/0`　状态「已启用」
+  - `TCP 22`　来源 `0.0.0.0/0`　状态「已启用」
+  - `ICMP -1（全部）`　来源 `0.0.0.0/0`　状态「已启用」
+- **已删除规则**：`TCP 7000`（原备注 `frp`）与 `UDP 7000`（原备注 `frp`）已在控制台删除，删除后截图中已不存在。
+
+**逐端口/协议判据核对表（规则核对 + 宿主机现场 + QA 外部复探三方对照）**：
+
+| 端口 / 协议 | 轻量应用服务器防火墙是否放行（删除后 4 条规则） | 宿主机现场监听（17:32–17:34 `ss`） | QA 笔记本外探（17:34:01） | 判定 |
+|---|---|---|---|---|
+| `5432`（PG 容器内端口） | **否**（不在白名单） | 无（未映射到宿主机） | `TIMEOUT_BLOCKED` | 符合 |
+| `6379`（Redis 容器内端口） | **否**（不在白名单） | 无（未直接绑 6379） | `TIMEOUT_BLOCKED` | 符合 |
+| `9999`（mock 容器内端口） | **否**（不在白名单） | 无（未直接绑 9999） | `TIMEOUT_BLOCKED` | 符合 |
+| `9090`（metrics 常用端口） | **否**（不在白名单） | 无监听 | `TIMEOUT_BLOCKED` | 符合 |
+| `18080`（API 宿主回环端口） | **否**（不在白名单） | 仅 `127.0.0.1:18080` | `TIMEOUT_BLOCKED` | 符合 |
+| `15432`（PG 宿主回环端口） | **否**（不在白名单） | 仅 `127.0.0.1:15432` | `TIMEOUT_BLOCKED` | 符合 |
+| `16379`（Redis 宿主回环端口） | **否**（不在白名单） | 仅 `127.0.0.1:16379` | `TIMEOUT_BLOCKED` | 符合 |
+| `19999`（mock 宿主回环端口） | **否**（不在白名单） | 仅 `127.0.0.1:19999` | `TIMEOUT_BLOCKED` | 符合 |
+| 高位映射端口（`28180–28183`、`28080/25432/26379/29999` 等全部测试映射段） | **否**（4 条规则最高端口仅 443，无任何高位 TCP/UDP 规则） | 当前 QA 临时栈已清理无监听，常驻也仅回环高位绑定 | `28180–28183` 等全部 `TIMEOUT_BLOCKED` | 符合 |
+| `7000` TCP / UDP（原 `frp` 规则） | **否**（TCP 与 UDP 规则均已删除） | TCP 无监听；UDP 无监听（UDP 仅 127.0.0.1:323、53 与内网 DHCP 68）；无 `frp` 进程/systemd/容器 | `7000` TCP `TIMEOUT_BLOCKED` | 符合（收口彻底） |
+| `80` / `443` TCP | **是**（`0.0.0.0/0` 已启用） | **当前无监听**（`ss` 无 80/443），且 UFW 未放行 80/443 | 均 `TIMEOUT_BLOCKED` | **按委托事实保留为非阻塞风险建议 `E01-OBS-07`，不判 FAIL** |
+| `22` TCP | **是**（`0.0.0.0/0` 已启用） | `0.0.0.0:22` 与 `[::]:22`（sshd）；`passwordauthentication no`、仅密钥认证 | `OPEN_TCP`（0.032s，OpenSSH banner） | **按委托事实保留为非阻塞风险建议 `E01-OBS-07`，不判 FAIL**（同时作为外部探针正对照） |
+| ICMP `-1（全部）` | 是（`0.0.0.0/0` 已启用） | 内核 ICMP 响应 | 不适用 TCP connect | 仅允许 ping，不开放任何 TCP/UDP 端口，不影响端口判据 |
+
+**(D) 防火墙规则删除后宿主机现场复核（QA 于 17:32–17:34 实测，原始文件见 `firewall-supplement-20261229/`）**
+
+```text
+非回环 TCP LISTEN 地址集合：["0.0.0.0:22", "[::]:22"]（仅 22；80/443/7000 均无监听）
+Docker NetworkSettings.Ports（常驻 5 容器，与首轮一致未漂移）：
+  api      : {"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]}
+  postgres : {"5432/tcp":[{"HostIp":"127.0.0.1","HostPort":"15432"}]}
+  redis    : {"6379/tcp":[{"HostIp":"127.0.0.1","HostPort":"16379"}]}
+  mock-llm : {"9999/tcp":[{"HostIp":"127.0.0.1","HostPort":"19999"}],"8080/tcp":null}
+  worker   : {"8080/tcp":null}
+UFW: Status: active，仅 22/tcp ALLOW Anywhere（含 v6）
+sshd -T: port 22 / permitrootlogin without-password / pubkeyauthentication yes / passwordauthentication no
+frp 核查: no frp process / no frp systemd unit / no frp container
+业务健康: GET http://127.0.0.1:18080/api/v1/readyz -> 200 {"db":"up","redis":"up","status":"ok"}
+```
+
+**`ENV-04` 子项结论**：(A) 外部端口探测 PASS、(B) 回环绑定与隧道交叉验证 PASS、(C) 轻量应用服务器防火墙规则核对 PASS，故 **`ENV-04` 整体 PASS**。`E01-BLK-SG` 正式关闭；`22` 与 `80/443` 两项保留事实按委托要求列入非阻塞风险建议 `E01-OBS-07`（见 §1.2），不影响本项 PASS 与总体放行。
 
 ---
 
@@ -1629,16 +1708,19 @@ Ops 文件未动：/opt/wp-r1-e01/src 566/566 与 PR35 blob 归一化一致；/o
 
 ### 5.3 验收后正式签字
 
-- **最终独立验收结论**：**BLOCKED（7 PASS / 0 FAIL / 1 BLOCKED）**。`ENV-01`、`ENV-02`、`ENV-03`、`ENV-05`、`ENV-06`、`ENV-07`、`ENV-08` 全部实测 PASS；`ENV-04` 的外部端口、回环绑定、UFW 与 SSH 隧道子项全部实测 PASS，但阿里云安全组入方向规则导出因无控制台权限未获取，按委托要求判 `BLOCKED`（`E01-BLK-SG`）。在 `E01-BLK-SG` 解除且 QA 复核前，**M0 环境门不得标记全量通过**。
-- **测试工程师（`QA`）签字（已签署 —— 对独立验收执行与逐项结论真实性负责）**：
+- **最终独立验收结论**：**PASS（8 PASS / 0 FAIL / 0 BLOCKED，8/8 全部通过）**。`ENV-01`、`ENV-02`、`ENV-03`、`ENV-05`、`ENV-06`、`ENV-07`、`ENV-08` 均由 QA 亲自实测 PASS；`ENV-04` 的外部端口、回环绑定、SSH 隧道及**轻量应用服务器防火墙规则**子项均已核验通过（v2.1 已纠正 v2.0 将本产品误按 ECS 安全组口径取证的问题，不再引用 ECS 安全组 API/CLI）。原阻塞项 `E01-BLK-SG` 已关闭，门禁阻塞清零，满足「8 大项全部 PASS 方可签署环境放行」的门禁条件。
+- **测试工程师（`QA`）验收结论签字（已签署 —— 对独立验收执行与逐项结论真实性负责）**：
   - 签署人：测试工程师（QA，`🧊Cold🧊` 团队测试 Agent；电子签署标识 `QA-Independent-Acceptance-Agent/session-20261229-e01`）
-  - 签署时间：`2026-12-29T16:31:30+08:00`（Asia/Shanghai，UTC+8）
-  - 签署范围与承诺：上述 `ENV-01`–`ENV-08` 结论均由本人（非部署人）亲自实测得出，未用运维结论替代实测，未伪造安全组导出；私有证据位于 `/root/e01-qa-acceptance-20261229/`（`SHA256SUMS.txt` SHA-256：`a91b7e55939ff6b1493bd005ca74eb311faf42423a47dd3cc74b065a0a440f15`，`sha256sum -c` 47/47 OK）。
-  - **放行勾选状态**：☐ **环境全量放行（未勾选 —— 须 `ENV-04` 补齐安全组导出并转 PASS 后签署）**　☑ **验收记录与结论确认签字（已签署）**
-- **环境全量放行补充签字（待 `E01-BLK-SG` 关闭后由 QA 签署）**：`<待 owner 提供阿里云安全组入方向规则导出且 QA 复核 ENV-04 为 PASS 后填写>`
+  - 签署时间：首轮 `2026-12-29T16:31:30+08:00`；v2.1 `ENV-04` 复核与终版结论签署 `2026-12-29T17:41:29+08:00`（Asia/Shanghai，UTC+8）
+  - 签署范围与承诺：`ENV-01`–`ENV-08` 结论真实、无运维测试结论替代实测（`ENV-04` 控制台截图为 owner 截图提供，QA 独立目视核验原图每行规则与分页总数、核对哈希并用本人外部复探与宿主机现场状态交叉验证）；无私钥/PAT/密码泄露。私有证据位于 `/root/e01-qa-acceptance-20261229/`：原 47 文件清单（未改动，`sha256sum -c` 47/47 OK）SHA-256 = `a91b7e55939ff6b1493bd005ca74eb311faf42423a47dd3cc74b065a0a440f15`；v2.1 补充清单 `firewall-supplement-20261229/SHA256SUMS.txt`（6/6 OK）SHA-256 = `50fd1f17ee90286e67d5242036b890ca56f2a4fa8330fe9def9a0800cfb8ae16`。
+  - **勾选状态**：☑ **验收记录与结论确认签字（已签署）**　☑ **环境全量放行（已签署）**
+- **环境全量放行签字（已签署）**：
+  - **签署结论：通过，准予 `47.108.65.68` 上 R1 `E-01` 隔离测试环境（project `wp-r1-e01-20261229`）全量放行，投入 R1 后续集成 / E2E 测试使用。**
+  - 签署人：测试工程师（QA，`QA-Independent-Acceptance-Agent/session-20261229-e01`）；签署时间：`2026-12-29T17:41:29+08:00`（Asia/Shanghai，UTC+8）
+  - 附带非阻塞风险提醒（不影响放行，建议 owner/Ops 后续按窗口收敛）：`E01-OBS-07`（`22` 对 `0.0.0.0/0` 放行，已确认 `passwordauthentication no` 仅密钥认证；`80/443` 云防火墙已放行但当前无监听且 UFW 未放行，未来若启用 80/443 公网服务需知悉其立即对外暴露）。
 - **架构师安全端口与代理抽查（`Arc`）签字**：`<待 Arc 本人抽查签署，QA 不代签>`　日期：`<待填>`
-- **运维交接负责人（`Ops`）确认**：`<待 Ops 确认交接文档补强项与交接事实>`　日期：`<待填>`
-- **PMO M0 环境门关闭记录**：`<当前不建议关闭 M0 第⑤项；待 E01-BLK-SG 解除及放行签字补齐后由 Pmo 登记链接/纪要编号>`
+- **运维交接负责人（`Ops`）确认**：`<待 Ops 确认交接文档补强项（含 E01-OBS-07 非阻塞风险建议）与交接事实>`　日期：`<待填>`
+- **PMO M0 环境门关闭记录**：`<QA 侧环境验收与环境放行已签署通过（8/8 PASS）；建议 Pmo 据本报告登记 M0 环境门第⑤项验收通过并按团队流程办理关闭，链接/纪要编号由 Pmo 填写>`
 
 ## 6. 给 Ops 的交接卡质量检查清单（原标准保留）与 2026-12-29 实测预检结果
 
@@ -1646,7 +1728,7 @@ Ops 文件未动：/opt/wp-r1-e01/src 566/566 与 PR35 blob 归一化一致；/o
 
 1. 明确写出主用（`本机 Docker` 还是 `47.108.65.68`）与备用路径选择及理由（D1 18:00 勘察结论链接）。
 2. `COMPOSE_PROJECT_NAME` 匹配 `^wp-r1-[a-zA-Z0-9_-]+$`，无固定 `container_name`，与既有 `woodpecker-pg`/`woodpecker-redis` 及云机既有服务（含 80/443 的 `rick-c173.me` 业务）完全隔离。
-3. 写明拓扑类型（A：容器 PG/Redis + 宿主机二进制；B：容器化后端）与全部端口表（容器内端口、宿主发布端口、绑定 IP），特别说明**拓扑 A 下 `:APP_PORT` 绑定全网卡时的安全组与防火墙回环防护手段**。
+3. 写明拓扑类型（A：容器 PG/Redis + 宿主机二进制；B：容器化后端）与全部端口表（容器内端口、宿主发布端口、绑定 IP），特别说明**拓扑 A 下 `:APP_PORT` 绑定全网卡时的云平台防火墙（轻量应用服务器防火墙）与宿主机防火墙回环防护手段**。
 4. 提供一键启动、一键重建、一键清理三条命令（支持通过 `COMPOSE_PROJECT_NAME` 和端口环境变量指定新实例，清理命令**自带 project/label 校验**、绝不碰非 `wp-r1-*` 资源）。
 5. 提供 0600 权限的受限凭据文件位置说明（`DATABASE_URL`、管理员账号密码、`JWT_SECRET`/`ENCRYPTION_KEY` 安全注入方式），不在公开 Git/Issue/聊天记录中贴明文。
 6. 明确声明两个独立数据库：**联调服务库 `DB_app`（含 `_test`）** 与 **Go 集成测试专用库 `DB_it`（含 `_test`）**，且 superuser 已在两个库预先建好 `vector`、`pg_trgm` 扩展、测试角色对 `DB_it` 有 `CREATE SCHEMA` 权限（E-02 `scratchDSN` 依赖）。
