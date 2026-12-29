@@ -15,5 +15,6 @@ Makefile eol=lf
 *.mk eol=lf
 Dockerfile* text eol=lf
 *.example text eol=lf
+*.txt text eol=lf
 *.ps1 text eol=crlf
 *.bat text eol=crlf
