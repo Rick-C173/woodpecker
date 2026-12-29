@@ -18,8 +18,8 @@
   - P3-8 私有 ACL 文件受限位置（非公开直链）：`/home/trae/cold-team/acl-private/P3-8-技术事实提取-私有ACL.md`。本次只读核验：目录 `0700`、文件 `0600`、70,528 B，SHA-256 `f0d9c5a0032f33d6119ef5ca0f14bc06863400a28b86b3e761e8b9bd99b9bd20` 与 [公开状态页](./r1-p3-8-extraction-status.md) 一致；**mtime 为 `2026-12-26 00:06:37 +0800`（早于 PR #21），故 PR #21 后代码闭环备注与 Pdm 三选一签署均无落盘证据**。公网仅使用 `SEC-R1-P38-01`～`SEC-R1-P38-05` 编号，绝不写子项标题、原文或攻击/绕过细节。
 - **身份与 token 防混淆声明**：本次推送与建 PR 使用环境变量 `GH_TOKEN`（对应 GitHub 登录名 `Rick-C173`，权限经 API 确认为 `admin=true`，仅通过环境变量使用，未落盘、未 echo、未写入 remote URL 或本文档）。Commit author 署名为 `Cold-Team PMO <pmo-agent@localhost>`（Agent 整理标识）；GitHub PR 作者将显示为 `Rick-C173`。**PR 作者或 token 归属不等于 `Rick-C173` 本人出席/授权/签署本纪要**；且 GitHub 不允许作者自审，`Rick-C173` 不能为本 PR 点合法 Approve。本 PR `base=dev`、**不合并**。
 - **纪律边界**：不替任何角色或 owner 签字；不改里程碑日期与任何退出条件（M0 仍为 `D2 2026-12-29 18:00`，七条退出条件与 `EXIT-01`–`EXIT-12` 原样保留）；本 PR **仅新增本文一个文件**，`web/`、`migrations/`、`internal/`、workflows、`Makefile`、`Dockerfile`、`bundle/`、`.gitignore` 全部零改动；不创建 Milestone/Issue、不改 ruleset、不合并 PR、不强推（ruleset `27912683` 对 `~ALL` 禁强推/禁删除已实测 active）。
-- **产出索引**：产出 1（填好的 D1 纪要）＝ §1～§3 与 §8；产出 2（`ACT-D1-xx` 行动项台账）＝ §4；产出 3（D1 出口六条与 M0 七条判定）＝ §5；产出 4（owner 拍板决策清单）＝ §6。本文归档路径 `docs/iteration/round-1-d1-minutes-2026-12-28.md`；归档 PR：**首次推送创建后回填真实链接（见下行自引用登记）**。
-- **本纪要 PR 自引用链接**：`PR_LINK_SELF_PLACEHOLDER`（首次推送创建 PR 后以普通追加提交回填真实 URL，绝不强推/amend 已推历史）。
+- **产出索引**：产出 1（填好的 D1 纪要）＝ §1～§3 与 §8；产出 2（`ACT-D1-xx` 行动项台账）＝ §4；产出 3（D1 出口六条与 M0 七条判定）＝ §5；产出 4（owner 拍板决策清单）＝ §6。本文归档路径 `docs/iteration/round-1-d1-minutes-2026-12-28.md`；归档 PR：[PR #34](https://github.com/Rick-C173/woodpecker/pull/34)（`base=dev`，不合并）。
+- **本纪要 PR 自引用链接**：[https://github.com/Rick-C173/woodpecker/pull/34](https://github.com/Rick-C173/woodpecker/pull/34)（首个文档提交 `18041ca77cda49abb50200a3df8a81f581b90332` 推送建 PR 后，以普通追加提交回填本真实 URL，未强推、未 amend 已推历史）。
 
 ---
 
