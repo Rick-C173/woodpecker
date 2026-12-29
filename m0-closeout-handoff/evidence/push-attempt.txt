@@ -1,0 +1,4 @@
+push_attempt_time=2026-12-29T19:07:39+08:00
+致命错误：could not read Username for 'https://github.com': terminal prompts disabled
+push_pipeline_exit=128
+remote_branch_after_push_check:

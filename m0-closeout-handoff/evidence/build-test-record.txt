@@ -1,0 +1,48 @@
+# Build & Test record for 7a43d12 (fresh full clone)
+pwd=/tmp/r1-m0-fresh-clone
+head=7a43d12df6ef7695c40971ec9225e121d86d6990
+status_clean_before=yes
+go_version=go version go1.27.0 linux/amd64
+go_env_CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+GOMODCACHE=/home/trae/.cache/go-mod
+GOCACHE=/home/trae/.cache/go-build
+nproc=5
+git_version=git version 2.47.3
+tools_present: docker=none psql=none gcc=none swag=none
+
+=== go build ./... ===
+build_start=2026-12-29T18:59:01+08:00
+build_end=2026-12-29T18:59:31+08:00
+build_exit=0
+build_seconds=29.579
+build_log_bytes=0
+build_log_lines=0
+
+=== go test -count=1 ./... ===
+test_start=2026-12-29T18:59:31+08:00
+test_end=2026-12-29T19:00:35+08:00
+test_exit=0
+test_seconds=63.659
+test_log_bytes=1377
+test_log_lines=34
+ok_packages=25
+no_test_files_packages=9
+FAIL_lines=0
+panic_lines=0
+status_clean_after_test=no
+ls_remote_after:
+7a43d12df6ef7695c40971ec9225e121d86d6990	refs/heads/dev
+5792e28dad9c90e485a0cefe8ed05ea0ef1a67db	refs/heads/main
+sha256_logs:
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  /tmp/r1-m0-evidence/build.log
+e4da4c7c27162f04acf27e562f4d3fb25f73c1380475ff1fcc0649bf61b62b13  /tmp/r1-m0-evidence/test.log
+
+=== Post-run clean-tree re-verification (correcting shell quoting artifact above) ===
+note: the status_clean_after_test=no line above was caused by escaped quotes inside [ -z "..." ] testing a literal two-quote string; direct re-run below gives the true result.
+recheck_time=2026-12-29T19:01:25+08:00
+git status --porcelain line count=0
+git status --short output:
+git status --short exit=0
+total_go_packages_no_tag=34
+total_go_packages_no_tag_in_clone=34
+no_test_packages_with_integration_tag=7
