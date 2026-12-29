@@ -1,0 +1,2 @@
+docker restart rc=0
+readyz_200_after_restart=True

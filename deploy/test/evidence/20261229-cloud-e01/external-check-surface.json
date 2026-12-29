@@ -1,0 +1,89 @@
+{
+  "vantage": "direct_tcp",
+  "target": "47.108.65.68",
+  "deny_ports": [
+    80,
+    443,
+    5432,
+    6379,
+    7000,
+    7500,
+    8080,
+    9999,
+    15432,
+    16379,
+    18080,
+    19999,
+    16443
+  ],
+  "exposed_ports": [],
+  "pass": true,
+  "results": {
+    "80": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.049,
+      "service_detected": false
+    },
+    "443": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.001,
+      "service_detected": false
+    },
+    "5432": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.001,
+      "service_detected": false
+    },
+    "6379": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.002,
+      "service_detected": false
+    },
+    "7000": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.0,
+      "service_detected": false
+    },
+    "7500": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.0,
+      "service_detected": false
+    },
+    "8080": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.0,
+      "service_detected": false
+    },
+    "9999": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.0,
+      "service_detected": false
+    },
+    "15432": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.001,
+      "service_detected": false
+    },
+    "16379": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.0,
+      "service_detected": false
+    },
+    "18080": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.001,
+      "service_detected": false
+    },
+    "19999": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.0,
+      "service_detected": false
+    },
+    "16443": {
+      "state": "TIMEOUT_OR_FILTERED",
+      "elapsed_sec": 4.0,
+      "service_detected": false
+    }
+  },
+  "caveat": "direct_tcp 为外部非云机直连结论"
+}

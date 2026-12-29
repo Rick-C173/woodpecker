@@ -1,0 +1,27 @@
+=== ssh_active ===
+active
+active
+
+=== authorized_keys_sha ===
+/root/.ssh/authorized_keys: OK
+
+=== ufw_status_numbered ===
+Status: active
+
+     To                         Action      From
+     --                         ------      ----
+[ 1] 22/tcp                     ALLOW IN    Anywhere                  
+[ 2] 22/tcp (v6)                ALLOW IN    Anywhere (v6)
+
+=== backup_dir_stats ===
+files=39 symlinks=0
+700 root:root /root/prewipe-backup-20261229
+700 root:root /root/.ssh
+
+=== docker_ps_all ===
+NAMES                           IMAGE                        STATUS                            PORTS
+wp-r1-e01-20261229-worker-1     wp-r1-e01-20261229-app:e01   Up About a minute                 8080/tcp
+wp-r1-e01-20261229-api-1        wp-r1-e01-20261229-app:e01   Up 3 seconds (health: starting)   127.0.0.1:18080->8080/tcp
+wp-r1-e01-20261229-redis-1      redis:7.2-alpine             Up About a minute (healthy)       127.0.0.1:16379->6379/tcp
+wp-r1-e01-20261229-mock-llm-1   wp-r1-e01-20261229-app:e01   Up About a minute (healthy)       8080/tcp, 127.0.0.1:19999->9999/tcp
+wp-r1-e01-20261229-postgres-1   pgvector/pgvector:pg17       Up 2 minutes (healthy)            127.0.0.1:15432->5432/tcp

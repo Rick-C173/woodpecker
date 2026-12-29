@@ -1,0 +1,5 @@
+tunnel_process_id=42860
+healthz: {"status":"ok"} HTTP_CODE=200
+readyz: {"db":"up","redis":"up","status":"ok"} HTTP_CODE=200
+spa_title:     <title>啄木鸟 Woodpecker · 企业知识库问答</title>
+pg_loopback_via_tunnel_reachable=True

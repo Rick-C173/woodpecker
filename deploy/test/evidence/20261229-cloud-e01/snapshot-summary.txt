@@ -1,0 +1,126 @@
+=== 清理前现状快照关键非密摘录（采集时间 2026-12-29T14:42:39+08:00，完整快照在远端 /root/e01-ops-20261229/snapshot/snapshot.log） ===
+
++ hostnamectl
+ Static hostname: Ubuntu-Server
+       Icon name: computer-vm
+         Chassis: vm 🖴
+      Machine ID: 0a1a2a8d12e04aae97fff380cf4cb498
+         Boot ID: 8b6e15f86c104957957ee4df2922e977
+  Virtualization: kvm
+Operating System: Ubuntu 24.04.5 LTS
+          Kernel: Linux 6.8.0-63-generic
+    Architecture: x86-64
+ Hardware Vendor: Alibaba Cloud
+  Hardware Model: Alibaba Cloud ECS
+Firmware Version: 0.0.0
+   Firmware Date: Fri 2015-02-06
+    Firmware Age: 11y 10month 3w 1d
+[exit=0]
+
+
++ sh -c . /etc/os-release && cat /etc/os-release
+PRETTY_NAME="Ubuntu 24.04.5 LTS"
+NAME="Ubuntu"
+VERSION_ID="24.04"
+VERSION="24.04.5 LTS (Noble Numbat)"
+VERSION_CODENAME=noble
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=noble
+LOGO=ubuntu-logo
+[exit=0]
+
+
++ nproc
+2
+[exit=0]
+
+
++ free -h
+               total        used        free      shared  buff/cache   available
+Mem:           1.6Gi       501Mi       188Mi        16Mi       1.1Gi       1.1Gi
+Swap:          2.0Gi          0B       2.0Gi
+[exit=0]
+
+
++ swapon --show
+NAME      TYPE SIZE USED PRIO
+/swapfile file   2G   0B   -2
+[exit=0]
+
+
++ df -hT
+Filesystem     Type      Size  Used Avail Use% Mounted on
+tmpfs          tmpfs     162M  1.1M  161M   1% /run
+efivarfs       efivarfs  256K  7.1K  244K   3% /sys/firmware/efi/efivars
+/dev/vda3      ext4       40G  8.1G   30G  22% /
+tmpfs          tmpfs     807M  1.1M  806M   1% /dev/shm
+tmpfs          tmpfs     5.0M     0  5.0M   0% /run/lock
+/dev/vda2      vfat      197M  6.2M  191M   4% /boot/efi
+tmpfs          tmpfs     162M   12K  162M   1% /run/user/0
+[exit=0]
+
+
++ systemctl list-units --type=service --all --no-pager --no-legend
+  filebrowser.service                                   loaded    active   running FileBrowser - personal file cabinet
+  frps.service                                          loaded    active   running frp server
+  nginx.service                                         loaded    active   running A high performance web server and a reverse proxy server
+  postgresql.service                                    loaded    active   exited  PostgreSQL RDBMS
+  postgresql@17-main.service                            loaded    active   running PostgreSQL Cluster 17-main
+  redis-server.service                                  loaded    active   running Advanced key-value store
+  sni-gate.service                                      loaded    active   running SNI Gate Academic Acceleration
+  ssh.service                                           loaded    active   running OpenBSD Secure Shell server
+[exit=0]
+
++ ss -lntup
+Netid State  Recv-Q Send-Q    Local Address:Port  Peer Address:PortProcess                                                                               
+udp   UNCONN 0      0             127.0.0.1:323        0.0.0.0:*    users:(("chronyd",pid=194139,fd=5))                                                  
+udp   UNCONN 0      0            127.0.0.54:53         0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=16))                                         
+udp   UNCONN 0      0         127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=14))                                         
+udp   UNCONN 0      0      172.19.1.47%eth0:68         0.0.0.0:*    users:(("systemd-network",pid=194236,fd=22))                                         
+udp   UNCONN 0      0                 [::1]:323           [::]:*    users:(("chronyd",pid=194139,fd=6))                                                  
+udp   UNCONN 0      0                     *:34598            *:*    users:(("sni-gate",pid=910,fd=14))                                                   
+udp   UNCONN 0      0                     *:59418            *:*    users:(("sni-gate",pid=910,fd=6))                                                    
+tcp   LISTEN 0      4096          127.0.0.1:8080       0.0.0.0:*    users:(("filebrowser",pid=153940,fd=7))                                              
+tcp   LISTEN 0      4096         127.0.0.54:53         0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=17))                                         
+tcp   LISTEN 0      200           127.0.0.1:5432       0.0.0.0:*    users:(("postgres",pid=194237,fd=6))                                                 
+tcp   LISTEN 0      4096            0.0.0.0:22         0.0.0.0:*    users:(("sshd",pid=194163,fd=3),("systemd",pid=1,fd=188))                            
+tcp   LISTEN 0      511             0.0.0.0:80         0.0.0.0:*    users:(("nginx",pid=194180,fd=5),("nginx",pid=194179,fd=5),("nginx",pid=194178,fd=5))
+tcp   LISTEN 0      4096          127.0.0.1:7500       0.0.0.0:*    users:(("frps",pid=873,fd=6))                                                        
+tcp   LISTEN 0      511             0.0.0.0:443        0.0.0.0:*    users:(("nginx",pid=194180,fd=7),("nginx",pid=194179,fd=7),("nginx",pid=194178,fd=7))
+tcp   LISTEN 0      4096      127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=15))                                         
+tcp   LISTEN 0      511           127.0.0.1:6379       0.0.0.0:*    users:(("redis-server",pid=194170,fd=6))                                             
+tcp   LISTEN 0      4096          127.0.0.1:16443      0.0.0.0:*    users:(("sni-gate",pid=910,fd=5))                                                    
+tcp   LISTEN 0      511               [::1]:6379          [::]:*    users:(("redis-server",pid=194170,fd=7))                                             
+tcp   LISTEN 0      4096                  *:7000             *:*    users:(("frps",pid=873,fd=3))                                                        
+tcp   LISTEN 0      4096               [::]:22            [::]:*    users:(("sshd",pid=194163,fd=4),("systemd",pid=1,fd=190))                            
+tcp   LISTEN 0      511                [::]:80            [::]:*    users:(("nginx",pid=194180,fd=6),("nginx",pid=194179,fd=6),("nginx",pid=194178,fd=6))
+tcp   LISTEN 0      511                [::]:443           [::]:*    users:(("nginx",pid=194180,fd=8),("nginx",pid=194179,fd=8),("nginx",pid=194178,fd=8))
+[exit=0]
+
+
++ dpkg -l
++++-====================================-================================================-============-======================================================================================================
+ii  certbot                              2.9.0-1ubuntu0.1                                 all          automatically configure HTTPS using Let's Encrypt
+ii  git                                  1:2.43.0-1ubuntu7.5                              amd64        fast, scalable, distributed revision control system
+ii  nginx                                1.24.0-2ubuntu7.23                               amd64        small, powerful, scalable web/proxy server
+ii  nginx-common                         1.24.0-2ubuntu7.23                               all          small, powerful, scalable web/proxy server - common files
+ii  openssh-server                       1:9.6p1-3ubuntu13.20                             amd64        secure shell (SSH) server, for secure access from remote machines
+ii  postgresql-17                        17.12-1.pgdg24.04+1                              amd64        The World's Most Advanced Open Source Relational Database
+ii  postgresql-17-pgvector               1.0.0-1.pgdg24.04+1                              amd64        Open-source vector similarity search for Postgres
+ii  postgresql-client-17                 17.12-1.pgdg24.04+1                              amd64        front-end programs for PostgreSQL 17
+ii  postgresql-client-common             297.pgdg24.04+1                                  all          manager for multiple PostgreSQL client versions
+ii  postgresql-common                    297.pgdg24.04+1                                  all          PostgreSQL database-cluster manager
+ii  python3-certbot                      2.9.0-1ubuntu0.1                                 all          main library for certbot
+ii  redis-server                         5:7.0.15-1ubuntu0.24.04.6                        amd64        Persistent key-value database with network interface
+ii  redis-tools                          5:7.0.15-1ubuntu0.24.04.6                        amd64        Persistent key-value database with network interface (client)
+[exit=0]
+
++ docker ps -a
+main: line 9: docker: command not found
+[exit=127]
+

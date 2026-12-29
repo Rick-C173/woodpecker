@@ -1,0 +1,43 @@
++ date -Is
+2026-12-29T15:13:58+08:00
++ docker version (client/server)
+Client=29.10.2 Server=29.10.2
++ docker compose version
+Docker Compose version v5.8.1
++ cat /etc/docker/daemon.json
+{
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  },
+  "registry-mirrors": [
+    "https://docker.m.daocloud.io",
+    "https://docker.1ms.run"
+  ]
+}
++ docker info log/registry
+ Server Version: 29.10.2
+ Storage Driver: overlayfs
+  driver-type: io.containerd.snapshotter.v1
+ Logging Driver: json-file
+ Cgroup Driver: systemd
+ Cgroup Version: 2
+ Plugins:
+  Volume: local
+  Network: bridge host ipvlan macvlan null overlay
+--
+ Registry Mirrors:
+  https://docker.m.daocloud.io/
+  https://docker.1ms.run/
+ Live Restore Enabled: false
++ envctl.sh status
+NAME                            IMAGE                        COMMAND                  SERVICE    CREATED          STATUS                    PORTS
+wp-r1-e01-20261229-api-1        wp-r1-e01-20261229-app:e01   "woodpecker --mode=a…"   api        30 seconds ago   Up 29 seconds (healthy)   127.0.0.1:18080->8080/tcp
+wp-r1-e01-20261229-mock-llm-1   wp-r1-e01-20261229-app:e01   "mock-llm -addr 0.0.…"   mock-llm   36 seconds ago   Up 35 seconds (healthy)   8080/tcp, 127.0.0.1:19999->9999/tcp
+wp-r1-e01-20261229-postgres-1   pgvector/pgvector:pg17       "docker-entrypoint.s…"   postgres   42 seconds ago   Up 41 seconds (healthy)   127.0.0.1:15432->5432/tcp
+wp-r1-e01-20261229-redis-1      redis:7.2-alpine             "docker-entrypoint.s…"   redis      36 seconds ago   Up 35 seconds (healthy)   127.0.0.1:16379->6379/tcp
+wp-r1-e01-20261229-worker-1     wp-r1-e01-20261229-app:e01   "woodpecker --mode=w…"   worker     24 seconds ago   Up 23 seconds             8080/tcp
++ docker compose ls
+NAME                 STATUS              CONFIG FILES
+wp-r1-e01-20261229   running(5)          /opt/wp-r1-e01/src/deploy/test/compose.test.yml,/opt/wp-r1-e01/src/deploy/test/compose.prebuilt.yml

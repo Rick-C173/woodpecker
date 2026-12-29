@@ -182,7 +182,6 @@ topology_b_files() {
 # 分阶段启动拓扑 B：先构建一次共享镜像，再按 PG → Redis+mock → IT 库 → API(迁移+readyz) → Worker 依次拉起。
 # 任一阶段健康检查失败立即非零退出，绝不在未健康的依赖上继续叠加服务，避免小内存机器 OOM。
 staged_up_b() {
-  local it_mode="${1:-no}"
   topology_b_files
   if [[ -n "${WP_R1_PREBUILT_CONTEXT:-}" ]]; then
     [[ "$WP_R1_PREBUILT_CONTEXT" != *" "* ]] || { echo "WP_R1_PREBUILT_CONTEXT 路径不得含空格" >&2; exit 5; }
@@ -221,6 +220,9 @@ ensure_it_db() {
     dc "${files[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${IT_DB}\" OWNER \"${POSTGRES_USER}\"" >/dev/null
     echo "已创建独立 IT 测试库：${IT_DB}（与运行中服务库 ${APP_DB} 隔离）"
   fi
+  # 幂等预建 vector 与 pg_trgm 扩展，满足真库验收扩展就位检查；业务表结构仍由集成测试迁移创建。
+  dc "${files[@]}" exec -T postgres psql -U "$POSTGRES_USER" -d "$IT_DB" -v ON_ERROR_STOP=1 \
+    -c "CREATE EXTENSION IF NOT EXISTS vector; CREATE EXTENSION IF NOT EXISTS pg_trgm;" >/dev/null
 }
 
 stop_host_processes() {
@@ -410,7 +412,7 @@ EOF
       echo "拓扑 B：构建共享测试镜像并分阶段启动（所有宿主机发布端口仅绑 127.0.0.1 高位端口）..."
       topology_b_files
       dc "${B_FILES[@]}" config --quiet
-      staged_up_b no
+      staged_up_b
       echo "拓扑 B 就绪。API 本机回环入口：http://127.0.0.1:$WP_R1_API_PORT（远端机器请用 ssh -L 隧道访问）"
       echo "PG/Redis/mock 亦仅绑 127.0.0.1:${WP_R1_PG_PORT}/${WP_R1_REDIS_PORT}/${WP_R1_MOCK_PORT}；mock-llm 容器网地址：http://mock-llm:9999/v1（系统模型 PublicEgressOnly=false）。"
     fi
@@ -423,7 +425,7 @@ EOF
     topology_b_files
     echo "拓扑 B 分阶段启动（PG 已直接发布在 127.0.0.1:${WP_R1_PG_PORT}，仅供宿主机 go test 连 IT_DB=$IT_DB）..."
     dc "${B_FILES[@]}" config --quiet
-    staged_up_b it
+    staged_up_b
     echo "宿主机执行真 PG 集成示例（切勿指向 $APP_DB）："
     echo "  TEST_DSN='postgres://<POSTGRES_USER>:<密码见0600文件>@127.0.0.1:${WP_R1_PG_PORT}/${IT_DB}?sslmode=disable' go test -tags=integration -p 1 -count=1 ./..."
     ;;

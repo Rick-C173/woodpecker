@@ -1,0 +1,16 @@
++ date -Is
+2026-12-29T15:21:49+08:00
++ docker exec wp-r1-e01-20261229-postgres-1 psql -U woodpecker_test -d wp_r1_e01_20261229_it_test -tAc <extension query>
+pg_trgm=1.6
+vector=1.0.0
+[exit=0]
++ runtime.env on host updated envctl.sh sha256
+8a7da675d40d121571d1973da5cc612c9224da63b495ea12fd56b3ec4d1a66df  /opt/wp-r1-e01/src/deploy/test/scripts/envctl.sh
++ stack health after script sync (no container restart)
+{"db":"up","redis":"up","status":"ok"}
+HTTP_CODE=200
+wp-r1-e01-20261229-worker-1 Up 8 minutes
+wp-r1-e01-20261229-api-1 Up 6 minutes (healthy)
+wp-r1-e01-20261229-redis-1 Up 8 minutes (healthy)
+wp-r1-e01-20261229-mock-llm-1 Up 8 minutes (healthy)
+wp-r1-e01-20261229-postgres-1 Up 8 minutes (healthy)

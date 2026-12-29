@@ -1,0 +1,108 @@
+拓扑 B：构建共享测试镜像并分阶段启动（所有宿主机发布端口仅绑 127.0.0.1 高位端口）...
+预构建/编译共享后端镜像（tag=wp-r1-e01-20261229-app:e01）一次...
+ Image wp-r1-e01-20261229-app:e01 Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 1.07kB done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile:
+#2 transferring dockerfile: 1.65kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/alpine:3.21
+#3 DONE 0.0s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 2B done
+#4 DONE 0.0s
+
+#5 [1/5] FROM docker.io/library/alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+#5 resolve docker.io/library/alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab 0.0s done
+#5 DONE 0.0s
+
+#6 [internal] load build context
+#6 transferring context: 77.18MB 0.7s done
+#6 DONE 0.8s
+
+#7 [2/5] RUN sed -i "s#dl-cdn.alpinelinux.org#mirrors.aliyun.com#g" /etc/apk/repositories  && apk add --no-cache ca-certificates tzdata  && addgroup -g 10001 woodpecker  && adduser -u 10001 -G woodpecker -D -H woodpecker  && mkdir -p /data/uploads && chown -R woodpecker:woodpecker /data
+#7 CACHED
+
+#8 [3/5] COPY woodpecker mock-llm /usr/local/bin/
+#8 CACHED
+
+#9 [4/5] RUN chmod 0755 /usr/local/bin/woodpecker /usr/local/bin/mock-llm
+#9 CACHED
+
+#10 [5/5] WORKDIR /data
+#10 CACHED
+
+#11 exporting to image
+#11 exporting layers done
+#11 exporting manifest sha256:d12ac5665c92c9f15d844fb8648e428aee8ccc8074c978d3676b07be2e806efe 0.0s done
+#11 exporting config sha256:1973bb59e0573080846fe99b9aa52ae8c8d33f84564087abae80806e812efe97 0.0s done
+#11 exporting attestation manifest sha256:1e281efae8eeb108fc3698363e60eeebe3a5615b31ade4bf7d834e3292e97687 0.0s done
+#11 exporting manifest list sha256:f2322650b69659d0a5c7da469b9a2c6de70cffe7524c541f67da0bce5c297511 done
+#11 naming to docker.io/library/wp-r1-e01-20261229-app:e01 done
+#11 unpacking to docker.io/library/wp-r1-e01-20261229-app:e01
+#11 unpacking to docker.io/library/wp-r1-e01-20261229-app:e01 0.9s done
+#11 DONE 1.0s
+
+#12 resolving provenance for metadata file
+#12 DONE 0.0s
+ Image wp-r1-e01-20261229-app:e01 Built 
+[stage 1/4] 启动 PostgreSQL 17 + pgvector 并等待健康检查...
+ Volume wp-r1-e01-20261229_pg_data Creating 
+ Network wp-r1-e01-20261229_e01_net Creating 
+ Volume wp-r1-e01-20261229_pg_data Created 
+ Network wp-r1-e01-20261229_e01_net Created 
+ Container wp-r1-e01-20261229-postgres-1 Creating 
+ Container wp-r1-e01-20261229-postgres-1 Created 
+ Container wp-r1-e01-20261229-postgres-1 Starting 
+ Container wp-r1-e01-20261229-postgres-1 Started 
+ Container wp-r1-e01-20261229-postgres-1 Waiting 
+ Container wp-r1-e01-20261229-postgres-1 Healthy 
+[stage 2/4] 启动 Redis 与 mock-llm 并等待健康检查...
+ Volume wp-r1-e01-20261229_redis_data Creating 
+ Container wp-r1-e01-20261229-mock-llm-1 Creating 
+ Volume wp-r1-e01-20261229_redis_data Created 
+ Container wp-r1-e01-20261229-redis-1 Creating 
+ Container wp-r1-e01-20261229-mock-llm-1 Created 
+ Container wp-r1-e01-20261229-redis-1 Created 
+ Container wp-r1-e01-20261229-redis-1 Starting 
+ Container wp-r1-e01-20261229-mock-llm-1 Starting 
+ Container wp-r1-e01-20261229-redis-1 Started 
+ Container wp-r1-e01-20261229-mock-llm-1 Started 
+ Container wp-r1-e01-20261229-mock-llm-1 Waiting 
+ Container wp-r1-e01-20261229-redis-1 Waiting 
+ Container wp-r1-e01-20261229-redis-1 Healthy 
+ Container wp-r1-e01-20261229-mock-llm-1 Healthy 
+已创建独立 IT 测试库：wp_r1_e01_20261229_it_test（与运行中服务库 wp_r1_e01_20261229_app_test 隔离）
+[stage 3/4] 启动 API（启动期执行内嵌迁移，等待 healthz 健康检查）...
+ Volume wp-r1-e01-20261229_uploads_data Creating 
+ Volume wp-r1-e01-20261229_uploads_data Created 
+ Container wp-r1-e01-20261229-api-1 Creating 
+ Container wp-r1-e01-20261229-api-1 Created 
+ Container wp-r1-e01-20261229-api-1 Starting 
+ Container wp-r1-e01-20261229-api-1 Started 
+ Container wp-r1-e01-20261229-api-1 Waiting 
+ Container wp-r1-e01-20261229-api-1 Healthy 
+[stage 4/4] 启动 Worker（BOOTSTRAP_MODE=disabled，不注入引导密码，WORKER_ID=wp-r1-e01-20261229-w1）...
+ Container wp-r1-e01-20261229-worker-1 Creating 
+ Container wp-r1-e01-20261229-worker-1 Created 
+ Container wp-r1-e01-20261229-worker-1 Starting 
+ Container wp-r1-e01-20261229-worker-1 Started 
+ Container wp-r1-e01-20261229-worker-1 Waiting 
+ Container wp-r1-e01-20261229-worker-1 Healthy 
+分阶段启动完成。当前内存与容器实时占用：
+               total        used        free      shared  buff/cache   available
+Mem:            1613         760          95          27         975         852
+Swap:           2047           0        2047
+NAME                            MEM USAGE / LIMIT   CPU %
+wp-r1-e01-20261229-worker-1     29.61MiB / 256MiB   0.03%
+wp-r1-e01-20261229-api-1        126.9MiB / 192MiB   0.00%
+wp-r1-e01-20261229-redis-1      11.4MiB / 112MiB    0.21%
+wp-r1-e01-20261229-mock-llm-1   1.18MiB / 80MiB     0.00%
+wp-r1-e01-20261229-postgres-1   72.75MiB / 320MiB   0.03%
+拓扑 B 就绪。API 本机回环入口：http://127.0.0.1:18080（远端机器请用 ssh -L 隧道访问）
+PG/Redis/mock 亦仅绑 127.0.0.1:15432/16379/19999；mock-llm 容器网地址：http://mock-llm:9999/v1（系统模型 PublicEgressOnly=false）。
