@@ -77,3 +77,6 @@ internal/web/dist/*
 # Python 字节码与测试 stderr 产物
 __pycache__/
 *.err
+
+# Git bundle 快照产物不入库（R1 G-01 / M0 ④ bundle 治理，旧 bundle 已 untrack）
+*.bundle
