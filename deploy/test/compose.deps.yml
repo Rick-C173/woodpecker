@@ -1,0 +1,43 @@
+# E-01 拓扑 A：仅容器化 PG17(pgvector) + Redis，宿主机跑独立 Go 二进制（不构建 web/、不用 root/root 种子）。
+# 安全与隔离约束：
+#   - 不写顶层 name:、不写固定 container_name，project 一律由 envctl.sh 以 -p wp-r1-* 传入；
+#   - PG/Redis 仅发布到宿主机 127.0.0.1 高位端口（默认自动选空闲端口，避开 5432/5433/6379/6380 等既有占用）；
+#   - restart: "no"：故障演练 docker kill 后不会被自动拉起干扰断言，由测试脚本显式控制启停；
+#   - 凭据全部由 envctl.sh init 生成的 0600 runtime.env 经 --env-file 注入，禁止弱口令默认值。
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg17}
+    restart: "no"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${APP_DB:?}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${WP_R1_PG_PORT:?}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7.2-alpine}
+    restart: "no"
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    volumes:
+      - redis_data:/data
+    ports:
+      - "127.0.0.1:${WP_R1_REDIS_PORT:?}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pg_data:
+  redis_data:

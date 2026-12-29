@@ -1,0 +1,471 @@
+=== DOCKER INSTALL START 2026-12-29T14:52:09+08:00 ===
+
++ curl --noproxy \* -fsSL -m 30 https://mirrors.aliyun.com/docker-ce/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+[exit=0]
+
++ gpg --batch --show-keys --with-fingerprint --with-subkey-fingerprints /etc/apt/keyrings/docker.asc
+gpg: directory '/root/.gnupg' created
+gpg: keybox '/root/.gnupg/pubring.kbx' created
+pub   rsa4096 2017-02-22 [SCEA]
+      9DC8 5822 9FC7 DD38 854A  E2D8 8D81 803C 0EBF CD88
+uid                      Docker Release (CE deb) <docker@docker.com>
+sub   rsa4096 2017-02-22 [S]
+      D330 6A01 8370 199E 527A  E799 7EA0 A9C3 F273 FCD8
+
+[exit=0]
+gpg: /root/.gnupg/trustdb.gpg: trustdb created
+Docker GPG primary fingerprint: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
++ cat /etc/apt/sources.list.d/docker.list
+deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://mirrors.aliyun.com/docker-ce/linux/ubuntu noble stable
+
++ apt-get update
+Hit:1 http://mirrors.cloud.aliyuncs.com/ubuntu noble InRelease
+Hit:2 http://mirrors.cloud.aliyuncs.com/ubuntu noble-updates InRelease
+Hit:3 http://mirrors.cloud.aliyuncs.com/ubuntu noble-backports InRelease
+Hit:4 http://mirrors.cloud.aliyuncs.com/ubuntu noble-security InRelease
+Get:5 https://mirrors.aliyun.com/docker-ce/linux/ubuntu noble InRelease [48.5 kB]
+Get:6 https://mirrors.aliyun.com/docker-ce/linux/ubuntu noble/stable amd64 Packages [77.6 kB]
+Hit:7 https://ppa.launchpadcontent.net/zhangsongcui3371/fastfetch/ubuntu noble InRelease
+Fetched 126 kB in 1s (123 kB/s)
+Reading package lists...
+[exit=0]
++ apt-get -s install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin (exit=0)
+Inst containerd.io (2.4.3-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Inst docker-ce-cli (5:29.10.2-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Inst docker-ce (5:29.10.2-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Inst pigz (2.8-1 Ubuntu:24.04/noble [amd64])
+Inst docker-buildx-plugin (0.39.1-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Inst docker-ce-rootless-extras (5:29.10.2-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Inst docker-compose-plugin (5.8.1-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Conf containerd.io (2.4.3-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Conf docker-ce-cli (5:29.10.2-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Conf docker-ce (5:29.10.2-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Conf pigz (2.8-1 Ubuntu:24.04/noble [amd64])
+Conf docker-buildx-plugin (0.39.1-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Conf docker-ce-rootless-extras (5:29.10.2-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+Conf docker-compose-plugin (5.8.1-1~ubuntu.24.04~noble Docker CE:noble [amd64])
+
++ apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following packages were automatically installed and are no longer required:
+  libcommon-sense-perl libjemalloc2 libjson-perl libjson-xs-perl libllvm19
+  liblzf1 libpq5 libtypes-serialiser-perl python3-acme python3-configargparse
+  python3-icu python3-josepy python3-parsedatetime python3-rfc3339 ssl-cert
+Use 'apt autoremove' to remove them.
+Suggested packages:
+  cgroupfs-mount | cgroup-lite docker-model-plugin
+Recommended packages:
+  docker-ce-rootless-extras pigz
+The following NEW packages will be installed:
+  containerd.io docker-buildx-plugin docker-ce docker-ce-cli
+  docker-compose-plugin
+0 upgraded, 5 newly installed, 0 to remove and 8 not upgraded.
+Need to get 83.4 MB of archives.
+After this operation, 352 MB of additional disk space will be used.
+Get:1 https://mirrors.aliyun.com/docker-ce/linux/ubuntu noble/stable amd64 containerd.io amd64 2.4.3-1~ubuntu.24.04~noble [23.3 MB]
+Get:2 https://mirrors.aliyun.com/docker-ce/linux/ubuntu noble/stable amd64 docker-ce-cli amd64 5:29.10.2-1~ubuntu.24.04~noble [8624 kB]
+Get:3 https://mirrors.aliyun.com/docker-ce/linux/ubuntu noble/stable amd64 docker-ce amd64 5:29.10.2-1~ubuntu.24.04~noble [25.0 MB]
+Get:4 https://mirrors.aliyun.com/docker-ce/linux/ubuntu noble/stable amd64 docker-buildx-plugin amd64 0.39.1-1~ubuntu.24.04~noble [18.0 MB]
+Get:5 https://mirrors.aliyun.com/docker-ce/linux/ubuntu noble/stable amd64 docker-compose-plugin amd64 5.8.1-1~ubuntu.24.04~noble [8497 kB]
+Fetched 83.4 MB in 3min 17s (424 kB/s)
+Selecting previously unselected package containerd.io.
+(Reading database ... 
+(Reading database ... 5%
+(Reading database ... 10%
+(Reading database ... 15%
+(Reading database ... 20%
+(Reading database ... 25%
+(Reading database ... 30%
+(Reading database ... 35%
+(Reading database ... 40%
+(Reading database ... 45%
+(Reading database ... 50%
+(Reading database ... 55%
+(Reading database ... 60%
+(Reading database ... 65%
+(Reading database ... 70%
+(Reading database ... 75%
+(Reading database ... 80%
+(Reading database ... 85%
+(Reading database ... 90%
+(Reading database ... 95%
+(Reading database ... 100%
+(Reading database ... 87278 files and directories currently installed.)
+Preparing to unpack .../containerd.io_2.4.3-1~ubuntu.24.04~noble_amd64.deb ...
+Unpacking containerd.io (2.4.3-1~ubuntu.24.04~noble) ...
+Selecting previously unselected package docker-ce-cli.
+Preparing to unpack .../docker-ce-cli_5%3a29.10.2-1~ubuntu.24.04~noble_amd64.deb ...
+Unpacking docker-ce-cli (5:29.10.2-1~ubuntu.24.04~noble) ...
+Selecting previously unselected package docker-ce.
+Preparing to unpack .../docker-ce_5%3a29.10.2-1~ubuntu.24.04~noble_amd64.deb ...
+Unpacking docker-ce (5:29.10.2-1~ubuntu.24.04~noble) ...
+Selecting previously unselected package docker-buildx-plugin.
+Preparing to unpack .../docker-buildx-plugin_0.39.1-1~ubuntu.24.04~noble_amd64.deb ...
+Unpacking docker-buildx-plugin (0.39.1-1~ubuntu.24.04~noble) ...
+Selecting previously unselected package docker-compose-plugin.
+Preparing to unpack .../docker-compose-plugin_5.8.1-1~ubuntu.24.04~noble_amd64.deb ...
+Unpacking docker-compose-plugin (5.8.1-1~ubuntu.24.04~noble) ...
+Setting up docker-buildx-plugin (0.39.1-1~ubuntu.24.04~noble) ...
+Setting up containerd.io (2.4.3-1~ubuntu.24.04~noble) ...
+Created symlink /etc/systemd/system/multi-user.target.wants/containerd.service -> /usr/lib/systemd/system/containerd.service.
+
+Setting up docker-compose-plugin (5.8.1-1~ubuntu.24.04~noble) ...
+Setting up docker-ce-cli (5:29.10.2-1~ubuntu.24.04~noble) ...
+Setting up docker-ce (5:29.10.2-1~ubuntu.24.04~noble) ...
+Created symlink /etc/systemd/system/multi-user.target.wants/docker.service -> /usr/lib/systemd/system/docker.service.
+
+Created symlink /etc/systemd/system/sockets.target.wants/docker.socket -> /usr/lib/systemd/system/docker.socket.
+
+Processing triggers for man-db (2.12.0-4build2) ...
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+
+Service restarts being deferred:
+ /etc/needrestart/restart.d/dbus.service
+ systemctl restart getty@tty1.service
+ systemctl restart networkd-dispatcher.service
+ systemctl restart serial-getty@ttyS0.service
+ systemctl restart systemd-logind.service
+ systemctl restart unattended-upgrades.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+[exit=0]
++ cat /etc/docker/daemon.json
+{
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  },
+  "registry-mirrors": [
+    "https://docker.m.daocloud.io",
+    "https://docker.1ms.run"
+  ]
+}
+
++ systemctl enable docker.service containerd.service
+Synchronizing state of docker.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install enable docker
+[exit=0]
+
++ systemctl restart docker.service
+[exit=0]
+
++ systemctl is-active docker.service containerd.service
+active
+active
+[exit=0]
+
++ systemctl is-enabled docker.service
+enabled
+[exit=0]
+
++ docker version
+Client: Docker Engine - Community
+ Version:           29.10.2
+ API version:       1.57
+ Go version:        go1.27.5
+ Git commit:        57d3ebd
+ Built:             Thu Dec 10 20:26:16 2026
+ OS/Arch:           linux/amd64
+ Context:           default
+
+Server: Docker Engine - Community
+ Engine:
+  Version:          29.10.2
+  API version:      1.57 (minimum version 1.40)
+  Go version:       go1.27.5
+  Git commit:       d47b472
+  Built:            Thu Dec 10 20:26:36 2026
+  OS/Arch:          linux/amd64
+  Experimental:     false
+ containerd:
+  Version:          v2.4.3
+  GitCommit:        4c315d1b6e22360ebab31214e9e4302f503988df
+ runc:
+  Version:          1.5.3
+  GitCommit:        v1.5.3-0-g46365c62
+ docker-init:
+  Version:          0.19.0
+  GitCommit:        de40ad0
+[exit=0]
+
++ docker compose version
+Docker Compose version v5.8.1
+[exit=0]
+
++ docker info
+Client: Docker Engine - Community
+ Version:    29.10.2
+ Context:    default
+ Debug Mode: false
+ Plugins:
+  buildx: Docker Buildx (Docker Inc.)
+    Version:  v0.39.1
+    Path:     /usr/libexec/docker/cli-plugins/docker-buildx
+  compose: Docker Compose (Docker Inc.)
+    Version:  v5.8.1
+    Path:     /usr/libexec/docker/cli-plugins/docker-compose
+
+Server:
+ Containers: 0
+  Running: 0
+  Paused: 0
+  Stopped: 0
+ Images: 0
+ Server Version: 29.10.2
+ Storage Driver: overlayfs
+  driver-type: io.containerd.snapshotter.v1
+ Logging Driver: json-file
+ Cgroup Driver: systemd
+ Cgroup Version: 2
+ Plugins:
+  Volume: local
+  Network: bridge host ipvlan macvlan null overlay
+  Log: awslogs fluentd gcplogs gelf journald json-file local splunk syslog
+ CDI spec directories:
+  /etc/cdi
+  /var/run/cdi
+ Swarm: inactive
+ Runtimes: io.containerd.runc.v2 runc
+ Default Runtime: runc
+ Init Binary: docker-init
+ containerd version: 4c315d1b6e22360ebab31214e9e4302f503988df
+ runc version: v1.5.3-0-g46365c62
+ init version: de40ad0
+ Security Options:
+  apparmor
+   Profile: default
+  seccomp
+   Profile: builtin
+  cgroupns
+ Kernel Version: 6.8.0-63-generic
+ Operating System: Ubuntu 24.04.5 LTS
+ OSType: linux
+ Architecture: x86_64
+ CPUs: 2
+ Total Memory: 1.575GiB
+ Name: Ubuntu-Server
+ ID: 2d8de995-c727-41cb-8a40-bdc2f9154126
+ Docker Root Dir: /var/lib/docker
+ Debug Mode: false
+ Experimental: false
+ Insecure Registries:
+  127.0.0.0/8
+  ::1/128
+ Registry Mirrors:
+  https://docker.m.daocloud.io/
+  https://docker.1ms.run/
+ Live Restore Enabled: false
+ Firewall Backend: iptables
+  EnableUserlandProxy: true
+  UserlandProxyPath: /usr/bin/docker-proxy
+
+[exit=0]
+--- hello-world verification ---
+
++ docker pull hello-world:latest
+latest: Pulling from library/hello-world
+4f55086f7dd0: Pulling fs layer
+4f55086f7dd0: Download complete
+4f55086f7dd0: Pull complete
+d5e71e642bf5: Download complete
+Digest: sha256:8c1bdbe92e92a6c632bd8ece95b3547a40c7607df1e44fd91f649a030a4abdd1
+Status: Downloaded newer image for hello-world:latest
+docker.io/library/hello-world:latest
+[exit=0]
+
++ docker run --rm hello-world
+
+Hello from Docker!
+This message shows that your installation appears to be working correctly.
+
+To generate this message, Docker took the following steps:
+ 1. The Docker client contacted the Docker daemon.
+ 2. The Docker daemon pulled the "hello-world" image from the Docker Hub.
+    (amd64)
+ 3. The Docker daemon created a new container from that image which runs the
+    executable that produces the output you are currently reading.
+ 4. The Docker daemon streamed that output to the Docker client, which sent it
+    to your terminal.
+
+To try something more ambitious, you can run an Ubuntu container with:
+ $ docker run -it ubuntu bash
+
+Share images, automate workflows, and more with a free Docker ID:
+ https://hub.docker.com/
+
+For more examples and ideas, visit:
+ https://docs.docker.com/get-started/
+
+[exit=0]
+
++ docker run --name e01-logcfg-check hello-world
+
+Hello from Docker!
+This message shows that your installation appears to be working correctly.
+
+To generate this message, Docker took the following steps:
+ 1. The Docker client contacted the Docker daemon.
+ 2. The Docker daemon pulled the "hello-world" image from the Docker Hub.
+    (amd64)
+ 3. The Docker daemon created a new container from that image which runs the
+    executable that produces the output you are currently reading.
+ 4. The Docker daemon streamed that output to the Docker client, which sent it
+    to your terminal.
+
+To try something more ambitious, you can run an Ubuntu container with:
+ $ docker run -it ubuntu bash
+
+Share images, automate workflows, and more with a free Docker ID:
+ https://hub.docker.com/
+
+For more examples and ideas, visit:
+ https://docs.docker.com/get-started/
+
+[exit=0]
+
++ docker inspect --format \{\{.HostConfig.LogConfig.Type\}\}\ \{\{json\ .HostConfig.LogConfig.Config\}\} e01-logcfg-check
+json-file {"max-file":"3","max-size":"10m"}
+[exit=0]
+
++ docker rm e01-logcfg-check
+e01-logcfg-check
+[exit=0]
+--- base images pull (sequential to protect small host) ---
+
++ docker pull pgvector/pgvector:pg17
+pg17: Pulling from pgvector/pgvector
+5c68af9e0120: Pulling fs layer
+40748add9f4f: Pulling fs layer
+c5d30bae042e: Pulling fs layer
+09a41098055b: Pulling fs layer
+9c65968cf2ec: Pulling fs layer
+cab0e189e71d: Pulling fs layer
+5560a5ec5caf: Pulling fs layer
+bc01b986a545: Pulling fs layer
+2149995cda83: Pulling fs layer
+56af9fffdfa1: Pulling fs layer
+41741ad8f18b: Pulling fs layer
+e26d960271d1: Pulling fs layer
+7bc04a78df3b: Pulling fs layer
+6c01c7b031f6: Pulling fs layer
+a7589d02dec6: Pulling fs layer
+a7589d02dec6: Download complete
+5c68af9e0120: Download complete
+5560a5ec5caf: Download complete
+c5d30bae042e: Download complete
+40748add9f4f: Download complete
+cab0e189e71d: Download complete
+09a41098055b: Download complete
+9c65968cf2ec: Download complete
+56af9fffdfa1: Download complete
+2149995cda83: Download complete
+41741ad8f18b: Download complete
+7bc04a78df3b: Download complete
+6c01c7b031f6: Download complete
+e26d960271d1: Download complete
+8454506cb4ee: Download complete
+c5d30bae042e: Pull complete
+40748add9f4f: Pull complete
+09a41098055b: Pull complete
+cab0e189e71d: Pull complete
+5560a5ec5caf: Pull complete
+9c65968cf2ec: Pull complete
+2149995cda83: Pull complete
+7bc04a78df3b: Pull complete
+bc01b986a545: Download complete
+56af9fffdfa1: Pull complete
+41741ad8f18b: Pull complete
+bc01b986a545: Pull complete
+a7589d02dec6: Pull complete
+6c01c7b031f6: Pull complete
+e26d960271d1: Pull complete
+5c68af9e0120: Pull complete
+Digest: sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+Status: Downloaded newer image for pgvector/pgvector:pg17
+docker.io/pgvector/pgvector:pg17
+[exit=0]
+
++ docker pull redis:7.2-alpine
+7.2-alpine: Pulling from library/redis
+d1851ff947af: Pulling fs layer
+710f3da1112f: Pulling fs layer
+9ebcd7b2727e: Pulling fs layer
+7c0ab5b58d6e: Pulling fs layer
+4bda9ae471e2: Pulling fs layer
+72763e7e2d5b: Pulling fs layer
+4f4fb700ef54: Pulling fs layer
+9f9d0dc07911: Download complete
+d1851ff947af: Download complete
+1893defbc6f3: Download complete
+9ebcd7b2727e: Download complete
+4f4fb700ef54: Download complete
+7c0ab5b58d6e: Download complete
+710f3da1112f: Download complete
+9ebcd7b2727e: Pull complete
+710f3da1112f: Pull complete
+7c0ab5b58d6e: Pull complete
+72763e7e2d5b: Download complete
+4bda9ae471e2: Download complete
+d1851ff947af: Pull complete
+4f4fb700ef54: Pull complete
+72763e7e2d5b: Pull complete
+4bda9ae471e2: Pull complete
+Digest: sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335
+Status: Downloaded newer image for redis:7.2-alpine
+docker.io/library/redis:7.2-alpine
+[exit=0]
+
++ docker pull alpine:3.21
+3.21: Pulling from library/alpine
+871d48e9bf6b: Pulling fs layer
+55971c3da804: Download complete
+3544a6103257: Download complete
+871d48e9bf6b: Download complete
+871d48e9bf6b: Pull complete
+Digest: sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+Status: Downloaded newer image for alpine:3.21
+docker.io/library/alpine:3.21
+[exit=0]
+
++ docker images --digests
+REPOSITORY          TAG          DIGEST                                                                    IMAGE ID       CREATED        SIZE
+pgvector/pgvector   pg17         sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061   5b07d56d9dff   2 weeks ago    686MB
+redis               7.2-alpine   sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335   2f66de68111e   7 weeks ago    57.6MB
+alpine              3.21         sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab   bc21487101ae   7 weeks ago    12.2MB
+hello-world         latest       sha256:8c1bdbe92e92a6c632bd8ece95b3547a40c7607df1e44fd91f649a030a4abdd1   8c1bdbe92e92   9 months ago   25.9kB
+[exit=0]
+
++ df -hT /
+Filesystem     Type  Size  Used Avail Use% Mounted on
+/dev/vda3      ext4   40G  6.9G   31G  19% /
+[exit=0]
+
++ free -h
+               total        used        free      shared  buff/cache   available
+Mem:           1.6Gi       573Mi        90Mi       2.6Mi       1.1Gi       1.0Gi
+Swap:          2.0Gi          0B       2.0Gi
+[exit=0]
+
++ ss -lntup
+Netid State  Recv-Q Send-Q    Local Address:Port Peer Address:PortProcess                                                   
+udp   UNCONN 0      0             127.0.0.1:323       0.0.0.0:*    users:(("chronyd",pid=194139,fd=5))                      
+udp   UNCONN 0      0            127.0.0.54:53        0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=16))             
+udp   UNCONN 0      0         127.0.0.53%lo:53        0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=14))             
+udp   UNCONN 0      0      172.19.1.47%eth0:68        0.0.0.0:*    users:(("systemd-network",pid=194236,fd=22))             
+udp   UNCONN 0      0                 [::1]:323          [::]:*    users:(("chronyd",pid=194139,fd=6))                      
+tcp   LISTEN 0      4096         127.0.0.54:53        0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=17))             
+tcp   LISTEN 0      4096            0.0.0.0:22        0.0.0.0:*    users:(("sshd",pid=194163,fd=3),("systemd",pid=1,fd=226))
+tcp   LISTEN 0      4096      127.0.0.53%lo:53        0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=15))             
+tcp   LISTEN 0      4096               [::]:22           [::]:*    users:(("sshd",pid=194163,fd=4),("systemd",pid=1,fd=227))
+[exit=0]
+=== DOCKER INSTALL END 2026-12-29T14:56:22+08:00 ===

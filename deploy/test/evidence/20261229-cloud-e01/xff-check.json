@@ -1,0 +1,11 @@
+{
+  "limit_per_min": 60,
+  "requests_sent": 130,
+  "elapsed_sec": 0.14,
+  "count_200": 60,
+  "count_429": 70,
+  "first_429_at_request": 61,
+  "max_consecutive_non_429": 60,
+  "pass": true,
+  "rule": "max_consecutive_non_429 <= limit+1 且至少出现一次 429；若 XFF 被采信则几乎全是 200"
+}

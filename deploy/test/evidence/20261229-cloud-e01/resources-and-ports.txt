@@ -1,0 +1,60 @@
++ docker stats (t0)
+wp-r1-e01-20261229-worker-1	0.11%	29.68MiB / 256MiB	11.59%	8
+wp-r1-e01-20261229-api-1	0.00%	127.1MiB / 192MiB	66.19%	7
+wp-r1-e01-20261229-redis-1	0.22%	11.46MiB / 112MiB	10.23%	6
+wp-r1-e01-20261229-mock-llm-1	0.00%	1.203MiB / 80MiB	1.50%	3
+wp-r1-e01-20261229-postgres-1	0.00%	74.27MiB / 320MiB	23.21%	8
+
++ docker stats (t0+15s)
+wp-r1-e01-20261229-worker-1	0.21%	29.71MiB / 256MiB	11.60%	8
+wp-r1-e01-20261229-api-1	5.89%	127.1MiB / 192MiB	66.20%	7
+wp-r1-e01-20261229-redis-1	6.00%	11.47MiB / 112MiB	10.24%	6
+wp-r1-e01-20261229-mock-llm-1	0.00%	1.203MiB / 80MiB	1.50%	3
+wp-r1-e01-20261229-postgres-1	0.02%	74.28MiB / 320MiB	23.21%	8
+
++ free -m
+               total        used        free      shared  buff/cache   available
+Mem:            1613         772         127          28         932         840
+Swap:           2047           0        2047
+
++ swapon --show
+NAME      TYPE SIZE USED PRIO
+/swapfile file   2G   0B   -2
+
++ vm.overcommit_memory = 0
++ df -hT /
+Filesystem     Type  Size  Used Avail Use% Mounted on
+/dev/vda3      ext4   40G  7.6G   30G  21% /
+
++ top RSS processes (comm only)
+    PID USER     COMMAND           RSS
+ 230795 10001    woodpecker      174108
+ 225355 root     dockerd         76308
+ 230990 10001    woodpecker      75776
+ 194169 root     systemd-journal 50560
+ 194301 root     argusagent      39536
+ 224763 root     containerd      35964
+ 131330 root     AliYunDunMonito 32080
+ 194130 root     multipathd      27008
+ 219775 root     python3         26496
+ 194215 root     tuned           25724
+ 230253 999      postgres        21888
+ 232563 root     python3         21376
+ 131308 root     AliYunDun       20888
+ 230856 999      postgres        18520
+ 231037 999      postgres        17240
++ ss -lntup
+Netid State  Recv-Q Send-Q    Local Address:Port  Peer Address:PortProcess                                                   
+udp   UNCONN 0      0             127.0.0.1:323        0.0.0.0:*    users:(("chronyd",pid=194139,fd=5))                      
+udp   UNCONN 0      0            127.0.0.54:53         0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=16))             
+udp   UNCONN 0      0         127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=14))             
+udp   UNCONN 0      0      172.19.1.47%eth0:68         0.0.0.0:*    users:(("systemd-network",pid=194236,fd=22))             
+udp   UNCONN 0      0                 [::1]:323           [::]:*    users:(("chronyd",pid=194139,fd=6))                      
+tcp   LISTEN 0      4096          127.0.0.1:16379      0.0.0.0:*    users:(("docker-proxy",pid=230490,fd=8))                 
+tcp   LISTEN 0      4096          127.0.0.1:18080      0.0.0.0:*    users:(("docker-proxy",pid=230837,fd=8))                 
+tcp   LISTEN 0      4096          127.0.0.1:19999      0.0.0.0:*    users:(("docker-proxy",pid=230581,fd=8))                 
+tcp   LISTEN 0      4096         127.0.0.54:53         0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=17))             
+tcp   LISTEN 0      4096            0.0.0.0:22         0.0.0.0:*    users:(("sshd",pid=194163,fd=3),("systemd",pid=1,fd=226))
+tcp   LISTEN 0      4096      127.0.0.53%lo:53         0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=15))             
+tcp   LISTEN 0      4096          127.0.0.1:15432      0.0.0.0:*    users:(("docker-proxy",pid=230302,fd=8))                 
+tcp   LISTEN 0      4096               [::]:22            [::]:*    users:(("sshd",pid=194163,fd=4),("systemd",pid=1,fd=227))

@@ -1,0 +1,38 @@
+# 预编译静态二进制打包镜像（小内存云机首选：不在目标机运行 Go 编译与 npm 构建）。
+# 使用方式（由 envctl.sh 读取 WP_R1_PREBUILT_CONTEXT 自动叠加 compose.prebuilt.yml）：
+#   mkdir -p <上下文目录>
+#   cp deploy/test/Dockerfile.prebuilt <上下文目录>/Dockerfile
+#   # 将本地交叉编译产物（GOOS=linux GOARCH=amd64 CGO_ENABLED=0）放入 <上下文目录>/woodpecker 与 mock-llm
+#   并在 runtime.env 设置 WP_R1_PREBUILT_CONTEXT=<上下文目录>（可选 APK_MIRROR 见下）。
+# 测试专用镜像，不得 push 到 Release 冒充正式交付镜像；正式交付链仍走根 Dockerfile。
+FROM alpine:3.21
+
+ARG APK_MIRROR=dl-cdn.alpinelinux.org
+ARG VERSION=e01-prebuilt
+ARG COMMIT=unknown
+ARG BUILD_TIME=unknown
+
+RUN sed -i "s#dl-cdn.alpinelinux.org#${APK_MIRROR}#g" /etc/apk/repositories \
+ && apk add --no-cache ca-certificates tzdata \
+ && addgroup -g 10001 woodpecker \
+ && adduser -u 10001 -G woodpecker -D -H woodpecker \
+ && mkdir -p /data/uploads && chown -R woodpecker:woodpecker /data
+
+COPY woodpecker mock-llm /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/woodpecker /usr/local/bin/mock-llm
+
+USER woodpecker
+WORKDIR /data
+ENV UPLOAD_DIR=/data/uploads \
+    APP_ENV=production \
+    LOG_TO_FILE=false \
+    WP_BUILD_VERSION=${VERSION} \
+    WP_BUILD_COMMIT=${COMMIT} \
+    WP_BUILD_TIME=${BUILD_TIME}
+
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=12 \
+  CMD wget -qO- http://127.0.0.1:${APP_PORT:-8080}/api/v1/healthz >/dev/null 2>&1 || exit 1
+
+ENTRYPOINT ["woodpecker"]
+CMD ["--mode=all"]

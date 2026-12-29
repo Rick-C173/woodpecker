@@ -1,0 +1,249 @@
+# E-01 拓扑 B：容器化拆分 API / Worker / PG17(pgvector) / Redis / mock-llm（API 与 Worker 分容器）。
+# 安全与资源边界（适配公网小内存云机，同时保持故障演练独立性）：
+#   - 无顶层 name:、无固定 container_name；project 由 envctl.sh 强制为 ^wp-r1-... 并经 -p 传入；
+#   - 所有宿主机发布端口一律显式绑定 127.0.0.1 高位端口（绝不绑 0.0.0.0，且默认不占 5432/6379/8080/9999）；
+#     worker 模式无 HTTP 端口（cmd/server/main.go 仅 api/all 模式启动 HTTP），因此 worker 不发布任何宿主机端口；
+#   - 每个服务均设 mem_limit / mem_reservation / memswap_limit / cpus / pids_limit，全部 RAM 上限之和 = 960 MiB；
+#     配合 envctl.sh 分阶段启动（postgres → redis+mock-llm → api → worker），避免 2 核 1.6 GiB 机器启动峰值 OOM；
+#   - 三服务共用 ${WP_R1_APP_IMAGE} 同一镜像 tag（init 默认生成 <project>-app:e01，按 project 隔离镜像标签）；
+#   - APP_ENV=production 写死；LOG_TO_FILE=false（仅 stdout，受 Docker daemon json-file 10m×3 滚动约束）；
+#     TRUSTED_PROXIES 默认空串；api 用 BOOTSTRAP_MODE=env 引导双管理员，worker 强制 disabled 且不注入引导密码；
+#   - restart: "no"：保证 docker kill/pause 故障演练不被自动拉起掩盖；worker 无 HTTP 探针故 healthcheck.disable: true；
+#   - 独立命名卷 pg_data / redis_data / uploads_data 与独立 bridge 网络 e01_net（Compose 按 project 加前缀，互不共享）。
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:pg17}
+    restart: "no"
+    command:
+      - postgres
+      - -c
+      - shared_buffers=48MB
+      - -c
+      - max_connections=30
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - max_wal_size=128MB
+      - -c
+      - min_wal_size=32MB
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: ${APP_DB:?}
+    mem_limit: 320m
+    mem_reservation: 128m
+    memswap_limit: 384m
+    cpus: 0.75
+    pids_limit: 128
+    shm_size: 64mb
+    networks:
+      - e01_net
+    ports:
+      - "127.0.0.1:${WP_R1_PG_PORT:?}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7.2-alpine}
+    restart: "no"
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --auto-aof-rewrite-min-size
+      - 64mb
+      - --maxmemory
+      - 48mb
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - "${REDIS_PASSWORD:?}"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    mem_limit: 112m
+    mem_reservation: 32m
+    memswap_limit: 160m
+    cpus: 0.5
+    pids_limit: 64
+    networks:
+      - e01_net
+    ports:
+      - "127.0.0.1:${WP_R1_REDIS_PORT:?}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  mock-llm:
+    image: ${WP_R1_APP_IMAGE:-wp-r1-test-backend:e01}
+    build:
+      context: ../..
+      dockerfile: deploy/test/Dockerfile.backend
+      args:
+        APK_MIRROR: ${APK_MIRROR:-dl-cdn.alpinelinux.org}
+    restart: "no"
+    entrypoint: ["mock-llm"]
+    command: ["-addr", "0.0.0.0:9999"]
+    environment:
+      GOMEMLIMIT: 64MiB
+      GOMAXPROCS: "1"
+      LOG_TO_FILE: "false"
+    mem_limit: 80m
+    mem_reservation: 24m
+    memswap_limit: 80m
+    cpus: 0.25
+    pids_limit: 64
+    networks:
+      - e01_net
+    ports:
+      - "127.0.0.1:${WP_R1_MOCK_PORT:?}:9999"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9999/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 5s
+
+  api:
+    image: ${WP_R1_APP_IMAGE:-wp-r1-test-backend:e01}
+    build:
+      context: ../..
+      dockerfile: deploy/test/Dockerfile.backend
+      args:
+        APK_MIRROR: ${APK_MIRROR:-dl-cdn.alpinelinux.org}
+    restart: "no"
+    command: ["--mode=api"]
+    environment:
+      APP_ENV: production
+      APP_PORT: "8080"
+      LOG_TO_FILE: "false"
+      GOMEMLIMIT: "${API_GOMEMLIMIT:-128MiB}"
+      GOMAXPROCS: "${APP_GOMAXPROCS:-2}"
+      DB_MAX_OPEN_CONNS: "${DB_MAX_OPEN_CONNS:-8}"
+      DB_MAX_IDLE_CONNS: "${DB_MAX_IDLE_CONNS:-2}"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${APP_DB}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDIS_DB: "0"
+      JWT_SECRET: ${JWT_SECRET:?}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+      UPLOAD_DIR: /data/uploads
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-}"
+      METRICS_ALLOW_CIDRS: "${METRICS_ALLOW_CIDRS:-127.0.0.1/32,::1/128}"
+      FETCH_ALLOW_CIDRS: "${FETCH_ALLOW_CIDRS:-}"
+      RATE_LIMIT_PER_MIN: "${RATE_LIMIT_PER_MIN:-100}"
+      PUBLIC_RATE_LIMIT_PER_MIN: "${PUBLIC_RATE_LIMIT_PER_MIN:-60}"
+      QUERY_REWRITE_ENABLED: "${QUERY_REWRITE_ENABLED:-false}"
+      BOOTSTRAP_MODE: "${BOOTSTRAP_MODE:-env}"
+      BOOTSTRAP_FORCE_PASSWORD_CHANGE: "true"
+      BOOTSTRAP_SYSADMIN_USERNAME: ${BOOTSTRAP_SYSADMIN_USERNAME:?}
+      BOOTSTRAP_SYSADMIN_PASSWORD: ${BOOTSTRAP_SYSADMIN_PASSWORD:?}
+      BOOTSTRAP_TENANT_ADMIN_USERNAME: ${BOOTSTRAP_TENANT_ADMIN_USERNAME:?}
+      BOOTSTRAP_TENANT_ADMIN_PASSWORD: ${BOOTSTRAP_TENANT_ADMIN_PASSWORD:?}
+      WORKER_ZOMBIE_TIMEOUT_MINUTES: "${WORKER_ZOMBIE_TIMEOUT_MINUTES:-}"
+      WORKER_ZOMBIE_SWEEP_MINUTES: "${WORKER_ZOMBIE_SWEEP_MINUTES:-}"
+      WORKER_QUEUED_TIMEOUT_MINUTES: "${WORKER_QUEUED_TIMEOUT_MINUTES:-}"
+    mem_limit: 192m
+    mem_reservation: 64m
+    memswap_limit: 224m
+    cpus: 0.75
+    pids_limit: 128
+    networks:
+      - e01_net
+    ports:
+      - "127.0.0.1:${WP_R1_API_PORT:?}:8080"
+    volumes:
+      - uploads_data:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-llm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/v1/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 18
+      start_period: 20s
+
+  worker:
+    image: ${WP_R1_APP_IMAGE:-wp-r1-test-backend:e01}
+    build:
+      context: ../..
+      dockerfile: deploy/test/Dockerfile.backend
+      args:
+        APK_MIRROR: ${APK_MIRROR:-dl-cdn.alpinelinux.org}
+    restart: "no"
+    command: ["--mode=worker"]
+    healthcheck:
+      disable: true
+    environment:
+      APP_ENV: production
+      APP_PORT: "8080"
+      LOG_TO_FILE: "false"
+      GOMEMLIMIT: "${WORKER_GOMEMLIMIT:-176MiB}"
+      GOMAXPROCS: "${APP_GOMAXPROCS:-2}"
+      DB_MAX_OPEN_CONNS: "${DB_MAX_OPEN_CONNS:-8}"
+      DB_MAX_IDLE_CONNS: "${DB_MAX_IDLE_CONNS:-2}"
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${APP_DB}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDIS_DB: "0"
+      JWT_SECRET: ${JWT_SECRET:?}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+      UPLOAD_DIR: /data/uploads
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      METRICS_ALLOW_CIDRS: "${METRICS_ALLOW_CIDRS:-127.0.0.1/32,::1/128}"
+      FETCH_ALLOW_CIDRS: "${FETCH_ALLOW_CIDRS:-}"
+      WORKER_ID: "${WORKER_ID:?}"
+      BOOTSTRAP_MODE: "disabled"
+      QUERY_REWRITE_ENABLED: "${QUERY_REWRITE_ENABLED:-false}"
+      WORKER_ZOMBIE_TIMEOUT_MINUTES: "${WORKER_ZOMBIE_TIMEOUT_MINUTES:-}"
+      WORKER_ZOMBIE_SWEEP_MINUTES: "${WORKER_ZOMBIE_SWEEP_MINUTES:-}"
+      WORKER_QUEUED_TIMEOUT_MINUTES: "${WORKER_QUEUED_TIMEOUT_MINUTES:-}"
+    mem_limit: 256m
+    mem_reservation: 64m
+    memswap_limit: 320m
+    cpus: 0.75
+    pids_limit: 128
+    networks:
+      - e01_net
+    volumes:
+      - uploads_data:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-llm:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+
+networks:
+  e01_net:
+    driver: bridge
+
+volumes:
+  pg_data:
+  redis_data:
+  uploads_data:

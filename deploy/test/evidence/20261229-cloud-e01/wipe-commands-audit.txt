@@ -1,0 +1,823 @@
+=== WIPE START 2026-12-29T14:50:00+08:00 ===
+backup_dir=/root/prewipe-backup-20261229
+actual_regular_file_count=39
+
+=== ACTUAL CONFIG TEXT FILES (sha256 size relative_path) ===
+a334bf594e323af9321abcdf0356f0d0ecc9035c59677a756ed94d2e50b33d61       120  apt-sources/pgdg.list
+2fa6b230c2a8733329c08b1b42fd426159a81ec671e68d65b95d87b6b24db86e       802  cron/certbot
+--- Phase 1: stop & disable target services ---
+
++ systemctl disable --now filebrowser.service
+[exit=0]
+
++ systemctl disable --now frps.service
+[exit=0]
+
++ systemctl disable --now nginx.service
+Synchronizing state of nginx.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install disable nginx
+[exit=0]
+
++ systemctl disable --now postgresql.service postgresql@17-main.service
+Synchronizing state of postgresql.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install disable postgresql
+[exit=0]
+
++ systemctl disable --now redis-server.service
+Synchronizing state of redis-server.service with SysV service script with /usr/lib/systemd/systemd-sysv-install.
+Executing: /usr/lib/systemd/systemd-sysv-install disable redis-server
+[exit=0]
+
++ systemctl disable --now woodpecker.service
+[exit=0]
+
++ systemctl stop sni-gate.service
+[exit=0]
+
++ systemctl disable sni-gate.service
+[exit=0]
+
++ /usr/local/bin/sni-gate-iptables reset
+[exit=0]
+
++ iptables -t nat -S
+-P PREROUTING ACCEPT
+-P INPUT ACCEPT
+-P OUTPUT ACCEPT
+-P POSTROUTING ACCEPT
+[exit=0]
+
++ systemctl disable --now certbot.timer
+[exit=0]
+
++ systemctl stop certbot.service
+[exit=0]
+
++ systemctl is-active ssh
+active
+[exit=0]
+
++ systemctl is-active ssh.socket
+active
+[exit=0]
+
++ curl --noproxy \* -fsSI -m 15 https://mirrors.aliyun.com/docker-ce/linux/ubuntu/dists/noble/Release
+HTTP/2 200 
+server: Tengine
+content-type: application/octet-stream
+content-length: 47624
+date: Tue, 29 Dec 2026 06:48:30 GMT
+expires: Tue, 29 Dec 2026 06:51:30 GMT
+cache-control: max-age=180
+via: osmcdn2.eo166[0.000,304], cache34.l2cn3166[90,90,304-0,H], cache45.l2cn3166[91,0], ens-cache23.cn7025[0,0,200-0,H], ens-cache26.cn7025[12,0]
+accept-ranges: bytes
+last-modified: Thu, 24 Dec 2026 03:40:53 GMT
+etag: "6b2c9445-ba08"
+age: 95
+ali-swift-global-savetime: 1798526910
+x-cache: HIT TCP_MEM_HIT dirn:-2:-2
+x-swift-savetime: Tue, 29 Dec 2026 06:48:30 GMT
+x-swift-cachetime: 180
+timing-allow-origin: *
+eagleid: db999d2e17985270056194169e
+
+[exit=0]
+--- Phase 2: remove custom unit files ---
+
++ rm -f -- /etc/systemd/system/filebrowser.service
+[exit=0]
+
++ rm -f -- /etc/systemd/system/frps.service
+[exit=0]
+
++ rm -f -- /etc/systemd/system/sni-gate.service
+[exit=0]
+
++ rm -f -- /etc/systemd/system/woodpecker.service
+[exit=0]
+
++ systemctl daemon-reload
+[exit=0]
+
++ systemctl reset-failed
+[exit=0]
+--- Phase 3: simulated targeted purge with safety gate ---
++ apt-get -s purge nginx nginx-common postgresql-17 postgresql-17-pgvector postgresql-client-17 postgresql-client-common postgresql-common redis-server redis-tools certbot python3-certbot
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following packages were automatically installed and are no longer required:
+  libcommon-sense-perl libjemalloc2 libjson-perl libjson-xs-perl libllvm19
+  liblzf1 libpq5 libtypes-serialiser-perl python3-acme python3-configargparse
+  python3-icu python3-josepy python3-parsedatetime python3-rfc3339 ssl-cert
+Use 'apt autoremove' to remove them.
+The following packages will be REMOVED:
+  certbot* nginx* nginx-common* postgresql-17* postgresql-17-pgvector*
+  postgresql-client-17* postgresql-client-common* postgresql-common*
+  python3-certbot* redis-server* redis-tools*
+0 upgraded, 0 newly installed, 11 to remove and 8 not upgraded.
+Purg certbot [2.9.0-1ubuntu0.1]
+Purg nginx [1.24.0-2ubuntu7.23]
+Purg nginx-common [1.24.0-2ubuntu7.23]
+Purg postgresql-17-pgvector [1.0.0-1.pgdg24.04+1]
+Purg postgresql-17 [17.12-1.pgdg24.04+1]
+Purg postgresql-client-17 [17.12-1.pgdg24.04+1]
+Purg postgresql-common [297.pgdg24.04+1]
+Purg postgresql-client-common [297.pgdg24.04+1]
+Purg python3-certbot [2.9.0-1ubuntu0.1]
+Purg redis-server [5:7.0.15-1ubuntu0.24.04.6]
+Purg redis-tools [5:7.0.15-1ubuntu0.24.04.6]
+[exit=0]
+Simulation Remv packages: []
+Disallowed extra Remv packages: []
+
++ env DEBIAN_FRONTEND=noninteractive apt-get purge -y nginx nginx-common postgresql-17 postgresql-17-pgvector postgresql-client-17 postgresql-client-common postgresql-common redis-server redis-tools certbot python3-certbot
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following packages were automatically installed and are no longer required:
+  libcommon-sense-perl libjemalloc2 libjson-perl libjson-xs-perl libllvm19
+  liblzf1 libpq5 libtypes-serialiser-perl python3-acme python3-configargparse
+  python3-icu python3-josepy python3-parsedatetime python3-rfc3339 ssl-cert
+Use 'apt autoremove' to remove them.
+The following packages will be REMOVED:
+  certbot* nginx* nginx-common* postgresql-17* postgresql-17-pgvector*
+  postgresql-client-17* postgresql-client-common* postgresql-common*
+  python3-certbot* redis-server* redis-tools*
+0 upgraded, 0 newly installed, 11 to remove and 8 not upgraded.
+After this operation, 82.2 MB disk space will be freed.
+(Reading database ... 
+(Reading database ... 5%
+(Reading database ... 10%
+(Reading database ... 15%
+(Reading database ... 20%
+(Reading database ... 25%
+(Reading database ... 30%
+(Reading database ... 35%
+(Reading database ... 40%
+(Reading database ... 45%
+(Reading database ... 50%
+(Reading database ... 55%
+(Reading database ... 60%
+(Reading database ... 65%
+(Reading database ... 70%
+(Reading database ... 75%
+(Reading database ... 80%
+(Reading database ... 85%
+(Reading database ... 90%
+(Reading database ... 95%
+(Reading database ... 100%
+(Reading database ... 89839 files and directories currently installed.)
+Removing certbot (2.9.0-1ubuntu0.1) ...
+Removing nginx (1.24.0-2ubuntu7.23) ...
+Removing nginx-common (1.24.0-2ubuntu7.23) ...
+Removing postgresql-17-pgvector (1.0.0-1.pgdg24.04+1) ...
+Removing postgresql-17 (17.12-1.pgdg24.04+1) ...
+update-alternatives: warning: forcing reinstallation of alternative /usr/share/postgresql/17/man/man1/psql.1.gz because link group psql.1.gz is broken
+Removing postgresql-client-17 (17.12-1.pgdg24.04+1) ...
+Removing postgresql-common (297.pgdg24.04+1) ...
+Removing 'diversion of /usr/bin/pg_config to /usr/bin/pg_config.libpq-dev by postgresql-common'
+Removing postgresql-client-common (297.pgdg24.04+1) ...
+Removing python3-certbot (2.9.0-1ubuntu0.1) ...
+Removing redis-server (5:7.0.15-1ubuntu0.24.04.6) ...
+Removing redis-tools (5:7.0.15-1ubuntu0.24.04.6) ...
+Processing triggers for man-db (2.12.0-4build2) ...
+(Reading database ... 
+(Reading database ... 5%
+(Reading database ... 10%
+(Reading database ... 15%
+(Reading database ... 20%
+(Reading database ... 25%
+(Reading database ... 30%
+(Reading database ... 35%
+(Reading database ... 40%
+(Reading database ... 45%
+(Reading database ... 50%
+(Reading database ... 55%
+(Reading database ... 60%
+(Reading database ... 65%
+(Reading database ... 70%
+(Reading database ... 75%
+(Reading database ... 80%
+(Reading database ... 85%
+(Reading database ... 90%
+(Reading database ... 95%
+(Reading database ... 100%
+(Reading database ... 87317 files and directories currently installed.)
+Purging configuration files for postgresql-client-common (297.pgdg24.04+1) ...
+Purging configuration files for postgresql-17 (17.12-1.pgdg24.04+1) ...
+Dropping cluster main...
+Purging configuration files for nginx-common (1.24.0-2ubuntu7.23) ...
+Purging configuration files for redis-server (5:7.0.15-1ubuntu0.24.04.6) ...
+Purging configuration files for redis-tools (5:7.0.15-1ubuntu0.24.04.6) ...
+Purging configuration files for postgresql-common (297.pgdg24.04+1) ...
+Purging configuration files for certbot (2.9.0-1ubuntu0.1) ...
+Processing triggers for ufw (0.36.2-6) ...
+[exit=0]
++ residual rc purge skipped (none)
+
++ systemctl daemon-reload
+[exit=0]
+
++ systemctl reset-failed
+[exit=0]
+--- Phase 4: remove data, certificates, binaries, configs and leftover test directories (no data backup) ---
+
++ rm -rf -- /etc/nginx
+[exit=0]
+
++ rm -rf -- /var/log/nginx
+[exit=0]
+
++ rm -rf -- /var/lib/nginx
+[exit=0]
+
++ rm -rf -- /var/www/letsencrypt
+[exit=0]
+
++ rm -rf -- /var/www/rick-c173.me
+[exit=0]
+
++ rm -rf -- /etc/letsencrypt
+[exit=0]
+
++ rm -rf -- /var/log/letsencrypt
+[exit=0]
+
++ rm -rf -- /var/lib/letsencrypt
+[exit=0]
+
++ rm -rf -- /ssl
+[exit=0]
+
++ rm -rf -- /var/lib/postgresql
+[exit=0]
+
++ rm -rf -- /etc/postgresql
+[exit=0]
+
++ rm -rf -- /etc/postgresql-common
+[exit=0]
+
++ rm -rf -- /var/log/postgresql
+[exit=0]
+
++ rm -rf -- /var/lib/redis
+[exit=0]
+
++ rm -rf -- /var/log/redis
+[exit=0]
+
++ rm -rf -- /etc/redis
+[exit=0]
+
++ rm -rf -- /opt/frp
+[exit=0]
+
++ rm -rf -- /etc/frp
+[exit=0]
+
++ rm -rf -- /data/filebrowser
+[exit=0]
+
++ rm -rf -- /etc/filebrowser
+[exit=0]
+
++ rm -rf -- /data/woodpecker
+[exit=0]
+
++ rm -rf -- /opt/woodpecker
+[exit=0]
+
++ rm -rf -- /opt/woodpecker-src
+[exit=0]
+
++ rm -rf -- /opt/woodpecker-tools
+[exit=0]
+
++ rm -rf -- /root/go
+[exit=0]
+
++ rm -rf -- /tmp/woodpecker-release-039d556eb6e34c23a9278b7e3809a98e
+[exit=0]
+
++ rm -rf -- /tmp/woodpecker-release-19a49d34266a40bd837a5fafe0e9aa22
+[exit=0]
+
++ rm -rf -- /tmp/woodpecker-release-66c4ca9d321847bfb219bb8efcaeb816
+[exit=0]
+
++ rm -f -- /var/www/html/index.nginx-debian.html
+[exit=0]
+
++ rm -f -- /usr/local/bin/filebrowser
+[exit=0]
+
++ rm -f -- /usr/local/bin/sni-gate
+[exit=0]
+
++ rm -f -- /usr/local/bin/sni-gate-iptables
+[exit=0]
+
++ rm -f -- /usr/local/bin/woodpecker-deploy
+[exit=0]
+
++ rm -f -- /etc/apt/sources.list.d/pgdg.list
+[exit=0]
+
++ rm -f -- /usr/share/keyrings/postgresql-pgdg.asc
+[exit=0]
+
++ rm -f -- /etc/cron.d/certbot
+[exit=0]
+
++ rm -f -- /etc/systemd/system/redis.service
+[exit=0]
+
++ rm -f -- /root/fb_admin_pw.txt
+[exit=0]
+
++ rm -f -- /tmp/filebrowser.json
+[exit=0]
+
++ rm -f -- /tmp/filebrowser.service
+[exit=0]
+
++ rm -f -- /tmp/CHANGELOG.md
+[exit=0]
+
++ rm -f -- /tmp/LICENSE
+[exit=0]
+
++ rm -f -- /tmp/README.md
+[exit=0]
+
++ rmdir /data
+[exit=0]
+
++ rmdir /var/www/html
+[exit=0]
+--- Phase 5: remove legacy service accounts only (never root/admin/sshd) ---
+
++ userdel snigate
+[exit=0]
+
++ userdel frp
+[exit=0]
+
++ userdel filebrowser
+[exit=0]
+
++ userdel woodpecker
+[exit=0]
+
++ userdel postgres
+[exit=0]
++ userdel redis [skipped: user absent]
++ groupdel snigate [skipped: group absent]
++ groupdel frp [skipped: group absent]
++ groupdel filebrowser [skipped: group absent]
++ groupdel woodpecker [skipped: group absent]
++ groupdel postgres [skipped: group absent]
++ groupdel redis [skipped: group absent]
+--- Phase 6: remove only legacy UFW allow rules (keep 22/tcp and UFW defaults untouched) ---
+
++ ufw --force delete allow 80/tcp
+Rule deleted
+Rule deleted (v6)
+[exit=0]
+
++ ufw --force delete allow 443/tcp
+Rule deleted
+Rule deleted (v6)
+[exit=0]
+
++ ufw --force delete allow 7000/tcp
+Rule deleted
+Rule deleted (v6)
+[exit=0]
+
++ ufw status numbered
+Status: active
+
+     To                         Action      From
+     --                         ------      ----
+[ 1] 22/tcp                     ALLOW IN    Anywhere                  
+[ 2] 22/tcp (v6)                ALLOW IN    Anywhere (v6)             
+
+[exit=0]
+
++ ufw status verbose
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW IN    Anywhere                  
+22/tcp (v6)                ALLOW IN    Anywhere (v6)             
+
+[exit=0]
+--- Phase 7: post-clean verification ---
+
++ systemctl is-active ssh
+active
+[exit=0]
+
++ systemctl is-active ssh.socket
+active
+[exit=0]
+
++ dpkg-query -W -f=\$\{Status\}\ \$\{Version\}\\n openssh-server
+install ok installed 1:9.6p1-3ubuntu13.20
+[exit=0]
+
++ sha256sum -c /root/e01-ops-20261229/pre-wipe-state/authorized_keys.sha256
+/root/.ssh/authorized_keys: OK
+[exit=0]
+
++ ls -ld /root/.ssh
+drwx------ 2 root root 4096 Dec  4 16:09 /root/.ssh
+[exit=0]
+
++ ls -la /root/.ssh
+total 16
+drwx------  2 root root 4096 Dec  4 16:09 .
+drwx------ 13 root root 4096 Dec 29 14:50 ..
+-rw-------  1 root root   98 Nov 24 20:18 authorized_keys
+-rw-r--r--  1 root root  142 Dec  4 16:09 known_hosts
+[exit=0]
+
++ systemctl list-units --type=service --all --no-pager --no-legend
+  aegis.service                                         loaded    inactive   dead          Aegis Service
+  aliyun.service                                        loaded    active     running       Aliyun Assist
+  apparmor.service                                      loaded    active     exited        Load AppArmor profiles
+  apport-autoreport.service                             loaded    inactive   dead          Process error reports when automatic reporting is enabled
+  apport.service                                        loaded    active     exited        automatic crash report generation
+  apt-daily-upgrade.service                             loaded    inactive   dead          Daily apt upgrade and clean activities
+  apt-daily.service                                     loaded    inactive   dead          Daily apt download activities
+* auditd.service                                        not-found inactive   dead          auditd.service
+* auto-cpufreq.service                                  not-found inactive   dead          auto-cpufreq.service
+  blk-availability.service                              loaded    active     exited        Availability of block devices
+  chrony.service                                        loaded    active     running       chrony, an NTP client/server
+  cloud-config.service                                  loaded    active     exited        Apply the settings specified in cloud-config
+  cloud-final.service                                   loaded    active     exited        Execute cloud user/final scripts
+  cloud-init-hotplugd.service                           loaded    inactive   dead          cloud-init hotplug hook daemon
+  cloud-init-local.service                              loaded    active     exited        Initial cloud-init job (pre-networking)
+  cloud-init.service                                    loaded    active     exited        Initial cloud-init job (metadata service crawler)
+  cloudmonitor.service                                  loaded    active     running       cloudmonitor-agent
+* connman.service                                       not-found inactive   dead          connman.service
+* console-screen.service                                not-found inactive   dead          console-screen.service
+  console-setup.service                                 loaded    active     exited        Set console font and keymap
+* cpupower.service                                      not-found inactive   dead          cpupower.service
+  cron.service                                          loaded    active     running       Regular background program processing daemon
+  dbus.service                                          loaded    active     running       D-Bus System Message Bus
+* display-manager.service                               not-found inactive   dead          display-manager.service
+  dm-event.service                                      loaded    inactive   dead          Device-mapper event daemon
+  dmesg.service                                         loaded    inactive   dead          Save initial kernel messages after boot
+  dpkg-db-backup.service                                loaded    inactive   dead          Daily dpkg database backup service
+  e2scrub_all.service                                   loaded    inactive   dead          Online ext4 Metadata Check for All Filesystems
+  e2scrub_reap.service                                  loaded    inactive   dead          Remove Stale Online ext4 Metadata Check Snapshots
+  ecs_mq.service                                        loaded    inactive   dead          ECS enable networking multiqueue
+  emergency.service                                     loaded    inactive   dead          Emergency Shell
+  esm-cache.service                                     loaded    activating start   start Update the local ESM caches
+* fcoe.service                                          not-found inactive   dead          fcoe.service
+  finalrd.service                                       loaded    active     exited        Create final runtime dir for shutdown pivot root
+  fstrim.service                                        loaded    inactive   dead          Discard unused blocks on filesystems from /etc/fstab
+  fwupd-refresh.service                                 loaded    inactive   dead          Refresh fwupd metadata and update motd
+  getty-static.service                                  loaded    inactive   dead          getty on tty2-tty6 if dbus and logind are not available
+  getty@tty1.service                                    loaded    active     running       Getty on tty1
+  grub-common.service                                   loaded    inactive   dead          Record successful boot for GRUB
+  grub-initrd-fallback.service                          loaded    inactive   dead          GRUB failed boot detection
+* hv_kvp_daemon.service                                 not-found inactive   dead          hv_kvp_daemon.service
+  initrd-cleanup.service                                loaded    inactive   dead          Cleaning Up and Shutting Down Daemons
+  initrd-parse-etc.service                              loaded    inactive   dead          Mountpoints Configured in the Real Root
+  initrd-switch-root.service                            loaded    inactive   dead          Switch Root
+  initrd-udevadm-cleanup-db.service                     loaded    inactive   dead          Cleanup udev Database
+* irqbalance.service                                    not-found inactive   dead          irqbalance.service
+* iscsi-shutdown.service                                not-found inactive   dead          iscsi-shutdown.service
+  iscsid.service                                        loaded    inactive   dead          iSCSI initiator daemon (iscsid)
+* kbd.service                                           not-found inactive   dead          kbd.service
+  kdump-tools.service                                   loaded    active     exited        Kernel crash dump capture service
+  keyboard-setup.service                                loaded    active     exited        Set the console keyboard layout
+  kmod-static-nodes.service                             loaded    active     exited        Create List of Static Device Nodes
+  ldconfig.service                                      loaded    inactive   dead          Rebuild Dynamic Linker Cache
+  logrotate.service                                     loaded    inactive   dead          Rotate log files
+* lvm2-activation-early.service                         not-found inactive   dead          lvm2-activation-early.service
+  lvm2-lvmpolld.service                                 loaded    inactive   dead          LVM2 poll daemon
+  lvm2-monitor.service                                  loaded    active     exited        Monitoring of LVM2 mirrors, snapshots etc. using dmeventd or progress polling
+  man-db.service                                        loaded    inactive   dead          Daily man-db regeneration
+  ModemManager.service                                  loaded    active     running       Modem Manager
+  modprobe@configfs.service                             loaded    inactive   dead          Load Kernel Module configfs
+  modprobe@dm_mod.service                               loaded    inactive   dead          Load Kernel Module dm_mod
+  modprobe@drm.service                                  loaded    inactive   dead          Load Kernel Module drm
+  modprobe@efi_pstore.service                           loaded    inactive   dead          Load Kernel Module efi_pstore
+  modprobe@fuse.service                                 loaded    inactive   dead          Load Kernel Module fuse
+  modprobe@loop.service                                 loaded    inactive   dead          Load Kernel Module loop
+  motd-news.service                                     loaded    inactive   dead          Message of the Day
+  multipathd.service                                    loaded    active     running       Device-Mapper Multipath Device Controller
+  netplan-ovs-cleanup.service                           loaded    inactive   dead          OpenVSwitch configuration for cleanup
+* network.service                                       not-found inactive   dead          network.service
+  networkd-dispatcher.service                           loaded    active     running       Dispatcher daemon for systemd-networkd
+* networking.service                                    not-found inactive   dead          networking.service
+* NetworkManager.service                                not-found inactive   dead          NetworkManager.service
+* ntp.service                                           not-found inactive   dead          ntp.service
+* ntpsec.service                                        not-found inactive   dead          ntpsec.service
+  open-iscsi.service                                    loaded    inactive   dead          Login to default iSCSI targets
+  open-vm-tools.service                                 loaded    inactive   dead          Service for virtual machines hosted on VMware
+* openntpd.service                                      not-found inactive   dead          openntpd.service
+* ovsdb-server.service                                  not-found inactive   dead          ovsdb-server.service
+  packagekit.service                                    loaded    active     running       PackageKit Daemon
+  plymouth-quit-wait.service                            loaded    active     exited        Hold until boot process finishes up
+  plymouth-quit.service                                 loaded    active     exited        Terminate Plymouth Boot Screen
+  plymouth-read-write.service                           loaded    active     exited        Tell Plymouth To Write Out Runtime Data
+  plymouth-start.service                                loaded    inactive   dead          Show Plymouth Boot Screen
+  plymouth-switch-root.service                          loaded    inactive   dead          Plymouth switch root service
+  polkit.service                                        loaded    active     running       Authorization Manager
+  pollinate.service                                     loaded    inactive   dead          Pollinate to seed the pseudo random number generator
+* power-profiles-daemon.service                         not-found inactive   dead          power-profiles-daemon.service
+* rbdmap.service                                        not-found inactive   dead          rbdmap.service
+  rc-local.service                                      loaded    inactive   dead          /etc/rc.local Compatibility
+  rescue.service                                        loaded    inactive   dead          Rescue Shell
+  rsyslog.service                                       loaded    active     running       System Logging Service
+  secureboot-db.service                                 loaded    inactive   dead          Secure Boot updates for DB and DBX
+  serial-getty@ttyS0.service                            loaded    active     running       Serial Getty on ttyS0
+  setvtrgb.service                                      loaded    active     exited        Set console scheme
+  snapd.apparmor.service                                loaded    active     exited        Load AppArmor profiles managed internally by snapd
+  snapd.autoimport.service                              loaded    inactive   dead          Auto import assertions from block devices
+  snapd.core-fixup.service                              loaded    inactive   dead          Automatically repair incorrect owner/permissions on core devices
+  snapd.failure.service                                 loaded    inactive   dead          Failure handling of the snapd snap
+  snapd.recovery-chooser-trigger.service                loaded    inactive   dead          Wait for the Ubuntu Core chooser trigger
+  snapd.seeded.service                                  loaded    active     exited        Wait until snapd is fully seeded
+  snapd.service                                         loaded    inactive   dead          Snap Daemon
+  snapd.snap-repair.service                             loaded    inactive   dead          Automatically fetch and run repair assertions
+  snapd.system-shutdown.service                         loaded    inactive   dead          Ubuntu core (all-snaps) system shutdown helper setup service
+  ssh.service                                           loaded    active     running       OpenBSD Secure Shell server
+* sshd-keygen.service                                   not-found inactive   dead          sshd-keygen.service
+* sshd.service                                          not-found inactive   dead          sshd.service
+  ssl-cert.service                                      loaded    inactive   dead          Generate snakeoil SSL keypair
+  sysstat-collect.service                               loaded    inactive   dead          system activity accounting tool
+  sysstat-summary.service                               loaded    inactive   dead          Generate a daily summary of process accounting
+  sysstat.service                                       loaded    active     exited        Resets System Activity Logs
+  systemd-ask-password-console.service                  loaded    inactive   dead          Dispatch Password Requests to Console
+  systemd-ask-password-plymouth.service                 loaded    inactive   dead          Forward Password Requests to Plymouth
+  systemd-ask-password-wall.service                     loaded    inactive   dead          Forward Password Requests to Wall
+  systemd-battery-check.service                         loaded    inactive   dead          Check battery level during early boot
+  systemd-binfmt.service                                loaded    active     exited        Set Up Additional Binary Formats
+  systemd-bsod.service                                  loaded    inactive   dead          Displays emergency message in full screen.
+  systemd-firstboot.service                             loaded    inactive   dead          First Boot Wizard
+  systemd-fsck-root.service                             loaded    inactive   dead          File System Check on Root Device
+  systemd-fsck@dev-disk-by\x2duuid-0669\x2d1E9B.service loaded    active     exited        File System Check on /dev/disk/by-uuid/0669-1E9B
+  systemd-fsckd.service                                 loaded    inactive   dead          File System Check Daemon to report status
+  systemd-hibernate-resume.service                      loaded    inactive   dead          Resume from hibernation
+  systemd-hibernate.service                             loaded    inactive   dead          System Hibernate
+  systemd-hwdb-update.service                           loaded    inactive   dead          Rebuild Hardware Database
+  systemd-hybrid-sleep.service                          loaded    inactive   dead          System Hybrid Suspend+Hibernate
+  systemd-initctl.service                               loaded    inactive   dead          initctl Compatibility Daemon
+  systemd-journal-catalog-update.service                loaded    inactive   dead          Rebuild Journal Catalog
+  systemd-journal-flush.service                         loaded    active     exited        Flush Journal to Persistent Storage
+  systemd-journald.service                              loaded    active     running       Journal Service
+  systemd-logind.service                                loaded    active     running       User Login Management
+  systemd-machine-id-commit.service                     loaded    inactive   dead          Commit a transient machine-id on disk
+  systemd-modules-load.service                          loaded    active     exited        Load Kernel Modules
+  systemd-network-generator.service                     loaded    active     exited        Generate network units from Kernel command line
+  systemd-networkd-wait-online.service                  loaded    active     exited        Wait for Network to be Configured
+  systemd-networkd.service                              loaded    active     running       Network Configuration
+* systemd-oomd.service                                  not-found inactive   dead          systemd-oomd.service
+  systemd-pcrmachine.service                            loaded    inactive   dead          TPM2 PCR Machine ID Measurement
+  systemd-pcrphase-initrd.service                       loaded    inactive   dead          TPM2 PCR Barrier (initrd)
+  systemd-pcrphase-sysinit.service                      loaded    inactive   dead          TPM2 PCR Barrier (Initialization)
+  systemd-pcrphase.service                              loaded    inactive   dead          TPM2 PCR Barrier (User)
+  systemd-pstore.service                                loaded    inactive   dead          Platform Persistent Storage Archival
+  systemd-quotacheck.service                            loaded    inactive   dead          File System Quota Check
+  systemd-random-seed.service                           loaded    active     exited        Load/Save OS Random Seed
+  systemd-remount-fs.service                            loaded    active     exited        Remount Root and Kernel File Systems
+  systemd-repart.service                                loaded    inactive   dead          Repartition Root Disk
+  systemd-resolved.service                              loaded    active     running       Network Name Resolution
+  systemd-rfkill.service                                loaded    inactive   dead          Load/Save RF Kill Switch Status
+  systemd-soft-reboot.service                           loaded    inactive   dead          Reboot System Userspace
+  systemd-suspend-then-hibernate.service                loaded    inactive   dead          System Suspend then Hibernate
+  systemd-suspend.service                               loaded    inactive   dead          System Suspend
+  systemd-sysctl.service                                loaded    active     exited        Apply Kernel Variables
+  systemd-sysext.service                                loaded    inactive   dead          Merge System Extension Images into /usr/ and /opt/
+  systemd-sysusers.service                              loaded    inactive   dead          Create System Users
+  systemd-tmpfiles-clean.service                        loaded    inactive   dead          Cleanup of Temporary Directories
+  systemd-tmpfiles-setup-dev-early.service              loaded    active     exited        Create Static Device Nodes in /dev gracefully
+  systemd-tmpfiles-setup-dev.service                    loaded    active     exited        Create Static Device Nodes in /dev
+  systemd-tmpfiles-setup.service                        loaded    active     exited        Create Volatile Files and Directories
+  systemd-tpm2-setup-early.service                      loaded    inactive   dead          TPM2 SRK Setup (Early)
+  systemd-tpm2-setup.service                            loaded    inactive   dead          TPM2 SRK Setup
+  systemd-udev-settle.service                           loaded    inactive   dead          Wait for udev To Complete Device Initialization
+  systemd-udev-trigger.service                          loaded    active     exited        Coldplug All udev Devices
+  systemd-udevd.service                                 loaded    active     running       Rule-based Manager for Device Events and Files
+  systemd-update-done.service                           loaded    inactive   dead          Update is Completed
+  systemd-update-utmp-runlevel.service                  loaded    inactive   dead          Record Runlevel Change in UTMP
+  systemd-update-utmp.service                           loaded    active     exited        Record System Boot/Shutdown in UTMP
+  systemd-user-sessions.service                         loaded    active     exited        Permit User Sessions
+* systemd-vconsole-setup.service                        not-found inactive   dead          systemd-vconsole-setup.service
+* tlp.service                                           not-found inactive   dead          tlp.service
+  tpm-udev.service                                      loaded    inactive   dead          Handle dynamically added tpm devices
+  tuned.service                                         loaded    active     running       Dynamic System Tuning Daemon
+* ua-auto-attach.service                                not-found inactive   dead          ua-auto-attach.service
+  ua-reboot-cmds.service                                loaded    inactive   dead          Ubuntu Pro reboot cmds
+  ua-timer.service                                      loaded    inactive   dead          Ubuntu Pro Timer for running repeated jobs
+* ubuntu-advantage-cloud-id-shim.service                not-found inactive   dead          ubuntu-advantage-cloud-id-shim.service
+  ubuntu-advantage.service                              loaded    inactive   dead          Ubuntu Pro Background Auto Attach
+  udisks2.service                                       loaded    active     running       Disk Manager
+  ufw.service                                           loaded    active     exited        Uncomplicated firewall
+  unattended-upgrades.service                           loaded    active     running       Unattended Upgrades Shutdown
+  update-notifier-download.service                      loaded    inactive   dead          Download data for packages that failed at package install time
+  update-notifier-motd.service                          loaded    inactive   dead          Check to see whether there is a new version of Ubuntu available
+  user-runtime-dir@0.service                            loaded    active     exited        User Runtime Directory /run/user/0
+  user@0.service                                        loaded    active     running       User Manager for UID 0
+  uuidd.service                                         loaded    inactive   dead          Daemon for generating UUIDs
+  vgauth.service                                        loaded    inactive   dead          Authentication service for virtual machines hosted on VMware
+* zfs-mount.service                                     not-found inactive   dead          zfs-mount.service
+[exit=0]
+
++ ss -lntup
+Netid State  Recv-Q Send-Q    Local Address:Port Peer Address:PortProcess                                                   
+udp   UNCONN 0      0             127.0.0.1:323       0.0.0.0:*    users:(("chronyd",pid=194139,fd=5))                      
+udp   UNCONN 0      0            127.0.0.54:53        0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=16))             
+udp   UNCONN 0      0         127.0.0.53%lo:53        0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=14))             
+udp   UNCONN 0      0      172.19.1.47%eth0:68        0.0.0.0:*    users:(("systemd-network",pid=194236,fd=22))             
+udp   UNCONN 0      0                 [::1]:323          [::]:*    users:(("chronyd",pid=194139,fd=6))                      
+tcp   LISTEN 0      4096         127.0.0.54:53        0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=17))             
+tcp   LISTEN 0      4096            0.0.0.0:22        0.0.0.0:*    users:(("sshd",pid=194163,fd=3),("systemd",pid=1,fd=207))
+tcp   LISTEN 0      4096      127.0.0.53%lo:53        0.0.0.0:*    users:(("systemd-resolve",pid=194172,fd=15))             
+tcp   LISTEN 0      4096               [::]:22           [::]:*    users:(("sshd",pid=194163,fd=4),("systemd",pid=1,fd=208))
+[exit=0]
+
++ ps -eo pid\,user\,rss\,args --sort=-rss
+    PID USER       RSS COMMAND
+ 194169 root     68864 /usr/lib/systemd/systemd-journald
+ 131330 root     43344 /usr/local/aegis/aegis_client/aegis_13_11/AliYunDunMonitor
+ 194301 root     41968 /usr/local/cloudmonitor/bin/argusagent
+ 219775 root     35072 /usr/bin/python3 /usr/lib/ubuntu-advantage/esm_cache.py
+ 131308 root     28952 /usr/local/aegis/aegis_client/aegis_13_11/AliYunDun
+ 194215 root     28796 /usr/bin/python3 -Es /usr/sbin/tuned -l -P
+ 194130 root     27008 /sbin/multipathd -d -s
+ 217621 root     23296 /usr/local/share/aliyun-assist/aliyun-service.symlink
+   1014 root     21888 /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+ 220503 root     21248 /usr/libexec/packagekitd
+    887 root     20736 /usr/bin/python3 /usr/bin/networkd-dispatcher --run-startup-triggers
+ 219961 _apt     15232 /usr/lib/apt/methods/https
+      1 root     13948 /usr/lib/systemd/systemd --system --deserialize=112 noibrs
+ 194184 root     13568 /usr/libexec/udisks2/udisksd
+ 194172 systemd+ 13184 /usr/lib/systemd/systemd-resolved
+ 194214 root     13056 /usr/sbin/ModemManager
+ 221073 root     11136 /usr/lib/systemd/systemd --user
+ 221135 root     10624 sshd: root@notty
+ 194236 systemd+  9472 /usr/lib/systemd/systemd-networkd
+    921 root      8832 /usr/lib/systemd/systemd-logind
+ 194299 root      8408 /usr/local/cloudmonitor/bin/argusagent -d
+ 194163 root      8192 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+ 131272 root      7956 /usr/local/aegis/aegis_update/AliYunDunUpdate
+ 194140 polkitd   7936 /usr/lib/polkit-1/polkitd --no-debug
+ 194177 root      7680 /usr/lib/systemd/systemd-udevd
+ 220309 _apt      7040 /usr/lib/apt/methods/gpgv
+    856 message+  5760 @dbus-daemon --system --address=systemd: --nofork --nopidfile --systemd-activation --syslog-only
+ 194221 syslog    5632 /usr/sbin/rsyslogd -n -iNONE
+ 223677 root      4784 (udev-worker)
+ 223853 root      4224 ps -eo pid,user,rss,args --sort=-rss
+ 221185 root      3968 zsh -c sed -i 's/\r$//' /root/e01-ops-20261229/scripts/wipe_legacy.sh && chmod 700 /root/e01-ops-20261229/scripts/wipe_legacy.sh && bash /root/e01-ops-20261229/scripts/wipe_legacy.sh > /root/e01-ops-20261229/wipe-commands.log 2>&1; rc=$?; cat /root/e01-ops-20261229/wipe-commands.log; echo WIPE_SCRIPT_EXIT=$rc; exit $rc
+ 221188 root      3840 bash /root/e01-ops-20261229/scripts/wipe_legacy.sh
+ 194139 _chrony   3668 /usr/sbin/chronyd -F 1
+ 221074 root      3380 (sd-pam)
+ 194109 root      2944 /usr/sbin/cron -f -P
+ 194141 _chrony   2292 /usr/sbin/chronyd -F 1
+   1120 root      2176 /sbin/agetty -o -p -- \u --keep-baud 115200,57600,38400,9600 - vt220
+   1130 root      2048 /sbin/agetty -o -p -- \u --noclear - linux
+      2 root         0 [kthreadd]
+      3 root         0 [pool_workqueue_release]
+      4 root         0 [kworker/R-rcu_g]
+      5 root         0 [kworker/R-rcu_p]
+      6 root         0 [kworker/R-slub_]
+      7 root         0 [kworker/R-netns]
+      9 root         0 [kworker/0:0H-events_highpri]
+     12 root         0 [kworker/R-mm_pe]
+     13 root         0 [rcu_tasks_kthread]
+     14 root         0 [rcu_tasks_rude_kthread]
+     15 root         0 [rcu_tasks_trace_kthread]
+     16 root         0 [ksoftirqd/0]
+     17 root         0 [rcu_preempt]
+     18 root         0 [migration/0]
+     19 root         0 [idle_inject/0]
+     20 root         0 [cpuhp/0]
+     21 root         0 [cpuhp/1]
+     22 root         0 [idle_inject/1]
+     23 root         0 [migration/1]
+     24 root         0 [ksoftirqd/1]
+     26 root         0 [kworker/1:0H-events_highpri]
+     27 root         0 [kdevtmpfs]
+     28 root         0 [kworker/R-inet_]
+     30 root         0 [kauditd]
+     32 root         0 [khungtaskd]
+     33 root         0 [oom_reaper]
+     35 root         0 [kworker/R-write]
+     36 root         0 [kcompactd0]
+     37 root         0 [ksmd]
+     38 root         0 [khugepaged]
+     39 root         0 [kworker/R-kinte]
+     40 root         0 [kworker/R-kbloc]
+     41 root         0 [kworker/R-blkcg]
+     42 root         0 [irq/9-acpi]
+     43 root         0 [kworker/R-tpm_d]
+     44 root         0 [kworker/R-ata_s]
+     45 root         0 [kworker/R-md]
+     46 root         0 [kworker/R-md_bi]
+     47 root         0 [kworker/R-edac-]
+     48 root         0 [kworker/R-devfr]
+     49 root         0 [watchdogd]
+     50 root         0 [kworker/1:1H-kblockd]
+     51 root         0 [kswapd0]
+     52 root         0 [ecryptfs-kthread]
+     53 root         0 [kworker/R-kthro]
+     54 root         0 [kworker/R-acpi_]
+     56 root         0 [scsi_eh_0]
+     57 root         0 [kworker/R-scsi_]
+     58 root         0 [scsi_eh_1]
+     59 root         0 [kworker/R-scsi_]
+     60 root         0 [kworker/R-mld]
+     61 root         0 [kworker/R-ipv6_]
+     68 root         0 [kworker/R-kstrp]
+     70 root         0 [kworker/u5:0]
+     75 root         0 [kworker/R-crypt]
+     85 root         0 [kworker/R-charg]
+    111 root         0 [kworker/0:1H-kblockd]
+    165 root         0 [kworker/R-nvme-]
+    166 root         0 [kworker/R-nvme-]
+    167 root         0 [kworker/R-nvme-]
+    168 root         0 [kworker/R-nvme-]
+    181 root         0 [kworker/R-raid5]
+    226 root         0 [jbd2/vda3-8]
+    227 root         0 [kworker/R-ext4-]
+    327 root         0 [kworker/R-kmpat]
+    328 root         0 [kworker/R-kmpat]
+    780 root         0 [kworker/R-nfit]
+    827 root         0 [kworker/R-cfg80]
+   1608 root         0 [kworker/R-tls-s]
+ 194235 root         0 [psimon]
+ 217767 root         0 [kworker/1:1-events]
+ 217835 root         0 [kworker/0:0-cgroup_destroy]
+ 217864 root         0 [kworker/u4:1-events_power_efficient]
+ 218004 root         0 [kworker/u4:3-writeback]
+ 218032 root         0 [kworker/u4:2-events_power_efficient]
+ 218178 root         0 [kworker/1:3-events]
+ 218245 root         0 [kworker/0:2-cgroup_bpf_destroy]
+ 218349 root         0 [kworker/u4:4-writeback]
+ 218538 root         0 [kworker/1:2-cgroup_destroy]
+ 218680 root         0 [kworker/0:1-events]
+ 219568 root         0 [kworker/1:0-events]
+ 220927 root         0 [kworker/0:3-events]
+ 221079 root         0 [psimon]
+ 221212 root         0 [kworker/u4:0-events_unbound]
+ 223568 root         0 [psimon]
+[exit=0]
+
++ free -h
+               total        used        free      shared  buff/cache   available
+Mem:           1.6Gi       474Mi       322Mi       2.6Mi       1.0Gi       1.1Gi
+Swap:          2.0Gi          0B       2.0Gi
+[exit=0]
+
++ swapon --show
+NAME      TYPE SIZE USED PRIO
+/swapfile file   2G   0B   -2
+[exit=0]
+
++ df -hT /
+Filesystem     Type  Size  Used Avail Use% Mounted on
+/dev/vda3      ext4   40G  5.8G   32G  16% /
+[exit=0]
+PORT 80: listening=False connect_ex=111
+PORT 443: listening=False connect_ex=111
+PORT 5432: listening=False connect_ex=111
+PORT 6379: listening=False connect_ex=111
+PORT 7000: listening=False connect_ex=111
+PORT 7500: listening=False connect_ex=111
+PORT 8080: listening=False connect_ex=111
+PORT 16443: listening=False connect_ex=111
+PORT 22: {'listening': True}
+UFW_STATUS:
+Status: active
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW       Anywhere                  
+22/tcp (v6)                ALLOW       Anywhere (v6)             
+
+
+UNIT nginx.service is-active -> inactive
+UNIT postgresql.service is-active -> inactive
+UNIT postgresql@17-main.service is-active -> inactive
+UNIT redis-server.service is-active -> inactive
+UNIT redis.service is-active -> inactive
+UNIT filebrowser.service is-active -> inactive
+UNIT frps.service is-active -> inactive
+UNIT sni-gate.service is-active -> inactive
+UNIT woodpecker.service is-active -> inactive
+CLEANUP_VERIFY_RESULT=PASS
+verify_python_rc=0
+=== WIPE END 2026-12-29T14:50:24+08:00 verify_rc=0 ===

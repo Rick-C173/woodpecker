@@ -1,0 +1,7 @@
+/wp-r1-e01-20261229-api-1 status=running health=healthy mem=201326592 res=67108864 swap=234881024 nanoCpus=750000000 pids=128 restart=no published={"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "18080"}]} non_loop_bindings=0 cgroup_cur_mib=127.11 cgroup_peak_mib=131.95
+/wp-r1-e01-20261229-mock-llm-1 status=running health=healthy mem=83886080 res=25165824 swap=83886080 nanoCpus=250000000 pids=64 restart=no published={"9999/tcp": [{"HostIp": "127.0.0.1", "HostPort": "19999"}]} non_loop_bindings=0 cgroup_cur_mib=1.23 cgroup_peak_mib=5.98
+/wp-r1-e01-20261229-postgres-1 status=running health=healthy mem=335544320 res=134217728 swap=402653184 nanoCpus=750000000 pids=128 restart=no published={"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": "15432"}]} non_loop_bindings=0 cgroup_cur_mib=124.97 cgroup_peak_mib=129.73
+/wp-r1-e01-20261229-redis-1 status=running health=healthy mem=117440512 res=33554432 swap=167772160 nanoCpus=500000000 pids=64 restart=no published={"6379/tcp": [{"HostIp": "127.0.0.1", "HostPort": "16379"}]} non_loop_bindings=0 cgroup_cur_mib=11.54 cgroup_peak_mib=16.3
+/wp-r1-e01-20261229-worker-1 status=running health=none mem=268435456 res=67108864 swap=335544320 nanoCpus=750000000 pids=128 restart=no published={} non_loop_bindings=0 cgroup_cur_mib=29.68 cgroup_peak_mib=30.18
+
+说明：docker ps 中裸写的 8080/tcp 仅为 Dockerfile EXPOSE 元数据，inspect 中 Ports['8080/tcp']=null 表示未发布到宿主机。

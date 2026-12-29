@@ -1,0 +1,24 @@
+=== databases matching wp_r1_% ===
+wp_r1_e01_20261229_app_test
+wp_r1_e01_20261229_it_test
+
+=== APP_DB (wp_r1_e01_20261229_app_test) vector/pg_trgm extensions ===
+pg_trgm=1.6
+vector=1.0.0
+
+=== IT_DB (wp_r1_e01_20261229_it_test) vector/pg_trgm extensions ===
+
+
+=== user/role tables ===
+kb_group_roles
+user_avatars
+user_groups
+users
+
+=== migration tables ===
+applied_migrations
+
+=== non-secret bootstrap user columns ===
+{
+  "safe_user_rows": "1|sysadmin_init||1\n2|tenantadmin_init||1"
+}

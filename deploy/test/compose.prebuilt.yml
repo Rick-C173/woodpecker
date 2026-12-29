@@ -1,0 +1,22 @@
+# 预编译二进制打包覆盖：由 envctl.sh 在 runtime.env 配置了非空 WP_R1_PREBUILT_CONTEXT 时自动叠加。
+# 仅替换 build.context 与 build.dockerfile，绝不修改镜像标签、端口、内存限额或网络/卷隔离设置。
+# 上下文目录须包含：Dockerfile（可由 deploy/test/Dockerfile.prebuilt 复制重命名）、woodpecker、mock-llm。
+services:
+  mock-llm:
+    build:
+      context: ${WP_R1_PREBUILT_CONTEXT:?WP_R1_PREBUILT_CONTEXT must point to prebuilt binary context}
+      dockerfile: Dockerfile
+      args:
+        APK_MIRROR: ${APK_MIRROR:-dl-cdn.alpinelinux.org}
+  api:
+    build:
+      context: ${WP_R1_PREBUILT_CONTEXT:?WP_R1_PREBUILT_CONTEXT must point to prebuilt binary context}
+      dockerfile: Dockerfile
+      args:
+        APK_MIRROR: ${APK_MIRROR:-dl-cdn.alpinelinux.org}
+  worker:
+    build:
+      context: ${WP_R1_PREBUILT_CONTEXT:?WP_R1_PREBUILT_CONTEXT must point to prebuilt binary context}
+      dockerfile: Dockerfile
+      args:
+        APK_MIRROR: ${APK_MIRROR:-dl-cdn.alpinelinux.org}
