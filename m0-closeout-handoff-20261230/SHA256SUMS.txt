@@ -1,0 +1,11 @@
+4a24ca04ae6ff70eb9792b62a39a16a4fc8e923227c1ef9ef6ccc4f4480bba07  ./changes-from-4b675c8.patch
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./evidence/build-4b6.log
+72ab715c104544c8f225b817608b79192086a7d5809e9e799bddba51bcde912e  ./evidence/pr34-live-check-v21.txt
+4991550ad1a3fc2954d289119bc7d2bcbbf2e5ff5750fd2ca6980d8f87e5b8f3  ./evidence/publish-self-test.log
+f838561f77eeae68202dcf34c7ce75772feb8f868cfcdec6a5892899e59034df  ./evidence/spotcheck-4b6.log
+d8fe5f79734823aa6c29bdc81606585c26c2ec814a229859e94f8f67feab7aca  ./evidence/test-4b6.log
+21c6f7dbfa406abbfc59e4f4f2768617935b0c27cf84fb56b2eb9aeb3a2e1dfe  ./evidence/verify-4b6-result.txt
+f1f90a058906aa09dbed9682cbc4fba68bc83997ce9238e07d5a21bc2f5935e0  ./m0-closeout.bundle
+fb10328bc6df261b9e87c53679e7eab7277df32ca9c9884536c58069af2aa750  ./patches/0001-docs-iteration-M0-v2.1-4b675c8-Agent-11.4-A-4b675c8.patch
+f537dabc988676238f5e45d224352d35a1b1ce3c9fdb3043079e0713c823b22f  ./pr-body.md
+5e18471211550cc49dce36358cca4546de70a5a724c5f8005255633e2df14643  ./publish-pr.sh

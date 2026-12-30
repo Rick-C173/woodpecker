@@ -1,0 +1,860 @@
+From f5270612f3dcb2e76a82d9c1973f4ec8fcc70f25 Mon Sep 17 00:00:00 2001
+From: Cold-Team PMO <pmo-agent@localhost>
+Date: Wed, 30 Dec 2026 08:38:34 +0800
+Subject: [PATCH] =?UTF-8?q?docs(iteration):=20M0=20=E6=94=B6=E5=8F=A3=20v2?=
+ =?UTF-8?q?.1=E2=80=94=E2=80=94=E2=91=A0=E2=91=A2=E2=91=A6=20=E9=AA=8C?=
+ =?UTF-8?q?=E6=94=B6=E7=AD=BE=E7=BD=B2=E6=9D=90=E6=96=99=E3=80=814b675c8?=
+ =?UTF-8?q?=20=E6=8A=BD=E6=9F=A5=E4=B8=8E=20Agent=20=E5=8F=A3=E5=BE=84=20?=
+ =?UTF-8?q?=C2=A711.4=20A=20=E8=8A=B1=E5=90=8D=E5=86=8C=EF=BC=884b675c8..?=
+ =?UTF-8?q?=E5=88=86=E6=94=AF=E5=90=88=E5=B9=B6=E8=A1=A5=E4=B8=81=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ docs/iteration/r1-m0-closeout-2026-12-29.md | 723 +++++++++++---------
+ docs/iteration/round-1-iteration-plan.md    |   6 +-
+ 2 files changed, 386 insertions(+), 343 deletions(-)
+
+diff --git a/docs/iteration/r1-m0-closeout-2026-12-29.md b/docs/iteration/r1-m0-closeout-2026-12-29.md
+index 8475478..b836c7b 100644
+--- a/docs/iteration/r1-m0-closeout-2026-12-29.md
++++ b/docs/iteration/r1-m0-closeout-2026-12-29.md
+@@ -1,433 +1,476 @@
+-# R1 M0 管理项收口报告（2026-12-29，基于 `origin/dev` `7a43d12`）
++# R1 M0 管理项收口报告（v2.1，2026-12-30 Agent 花名册口径更新，基于 `origin/dev` `4b675c8`）
+ 
+-> **报告性质与铁律声明（先读）**
+-> - 编制与执行角色：**项目经理（`Pmo`，🧊Cold🧊 团队项目经理 Agent）**。本报告仅由 `Pmo` 在其职责范围内执行管理项收口、发布登记、门禁状态汇总与流程核验；**不替产品经理（`Pdm`）、系统架构师（`Arc`）、测试负责人（`Qa`）、运维负责人（`Ops`）或仓库 owner（`Rick-C173`）拍板或签名**。
+-> - **不代签原则**：凡需他人本人验收、追认或拍板的条目，均如实标为 **`待本人签署` / `待 owner 追认`** 并在 **§8 单列**。报告提交、PR 作者或共用 token 归属均**不构成**任何其他角色或 owner 本人的签署。
+-> - **里程碑与判据零放宽**：M0 日期（`D2 2026-12-29 18:00`）与七条判据原文（计划 §3.2 / kickoff v2.0 §1.6 B）**一字不改**。核验时点已晚于 `2026-12-29 18:00`（Asia/Shanghai），凡标注「恢复/追赶建议时点」均为 `Pmo` 管理跟踪建议，**须经对应负责人本人确认后生效，不构成 §7.5 里程碑改期 CR，也不回溯粉饰原逾期时点**。
+-> - **代码与禁区红线**：本分支不修改 `web/`、`migrations/`、`docs/docs.go` 与任何 Go 代码（`*.go`），不改写公开 Git 历史、不强推（无 `--force`、无 amend 已推提交）、不合并 PR。P3-8 公网仅使用 `SEC-R1-P38-01`～`SEC-R1-P38-05` 编号与脱敏状态，绝不出现子项标题、原文或绕过细节。
+-> - **基线锚点**：本报告与分支严格基于用户指定最新 `origin/dev` = **`7a43d12df6ef7695c40971ec9225e121d86d6990`**（`2026-12-29T18:46:00+08:00` 合入 PR #36 的 merge commit，tree `ec7ac150e1a70ae74e40fa121037fe760f9ca798`）。核验期间（`2026-12-29 18:47`～`19:01` 多次 `git ls-remote`）`refs/heads/dev` 始终保持该 SHA，`refs/heads/main` 保持 `5792e28dad9c90e485a0cefe8ed05ea0ef1a67db`。
++> **版本与核验基线**
++> - **当前有效版本**：v2.1（`2026-12-30` 按 owner 拍定的 Agent 花名册口径更新 ⑦/§11.4 A 与人力表；其余核验事实沿用并复核至 `08:36:51`），核验基线 `origin/dev` = **`4b675c8bec4aaf284b25c66c4a02edb83c2435a7`**（tree `be86822ce27ffbac82f64e5d4eb03ee4d1e76bcc`）；对照 `origin/main` = **`5792e28dad9c90e485a0cefe8ed05ea0ef1a67db`**。
++> - **历史版本留痕**：v1.0（基线 `7a43d12`）已随 **PR #37** 合入 `origin/dev`（merge commit `8f00dfd`，报告内文提交 `2b99966`）。v1 原文可执行 `git show 4b675c8:docs/iteration/r1-m0-closeout-2026-12-29.md` 查验；v2.0（提交 `702058f`）替换旧快照中的过时状态；v2.1 仅按 owner 最新口径收窄 ⑦ 的花名册阻塞项（§11.4 A 六方本人签名行仍须亲签），不改动他人签署状态。
++> - **本次实测核验窗口**：`2026-12-30 08:16`～`08:36:51`（Asia/Shanghai，UTC+8；`08:36:51` 复核 `dev`、PR #34 head 与链接 200 均未变，PR #34 评论仍为 0）。多次 `git ls-remote origin` 实测 `refs/heads/dev` 保持 `4b675c8…`、`refs/heads/main` 保持 `5792e28…`、`refs/pull/34/head` 保持 `56d2bdb…`。
++
++> **纪律与铁律声明（先读）**
++> - **编制角色**：项目经理（`Pmo`，🧊Cold🧊 团队项目经理 Agent；提交标识 `Cold-Team PMO <pmo-agent@localhost>`；Team Agent ID `agv2_bac98bd3c3dea6d9c050cc0163cea82e24edb256`）。`Pmo` 只做事实核验、进度跟踪、本人职责内的发布/程序登记与模板整理，**不替 `Pdm`、`Arc`、`Qa`、`Ops`、后端代表（后端 A）或 owner（`Rick-C173`）拍板或签名**。
++> - **不代签原则**：凡他人栏位一律标 `待本人签署`。报告由谁提交、分支由谁推送、PR 作者或 token 归属是谁，均**不构成**任何其他角色本人意愿的签署；预填的「可直接照抄/回填模板」在本人勾选并签名发出前均为**未生效模板**。
++> - **里程碑与判据零放宽**：M0 原定时点（`D2 2026-12-29 18:00`，① 原定 `D1 2026-12-28 11:30`）与七条判据原文（计划 §3.2、kickoff §1.6 B）**一字不改**。所有「追收建议时点」仅为 `Pmo` 管理建议，须本人确认，不构成里程碑改期 CR，**绝不回溯粉饰逾期时点**。
++> - **当前总结论红线**：M0 七条当前 **3/7 达成（④、⑤、⑥，含逾期补签/补做因素）、4/7 未达成（①、②、③、⑦）**。**当前不宣布 M0 完成；不得打 `v0.2.0-rc.1` 或任何 `rc` tag。**
++> - **代码、历史与保密红线**：本分支不修改 `web/`、`migrations/`、`docs/docs.go` 与任何 `*.go`，不改写公开 Git 历史、不强推（无 `--force`、无 amend）。P3-8 公网仅使用 `SEC-R1-P38-01`～`SEC-R1-P38-05` 编号、三选一结论类型、负责人角色、到期日及签署状态/SHA-256 摘要/受限归档位置代号；**绝不出现私有子项标题、内部子项映射、攻击或绕过细节，也绝不把私有 ACL 文件复制进公开仓库/PR/评论**。
+ 
+ ---
+ 
+-## 1. 管理项执行结论速览
++## 1. M0 七条逐条达成/未达成判定总表（基线 `4b675c8`）
+ 
+-| 用户指定事项 | 执行结论 | 核心交付与证据位置 |
+-|---|---|---|
+-| **OD-07 纪要归档**（PR #34 不合并、commit 固定链接发布、Pdm/Arc 验收签署、注明补做） | **发布载体与补做标注已落地；`Pmo` 发布登记完成；`Pdm`/`Arc` 本人验收签署未收到，签署单已开立并保持「待本人签署」（不代签）** | PR #34（Open，`base=dev`，保持不合并）+ commit 固定链接 `56d2bdb…`（HTTP 200 实测可访问）；「补做（原 11:30 逾期）」显式标注；Pdm/Arc 双判据验收单见 **§2** |
+-| **OD-02 bundle**（untrack `bundle/woodpecker-dev.bundle`、`.gitignore` 加 `*.bundle`、普通 PR、不改历史） | **untrack 与 `.gitignore` 普通提交已在本地分支完成；远端推送/建 PR 状态见 §1.1 真实登记（不冒充已建 PR）** | commit `69a21d684a37a118a2d41c5f78b7f95715e15a46`：`git rm --cached` + `.gitignore:82` 增加 `*.bundle`；`git ls-files bundle/` 为空；bundle ref `13a2d08` 已是 `origin/dev` 祖先（不改写历史）。详见 **§3** |
+-| **② 基线同步**（`7a43d12` 全新 clone build/test 并记录，完成计划 §11.3 回填所需证据） | **全新全量 clone build/test 双 exit 0 已实测并固化证据；计划 §11.3 回填文本已完成（随本分支提交）** | 全量 `git clone`（`is_shallow=false`）检出 `7a43d12…`：`go build ./...` exit `0`（29.579s）、`go test -count=1 ./...` exit `0`（63.659s，25 ok / 9 no test files / 0 FAIL）；计划 §11.3 已回填完整 SHA、链接、测试摘要与纪要链接。详见 **§4** 与附录 A/B |
+-| **③ 分支规则**（抽查当前打开的 R1 相关 PR 的 merge-base、`schema_0006`、`base`） | **抽查记录已完成（当前打开 PR 仅 1 个，R1 相关 1/1 全覆盖）；`Ops`/`Qa` 本人抽查确认签署与全员回执待签** | PR #34：`base=dev` ✅；`schema_0006` 存在且 SHA 与冻结值一致 ✅；merge-base=`d5f02f8`（含切出基线、不含最新 `7a43d12`，与 `7a43d12` 干净合并无冲突）；抽查记录见 **§5** |
+-| **环境门 ⑤ 关闭后更新 M0 七条状态表** | **⑤ 按用户/owner 指令与 QA 8/8 PASS 签署（17:41:29，早于 18:00）登记关闭（附 `Arc` 抽查栏待本人补签注记）；其余六条均未完整达成，M0 整体仍不得宣布完成** | M0 七条更新总表见 **§7**；未达成项、负责人、原截止与建议恢复时点见 **§7.1** 与 **§8**；需 owner/本人追认事项单列于 **§8** |
++判据引用 kickoff §1.6 B / 计划 §3.2 原文口径；每条只给「达成」或「未达成」二值结论，并附可复核依据与剩余缺口。
++
++| M0 条款（原文核心） | 二值判定 | 达成依据 / 已完成事实（实测） | 未达成缺口、负责人与原截止 |
++|---|---|---|---|
++| **① 纪要与认领表发布**（`D1 11:30` 发布，`Pmo` 发布、`Pdm`/`Arc` 验收） | **未达成** | 通道 B（PR #34 不合并 + commit 固定链接）载体就绪；PR #34 Open、`draft=false`、`base=dev`，head 实测未变仍为 `56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08`；固定文件链接、commit 链接、PR 链接均实测 **HTTP 200**；「补做（原 11:30 逾期）」标注与 `Pmo` 发布登记已写入计划 §11.3 并合入 `dev` | **缺 `Pdm` 本人、`Arc` 本人双判据验收签署**（PR #34 评论 0、reviews 0，私有签署件亦无 OD-07/① 验收签）。判据①②模板见 **§2.3**，可直接照抄。owner/用户已派人收签（截至 `08:36:51` 评论仍 0，`Pmo` 继续跟踪回填、不代签）。负责人：签署 `Pdm`+`Arc`；原 `D1 11:30`（已逾期）与 M0 `D2 18:00`（已逾期）；`Pmo` 建议催签追收时点：本人确认后尽快（建议 `D3 2026-12-30 12:00` 前，仅建议不约束本人） |
++| **② PR #15 去向与分支基线同步、新 SHA 记录** | **未达成** | PR #15 已合入 `main`；`73d89f2` 是 `dev` 祖先（exit 0）；**回流 PR #39 已合入 `dev`（merge commit `f1245cc`），`origin/main`（`5792e28`）已是 `origin/dev` 祖先（`is-ancestor` exit 0，`merge-base=5792e28`，左右计数 `0 / 19`）**；§11.3 `7a43d12` 基线记录已合入 `dev`；本次在 `4b675c8` 全新全量 clone（`is_shallow=false`）实测 `go build ./...` exit `0`（27.889s）与 `go test -count=1 ./...` exit `0`（66.153s，25 `ok` / 9 `no test files` / 0 `FAIL`），§11.3 `Pmo` 行补记已在本分支更新（见 **§5**） | 仍缺：① 本次 `4b675c8` 补记随本 PR **合入 `dev`**（且合入前若 `dev` 再前进须复核最新 tip）；② **`Arc` 对 `4b675c8` 新基线的本人复核确认**（Arc §3 收敛签认锚点是 `7a43d12`，当前真实回流已强于原签认路径，但新 SHA 锚点仍须本人确认；② 判据签署人列 `Pmo`+`Arc`）；③ 日常合并方式 `KD-01` owner 正式拍板留痕（护栏 §2.1 要求日常 `feat\|fix\|test\|docs/r1-*` → `dev` 用 **Squash merge**，但 #33/#35/#36/#37/#38 均为 merge commit，存在口径偏离）；原 `D2 12:30` 与 M0 `18:00` 已逾期不回溯 |
++| **③ 分支规则确认为从最新 `origin/dev` 切出**（`Pmo` 核查 + `Ops`/`Qa` 抽查 PR） | **未达成**（事实抽查 100% 就绪，仅差两栏本人签署与「当前基线」字面口径确认） | 以 `4b675c8` 为核验基线实测：当前打开 PR **仅 #34 一个**（1/1 全覆盖），`base=dev`；merge-base 与 head 均含 `schema_0006` 且 SHA-256 等于冻结值 `adf7642a…`；按「**切出时点**最新 `origin/dev`」核对，#34 切出时 dev tip 正是 `d5f02f8`，#37/#38/#39 切出时 dev tip 正是 `7a43d12`，**全部从各自切出时点最新 dev 切出**；与 `4b675c8` `merge-tree` 无冲突。完整记录见 **§3** | **缺 `Ops` 与 `Qa` 两栏本人签署**。另有一处判据字面口径需本人勾选确认：kickoff ③ 详述写「merge-base 包含当前基线提交」，若「当前基线」指**核验时点 tip `4b675c8`**，则 #34 merge-base（`d5f02f8`）不含 `4b675c8`（通道 B 固定链接不 rebase 所致）；若指**切出时点基线**则满足。`Ops`/`Qa` 可直接回填签署文本见 **§3.4**。原截止 M0 `D2 18:00`（已逾期，签回后仅可记补做达成） |
++| **④ bundle 处置 PR 已提交或合入** | **达成**（已合入 `origin/dev`） | 上次收口 PR **#37 已合入 `dev`**（merge commit `8f00dfd`）：普通删除提交 `git rm --cached` untrack `bundle/woodpecker-dev.bundle` + `.gitignore:82` `*.bundle` 已生效。在 `4b675c8` 实测 `git ls-files bundle/` 与 `git ls-tree -r 4b675c8 --name-only -- bundle/` 均为 **0 文件**；`git check-ignore` 命中；历史 blob 保留、ref `13a2d08` 仍为祖先，未改写历史。如实记录：v1 当时按「不合并」标注的 PR #37 后续由有权限会话合入，本报告按现状如实更新，不改写历史 | M0 ④ 无剩余缺口。原提交节点 `D2 12:00` 已逾期（补做后合入）。注：`EXIT-01` ④ untrack 落地已在 `dev` 生效；`EXIT-01` 其余子项不在本条判据内，另按各自门禁验收 |
++| **⑤ 测试环境通过测试工程师独立验收**（判据签署人：`Qa` 8/8 + `Arc` 安全抽查） | **达成**（`Qa` 按时签署 + `Arc` 逾期补签） | `Qa` 于 **`2026-12-29T17:41:29+08:00`**（早于 18:00）签署 `ENV-01`～`ENV-08` **8/8 PASS** 与环境全量放行（E-01 报告 v2.1 §0.3/§5.3）；`Arc` 于 **`2026-12-29 19:38 +0800`** 出具安全端口与代理边界抽查 **PASS** 签署（私有签署件 `SIG` 归档，SHA `4b04ec20…` 核验 OK）。⑤ 判据的两位列名签署人（`Qa`、`Arc`）均已亲签通过 | ⑤ 判据本身无剩余缺口。**强制注记**：`Arc` 为 18:00 后**逾期补签**，不回溯为 18:00 前齐签；E-01 报告文件本身本次保持 0 改动（不改动 Qa 已封存文件），`Arc` 提供的两段公开回填文本已在 **§6.2** 原样转录留痕。`Ops` 交接确认栏（E-01 §0.3/§5.3）仍 `待签署`（非⑤判据签署人，列入 §7 跟进）。⑤ 达成仅代表环境门验收，**不代表 M0 整体通过或允许打 `rc` tag** |
++| **⑥ P3-8 子项结论全部签署**（`SEC-R1-P38-01`～`05` 5/5 零待定，`Pdm`+`Arc`+`Qa`） | **达成**（逾期补签闭环） | 采用 `Pmo` `SIG-PMO-03` 已落字的精确确认句式：「截至私有签署件核验完成，`SEC-R1-P38-01`～`05` **5/5 子项三方本人签署已齐全（Pdm 19:07、Qa 19:37、Arc 19:38，均为 D2 18:00 后逾期补签）**，可解除『P3-8 子项签署不完整』这一项阻断；其余门禁另核」。三方原件 `sha256sum -c` 全部 OK；`Pmo` 已出具逐字转录归档副本并完成 `SIG-PMO-01/02/03` 的 Pmo 侧落字；公网 **4 列**脱敏结论索引（编号/结论/负责人/到期日）已随 PR #38 合入 `origin/dev`（§2.6）。详见 **§6.3** | ⑥ 签署判据无剩余缺口。**强制边界**：① 三方签署均在 `D2 18:00` 后，属逾期补签，不回溯；② 仅解除「P3-8 子项签署不完整」一项阻断，**绝不解除 `rc` tag 阻断**（`EXIT-08` 补偿与 `B-07` 实测、其他 `EXIT`、M0 其他项均须另过）；③ 跟进项（不改变⑥已达成判定）：`Pdm` 统一 `SEC-R1-P38-02` 到期日 `2027-01-07` 与计划 `D7=2027-01-06` 的文字差异、后端 A 本人认领确认、`SIG-PMO-04` 后续独立 docs 小 PR（按 Pdm 规定本次**不夹带**） |
++| **⑦ 真实模型质量门槛属性与版本名确认**（`Q-02` 属性与版本名由 `Pdm` 签，§11.4 A 签署齐全） | **未达成**（花名册阻塞已清零，仅差 §11.4 A 六方本人签名行） | `Q-02` 属性 = **条件 Should**（非 RC 硬门禁）、候选版本名 = **`v0.2.0-rc.1`** 已由 `Pdm` 正式拍签（口径不改）。**按 owner 最新拍定口径（`2026-12-30`）**：六角色均为 Agent 身份、无自然人实名与 GitHub 账号——姓名栏已按各角色 Agent 标识/名称填列、GitHub login 栏统一填「无（Agent 身份，无 GitHub 账号）」、FTE 栏按已拍板基准值填列并标注「基准值，未经实名确认」、**后端代表已固定为后端 A**。以上实名/login/FTE/代表人选事项在缺口表中已全部改为**「已按 Agent 口径填列」（不再构成阻塞）**（见 **§4**） | **唯一剩余判据缺口：§11.4 A 六方本人签名行尚未签齐**（kickoff ⑦ 原文要求「`Pdm` 正式签署，`Arc`/`Qa`/`Pmo` 等按 §11.4 A 签署齐全」）：`Pdm` 已签 Q-02/版本名但明文声明未签 §11.4 A 整表；当前「产品经理（Pdm）」「系统架构师（Arc）」「测试负责人（Qa）」「后端代表（后端 A）」「运维代表（Ops）」「项目经理（Pmo）」六行在 §11.4 A 文本上均为 **`待本人签署`**（Pmo 不代签 Pdm/Arc/Qa/Ops 及后端 A 栏；Pmo 本人行在文本锁定后落本人签）。六行亲签齐后 `Pmo` 可改判⑦达成（补做签署达成，原 `D2 12:00`/`18:00` 逾期不回溯）。可直接照抄模板见 **§4.3.1** |
++
++**M0 总判定**：**3/7 达成（④、⑤、⑥）、4/7 未达成（①、②、③、⑦）；当前不宣布 M0 完成，不得打 `v0.2.0-rc.1` 或任何 `v*-rc.*` tag。** 按 kickoff 规则「M0 全部满足后才关闭 M0」，M0 保持开启并标红上述 4 条；不依赖未过项且已获授权并行的 L1/M1 工作按原计划与 owner 安排推进，与「不宣布 M0 完成」并行不悖。
+ 
+ ### 1.1 本收口分支与 PR 发布状态（真实状态登记）
+ 
+ <!-- PR_PUBLISH_STATUS_START -->
+-- **本地与远端分支**：`docs/r1-m0-closeout-20261229` 已普通推送至远端（无 `--force`、无改写历史）。
+-- **本收口 PR**：**[https://github.com/Rick-C173/woodpecker/pull/37](https://github.com/Rick-C173/woodpecker/pull/37)**（PR #37；经 `gh pr view` 实测 `baseRefName = dev`、`state = OPEN`、`isDraft = false`、`mergedAt = null`，即 **`base=dev`、未合并、普通非 Draft PR**）。
+-- **回填说明**：本节与 M0 ④ 状态在 PR 真实创建后，由交接脚本按 `gh pr view` 返回结果以**普通追加提交**回填真实链接并普通推送，未 amend、未强推。按指令本 PR 保持不合并。
++- **本地分支状态（截至本报告提交）**：分支 `docs/r1-m0-closeout-20261230` 基于 `origin/dev` = `4b675c8bec4aaf284b25c66c4a02edb83c2435a7` 本地提交完成；本沙箱**没有 GitHub 写凭据**，**尚未推送远端、尚未创建 PR**（不伪造 PR 链接）。
++- **交接发布方式**：通过随附 `m0-closeout-handoff-20261230/publish-pr.sh` 在具备写权限的会话中普通推送分支（无 `--force`）并创建 **`base=dev`、Open、非 Draft** 的普通 PR（脚本自身绝不执行 merge；是否合入由 owner/有权限会话按审查流程决定）。
++- **回填说明**：PR 真实创建后，脚本按 `gh pr view` 实测结果以**普通追加提交**把真实 PR URL 回填至本区块并普通推送（不 amend、不强推）。
+ <!-- PR_PUBLISH_STATUS_END -->
+ 
+ ---
+ 
+-## 2. OD-07：D1 纪要与任务认领表归档发布与 `Pdm`/`Arc` 验收（通道 B）
++## 2. ① OD-07 通道 B：D1 纪要归档发布实测与 `Pdm`/`Arc` 双判据验收（可直接照抄）
+ 
+-### 2.1 归档发布载体（commit 固定链接，长期不漂移）
++### 2.1 通道 B 载体与 PR #34 实时实测（`2026-12-30T08:26:33+08:00`）
+ 
+-按 `OD-07` **通道 B** 与本次用户指令，**[PR #34](https://github.com/Rick-C173/woodpecker/pull/34) 保持不合并**（实测当前 `state=Open`、`Draft=false`、`base=dev`、head 分支 `docs/r1-g-01-d1-minutes-makeup`），以以下固定链接作为 M0 ① 补做发布载体：
+-
+-| 载体项 | 真实链接 / 值 | 核验结果 |
++| 核验项 | 实测命令 / 方式 | 实测结果 |
+ |---|---|---|
+-| 归档文件（纪要与认领表合一） | `docs/iteration/round-1-d1-minutes-2026-12-28.md`（文件名沿用 D1 日期，正文明确补做日 `2026-12-29`） | 文件存在，仅改此 1 个 `.md`（相对其 merge-base `d5f02f8`） |
+-| **发布 commit SHA（固定）** | `56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08` | 与 `git ls-remote origin refs/pull/34/head` 实测一致 |
+-| **commit 固定文件链接（M0 ① 主发布链接）** | **https://github.com/Rick-C173/woodpecker/blob/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08/docs/iteration/round-1-d1-minutes-2026-12-28.md** | `curl` 实测 **HTTP 200** |
+-| 发布 commit 永久链接 | https://github.com/Rick-C173/woodpecker/commit/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08 | commit SHA 固定，不随分支后续操作漂移 |
+-| 归档 PR 链接 | https://github.com/Rick-C173/woodpecker/pull/34 | `Open`、`base=dev`、2 commits into `dev` |
+-| 归档内容完整性 | 六个时间盒结论与异议栏、22 卡认领重排表、`KD-01`～`KD-10` 映射、40 条 `ACT-D1-*`（ID 连续、三态枚举合规）、`A1`～`A6` 判定、M0 七条缺口、`OD-01`～`OD-07` 清单、§8 待本人签署栏 | 与 PR #34 提交 `56d2bdb` 内容一致 |
+-
+-> **为何不修改 PR #34 文件本身**：用户指定「以 commit 固定链接作为发布载体」。`56d2bdb` 一经固定即不可变；只有保持 PR #34 及其 head commit 不变，上方固定链接才会永久指向同一份验收底稿。后续 `Pdm`/`Arc` 的本人验收意见通过 **PR 评论**（或本人后续独立签署 PR）留痕，与固定底稿相互印证，不挪动本底稿 commit。
+-> **同步回填**：上述 commit 固定链接与「补做（原 11:30 逾期）」标注已同步写入计划 **§11.3「D1 纪要与认领表归档发布链接」行**，满足 `ACT-D1-24` 中纪要真实链接回填要求（`ACT-D1-24` 原 `D2 12:30` 节点已逾期，本次为补做）。
+-
+-### 2.2 归档时点性质标注（强制如实口径）
+-
+-- **性质：补做（原 11:30 逾期）**。
+-- 原定归档发布时点为 **`2026-12-28（D1）11:30`**。该时点已客观错过，无任何证据证明当时完成归档发布，**绝不表述为「11:30 按时达成」**。
+-- 补做纪要整理完成于 `2026-12-29 14:25` 前后（PR #34 于 `2026-12-29` 创建，commit 时间戳 `2026-12-29 14:24:39 +0800`）；本次 `Pmo` 按通道 B 完成发布载体固定链接登记与验收单开立的核验窗口为 **`2026-12-29 18:47–19:02`**，同样晚于 M0 `D2 18:00` 硬节点。历史逾期事实与补做时刻均如实记录。
+-
+-### 2.3 `Pmo` 发布登记与 `Pdm` / `Arc` 验收签署单（本人亲签区，未代签）
+-
+-**签署效力与操作方式（沿用 D1 纪要 §8 规则）**：
+-1. 签署人本人到 **PR #34**（首选，与固定底稿同一处留痕）或本收口 PR 评论区，明确回复以下格式，即构成可核验的书面签署记录：
+-   `确认 / 有条件确认（写明条款）/ 不通过 + 本人角色 + 姓名或 GitHub login + 日期时间（精确到分钟）+ 对下列①②两点的明确结论`
+-2. 或由签署人本人发起后续 PR 亲自填写本签署栏（禁止他人代填、禁止共用 `Rick-C173` token 冒充本人意愿——token 推送只代表提交行为，签署真实性以角色本人明确回复内容为准）。
+-3. 验收请求送达状态：本签署单已在本报告开立并链接入 §11.3；由于本沙箱无各角色独立通知通道已读回执，**`Pdm`/`Arc` 已知悉回执状态：待本人回复确认**（建议 owner/用户在团队消息同步催签一次，见 §8 `ZR-01`/`ZR-02`）。
+-
+-**A. `Pmo` 发布登记栏（由 `Pmo` 角色自身填写）**
+-- 发布人：项目经理（`Pmo`，🧊Cold🧊 团队项目经理 Agent；整理执行标识 `Cold-Team PMO <pmo-agent@localhost>`；个人实名/独立 GitHub login `待确认`，token/PR 作者不视为 `Rick-C173` 本人签署）。
+-- 发布载体：PR #34（保持不合并）+ commit `56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08` 固定文件链接（见 §2.1，HTTP 200 实测）。
+-- 时点标注：**补做（原 `D1 2026-12-28 11:30` 逾期）**；本次发布登记核验日期：`2026-12-29`（提交时间戳见本文件 commit）。
+-- 发布内容边界声明：纪要内各角色实名、FTE、认领回执与 `KD` 勾选在底稿中如实标为「待确认」，本次发布**不等于**那些未决项已获角色确认（对应 A2/A3/A4 仍未达成，见原纪要 §5.1）。
+-
+-**B. 产品经理（`Pdm`）验收签署栏**
+-- **验收材料**：§2.1 commit 固定链接底稿（`56d2bdb…`）+ 本签署单。
+-- **验收判据①（文本内容验收）**：纪要与 22 卡认领表内容是否完整、事实是否如实、未决项是否清晰无代签。结论选项：□ 通过　□ 有条件通过（条款：______）　□ 不通过（原因：______）
+-- **验收判据②（M0 ① 补做归档认定）**：是否认可本次「补做（原 11:30 逾期）」归档满足 M0 ①「启动会纪要与任务认领表已归档发布，`Pdm`/`Arc` 验收」；或认定 M0 ① 原文「`D1 11:30`」为不可补做豁免的硬判据、本条仍判未通过（PMO 不自行解释豁免）。
+-  - 结论选项：□ 认可补做归档满足 M0 ①　□ 不认可（因原 11:30 硬时点已过 / 其他原因：______）
+-- **当前签署状态**：**`待本人签署`（截至 `2026-12-29T19:01:05+08:00` 实测 PR #34 评论 0 条、reviews 0 条，未收到 `Pdm` 本人验收意见；PMO 未代签）**
+-- 本人签名 / 姓名或 GitHub login：`________________`　签署日期时间：`________________`
+-
+-**C. 系统架构师（`Arc`）验收签署栏**
+-- **验收材料**：§2.1 commit 固定链接底稿（`56d2bdb…`）+ 本签署单。
+-- **验收判据①（文本内容验收）**：同 `Pdm` 判据①（侧重技术基线、迁移冻结与分支/护栏口径如实性）。结论选项：□ 通过　□ 有条件通过（条款：______）　□ 不通过（原因：______）
+-- **验收判据②（M0 ① 补做归档认定）**：同 `Pdm` 判据②（是否认可补做归档满足 M0 ①，或因 11:30 硬时点已过判未通过）。
+-  - 结论选项：□ 认可补做归档满足 M0 ①　□ 不认可（因原 11:30 硬时点已过 / 其他原因：______）
+-- **当前签署状态**：**`待本人签署`（截至 `2026-12-29T19:01:05+08:00` 未收到 `Arc` 本人验收意见；PMO 未代签）**
+-- 本人签名 / 姓名或 GitHub login：`________________`　签署日期时间：`________________`
+-
+-**M0 ① 当前综合判定**：**未满足（未达成）**。理由：① 发布载体已按通道 B 就绪并完成 `Pmo` 登记，但 `Pdm`/`Arc` 本人验收签署均尚未收到（「不代签」铁律）；② 原 `D1 11:30` 时点逾期不可回溯，按 OD-07 约定补做是否满足 M0 ① 须 `Pdm`/`Arc` 明确签署认定，PMO 不自行豁免。
++| PR #34 状态与 head 是否未变 | GitHub API `/pulls/34` + `git ls-remote origin refs/pull/34/head refs/heads/docs/r1-g-01-d1-minutes-makeup` | `state=open`、`draft=false`、`base=dev`；`refs/pull/34/head` 与分支头均为 **`56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08`（未变）** |
++| commit 固定文件链接（主发布载体） | `curl -L` 实测 | **HTTP 200**：https://github.com/Rick-C173/woodpecker/blob/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08/docs/iteration/round-1-d1-minutes-2026-12-28.md |
++| commit 永久链接 | `curl -L` 实测 | **HTTP 200**：https://github.com/Rick-C173/woodpecker/commit/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08 |
++| 归档 PR 链接 | `curl -L` 实测 | **HTTP 200**：https://github.com/Rick-C173/woodpecker/pull/34 |
++| PR #34 验收评论 / 审核记录 | API `issues/34/comments`、`pulls/34/reviews` | **均为 0 条**（截至 `08:26:33 +0800` 未收到任何人在 PR #34 的验收签署） |
++| 私有签署件交叉检索 | 检索 Pdm SSOT、Arc 私有签署件、Qa 私有签署书 | 均无 `OD-07`、`56d2bdb`、D1 纪要归档或 `M0 ①` 验收签署；Qa 件仅注明「M0 ① Pdm/Arc 验收签非 Qa 本次闭环」 |
++| 底稿相对范围 | `git diff --name-only d5f02f8 56d2bdb` | 仅 `docs/iteration/round-1-d1-minutes-2026-12-28.md` 一个文件 |
+ 
+----
++**为何不改 PR #34 文件也不 rebase**：按 `OD-07` 通道 B，以固定 commit `56d2bdb` 的链接为发布载体。`56d2bdb` 一旦不变，链接永久指向同一验收底稿；`Pdm`/`Arc` 的验收意见通过 **PR #34 评论**（或本人独立 PR）留痕，与本底稿相互印证。
+ 
+-## 3. OD-02：`bundle/woodpecker-dev.bundle` 治理执行记录
++### 2.2 时点性质标注（强制保留）
+ 
+-### 3.1 拍板来源与范围
++- **性质：补做（原 `2026-12-28`（D1）`11:30` 逾期）**。原时点无任何按时发布证据，绝不写成「11:30 按时达成」。
++- 补做底稿 commit 时间：`18041ca`（`2026-12-29 14:23:55 +0800`）、`56d2bdb`（`2026-12-29 14:24:39 +0800`）；PR #34 创建于 `2026-12-29 14:24:19 +0800`；`Pmo` 首次通道 B 登记于 `2026-12-29` 晚（随 PR #37 合入），本次复核与验收单整理于 `2026-12-30 08:16–08:30`。均晚于原定时点，逾期事实不回溯。
+ 
+-- 原 `OD-02`（D1 纪要 §6）PMO 建议选项①：普通 untrack + `.gitignore` 增加 `*.bundle`（不改写公开历史）。
+-- 本次用户（项目发起人/owner 方向输入）明确指令：**「OD-02 bundle：untrack `bundle/woodpecker-dev.bundle`，`.gitignore` 增加 `*.bundle`，普通 PR，不改写历史」**。
+-- 因此 **`ACT-D1-34`（`KD-02` 方向拍板）的方向已由用户本次指令直接给定，不再列为「方向未拍板」**；如实说明边界：`Arc` 对 `KD-02` 的共同签署/知悉栏仍未本人落字（不代签，`Arc` 后续按 PR 审查流程留痕即可）。
++### 2.3 可直接照抄条目（`Pdm`、`Arc` 本人复制到 PR #34 评论区发布即生效）
+ 
+-### 3.2 执行动作与实测验证
++**使用说明（给签署人本人）**：
++1. 打开 [PR #34](https://github.com/Rick-C173/woodpecker/pull/34)，核对上方固定 commit 链接底稿；
++2. 复制下方对应角色的整段文本到评论区，把勾选的 `□` 改为 `☑`（判据①②与综合结论分别勾选，勿留空），在空白处填本人签署标识/姓名或 login 与日期时间后发布；
++3. **判定规则（事先写死，不事后解释）**：判据①为「通过」（或「有条件通过」且条款已由本人书面确认闭环），判据②为「认可补做归档满足 M0 ①」，且综合结论为「通过」，该角色才算①验收通过。判据②勾「不认可」或综合结论勾「不通过」，则该角色判不通过。两方均通过，`Pmo` 才把①回填改判为「达成（补做达成，原 11:30 逾期不回溯）」并附两条评论固定链接。
+ 
+-执行分支：`docs/r1-m0-closeout-20261229`（基点 `origin/dev` = `7a43d12…`），独立原子提交：
++**A. `Pdm`（产品经理）直接照抄条目（当前未签，`Pmo` 不代签）**
+ 
+-- Commit：`69a21d684a37a118a2d41c5f78b7f95715e15a46`
+-- 提交信息：`chore(repo): G-01 / M0-④ 普通 untrack 旧 bundle 并忽略 *.bundle`
+-- Author：`Cold-Team PMO <pmo-agent@localhost>`（Agent 整理标识）；普通新提交，**未改写任何历史提交**。
++```text
++【M0 ① / OD-07 归档验收签署 — 产品经理（Pdm）】（补做，原 D1 2026-12-28 11:30 逾期；不回溯原时点）
++验收底稿（通道 B commit 固定链接）：https://github.com/Rick-C173/woodpecker/blob/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08/docs/iteration/round-1-d1-minutes-2026-12-28.md
++底稿 commit：56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08（PR #34 保持不合并）
++验收判据①（文本内容验收：纪要与 22 卡认领表完整、事实如实、未决项清晰无代签）：□ 通过　□ 有条件通过（条款：________）　□ 不通过（原因：________）
++验收判据②（M0 ① 补做归档认定：是否认可上述补做归档满足 M0 ①「启动会纪要与任务认领表已归档发布，Pdm/Arc 验收」）：□ 认可补做归档满足 M0 ①　□ 不认可（原因：________）
++综合验收结论：□ 通过　□ 不通过
++签署人角色：产品经理（Pdm）　本人电子签署标识：________　Team Agent ID（如有）：________
++本人姓名（自愿填写）：________　本人 GitHub login（本人实际账号）：________
++签署日期时间（精确到分钟，Asia/Shanghai）：2026-__-__ __:__
++```
+ 
+-| 核验项 | 实测命令 | 实测结果 |
+-|---|---|---|
+-| 仅停止跟踪（保留本地文件） | `git rm --cached bundle/woodpecker-dev.bundle` | 已从索引移除；本地工作区文件仍在（`2,219,365 B`），避免误删本地副本 |
+-| `.gitignore` 规则 | 文件末尾追加注释与 `*.bundle`（第 82 行） | `.gitignore` 净增 3 行（1 空行 + 1 注释 + `*.bundle`） |
+-| 仓库已不再跟踪 bundle | `git ls-files bundle/` | **空输出**（exit 0，0 个被跟踪文件） |
+-| ignore 规则生效 | `git check-ignore -v bundle/woodpecker-dev.bundle` | 输出 `.gitignore:82:*.bundle	bundle/woodpecker-dev.bundle`（命中规则） |
+-| 历史内旧 bundle 不丢、ref 已含于 dev | `git bundle list-heads bundle/woodpecker-dev.bundle`；全量 clone 中 `git merge-base --is-ancestor 13a2d08cee15dd9fc50c8f39a457990475067ad8 HEAD` | bundle 内 `refs/heads/dev` 与 `HEAD` 均为 `13a2d08cee15dd9fc50c8f39a457990475067ad8`；该 commit 存在于完整历史且是 `7a43d12` 祖先（`--is-ancestor` **exit 0**）。历史只新增由 `a351d7f`（`2026-12-15`）引入该文件的正常演进，本次用删除提交停止跟踪，未 rewrite 任何 commit |
+-| 变更范围干净 | `git diff --name-only origin/dev...HEAD`（提交 1 后） | 仅 `.gitignore`、`bundle/woodpecker-dev.bundle`（untrack 删除）；`web/`、`migrations/`、`docs/docs.go`、Go 代码零改动 |
++**B. `Arc`（系统架构师）直接照抄条目（当前未签，`Pmo` 不代签）**
++
++```text
++【M0 ① / OD-07 归档验收签署 — 系统架构师（Arc）】（补做，原 D1 2026-12-28 11:30 逾期；不回溯原时点）
++验收底稿（通道 B commit 固定链接）：https://github.com/Rick-C173/woodpecker/blob/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08/docs/iteration/round-1-d1-minutes-2026-12-28.md
++底稿 commit：56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08（PR #34 保持不合并）
++验收判据①（文本内容验收：侧重技术基线、schema_0006 迁移冻结、分支与工程护栏口径是否如实、未决项无代签）：□ 通过　□ 有条件通过（条款：________）　□ 不通过（原因：________）
++验收判据②（M0 ① 补做归档认定：是否认可上述补做归档满足 M0 ①「启动会纪要与任务认领表已归档发布，Pdm/Arc 验收」）：□ 认可补做归档满足 M0 ①　□ 不认可（原因：________）
++综合验收结论：□ 通过　□ 不通过
++签署人角色：系统架构师（Arc）　本人电子签署标识：________　Team Agent ID（如有）：________
++本人姓名（自愿填写）：________　本人 GitHub login（本人实际账号）：________
++签署日期时间（精确到分钟，Asia/Shanghai）：2026-__-__ __:__
++```
+ 
+-### 3.3 对 M0 ④ 与 `EXIT-01` ④ 的影响
++### 2.4 签署栏当前状态与签后回填格式
+ 
+-- **M0 ④ 原文判据**：「`bundle` 处置 PR 已提交或合入」（kickoff §1.6 B ④ 明确「已提交或已合入均可满足 M0 ④ 原文，合入状态如实记录」）。
+-- **诚实判定规则**：M0 ④ 要求的是**远端 PR 已提交（或已合入）**，本地 commit 不等于远端 PR。因此：
+-  - 在 §1.1 的 PR 状态块尚未被真实 PR URL 回填前（即远端 PR 尚未创建时），M0 ④ 判 **未满足**（本地提交已就绪，卡在远端写凭据/推送创建环节）；
+-  - 一旦远端分支普通推送成功且 PR（`base=dev`）真实创建（脚本会自动回填真实 PR URL 与「已提交未合入」），即满足 **M0 ④ 字面判据**。
+-- **`EXIT-01` ④ 边界不混淆**：M0 ④ 允许「已提交未合入」不等于最终治理已落地。`EXIT-01` ④ 要求清理生效，仍需后续该 PR（或同等变更）经合规审查与**非作者人类 Approve** 后合入 `dev`（见 §8 `ZR-08` 对非作者 reviewer 的依赖）。
++| 栏位 | 当前状态（截至 `2026-12-30T08:26:33+08:00`） | 本人签署后的报告回填格式（由 `Pmo` 凭真实链接逐字转录） |
++|---|---|---|
++| `Pmo` 发布登记栏 | **已登记**（通道 B commit 固定链接 + 补做标注已写入计划 §11.3 并随 PR #37 合入；本次复核 head 未变、HTTP 200） | 已登记，无需他人代签 |
++| `Pdm` 验收栏 | **`待本人签署`**（PR #34 评论 0、私有件无①签） | `Pdm`：通过 / 有条件通过 / 不通过（判据①：__；判据②：__；结论：__）｜签署标识：__｜GitHub login：__｜时间：__｜凭证：<PR #34 评论永久链接或本人 PR 链接>`（未签前保持 `待本人签署`） |
++| `Arc` 验收栏 | **`待本人签署`**（PR #34 评论 0、私有件无①签） | `Arc`：通过 / 有条件通过 / 不通过（判据①：__；判据②：__；结论：__）｜签署标识：__｜GitHub login：__｜时间：__｜凭证：<PR #34 评论永久链接或本人 PR 链接>`（未签前保持 `待本人签署`） |
++
++> 若签署人在本收口 PR 或其他本人 PR 发布验收而非 PR #34，亦可作为有效凭证（回填其评论/PR 永久链接）；首选 PR #34 以便与固定底稿同处留痕。`Pmo` 收到凭证后同步回填计划 §11.3「D1 纪要与认领表归档发布链接」行的验收状态说明（链接本身不变）。
+ 
+ ---
+ 
+-## 4. ② 基线同步：`7a43d12` 全新 clone build/test 证据与计划 §11.3 回填
++## 3. ③ 分支规则抽查记录（新基线 `4b675c8`）与 `Ops`/`Qa` 可回填签署文本
+ 
+-### 4.1 全新 clone 与检出核验（全量历史，非 shallow）
++### 3.1 样本范围与抽查方法（打开 PR 全覆盖）
+ 
+-- 执行窗口：`2026-12-29T18:58:44+08:00`（clone 与拓扑记录起始）～ `19:01:25+08:00`（测试后清洁度复核）。
+-- 临时目录：全新目标路径 `/tmp/r1-m0-fresh-clone`（执行前 `rm -rf` 确保不存在旧目录，由 `git clone https://github.com/Rick-C173/woodpecker.git /tmp/r1-m0-fresh-clone` 全新拉取；未带 `--depth`）。
+-  - 说明：该 `/tmp` 路径仅存在于本执行沙箱、非长期可访问 URL，因此把完整关键输出与 `test.log` 原文及 SHA-256 **直接固化进本报告（§4 与附录 A/B）**，保证合入或归档后可独立复核（这也是 `ACT-D1-24` 指出的「`/tmp` 日志非长期证据，须把输出摘要附 PR/入库文档」要求的落实）。
+-- clone 前后远端指针核验（`git ls-remote origin refs/heads/dev refs/heads/main`）：
+-  - clone 前 `2026-12-29T18:58:44+08:00`：`dev = 7a43d12df6ef7695c40971ec9225e121d86d6990`，`main = 5792e28dad9c90e485a0cefe8ed05ea0ef1a67db`；
+-  - 测试结束后（`19:00:35+08:00` 之后）：`dev = 7a43d12df6ef7695c40971ec9225e121d86d6990`，`main = 5792e28dad9c90e485a0cefe8ed05ea0ef1a67db`。
+-  - **整个 build/test 窗口内 `origin/dev` 未再前进，`7a43d12` 确为测试时点最新 `origin/dev`。**
+-- 检出与状态：
+-  - `git checkout 7a43d12df6ef7695c40971ec9225e121d86d6990`：exit `0`；
+-  - `git rev-parse HEAD` = `7a43d12df6ef7695c40971ec9225e121d86d6990`（精确匹配）；
+-  - `git rev-parse HEAD^{tree}` = `ec7ac150e1a70ae74e40fa121037fe760f9ca798`；
+-  - `git rev-parse --is-shallow-repository` = **`false`**（全量历史，merge-base 判断不受浅克隆截断干扰）；
+-  - `git status --porcelain`：测试前 `0` 行、测试后复核 `0` 行（工作区完全干净）。
++- **全仓打开 PR 实测**：`GET https://api.github.com/repos/Rick-C173/woodpecker/pulls?state=open&per_page=100` 于 `2026-12-30 08:25` 实测返回 **1 个 PR：`#34`**。
++- **覆盖率**：当前打开 PR 1 个 → 已抽查 1 个（**1/1，100%**）；其中 R1 相关打开 PR 1 个（#34）→ **1/1，100%**。当前**没有任何打开的日常任务 PR 目标 `main`**。
++- **切出时点核对方法**：不仅计算 `merge-base(4b675c8, head)`，还用 PR 创建时间戳在 `origin/dev` first-parent 历史上定位**分支切出那一刻的 `origin/dev` tip**（`git rev-list --first-parent --before=<created_at> 4b675c8 -n 1`），验证分支是否确实从当时最新 `origin/dev` 切出。
++- **已合入 PR 附查（追溯参考，不混入「打开 PR」样本）**：因本轮 `dev` 从 `7a43d12` 前进到 `4b675c8` 的全部变动就是 #35/#36（在 `7a43d12` 内）及 #39、#37、#38 三个 PR，故同步附查 #37、#38 与 `main→dev` 回流 #39，做到基线演进涉及 PR 无遗漏。所有原始命令输出已存入交接包 `evidence/spotcheck-4b6.log`。
+ 
+-### 4.2 构建与测试环境（如实披露缓存与工具边界）
++### 3.2 主表：当前唯一打开 PR（#34，R1 相关）以 `4b675c8` 为基线的全指标实测
+ 
+-| 环境项 | 实测值 |
+-|---|---|
+-| OS / 架构 | `linux` / `amd64` |
+-| Go 版本 | `go version go1.27.0 linux/amd64` |
+-| `CGO_ENABLED` | `0`（沙箱无 C 编译器） |
+-| `git` 版本 / CPU 并发 | `git version 2.47.3` / `nproc = 5` |
+-| 外部工具 | `docker=none`、`psql=none`、`gcc=none`、`swag=none` |
+-| Go 缓存 | `GOMODCACHE=/home/trae/.cache/go-mod`、`GOCACHE=/home/trae/.cache/go-build`（使用沙箱已有 Go 模块/编译缓存，未执行 `go clean -cache` 清空；**非冷缓存环境，如实声明**；测试命令带 `-count=1`，**禁用 Go 测试结果缓存**，所有用例真实执行） |
+-| 测试口径边界 | 默认 `go test -count=1 ./...`（无 `-race`、无 `-tags=integration`、无真 PG DSN 注入），与仓库默认单测口径一致；**不抵扣 M1 的真 PG `-count=2`、`-race` 或 PG skip 守门判据**。非 `-v` 模式不逐条打印 `SKIP` 明细，故不编造跳过用例条数 |
++| 抽查项 | 实测值 | 判定 |
++|---|---|---|
++| PR 编号 / 标题 / 状态 | [#34](https://github.com/Rick-C173/woodpecker/pull/34)「docs(iteration): 补做 R1 D1 启动会纪要、行动项台账与 M0 缺口判定（2026-12-29）」；Open、非 Draft | 打开 PR 样本 1/1 覆盖 |
++| `base` 是否 `dev` | API `base.ref = dev` | ✅ 是（无目标 `main`） |
++| head SHA | `56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08`（`refs/pull/34/head` 与分支头一致） | 固定未变 |
++| `merge-base(origin/dev=4b675c8, head)` | `d5f02f82b1747bb1d159ad8ba531ce7fe3417187`（#33 合入提交，2026-12-27 16:59:00） | merge-base 是 `4b675c8` 祖先（exit 0）且是 head 祖先（exit 0） |
++| **merge-base 是否含 `schema_0006`** | `git cat-file -e <merge-base>:migrations/schema_0006_source_url_and_auth_source.up.sql` **exit 0**；head 中亦 exit 0 | ✅ **含** |
++| `schema_0006` 内容是否冻结一致 | merge-base 与 head 中该文件 SHA-256 均为 `adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d` | ✅ 与冻结值完全一致 |
++| **切出时点是否最新 `origin/dev`** | PR #34 分支首提交 `2026-12-29 14:23:55 +0800`、PR 创建 `14:24:19 +0800`；`dev` first-parent tip 自 `2026-12-27 16:59:00`（`d5f02f8`）至 `2026-12-29 18:45:47`（`0464420` #35）之间**无任何新提交** | ✅ **切出时点最新 dev 即 `d5f02f8`，分支正是从当时最新 dev 切出** |
++| merge-base 是否含**核验时点 tip `4b675c8`**（字面口径对照） | `git merge-base --is-ancestor 4b675c8 56d2bdb` **exit 1**；`d5f02f8` 之后 `dev` 新增 5 个 first-parent 合入：`0464420`(#35 `18:45:47`)、`7a43d12`(#36 `18:46:00`)、`f1245cc`(#39 `19:54:29`)、`8f00dfd`(#37 `20:06:18`)、`4b675c8`(#38 `20:06:29`) | ⚠️ **不含核验时点 tip `4b675c8`**（仅因分支切出早于上述合入，且通道 B 固定 commit 不 rebase）；需 `Ops`/`Qa` 在签署时确认按哪种口径验收（见 §3.3） |
++| 与 `4b675c8` 合并冲突检查 | `git merge-tree --write-tree 4b675c8 56d2bdb` **exit 0**，结果 tree `40688cd840625081008b3d1426f9c62d8a5f028c` | ✅ 干净合并无冲突 |
++| PR 自身 diff 范围 | `git diff --name-only d5f02f8 56d2bdb` 仅 `docs/iteration/round-1-d1-minutes-2026-12-28.md` | 纯文档补做，未改代码/迁移 |
+ 
+-### 4.3 build / test 实测结果（真实退出码与统计）
++### 3.3 附查（追溯参考）：#37、#38、#39 切出基线与合入核验（均非当前打开 PR）
+ 
+-| 命令 | 起止时间（Asia/Shanghai） | 耗时 | 退出码 | 关键输出统计 | 原始日志 SHA-256 |
+-|---|---|---|---|---|---|
+-| `go build ./...` | `18:59:01` → `18:59:31` | **29.579s** | **0** | stdout+stderr **0 字节 / 0 行**（无警告输出） | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`（0 字节空文件标准 SHA-256） |
+-| `go test -count=1 ./...` | `18:59:31` → `19:00:35` | **63.659s** | **0** | 共 **34** 个 Go 包：**25** 个 `ok`、**9** 个 `[no test files]`、**0** 行 `FAIL`、**0** 行 `panic:`；日志 **1377 B / 34 行** | `e4da4c7c27162f04acf27e562f4d3fb25f73c1380475ff1fcc0649bf61b62b13`（附录 B 收录该 34 行日志全文，可逐字节校验 SHA-256） |
++| PR | 类型与状态 | head SHA | `base` | 创建时间（+08:00） | **切出时点 `origin/dev` tip**（及是否为当时最新） | 切出基线含 `schema_0006` | 与 `4b675c8` 的 merge-base / 合入关系 | merge commit 方式注记 |
++|---|---|---|---|---|---|---|---|---|
++| [#37](https://github.com/Rick-C173/woodpecker/pull/37) | 日常 R1 管理文档 PR；已合入（19:10:49 建，20:06:18 合入） | `2b99966428f5e8501c86eb49f4b120bf774e5549` | `dev` | `2026-12-29 19:10:49` | `7a43d12df6ef7695c40971ec9225e121d86d6990`（`18:46:00` 成为 dev tip，下次变动 `19:54:29` → **切出时为最新 dev** ✅） | 是（exit 0，SHA `adf7642a…`） | merge-base = head `2b99966…`；head 已是 `4b675c8` 祖先（exit 0） | 合入 merge commit `8f00dfd`（merge commit 方式，见下方 `KD-01` 注记） |
++| [#38](https://github.com/Rick-C173/woodpecker/pull/38) | 日常 R1 文档 PR（§2.6 四列索引）；已合入（19:14:19 建，20:06:29 合入） | `ba72ff4015459f69763c4ac08415e8d5926a7139` | `dev` | `2026-12-29 19:14:19` | `7a43d12df6ef7695c40971ec9225e121d86d6990`（**切出时为最新 dev** ✅，直接父提交即 `7a43d12`） | 是（exit 0，SHA `adf7642a…`） | merge-base = head `ba72ff4…`；head 已是 `4b675c8` 祖先（exit 0） | 合入 merge commit `4b675c8`（merge commit 方式） |
++| [#39](https://github.com/Rick-C173/woodpecker/pull/39) | **`main→dev` 分支同步回流 PR**（非日常任务分支）；已合入（19:50:14 建，19:54:29 合入） | `1070a0e1b48676274654b679513b5f75dd44c803` | `dev` | `2026-12-29 19:50:14` | `7a43d12df6ef7695c40971ec9225e121d86d6990`（**切出时为最新 dev** ✅，第一父提交即 `7a43d12`，第二父 `5792e28` 为 `main`） | 是（exit 0，SHA `adf7642a…`） | merge-base = head `1070a0e…`；已合入为 `f1245cc`，使 `origin/main` 成为 `dev` 祖先 | 合入 merge commit `f1245cc`（回流同步采用 merge commit 符合回流保祖先诉求） |
+ 
+-- 补充交叉核对：不带 tag 的 9 个 `[no test files]` 包中，7 个与 `KD-04` 记录的 `-tags=integration` 下无测试文件包完全一致（实测 `go list -tags=integration` 确认恰为 `cmd/adminctl`、`cmd/mcp-server`、`cmd/mock-llm`、`docs`、`internal/domain`、`internal/testutil`、`internal/web` 共 7 个），另 2 个为不带 tag 时的 `internal/database`、`internal/wiring`——与 D1 纪要 §2.3 E-02 行静态推断完全吻合。
+-- 冻结 SQL 完整性：7 个冻结 SQL（`schema.up.sql` 与 `schema_0001`～`0006`）SHA-256 与 `docs/design/r1-guardrails.md` 清单 **7/7 全部匹配**，`schema_0006_source_url_and_auth_source.up.sql` SHA-256 为 `adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d`（与 `d5f02f8` 相比 `migrations/` 零 diff）。
+-- 过程诚实备注：采集脚本中首版 `status_clean_after_test` 一行因 bash 内嵌 `\"` 引号转义写成了测试字面引号字符串导致误判 `no`，随后于 `19:01:25` 直接执行 `git status --porcelain | wc -l` 复核为 **0 行**（干净）。原始记录保留该更正说明，未删改历史输出。
++> **`KD-01` 合并方式偏离注记（如实记录，不代 owner 拍板）**：护栏 §2.1 规定日常 `feat|fix|test|docs/r1-*` → `dev` 统一 **Squash merge**；实测 #33（`d5f02f8`）、#35（`0464420`）、#36（`7a43d12`）、#37（`8f00dfd`）、#38（`4b675c8`）均使用了 **merge commit**。这不改变上述各 PR「切出时点基线与 `schema_0006`」的事实结论，但「日常 PR 是否统一 Squash / 存量 merge commit 是否追认」属于 **owner 对 `KD-01` 的正式拍板事项**，已单列 §7。`Pmo` 不自行追认豁免。
+ 
+-### 4.4 CI 证据对照（如实区分 `7a43d12` 自身与相关 PR CI）
++### 3.4 `Ops`、`Qa` 两栏可直接回填的签署文本模板
+ 
+-- **`7a43d12` 自身 GitHub `check-runs` / Actions 状态**：`ci.yml` 在 `7a43d12` 上仍为 `on.push.branches: [main]`（未监听 `dev` push），因此合入 `dev` 的 merge commit `7a43d12` **自身无 push CI run**（commit 页面 `actions/runs` 链接实测为 0）。**不能用其他提交的 CI 冒充 `7a43d12` 自身 CI 绿灯**；本次以全新 clone 实测 build/test 双 exit 0 作为 `7a43d12` 的直接验证证据。
+-- **可引用的辅助 CI 证据（明确标注 tree 关系，不混淆）**：
+-  - PR #35 最终 head `659b46486d40cb76b5e966470bc790b5f7f2f348` 的 PR CI run [`52473274165`](https://github.com/Rick-C173/woodpecker/actions/runs/52473274165) 为 **6/6 绿**（`workflow-lint`、`lint`、`backend`、`postgres`、`race`、`web` 均 success，来自 PR #35 checks 页核验）；`git diff 7a43d12 659b464` **仅差 1 个文档文件** `docs/iteration/r1-e01-env-acceptance-report.md`（+96/-846），即 `7a43d12` 的全部 Go 代码与 `deploy/`、`migrations/` 内容与该 6/6 绿提交完全一致。
+-  - PR #36 head `3229a5e1fa6dfce0015df8268e4bb7822d362b98` 的 PR CI run [`52493660888`](https://github.com/Rick-C173/woodpecker/actions/runs/52493660888) 亦显示 **6/6 success**（同名 6 个 job），但其 tree（`3fb3e0f8…`）不含 PR #35 的 `deploy/test/` 文件（因 PR #36 分支切出早于 #35 合入），故不将其作为 `7a43d12` 的等价 tree CI。
++**生效方式（两栏通用）**：
++- 方式一（首选）：签署人本人将下方对应代码块复制到**本收口 PR 评论区**（若本 PR 尚未建出，也可发到 PR #34 评论区或本人独立 PR），完成勾选和签名位后发布，即构成可公开核验的本人签署。
++- 方式二（转交）：签署人本人填写完整后把文本发回团队/转交 `Pmo`；`Pmo` **逐字转录**到下方「签署回填区」，并注明原始出处（如「本人文本经 owner/用户会话转交，原始消息时间 __」）。`Pmo` 只做搬运，绝不自行编写他人确认。
+ 
+-### 4.5 `origin/dev` 与 `origin/main` 同步关系（`7a43d12` 全量历史最新实测）
++> **模板纪律**：以下模板中所有签名位、电子标识、login、时间均**刻意留空**，选项框全部为 `□`；只有签署人本人勾选、填写并发出后才生效。
+ 
+-> **重要基线变化提示**：D1 纪要（`14:25` 基于 `d5f02f8`）中「非 `docs/` diff 为空、`dev` 仅多 PR #33 的 6 个文档文件」的表述，在 `7a43d12` **已不再成立**（因 PR #35 新增了 `deploy/test/` 与 `.gitattributes`）。后续 `Arc` 若签 M0 ② 基线等价，**严禁照抄旧口径**。
++**`Ops` 栏模板（当前未签）**
+ 
+-在全量 clone `/tmp/r1-m0-fresh-clone` 实测：
++```text
++【M0 ③ 分支规则抽查确认签署 — 运维代表（Ops）】（基线 origin/dev = 4b675c8bec4aaf284b25c66c4a02edb83c2435a7；补做核验，原 D2 18:00 时点已过不回溯）
++本人已独立核对以下事实：
++1) 当前全仓打开 PR 仅 1 个（PR #34），R1 相关打开 PR 抽查覆盖率 1/1（100%）；PR #34 base = dev，无目标 main 的日常任务打开 PR。
++2) PR #34 head = 56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08（通道 B 固定链接载体，按 OD-07 保持不合并、不 rebase）；其与 4b675c8 的 merge-base = d5f02f82b1747bb1d159ad8ba531ce7fe3417187。
++3) merge-base 与 head 均包含 migrations/schema_0006_source_url_and_auth_source.up.sql，且文件 SHA-256 均为冻结值 adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d；与 4b675c8 做 merge-tree 合并无冲突。
++4) 切出时点核验：PR #34 创建（2026-12-29 14:24:19 +0800）与分支提交（14:23:55）时，origin/dev 最新 tip 正是 d5f02f8（该 tip 从 2026-12-27 16:59:00 保持至 2026-12-29 18:45:47），即 PR #34 是从切出时点最新 origin/dev 切出的；其后 dev 前进了 5 个合入（#35/#36/#39/#37/#38）。附查已合入的 #37/#38 与回流 #39 亦均从各自切出时点最新 dev（7a43d12）切出且含 schema_0006、base=dev。
++【基线字面口径确认（二选一，必须勾一项）】
++□ 口径 A：认可 M0 ③「从最新 origin/dev 切出 / merge-base 包含当前基线提交」按「分支切出时点的最新 origin/dev」解释（通道 B 固定 commit 未合并 PR 不要求 rebase 到核验时点 tip 4b675c8）。在此口径下，本人确认本次分支规则抽查通过，同意 M0 ③ 判「达成（补做确认，原 D2 18:00 逾期不回溯）」。
++□ 口径 B：要求 merge-base 必须包含核验时点最新 tip 4b675c8（或本次有例外 PR 不符合本人标准）。在此口径下 PR #34 不满足，本人不同意判 M0 ③ 达成（M0 ③ 维持未达成，理由/例外要求：________）。
++【总体结论】□ 同意签署以上抽查记录　□ 有异议（写明：________）
++签署角色：运维代表（Ops）　本人电子签署标识：________　Team Agent ID（如有）：________
++本人姓名：________　本人 GitHub login：________
++签署日期时间（精确到分钟，Asia/Shanghai）：2026-__-__ __:__
++```
++
++**`Qa` 栏模板（当前未签）**
++
++```text
++【M0 ③ 分支规则抽查确认签署 — 测试负责人（Qa）】（基线 origin/dev = 4b675c8bec4aaf284b25c66c4a02edb83c2435a7；补做核验，原 D2 18:00 时点已过不回溯；本签署仅针对 M0 ③ 分支规则，不涉及 Qa 既有 rc tag 门禁立场）
++本人已独立核对以下事实：
++1) 当前全仓打开 PR 仅 1 个（PR #34），R1 相关打开 PR 抽查覆盖率 1/1（100%）；PR #34 base = dev，无目标 main 的日常任务打开 PR。
++2) PR #34 head = 56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08（通道 B 固定链接载体，按 OD-07 保持不合并、不 rebase）；其与 4b675c8 的 merge-base = d5f02f82b1747bb1d159ad8ba531ce7fe3417187。
++3) merge-base 与 head 均包含 migrations/schema_0006_source_url_and_auth_source.up.sql，且文件 SHA-256 均为冻结值 adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d；与 4b675c8 做 merge-tree 合并无冲突。
++4) 切出时点核验：PR #34 创建（2026-12-29 14:24:19 +0800）与分支提交（14:23:55）时，origin/dev 最新 tip 正是 d5f02f8（该 tip 从 2026-12-27 16:59:00 保持至 2026-12-29 18:45:47），即 PR #34 是从切出时点最新 origin/dev 切出的；其后 dev 前进了 5 个合入（#35/#36/#39/#37/#38）。附查已合入的 #37/#38 与回流 #39 亦均从各自切出时点最新 dev（7a43d12）切出且含 schema_0006、base=dev。
++【基线字面口径确认（二选一，必须勾一项）】
++□ 口径 A：认可 M0 ③「从最新 origin/dev 切出 / merge-base 包含当前基线提交」按「分支切出时点的最新 origin/dev」解释（通道 B 固定 commit 未合并 PR 不要求 rebase 到核验时点 tip 4b675c8）。在此口径下，本人确认本次分支规则抽查通过，同意 M0 ③ 判「达成（补做确认，原 D2 18:00 逾期不回溯）」（仍不改变 Qa 对 M0 整体与 rc tag 的独立门禁立场）。
++□ 口径 B：要求 merge-base 必须包含核验时点最新 tip 4b675c8（或本次有例外 PR 不符合本人标准）。在此口径下 PR #34 不满足，本人不同意判 M0 ③ 达成（M0 ③ 维持未达成，理由/例外要求：________）。
++【总体结论】□ 同意签署以上抽查记录　□ 有异议（写明：________）
++签署角色：测试负责人（Qa）　本人电子签署标识：________　Team Agent ID（如有）：________
++本人姓名：________　本人 GitHub login：________
++签署日期时间（精确到分钟，Asia/Shanghai）：2026-__-__ __:__
++```
+ 
+-| 检查项 | 命令 | 实测结果 |
++**签署回填区（由 `Pmo` 在收到本人有效签署后逐字转录回填；当前均待本人签署）**
++
++| 栏位 | 当前签署状态 | 已签后回填格式（示例占位，非实际签署） |
+ |---|---|---|
+-| 共同 merge-base | `git merge-base origin/main origin/dev` | `e22a835128a013e619f1941e8f209d134e312d7b` |
+-| PR #15 合入保留 commit `73d89f2` 是否为 `main` 祖先 | `git merge-base --is-ancestor 73d89f2f16cc7fd32dcaf3ea0b81f943f324b936 origin/main` | **exit 0（是）**（注：浅克隆会误报无此对象或 exit 1，全量 clone 已确认 exit 0） |
+-| `73d89f2` 是否为 `dev` 祖先 | `git merge-base --is-ancestor 73d89f2… origin/dev` | **exit 0（是）** |
+-| `origin/main`（`5792e28`）是否已回流成为 `origin/dev` 祖先 | `git merge-base --is-ancestor origin/main origin/dev` | **exit 1（否，尚未回流）** |
+-| 两分支独有提交数 | `git rev-list --left-right --count origin/main...origin/dev` | **`main` 独有 1 个**（`5792e28` merge commit），**`dev` 独有 9 个**（PR #33 的 `da1b45f`、`d5f02f8` + PR #35 的 4 个提交 + PR #36 的 3 个提交） |
+-| 非 `docs/` 文件差异 | `git diff --name-only origin/main origin/dev -- . ':!docs'` | **42 个文件**：`.gitattributes`（+3 行）与 `deploy/test/` 下 **41** 个文件（全部来自 PR #35 的 E-01 测试栈与脱敏证据） |
+-| 其中 Go 代码 / `migrations/` 差异 | `git diff --name-only origin/main origin/dev -- '*.go' go.mod go.sum` 及 `-- migrations` | **均为 0 个文件**（`cmd/`、`internal/`、Go 依赖与迁移 SQL 完全一致） |
+-| `docs/` 差异文件数 | `git diff --name-only origin/main origin/dev -- docs \| wc -l` | **9 个文件**（PR #33 的 6 个文档 + PR #35 的 2 个 `docs/runbook/` 文档 + PR #36 的 `r1-e01-env-acceptance-report.md`） |
+-| 全部差异文件合计 | `51` 个（42 非 `docs/` + 9 `docs/`） | 与 `git diff --stat`（51 files changed）一致 |
+-
+-**M0 ② 未闭环部分（不代拍、不代签）**：
+-1. **`KD-01` / `OD-01` 路径未闭环**：`origin/main` 尚非 `origin/dev` 祖先（exit 1），需二选一完成：① `main→dev` 回流 PR **合规合入**（仅提交 PR 不改变祖先关系，M0 ② 若要求祖先成立则必须合入；注意回流会改动 `deploy/test` 与文档树合并，属正常 merge，不改写历史）或 ② `Arc` 本人按 §4.5 `7a43d12` 精确口径签认（写清 `73d89f2` 同祖先、Go 代码与 `migrations/` 零 diff、非 `docs/` 差 `.gitattributes` + `deploy/test/` 42 文件来自已验收 E-01、`docs/` 差 9 文件，**不得写「同 tree」或「非 docs 零 diff」**）。二者当前均未完成。
+-2. **合并方式未统一指定**：日常 PR 合入 `dev` 用 `squash` 还是 `merge commit` 仍需 owner/`Arc` 明确并统一（计划 §7.2 推荐 squash，近期实际合入 #33/#35/#36 均为 merge commit）。
+-3. **原 `D2 12:30` 回填时点已逾期**：计划 §11.3 回填文本已在本分支完成，但本地提交须推送到远端 PR 才形成远端可追踪 PR 链接；且若后续 `origin/dev` 再合入新 PR，最新 SHA 将变化，须对届时最新 `origin/dev` 再复验并补记（本次复验锚点 `7a43d12` 永久保留可查）。
++| `Ops` 抽查确认栏 | **`待本人签署`** | 状态：`已签署`｜口径：`A / B`｜总体结论：`同意 / 有异议`｜标识/姓名/login：`__`｜时间：`__`｜凭证链接/出处：`__` |
++| `Qa` 抽查确认栏 | **`待本人签署`** | 状态：`已签署`｜口径：`A / B`｜总体结论：`同意 / 有异议`｜标识/姓名/login：`__`｜时间：`__`｜凭证链接/出处：`__` |
++
++**M0 ③ 改判达成的精确条件（事先写死）**：
++1. `Ops` 与 `Qa` 两栏均由本人完成有效签署，总体结论均勾「同意签署」，且**两栏口径选择不冲突**；
++2. 若两栏均勾**口径 A** → `Pmo` 可将 M0 ③ 改判为 **「达成（补做确认，原 D2 18:00 逾期不回溯）」**；若任一勾**口径 B**或勾「有异议」未闭环 → M0 ③ 保持 **未达成** 并原文记录其理由；若两栏分别勾 A 与 B → 视为口径未拉齐，③ 保持未达成并升级 owner/`Arc` 协调统一口径；
++3. 签署发生时若全仓新增打开的日常任务 PR，`Pmo` 须先对其补做同口径抽查并附记录，确认 `base=dev`、`schema_0006` 与切出基线合规后再落③结论。
+ 
+ ---
+ 
+-## 5. ③ 分支规则抽查记录（当前打开的 R1 相关 PR）
++## 4. ⑦ §11.4 A 六方花名册、签署字段与私有签署件覆盖核对
+ 
+-### 5.1 抽查范围与规则公告
++### 4.1 已拍定不改口径与新增 D3 执行事实（严格区分「属性/版本名」与「执行 Go/No-Go」）
+ 
+-- **抽查时点**：`2026-12-29T19:00:00+08:00`（并在 `19:01:05` 复核 PR #34 评论/状态无变化）；远端指针核验 `git ls-remote` 显示 `refs/heads/dev = 7a43d12…`、`refs/heads/main = 5792e28…`、`refs/pull/34/head = 56d2bdb…`。
+-- **样本池实测**：GitHub `/pulls?state=open` 页面仅列出 `woodpecker/pull/34` 一个链接，`git ls-remote origin 'refs/pull/*/head'` 最大 PR 编号为 #36（#33、#35、#36 均已合入关闭）。故**当前全仓打开 PR = 1 个（#34），其中 R1 相关打开 PR = 1 个（#34）**，本次**抽查 1/1（100%）**，无抽样遗漏。
+-- **近期已合入与 `main` 目标核查（防日常分支 PR 到 `main`）**：
+-  - 通过 PR 页面 HTML 与 git 合并记录实测：PR #33（`merged 1 commit into dev`）、PR #35（`merged 3 commits into dev`）、PR #36（`merged 2 commits into dev`）目标分支均为 **`dev`**（合入提交分别为 `d5f02f8`、`0464420`、`7a43d12`）。
+-  - `origin/main`（全量历史）最近 merge commit 为 `5792e28`（`Merge pull request #32 from Rick-C173/dev`，即 `dev→main` 收敛）及更早的 #31/#29/#20 等，无 D1–D2 新建日常 R1 任务分支目标 `main` 合入记录；此前全量 PR 列表中今日无打开指向 `main` 的日常 PR（未合即关闭的 PR #30 其 `base` 亦为 `dev`）。
+-- **`Pmo` 分支规则公告（本报告正式发布）**：
+-  `Pmo` 在此正式重申并公告 R1 分支规则（对齐计划 §7.2 与 kickoff v2.0）：
+-  ① 所有 R1 日常开发分支（`feat/r1-*`、`fix/r1-*`、`test/r1-*`、`docs/r1-*`）必须**从切出时点最新 `origin/dev`** 切出，禁止从 `main` 或旧 `DEV0`/`e22a835`/`d5f02f8` 快照新切分支；
+-  ② 所有日常任务 PR **`base` 必须为 `dev`**，禁止日常任务分支 PR 目标 `main`（`main` 仅接受 G-01 基线收敛回流与 M4 `dev→main` 发布 PR）；
+-  ③ 跟进 `dev` 新提交用 `git fetch origin && git merge origin/dev`（共享分支严禁 rebase 后强推）；
+-  ④ 分支生命周期目标 ≤3 个工作日，普通提交、禁止 `--force` 到共享/主干分支。
+-  - **公告送达与确认状态**：已在本入库文档公开发布；因当前 GitHub Milestone/Issue 未建、无全员邮件/IM 群发回执通道，**全员「已知悉并遵守」回执尚未收齐，标为 `待角色确认`**（不将文档可读等同于全员已读回执）。
++- **`Q-02` 属性**：**条件 Should**（条件准出项，**非 R1 RC 硬门禁**）——`Pdm` 正式拍签，本次**不改**。
++- **候选版本名**：**`v0.2.0-rc.1`**（含前缀 `v`；GitHub Release `isPrerelease=true`；`/api/v1/version` 预期值为 `v0.2.0-rc.1`，不得写去 `v` 的 `0.2.0-rc.1`）——`Pdm` 正式拍签，本次**不改**。
++- **`Pdm` 已拍签的 tag 纪律（原样遵循）**：命名拍签 ≠ 现在打 tag。打 tag 须同时满足 `M4 D12 11:00` Go/No-Go、`EXIT-01`～`EXIT-12` 证据齐备（含 P3-8 三方签与补偿到期验证、P0/P1 清零）、发布 PR `dev→main` 合入且直接 CI 全绿、`R-03` dry-run/权限/SHA256/冷启动验证就绪等条件；仅由 maintainer 于 `D12（2027-01-13）16:00` 在确认 commit 上创建附注 tag，tag 不可变、失败递增 `rc.2`、绝不推正式 `v0.2.0`、绝不触发生产部署。`Qa` 亦在其签署书中明确：**不同意因现有签署宣布 M0 通过或打任何 `rc` tag**。
++- **新增事实（`2026-12-30 08:20:00 +0800` 实测到私有签署原件，`sha256sum -c` OK）**：`Pdm` 本人已正式签署 D3 `Q-02` 判定：**`No-Go`（安全容量让位，本轮 R1 不启动批量标定实验）**，并签署《Q-02 延期执行决定》（延期至 **R2** 重新立项评估；`Q-02` 属性保持 **条件 Should**、候选版本名保持 **`v0.2.0-rc.1`** 不变，明确不授权打任何 tag）。
++  - 依据：`Alg=0` 下 `Be 0.8` 叠加预算已被 `SEC-R1-P38-02` 全额锁定划拨、无 `Pdm+Arc+Pmo` 三方补足 `Be 0.8` 的 CR（H4 容量闸不通过）；且 H1 未实测（未注入 Key/Ollama 不可达）、H2 运行态限额与 Issue 载体未闭环、H3 仅静态白名单 32/32 SHA 在 `4b675c8` 复测一致而运行态导入未执行。落签时间 `08:20:00` 真实记录（提前于 D3 18:00，不伪造时间），提前满足 `D4 2026-12-31 12:00` 延期签署硬时限。
++  - 公网发布状态：Pdm 已备妥公开决策文件与 PR 交接材料（拟用分支 `docs/q-02-d3-nogo-decision-20261230`，新增单文件 `docs/iteration/r1-q-02-d3-gate-and-deferral-decision-2026-12-30.md`）；**截至 `2026-12-30 08:35` 实测远端无该分支、全仓 open PR 仍仅 #34，即该 PR 尚未创建**。本分支与该分支**文件零重叠**（本分支只改 M0 收口报告与计划 §11.3 两行，不碰其新增文件、`CHANGELOG.md` 或 `EXIT-07`）。
++  - 对 `Q-02` 与 `EXIT-07` 的影响边界：该 `No-Go` 是「条件 Should」属性下的 D3 执行结果（不启动、延期 R2），**不等于**把 §11.4 A 的门槛属性勾成「本轮延期」，**也不改** `条件 Should` 与 `v0.2.0-rc.1`。`EXIT-07` ③ 因属「启动前未启动」且 `条件 Should` 非硬门禁，**直接适用现行原文「若未启动」分支**；但 `EXIT-07` ③ 证据闭环仍需披露文案实际进入 `CHANGELOG.md`/Release Notes 草稿与发布材料、`Pmo` 归档链接回填及 `Arc`/`Qa` 等本人核验签署，`EXIT-07` ①② Must 硬门禁不豁免。因此**当前绝不能写 `EXIT-07` 已通过**。
+ 
+-### 5.2 PR #34 抽查明细表
++### 4.2 §11.4 A 模板顶部公共字段：应填内容、来源与状态
+ 
+-| 检查维度 | 命令 / 核验方法 | 实测值 | 判定 |
+-|---|---|---|---|
+-| PR 编号 / 标题 / 状态 | GitHub PR 页面与 `git ls-remote` | #34《docs(iteration): 补做 R1 D1 启动会纪要、行动项台账与 M0 缺口判定（2026-12-29）》；`Open`、`Draft=false`；作者 `Rick-C173`（token 归属） | R1 相关打开 PR，纳入抽查 |
+-| **`base` 是否为 `dev`** | PR HTML `into dev`（`Rick-C173/woodpecker:dev`）与此前 API `base.ref` | `base = dev`（源分支 `docs/r1-g-01-d1-minutes-makeup`） | **合规（`base=dev`）** |
+-| PR head SHA | `git ls-remote origin refs/pull/34/head` | `56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08` | 与 §2 发布 commit 一致 |
+-| 与最新 `origin/dev` 的 `merge-base` | `git merge-base origin/dev 56d2bdb…`（`origin/dev` = `7a43d12`） | **`d5f02f82b1747bb1d159ad8ba531ce7fe3417187`**（`merge-base(d5f02f8, 7a43d12)` 亦为 `d5f02f8`） | 切出点 `d5f02f8` 是 `7a43d12` 的直系祖先 |
+-| 是否包含其切出基线提交 | `git merge-base --is-ancestor d5f02f82b1747bb1d159ad8ba531ce7fe3417187 56d2bdb…` | **exit 0（包含）** | 从切出时最新 `origin/dev`（`d5f02f8`）切出成立 |
+-| **是否包含核验时点最新基线 `7a43d12`** | `git merge-base --is-ancestor 7a43d12df6ef7695c40971ec9225e121d86d6990 56d2bdb…` | **exit 1（不包含）**：PR #34 于 `14:24` 前后从当时最新 `d5f02f8` 切出，`d5f02f8..7a43d12` 之间有 7 个提交（PR #35 与 #36 于 `18:45–18:46` 才合入） | **部分符合（严格对照「merge-base 含当前最新基线 `7a43d12`」字面不满足，但属切出后主干自然前进，非从旧快照违规切分支）** |
+-| 与最新 `dev` 合并兼容性 | `git merge-tree --write-tree 7a43d12… 56d2bdb…` | exit 0，生成 tree `e00daf3348c617efefe4647609e6c7e95a63b4fc`，**无冲突** | 补入最新 `dev` 无技术障碍（但按 OD-07 本 PR 保持不合并、不挪动 `56d2bdb`） |
+-| **`schema_0006` 是否在 merge-base 中** | `git cat-file -e d5f02f8:migrations/schema_0006_source_url_and_auth_source.up.sql` | 存在（exit 0）；git blob SHA = `6d6dc3ef0a658d83a0b45aa66ee0bd19cd0d0a7f`；内容 SHA-256 = `adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d` | **含 `schema_0006` 且与冻结值一致** |
+-| **`schema_0006` 是否在 PR head 与最新基线中** | 同文件在 `56d2bdb` 与 `7a43d12` 树中校验 | 两处均存在；blob SHA 同为 `6d6dc3ef0a658d83a0b45aa66ee0bd19cd0d0a7f`，SHA-256 同为 `adf7642a…` | **合规** |
+-| `migrations/` 与 `web/` diff | `git diff --name-only d5f02f8 56d2bdb` | 仅 `docs/iteration/round-1-d1-minutes-2026-12-28.md`（`migrations/` 与 `web/` 均 0 diff） | **未改冻结迁移，未碰前端** |
+-| 无日常任务分支 PR 目标 `main` | 全部打开 PR `base` 核查 | 打开 PR 仅 #34，`base=dev`；目标 `main` 的打开日常 PR 数 = **0** | **合规** |
+-
+-### 5.3 ③ 签署与闭环状态
+-
+-- `Pmo` 核查记录：本节已完成（核查人 `Pmo` Agent，日期 `2026-12-29`）。
+-- **计划 §1.6 B / D1 纪要要求的 `Ops`/`Qa` 抽查确认签署**：
+-  - `Ops` 抽查确认：**`待本人签署`（未代签）**
+-  - `Qa` 抽查确认：**`待本人签署`（未代签）**
+-  - 签署方式：在本 PR 或 PR #34 评论回复「确认 §5.2 抽查结论（含 PR #34 基于 `d5f02f8` 切出、merge-base 不含后合入的 `7a43d12` 事实）+ 本人姓名/GitHub login + 日期时间」。
+-- 另注意：M0 ③ 字面「`merge-base` 包含当前基线提交」若被 `Arc`/`Pdm` 严格解释为「每个打开 PR 的 merge-base 都必须等于核验瞬间最新 `origin/dev` SHA」，则在主干频繁合入时任何稍早切出的 PR 都会瞬时变成不满足；建议由 `Arc` 明确口径为「**从切出时点最新 `origin/dev` 切出且包含 `schema_0006` 与 `base=dev`，或已 merge 最新 `origin/dev`**」（PMO 仅提出口径建议，不自行放宽 M0 ③ 判据；在明确前本报告对 PR #34 如实标「部分符合」）。又因 PR #34 按 OD-07 以 `56d2bdb` 固定链接发布且不合并，**本报告不对 PR #34 做 rebase/merge 推送，以保持其固定链接底稿稳定**。
++对照计划 §11.4 A（L1306–L1322）原模板逐字段给出应填值（**不改模板字段名与勾选括号原文**）：
+ 
+----
++| 模板字段（原文） | 当前应填内容（已按 owner Agent 口径更新） | 依据 / 状态与缺口 |
++|---|---|---|
++| `- 签署版本：round-1-iteration-plan.md commit <sha>` | `待签署时锁定：填写六方实际审阅并确认的 round-1-iteration-plan.md 所在 commit 完整 SHA`（当前分支基于 `origin/dev=4b675c8…`；本分支最新提交 SHA 见 §1.1 与分支 HEAD；`origin/dev` 上现行 plan blob 为 `c852ac7a15cf36a45fc3a423da938c7ae0db1c42`） | 六方应针对**同一锁定 commit** 签署，避免各签各的版本；文本若有后续改动须重新知会签署人 |
++| `- 迭代日期：<公历起止>（有效工作日数：<n>）` | `2026-12-28`～`2027-01-15`（有效工作日数：**14**，扣 `2027-01-01` 元旦） | 计划头部与 §11.4 既定口径，无争议；日期不因补做而改动 |
++| `- 基线提交：origin/dev = <sha>；对齐说明：<PR 链接>` | `origin/dev = 4b675c8bec4aaf284b25c66c4a02edb83c2435a7`；对齐说明：PR #15 已合 `main`（`73d89f2` 为共同祖先）；回流 **PR #39**（https://github.com/Rick-C173/woodpecker/pull/39 ，merge commit `f1245cc`）已将 `main`（`5792e28`）合回 `dev`，实测 `merge-base --is-ancestor origin/main origin/dev` **exit 0**（另有 #17/#20/#32 历史收敛及 #37/#38 合入） | `main` 祖先回流事实已闭环；`Arc` 对 `4b675c8` 基线的本人确认随其 §11.4 A「系统架构师：」签名行一并核验（若签署时 `origin/dev` 再前进，由六方确认是否仍锚定 `4b675c8` 或同步更新 SHA） |
++| `- 人力确认：Be=<n> 人，Qa=<n> 人，Ops=<FTE>，Arc=<FTE>，Pdm=<FTE>，Alg=<参与/不参与>，Pmo=<FTE>` | **`Be=2 人（后端 A 1.0、后端 B 1.0），Qa=1.0，Ops=≥0.6，Arc=≥0.4，Pdm=≥0.4，Alg=不参与（Alg=0），Pmo=≥0.4`（以上 FTE 均为基准值，未经实名确认；后端代表固定为后端 A）** | **已按 owner Agent 口径填列**：FTE 采用已拍板基准值并显式标注「基准值，未经实名确认」，**不再作为花名册缺口阻塞 ⑦**；六方对该行口径的确认并入各自 §11.4 A 签名行 |
++| `- Q-02 属性：□ 硬门禁  □ 条件 Should（按 §1.2 规则）  □ 本轮延期` | **`Q-02 属性：□ 硬门禁  ☑ 条件 Should（按 §1.2 规则）  □ 本轮延期`**（仅将第二项 `□` 改勾为 `☑`，**不改动括号文字**）；同时补充一行 `- 候选版本名：v0.2.0-rc.1（含 v，GitHub Prerelease，isPrerelease=true）` | 严格按「`Q-02` = 条件 Should、版本名 `v0.2.0-rc.1`」及 Pdm SSOT §4.1 拍签；D3 `No-Go` 是该条件项本轮不启动/延期 R2 的执行决定，不误勾属性层的「本轮延期」。各签署人在签本人行时核对此勾行 |
++| `- 已确认降级/例外（若有，链接对应 CR）：<无 / CR 链接>` | `Q-02 本轮未启动、延期至 R2 重新立项评估（Pdm D3 No-Go 延期决定：条件 Should 下容量让位执行结果，非里程碑改期 CR；私有签署已生效见本报告 §4.1 / §4.4，公网归档链接待 Pdm 公网 PR 发布后补登）；P3-8 项 SEC-R1-P38-05 三选一结论为延期 R2（公网 4 列索引见 docs/iteration/r1-d1-d2-pm-deliverables.md §2.6）；除上述已签署范围项外，里程碑日期与 Must 判据降级/例外 CR：无` | 不笼统写「无」而隐去 `Q-02` No-Go 与 `SEC-R1-P38-05` 延期 R2 两项已确认范围事实；`Be 0.8` 补足 CR 经核实 **0 份存在**。Pdm 公网 PR 建出后由 `Pmo` 补登真实链接并知会各签署人 |
+ 
+-## 6. ⑤ 环境门关闭登记（E-01 `8/8 PASS`）
++### 4.3 六方花名册与 §11.4 A 签署覆盖总表（owner Agent 口径）
+ 
+-### 6.1 关闭依据与真实签署证据
++> **owner 已拍定的 §11.4 A 花名册口径（`2026-12-30`）**：六个角色均为 Agent 身份，没有实名与 GitHub 账号。①「姓名」栏写各角色 Agent 标识/名称或签署件已在用的标识串；②「GitHub login」栏统一写 **`无（Agent 身份，无 GitHub 账号）`**；③「FTE」栏写已拍板的基准值并标注 **`（基准值，未经实名确认）`**；④**后端代表固定为后端 A**。
++> **边界区分**：① GitHub 推送 token / PR 作者显示为 `Rick-C173` 仅为仓库 owner 凭据归属，不改变花名册「无独立 GitHub 账号」的身份口径；② 花名册 login 写「无」**不等于豁免** GitHub 平台的非作者人类 Approve / `KD-07` 非作者 reviewer / ruleset 要求（`KD-07` 与 `ZR-03` 独立跟踪，与本表身份口径互不替代）。
+ 
+-| 证据项 | 实测/入库事实 | 可核验位置（固定链接） |
+-|---|---|---|
+-| QA 非部署人独立验收总结果 | **`PASS`（8 PASS / 0 FAIL / 0 BLOCKED，8/8 全部通过）**，QA 已签署「独立验收结论」与「环境全量放行」（准予 `47.108.65.68` 上 `wp-r1-e01-20261229` 投入 R1 后续集成/E2E 测试） | `origin/dev` 已入库报告：https://github.com/Rick-C173/woodpecker/blob/7a43d12df6ef7695c40971ec9225e121d86d6990/docs/iteration/r1-e01-env-acceptance-report.md （§0.1、§0.2、§0.3、§5.2、§5.3） |
+-| `ENV-01`～`ENV-08` 逐项结论 | `ENV-01`～`ENV-08` **全部 PASS**：`ENV-01` 命名隔离与 cgroup 限额；`ENV-02` `healthz`/`readyz` 200、`docs` 404、重启后 AES-GCM 密文可解密；`ENV-03` 9/9 弱密钥拒绝 + 强密钥正向对照；`ENV-04` 外部 39 个非邮件端口全 `TIMEOUT_BLOCKED`（正对照 22 真实 SSH banner）+ 阿里云**轻量应用服务器防火墙**删除后 4 条白名单规则（不含 DB/Redis/mock/metrics/7000/高位端口）+ 发布端口全绑 `127.0.0.1` + UFW 仅放行 22；`ENV-05` 伪造 XFF/X-Real-IP 第 61–65 次返回 `429 RATE_LIMITED` 且审计 IP 全为真实 `172.18.0.7`（伪造命中 0）；`ENV-06` `_test` 双库分离与防误清护栏；`ENV-07` metrics 白名单与 0 密钥泄露；`ENV-08` 非部署人错峰 ≤20 min 两轮干净重建（371.28s / 125.26s）与全链冒烟 | 同上报告 §5.2.1～§5.2.8 命令与返回转录 |
+-| **QA 本人签署人标识与时间** | 签署人：测试工程师（QA，`🧊Cold🧊` 团队测试 Agent；电子签署标识 `QA-Independent-Acceptance-Agent/session-20261229-e01`）；首轮签署 `2026-12-29T16:31:30+08:00`，**v2.1 终版（8/8 PASS 全量放行）签署时间 `2026-12-29T17:41:29+08:00`（早于 M0 `18:00` 硬节点）** | 报告 §0.3 与 §5.3 签字栏（QA 本人签署；非 PMO 代签） |
+-| 证据封存哈希（脱敏） | 首轮原 47 文件清单未改动（复核 47/47 OK）SHA-256 `a91b7e55939ff6b1493bd005ca74eb311faf42423a47dd3cc74b065a0a440f15`；v2.1 防火墙补充清单（6/6 OK）SHA-256 `50fd1f17ee90286e67d5242036b890ca56f2a4fa8330fe9def9a0800cfb8ae16`；PR #35 清单 26/26 哈希匹配，密钥扫描 0 命中 | QA 私有归档受限位置：`/root/e01-qa-acceptance-20261229/`（`firewall-supplement-20261229/` 子目录为补充件）；运维入库非密证据在 `deploy/test/evidence/20261229-cloud-e01/`（`origin/dev` 可读）。公网报告未写任何明文密钥/密码 |
+-| 入库合入 PR 与时间 | PR #35（`deploy/test/` 交付）于 **`2026-12-29T18:45:48+08:00`** 合入 `dev`（merge `0464420`）；PR #36（E-01 验收报告）于 **`2026-12-29T18:46:01+08:00`** 合入 `dev`（merge `7a43d12`），两者目标均为 `dev` | PR #35、PR #36（均已 Merged，`base=dev`） |
+-| 用户/owner 关闭指令 | 本次任务明确指令：**「环境门 ⑤ 已由 E-01 验收关闭（8/8 PASS），据此把 M0 七条状态表更新」** | 用户指令原文 |
++| §11.4 A 角色栏（签署人） | 姓名栏（Agent 标识 / 名称，owner 口径） | GitHub login 栏 | FTE 栏（已拍板基准值口径） | §11.4 A 本人签名行状态 | 已由私有签署件覆盖的内容（证据代号与 SHA 见 §4.4） | 缺口表更新：实名/login/FTE 与代表人选状态 vs 真正还缺什么 |
++|---|---|---|---|---|---|---|
++| **产品经理**（`Pdm`） | `Pdm-Agent-M0-Closeout`（🧊Cold🧊 团队产品经理 Agent；D3 签署亦在用 `Pdm-Agent-Q02-D3-Closeout`） | `无（Agent 身份，无 GitHub 账号）` | `≥0.4`（基准值，未经实名确认） | **待本人签署（未签 §11.4 A 行）** | `PRIV-Pdm-M0-01`：`Q-02` 条件 Should、`v0.2.0-rc.1` 正式拍签、P3-8 5/5 三选一产品主签、C1 v1.1 签发（`2026-12-29 19:07:07 +0800`，逾期补签）。`PRIV-Pdm-D3-01`：D3 `Q-02` `No-Go` 与延期执行决定、保持条件 Should 与 `v0.2.0-rc.1` 不变（`2026-12-30 08:20:00 +0800`） | **实名/login/FTE 缺口：已按 Agent 口径填列（非阻塞）**。仍缺：`Pdm` 本人对锁定 commit 的 §11.4 A 整表及「产品经理：」签名行的本人签名（Pdm 在 SSOT §7 明文声明未签 §11.4 A 整表） |
++| **系统架构师**（`Arc`） | `Arc-Agent-M0-Closeout`（🧊Cold🧊 团队系统架构师 Agent；Team Agent ID `agv2_389d3181790fead717785e57aa811034590972c0`） | `无（Agent 身份，无 GitHub 账号）` | `≥0.4`（基准值，未经实名确认） | **待本人签署（未签 §11.4 A 命名行）** | `PRIV-Arc-01`（`2026-12-29 19:38 +0800`，逾期补签，锚点 `7a43d12`）：`SIG-ARC-01`～`05`（P3-8 5/5 技术知情、02 方案评审通过等）；`SIG-ARC-06`（`EXIT-07` Arc 侧文字）；`SIG-ARC-07`（`Q-02` 条件承接 `Arc+1.5` 人日承诺与 No-Go 预判）；E-01 安全端口与代理抽查 **PASS**（覆盖⑤的 Arc 判据）；§3 `main` 收敛新口径签认（限 `7a43d12`） | **实名/login/FTE 缺口：已按 Agent 口径填列（非阻塞）**。仍缺：`Arc` 本人对锁定 commit §11.4 A 整表（含 `4b675c8` 基线行、基准值人力行、`☑ 条件 Should` 行、例外行）的「系统架构师：」签名行（可同步满足②对 `Arc` 新基线确认的需求） |
++| **测试负责人**（`Qa`） | `Qa-Agent-M0-Closeout`（🧊Cold🧊 团队测试工程师 Agent；Team Agent ID `agv2_0bed7475a6b799a96e60b77c7516a5adf41a99b1`；E-01 亦用 `QA-Independent-Acceptance-Agent/session-20261229-e01`） | `无（Agent 身份，无 GitHub 账号）` | `1.0`（基准值，未经实名确认） | **待本人签署（未签 §11.4 A 命名行）** | `PRIV-Qa-01`（`2026-12-29 19:37:12`，逾期补签）：`SIG-QA-01`～`07`（SHA 回执、5/5 可测性签、测试/补偿口径、C1 v1.1 复核等）；对 `Q-02=条件 Should` 与 `v0.2.0-rc.1` 知悉不异议。另有公网 E-01 8/8 PASS 放行签（`17:41:29`，按时，覆盖⑤的 Qa 判据） | **实名/login/FTE 缺口：已按 Agent 口径填列（非阻塞）**。仍缺：`Qa` 本人对锁定 commit §11.4 A 整表的「测试负责人：」签名行（注：Qa 对 M0 整体与 `rc` tag 的独立门禁立场不变，签 §11.4 A 不等于同意打 tag） |
++| **后端代表**（owner 固定为 **后端 A**） | `后端 A`（后端开发工程师 A，角色代码 `Be-A`；`round-1-staffing-confirmation.md` §2 在用的角色标识串；签名时可并列其本人实际执行标识） | `无（Agent 身份，无 GitHub 账号）` | `1.0`（基准值，未经实名确认；团队 `Be` 合计基准 `2.0` 人） | **待本人签署（后端 A 栏未签）** | **无直接 §11.4 A 签署件**（`Be=2` / 后端 A 到位是团队已拍板人力事实，`Pmo` 已在 `SIG-PMO-02` 登记后端 A 为 `SEC-R1-P38-02` 执行角色，但均不等于后端 A 本人签署） | **实名/login/FTE 缺口与后端代表人选：均已按 Agent 口径填列（非阻塞；后端代表已固定为后端 A）**。仍缺：**后端 A 本人**对锁定 commit §11.4 A 整表的「后端代表：」签名行（另有关联台账跟进：后端 A 对 `SEC-R1-P38-02` `Be 0.8` 个人认领确认，见 `ZR-05`） |
++| **运维代表**（`Ops`） | `运维工程师（Ops）`（公开运维交付报告 `ops-r1-d1-d2/R1-D1-D2-运维交付报告.md` 在用的角色标识，角色代码 `Ops`） | `无（Agent 身份，无 GitHub 账号）` | `≥0.6`（基准值，未经实名确认） | **待本人签署（Ops 栏未签）** | **无 §11.4 A 私有签署件**（公网 PR #35 环境交付与 `ops-r1-d1-d2/` 资料证明运维交付事实，不等于 Ops 本人在 §11.4 A 签字） | **实名/login/FTE 缺口：已按 Agent 口径填列（非阻塞）**。仍缺：**`Ops` 本人**对锁定 commit §11.4 A 整表的「运维代表：」签名行（③ 的 Ops 抽查签另见 §3.4；E-01 `Ops` 交接确认另见 `ZR-07`） |
++| **项目经理**（`Pmo`） | `Pmo-Agent-M0-Closeout-20261230`（🧊Cold🧊 团队项目经理 Agent；Team Agent ID `agv2_bac98bd3c3dea6d9c050cc0163cea82e24edb256`） | `无（Agent 身份，无 GitHub 账号）` | `≥0.4`（基准值，未经实名确认） | **待本人落签（文本锁定后 Pmo 仅签本人栏）** | `PRIV-Pmo-01`（`2026-12-30 08:23:23 +0800`）：`SIG-PMO-01` 回执归档、`SIG-PMO-02` 容量划拨台账落字、`SIG-PMO-03` 程序核验完成（当时按未齐花名册旧口径记⑦未达成；该口径已由 owner 本次指令更新，Pmo 在本报告如实同步新判定）。`PRIV-Pmo-02`：G-03 三方签署底表 `Pmo` 逐字转录副本 | **实名/login/FTE 缺口：已按 Agent 口径填列（非阻塞）**。仍缺：在六方共同确认的锁定 commit 文本上，由 Pmo 本人在「项目经理：」行落签（注明仅签项目经理栏；Pmo 不代签其他五方） |
++
++### 4.3.1 可直接照抄的 §11.4 A 预填签署块与六方签回短句（全部未签，`Pmo` 不代签）
++
++**使用说明（给 owner / 收签协调人与签署人本人）**：
++1. 先在下方《R1 范围与基线签署记录》中把 `<签署时锁定的 commit 完整 SHA>` 替换为本收口 PR 分支最新 commit（或合入 `dev` 后包含本报告与 §11.3 `Pmo` 行的 `origin/dev` commit）的 **40 位完整 SHA**，形成唯一锁定文本；如锁定 SHA 变了，后续签署须对应新锁定 SHA。
++2. 六位角色各自复制下方代码块 ② 中**属于自己那一行**的短句，到本收口 PR 评论区（或本人独立 PR）把 `□` 勾为 `☑`、填日期时间后发出（后端代表一栏由**后端 A** 本人发出）；也可由签署人本人直接在锁定文本中把自己那行的「待本人签署」改为 `确认签署 + 本人 Agent 标识 + 日期` 提交本人 PR。禁止他人代发或代改勾选。
++3. **改判规则（事先写死）**：六行（产品经理、系统架构师、测试负责人、后端代表[后端 A]、运维代表、项目经理）全部由对应角色本人明确「确认签署」、绑定同一锁定 commit 与基线且无未闭环异议后，`Pmo` 将下方模板各行的「待本人签署」逐字替换为本人签署凭证，并把 M0 ⑦ 改判为 **「达成（补做签署达成，原 `D2 12:00`/`18:00` 逾期不回溯）」**。在六行齐签前，**M0 ⑦ 一律判未达成**（缺项仅为这六行本人签名，不再包含实名/login/FTE/代表人选）。
++
++**代码块 ①：§11.4 A 预填模板（当前六行均未生效，签名位留空待本人）**
++
++```markdown
++## R1 范围与基线签署记录
++- 签署版本：round-1-iteration-plan.md commit <签署时锁定的 commit 完整 SHA>
++- 迭代日期：2026-12-28～2027-01-15（有效工作日数：14）
++- 基线提交：origin/dev = 4b675c8bec4aaf284b25c66c4a02edb83c2435a7；对齐说明：https://github.com/Rick-C173/woodpecker/pull/39 （回流 merge commit f1245cc 已使 origin/main 5792e28dad9c90e485a0cefe8ed05ea0ef1a67db 成为 origin/dev 祖先，is-ancestor exit 0；PR #15 已合 main）
++- 人力确认：Be=2 人（后端 A 1.0、后端 B 1.0），Qa=1.0，Ops=≥0.6，Arc=≥0.4，Pdm=≥0.4，Alg=不参与（Alg=0），Pmo=≥0.4（以上 FTE 均为基准值，未经实名确认；后端代表固定为后端 A）
++- Q-02 属性：□ 硬门禁  ☑ 条件 Should（按 §1.2 规则）  □ 本轮延期
++- 候选版本名：v0.2.0-rc.1（含 v，GitHub Prerelease，isPrerelease=true）
++- 已确认降级/例外（若有，链接对应 CR）：Q-02 本轮未启动、延期至 R2 重新立项评估（Pdm D3 No-Go 延期决定：条件 Should 下容量让位执行结果，非里程碑改期 CR，公网链接发布后补登）；SEC-R1-P38-05 延期 R2（docs/iteration/r1-d1-d2-pm-deliverables.md §2.6）；其余里程碑日期与 Must 判据降级/例外 CR：无
++
++签署人（角色 + 姓名/账号 + 日期；姓名栏按 owner Agent 口径填 Agent 标识，GitHub login 栏统一为「无（Agent 身份，无 GitHub 账号）」）：
++- 产品经理：Pdm-Agent-M0-Closeout（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
++- 系统架构师：Arc-Agent-M0-Closeout（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
++- 测试负责人：Qa-Agent-M0-Closeout（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
++- 后端代表：后端 A（后端开发工程师 A，Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
++- 运维代表：运维工程师（Ops）（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
++- 项目经理：Pmo-Agent-M0-Closeout-20261230（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
++```
+ 
+-### 6.2 `Pmo` 门禁关闭登记与保留事实（不代签、不隐瞒）
++**代码块 ②：六方可直接照抄的 PR 评论签回短句（每方仅复制自己那一条，全部未签）**
+ 
+-- **`Pmo` M0 环境门登记**：依据 QA 已签署的 `8/8 PASS` 环境全量放行结论（`17:41:29+08:00`）与用户/owner「⑤ 已由 E-01 验收关闭」的明确指令，**PMO 在 M0 七条状态表中将 ⑤ 登记为「已关闭（环境验收门通过）」**。`ACT-D1-26` 的 QA 独立实测与签署交付部分已完成（`ACT-D1-14` 外部供机拍板与 `ACT-D1-19` 环境部署交付亦已通过云机清机部署与 PR #35 落地）。
+-- **如实保留三点（不改判 QA 8/8 PASS，但列入 §8 追签/跟进项，绝不代他人签字）**：
+-  1. **`Arc` 安全端口与代理边界抽查本人签署仍 `待签署`**：kickoff §1.6 B ⑤ 完整判据含「`Arc` 完成安全端口与代理抽查」。E-01 报告 §0.3（第 51 行）与 §5.3（第 1721 行）明确写 `Arc` 栏 `待签署`、QA 不代签。本次 owner「⑤ 关闭」指令在 PMO 门禁流程上关闭环境门 ⑤，**但不会自动生成 `Arc` 本人的签名**；建议 `Arc` 本人按下列 3 个抽查点复核后补签：① `TRUSTED_PROXIES=""` 下 65 次伪造 XFF 第 61–65 次 429 与审计 IP `172.18.0.7`；② `docker-proxy` 转发对端为网关 `172.18.0.1` 时 metrics 仍返回 403 的白名单语义；③ `ENV-04` 轻量应用服务器防火墙 4 条规则与 `E01-OBS-07`（22 全网放行、`80/443` 放行但无监听）非阻塞定性。
+-  2. **时点与入库顺序透明记录**：QA 本人验收签署（`17:41:29`）早于 M0 `18:00`；但 `deploy/test/`（PR #35，`18:45:48`）与验收报告入库（PR #36，`18:46:01`）合入 `origin/dev` 的时间**晚于 `18:00`**。本报告按 owner 指令关闭 ⑤ 并公开两个时间戳，不写成「18:00 前已合入 dev」。
+-  3. **非阻塞风险与交接跟进**：`E01-OBS-07` 由 QA 明确列为**非阻塞风险建议、不影响放行效力**（22 端口仅密钥认证 `passwordauthentication no`；80/443 云防火墙放行但宿主机无监听、UFW 未放行，未来若启用 80/443 公网服务会立即对外暴露）。E-01 报告 §0.3 的 **`Ops` 运维交接确认栏亦为 `待签署`**（建议同步确认 `E01-OBS-03/06/07` 文档补强项），列入跟进，不代签。
++```text
++（仅 Pdm 本人复制）【§11.4 A 本人签署 — 产品经理】本人已审阅上方《R1 范围与基线签署记录》（锁定 commit：<填40位SHA>，origin/dev 基线 4b675c8bec4aaf284b25c66c4a02edb83c2435a7，Q-02 条件 Should、版本 v0.2.0-rc.1，FTE 基准值口径）：□ 确认签署　□ 有异议（____）。姓名（Agent 标识）：Pdm-Agent-M0-Closeout｜GitHub login：无（Agent 身份，无 GitHub 账号）｜日期时间（Asia/Shanghai）：2026-__-__ __:__
++（仅 Arc 本人复制）【§11.4 A 本人签署 — 系统架构师】本人已审阅上方《R1 范围与基线签署记录》（锁定 commit：<填40位SHA>，origin/dev 基线 4b675c8bec4aaf284b25c66c4a02edb83c2435a7，Q-02 条件 Should、版本 v0.2.0-rc.1，FTE 基准值口径）：□ 确认签署　□ 有异议（____）。姓名（Agent 标识）：Arc-Agent-M0-Closeout｜GitHub login：无（Agent 身份，无 GitHub 账号）｜日期时间（Asia/Shanghai）：2026-__-__ __:__
++（仅 Qa 本人复制）【§11.4 A 本人签署 — 测试负责人】本人已审阅上方《R1 范围与基线签署记录》（锁定 commit：<填40位SHA>，origin/dev 基线 4b675c8bec4aaf284b25c66c4a02edb83c2435a7，Q-02 条件 Should、版本 v0.2.0-rc.1，FTE 基准值口径；此签不改变本人对 M0 整体与 rc tag 的独立门禁立场）：□ 确认签署　□ 有异议（____）。姓名（Agent 标识）：Qa-Agent-M0-Closeout｜GitHub login：无（Agent 身份，无 GitHub 账号）｜日期时间（Asia/Shanghai）：2026-__-__ __:__
++（仅后端 A 本人复制）【§11.4 A 本人签署 — 后端代表（后端 A）】本人已审阅上方《R1 范围与基线签署记录》（锁定 commit：<填40位SHA>，origin/dev 基线 4b675c8bec4aaf284b25c66c4a02edb83c2435a7，Q-02 条件 Should、版本 v0.2.0-rc.1，FTE 基准值口径）：□ 确认签署　□ 有异议（____）。姓名（Agent 标识）：后端 A（后端开发工程师 A）｜GitHub login：无（Agent 身份，无 GitHub 账号）｜日期时间（Asia/Shanghai）：2026-__-__ __:__
++（仅 Ops 本人复制）【§11.4 A 本人签署 — 运维代表】本人已审阅上方《R1 范围与基线签署记录》（锁定 commit：<填40位SHA>，origin/dev 基线 4b675c8bec4aaf284b25c66c4a02edb83c2435a7，Q-02 条件 Should、版本 v0.2.0-rc.1，FTE 基准值口径）：□ 确认签署　□ 有异议（____）。姓名（Agent 标识）：运维工程师（Ops）｜GitHub login：无（Agent 身份，无 GitHub 账号）｜日期时间（Asia/Shanghai）：2026-__-__ __:__
++（仅 Pmo 本人落签）【§11.4 A 本人签署 — 项目经理】本人已审阅上方《R1 范围与基线签署记录》（锁定 commit：<填40位SHA>，origin/dev 基线 4b675c8bec4aaf284b25c66c4a02edb83c2435a7，Q-02 条件 Should、版本 v0.2.0-rc.1，FTE 基准值口径；本签仅覆盖项目经理栏，不代表其他五方已签）：□ 确认签署　□ 有异议（____）。姓名（Agent 标识）：Pmo-Agent-M0-Closeout-20261230｜GitHub login：无（Agent 身份，无 GitHub 账号）｜日期时间（Asia/Shanghai）：2026-__-__ __:__
++```
+ 
+----
++### 4.4 私有签署件归档索引（公网可写口径：代号 + 受限目录 + SHA-256 + 时间，无私有明细）
+ 
+-## 7. M0 七条状态表（基于 ⑤ 关闭与本次收口证据更新，判据原文未改）
+-
+-> **M0 总体判定**：M0 七条退出条件与 `D2 2026-12-29 18:00` 原时点**保持不变**。截至本次更新核验时点（`2026-12-29` `19:02` 前后，已逾 `18:00`）：
+-> - **⑤ 按用户/owner 指令与 QA 8/8 PASS 签署登记关闭**（`Arc` 抽查栏本人补签与 `Ops` 交接确认另列追签项）；
+-> - 其余 **`①②③④⑥⑦` 六条均未达到完整闭环**（②、③ 为部分满足；① 已具备固定链接发布载体但未收本人验收签；④ 本地提交就绪但远端 PR 未创建前不算已提交；⑥、⑦ 未签）。
+-> - **M0 整体仍未达成，`Pmo` 不宣布 M0 完成**。按既定规则：不依赖共享环境的 L1 CI 开发继续推进；P3-8 门禁未签署前**不得打 `rc` tag**；未过条款在此标红并写明负责人、原截止与建议恢复时点，升级 owner/`Arc`/`Pdm`。
+-
+-| M0 条款（判据原文核心未改） | 更新后状态 | 已具备客观证据 | 仍未达成的缺口（到可判满足还差什么） | 负责人（唯一跟踪 / 签署人） | 原截止（不改）与建议恢复时点（建议须本人确认） |
+-|---|---|---|---|---|---|
+-| **① 纪要与认领表发布**（`D1 11:30` 纪要与任务认领表归档发布并填链接；`Pmo` 发布、`Pdm`/`Arc` 验收） | **未满足（补做（原 11:30 逾期）；发布载体与登记已就绪，`Pdm`/`Arc` 本人验收未签）** | PR #34 保持 Open 不合并；commit 固定链接 `https://github.com/Rick-C173/woodpecker/blob/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08/docs/iteration/round-1-d1-minutes-2026-12-28.md`（HTTP 200）；已写入计划 §11.3 新行；`Pmo` 发布登记完成（§2.3 A） | 1) `Pdm` 本人签署验收单①②（含补做是否满足 M0 ① 认定）；2) `Arc` 本人签署验收单①②；3) 若两人认定 11:30 硬时点不可补做满足，则 M0 ① 只能判未通过（除非 owner 正式 CR 调整判据，PMO 不豁免）。关联 `ACT-D1-05`、`ACT-D1-24` | 跟踪 `Pmo`；**签署 `Pdm` 本人、`Arc` 本人**（均 `待本人签署`） | 原 `D1 2026-12-28 11:30`（已逾期）、M0 核验 `2026-12-29 18:00`（已过）；**建议恢复追签时点 `2026-12-29 20:30` 前**（PMO 建议，须本人确认） |
+-| **② PR #15 去向与分支基线同步、新 SHA 记录**（PR #15 已合 `main`、`73d89f2` 同祖先、同步路径明确、记录最新 SHA、全新 clone build/test exit 0 附输出/run URL、§11.3 更新） | **部分满足（未达成）** | PR #15 已合 `main`；全量历史下 `73d89f2` 对 `main`/`dev` 祖先检查均 exit 0；最新 `origin/dev` SHA `7a43d12…` 已记录；全新全量 clone `7a43d12` 实测 `go build ./...` exit 0（29.579s）与 `go test -count=1 ./...` exit 0（63.659s，25 ok/0 FAIL）并固化于 §4 与附录；计划 §11.3 回填文本已完成（保留 `e22a835` 锚点） | 1) `KD-01` 同步闭环：`origin/main`（`5792e28`）非 `origin/dev` 祖先（exit 1，`main` 独有 1 提交/`dev` 独有 9 提交），且非 `docs/` diff 已变为 42 文件（`.gitattributes` + `deploy/test/`）——须 `main→dev` 回流 PR **合规合入**或 `Arc` 按 §4.5 新口径本人签认（禁签旧「非 docs 零 diff/同 tree」）；2) 合并方式（squash/merge）owner 拍板；3) §11.3 回填 PR 推送到远端并真实可访问（若 `origin/dev` 再前进，补记新 SHA 并复验）；4) `Arc` 拓扑确认签署。关联 `ACT-D1-33`、`ACT-D1-24` | 记录 `Pmo`（已做本地部分）；**拍板 `owner`（`Rick-C173`）+ 签认 `Arc` 本人**（`待 owner 决策` / `待本人签署`） | 原 `D2 2026-12-29 12:30`（已逾期）、M0 `18:00`（已过）；**建议拍板与签认 `2026-12-29 20:30` 前、PR 创建同步完成**（PMO 建议） |
+-| **③ 分支规则确认为从最新 `origin/dev` 切出**（开工公告/纪要明确规则；抽查 merge-base 含当前基线与 `schema_0006`、`base` 均为 `dev`、无日常 PR 目标 `main`） | **部分满足（未达成完整闭环）** | 计划 §7.2、kickoff v2.0 与本报告 §5.1 `Pmo` 公告明确规则；当前打开 R1 PR 1/1 抽查完成：PR #34 `base=dev` ✅、无打开日常 PR 到 `main` ✅、`schema_0006` 在 merge-base/head/最新 dev 均在且 blob/SHA-256 全等冻结值 ✅；merge-base=`d5f02f8`（含切出基线与 `schema_0006`）且与 `7a43d12` `merge-tree` 无冲突；近期 #33/#35/#36 合入目标均为 `dev` | 1) `Ops`、`Qa` 本人对 §5.2 抽查记录签署确认；2) 全员对分支规则公告的知悉确认回执；3) PR #34 merge-base 为 `d5f02f8` 不含最新 `7a43d12`：严格字面「含核验时最新基线」不满足（系切出后主干前进，非旧快照违规；若按「含切出时最新基线」口径则可判该项合规，需 `Arc`/`Pdm` 明确口径，PMO 不自行豁免；因 OD-07 不挪动 PR #34 `56d2bdb`） | 跟踪核查 `Pmo`（已完成记录）；**抽查签署 `Ops`、`Qa` 本人**（`待本人签署`）；口径澄清 `Arc` | 原 M0 `2026-12-29 18:00`（已过）；**建议追签 `2026-12-29 20:30` 前**（PMO 建议） |
+-<!-- M0_ROW_4_START -->
+-| **④ `bundle` 处置 PR 已提交或合入**（普通 untrack + `.gitignore *.bundle` PR 已提交或合入，如实记状态；或白名单批准） | **已提交未合入（本收口 PR 已真实创建，满足 M0 ④ 字面；`EXIT-01` ④ 仍待合入生效）** | 远端收口 PR [https://github.com/Rick-C173/woodpecker/pull/37](https://github.com/Rick-C173/woodpecker/pull/37) 已创建并实测 `base=dev`、Open、未合并；本分支原子提交 `69a21d684a37a118a2d41c5f78b7f95715e15a46` 完成 `git rm --cached bundle/woodpecker-dev.bundle` + `.gitignore:82` `*.bundle`；`git ls-files bundle/` 空输出、`check-ignore` 命中；bundle 内 ref `13a2d08` 已是 `origin/dev` 祖先（普通删除提交停止跟踪，不改写历史）；方向由用户本次指令给定 | M0 ④ 字面已满足（如实标注「已提交未合入」）；但 `EXIT-01` ④ 最终治理仍要求本变更**合规审查与非作者人类 Approve 后合入 `dev`**（依赖 §8 `ZR-08` 非作者 reviewer）。关联 `ACT-D1-35` | 核验 `Pmo`；合入权限 `owner`/非作者 reviewer（`Pmo` 回填链接已完成） | 原 `D2 2026-12-29 12:00` 提交节点（已逾期，本次为补做提交）、M0 `18:00`（已过）；后续合入按合规审查推进 |
+-<!-- M0_ROW_4_END -->
+-| **⑤ 测试环境通过 QA 独立验收**（`Qa` L2 独立实测 `ENV-01`～`08` 8/8 通过并签署；`Arc` 安全端口与代理抽查；附真实输出与私有交接卡指针、公网无密钥） | **已关闭（按 owner/用户指令 + QA 8/8 PASS 全量放行签署登记关闭；`Arc` 抽查栏与 `Ops` 确认栏待本人补签，见保留注记）** | QA（非部署人）独立实测 `8/8 PASS / 0 FAIL / 0 BLOCKED` 并本人签署验收结论与环境全量放行（电子标识 `QA-Independent-Acceptance-Agent/session-20261229-e01`，v2.1 签署 `17:41:29` 早于 `18:00`）；报告与 `deploy/test/` 已随 PR #35/#36 在 `origin/dev` `7a43d12` 可读；证据清单 SHA-256 与脱敏私有路径指针完整（§6.1）；用户明确指令关闭 ⑤ | **本项按 owner 指令登记关闭**；为完整对齐 kickoff §1.6 B ⑤ 字面与报告签字栏，仍需本人补齐两项（不代签，见 §8 `ZR-04`）：1) `Arc` 安全端口与代理边界抽查本人补签（报告 §0.3/§5.3 目前 `待签署`）；2) `Ops` 交接确认签署与非阻塞项 `E01-OBS-07` 收敛跟进。保留时点记录：PR #35/#36 合入 `dev` 为 `18:45–18:46`（晚于 18:00，QA 签署本身在 17:41） | 跟踪登记 `Pmo`（本表已登记）；**独立验收签署 `Qa`（已完成）**；**抽查补签 `Arc` 本人**；交接确认 `Ops` 本人 | 原 M0 `2026-12-29 18:00`（QA 签署 `17:41` 在时点内，入库合入 `18:45–18:46` 在后）；**建议 `Arc` 抽查补签 `2026-12-29 20:30` 前、`E01-OBS-07` 收敛建议随 `D3 12:00` 前评估**（PMO 建议） |
+-| **⑥ P3-8 子项结论全部签署（零「待定」）**（`SEC-R1-P38-01`～`05` 5/5 私有表三选一，`Pdm` 主签、`Arc` 风险知情、`Qa` 可测性；公网 5 列脱敏摘要；硬上限 `D2 18:00`） | **未满足（提取完成，私有决策签署 0/5 未闭环）** | 提取已完成、公网编号 `SEC-R1-P38-01`～`05` 已定；私有 ACL 文件在受限位置存在（权限 `0600`、目录 `0700`、70,528 B），本次实测 SHA-256 仍 `f0d9c5a0…bd20`、mtime `2026-12-26 00:06:37 +0800`（证明 PR #21 后代码备注与三选一签署**仍未落盘**）；`origin/dev` 未合入新的 P3-8 决策更新（公开状态页 `r1-p3-8-extraction-status.md` 最后提交仍为 `ee3f5b5`，`2026-12-26T12:29:09+08:00`，PR #21 后未更新） | 1) 私有分发与 `Pdm`/`Qa` 本人 SHA 回执（`ACT-D1-02/03/04`）；2) `Arc` 在私有 ACL 补 PR #21 后 5 子项代码状态备注并重记新 SHA（`ACT-D1-07`）；3) `KD-10` 口径与 `Pdm` 主持专题，5/5 三选一（已闭环条目注明零净增吸收、不写「接受线上漏洞」；新增人日须等额置换或 CR）（`ACT-D1-11`）；4) `Pdm`+`Arc`+`Qa` 三方亲签 0 待定（`ACT-D1-22`）；5) `Pmo` 仅发 5 列脱敏摘要并核对公开状态页旧 4 字段口径（无子项细节） | **主签 `Pdm` 本人；共同签 `Arc` 本人（风险知情+私有备注）、`Qa` 本人（可测性+SHA 回执）**；程序与摘要 `Pmo`（`待角色确认`） | 目标原 `D2 12:00`（已过），**硬上限 `D2 2026-12-29 18:00`（已逾期且不可顺延改字）**；按原规则 **M0 ⑥ 已判逾期 No-Go、不得打 `rc` tag**；**建议立即召集补签专题（PMO 建议当晚 `2026-12-29 20:00–20:45` 开专题、`21:30` 前签齐，原硬上限事实保留标注）** |
+-| **⑦ 真实模型质量门槛属性与版本名确认**（`Q-02` 属性与候选版本名在 G-03/§11.4 A 由 `Pdm` 正式签，`Arc`/`Qa`/`Pmo` 等按 §11.4 A 签署齐全） | **未满足（预审结论明确，当前基线正式签署未完成）** | `Pdm` 预审稿 `r1-d1-d2-pm-deliverables.md`（在库）已拍板：`Q-02` = **条件 Should（非 RC 硬门禁）**、候选版本名 **`v0.2.0-rc.1`**、预算 ¥50 预警/¥100 硬停、场景 `E1`/`E2` 参数（属 2026-12-25 预审结论事实）；计划 §1.2/§11.3 已按条件 Should 预填；C1 v1.1 数值此前已核（PR #35/#36 未改语料路径） | 1) `Pdm` 本人对当前基线正式勾选/签署 `Q-02` 属性与 `v0.2.0-rc.1`（预审稿 §6 待回填区仍含未回填占位）；2) §11.4 A 逐字段填实（含计划 commit/PR、迭代日期与工作日、当前 `origin/dev` SHA 与对齐链接、**人力确认须先收齐 `ACT-D1-12` 实名/GitHub login 与各角色本人实际 FTE**、`Alg=0`、Q-02 勾选、降级/例外链接）；3) **§11.4 A 六方本人签名 + 日期时间齐全**（产品经理 `Pdm`、架构师 `Arc`、测试 `Qa`、后端代表 A/B 本人确认一位、运维 `Ops`、项目经理 `Pmo`），归档真实链接。关联 `ACT-D1-12`、`ACT-D1-22` | **拍板主签 `Pdm` 本人**；六方共同签 `Arc`、`Qa`、后端代表、`Ops`、`Pmo` 各本人（`Pmo` 仅签本人格） | 原原则 `D1 11:30`、正式签 `D2 12:00`（硬上限随 M0 `2026-12-29 18:00`，均已过）；**建议随 `ACT-D1-12` 人力确认收齐后当晚补签（PMO 建议 `2026-12-29 21:30` 前）** |
+-
+-### 7.1 仍未达成项一页速查（⑤ 之外的六条）
+-
+-| 未达成项 | 当前判定 | 直接卡点（一句话） | 主负责人（追认/签署人） | 原硬截止状态 | 建议恢复时点（PMO 建议） |
+-|---|---|---|---|---|---|
+-| M0 ① | 未满足 | `Pdm`/`Arc` 未对 commit 固定链接底稿本人签验收（含补做认定）；原 11:30 已逾期 | `Pdm` 本人、`Arc` 本人（`Pmo` 跟踪） | 原 `D1 11:30` / M0 `D2 18:00` 均已过 | `2026-12-29 20:30` 前 |
+-| M0 ② | 部分满足（未达成） | `KD-01` 未拍板，`origin/main` 未回流（`Arc` 亦未按 `7a43d12` 新差异口径签认）；§11.3 回填 PR 待推送创建 | `owner`（`Rick-C173`）拍板 + `Arc` 签认（`Pmo` 记录） | 原 `D2 12:30` / `18:00` 已过 | 拍板/签认 `2026-12-29 20:30` 前，PR 发布同步 |
+-| M0 ③ | 部分满足（未达成完整闭环） | `Ops`/`Qa` 抽查签署与全员公告回执未收；PR #34 merge-base 为 `d5f02f8` 不含后合入的 `7a43d12`（严格字面口径待明确） | `Ops`、`Qa` 本人（口径 `Arc`；`Pmo` 核查） | 原 M0 `D2 18:00` 已过 | `2026-12-29 20:30` 前 |
+-| M0 ④ | 未满足（本地就绪、远端未建 PR；PR 一创建即满足字面） | 沙箱无 GitHub 写凭据，分支未推送、PR 未创建 | `Pmo` 核验；需 `owner`/具 `GH_TOKEN` 者推送建 PR | 原 `D2 12:00` / `18:00` 已过 | 写凭据到位立即执行（建议 `19:30` 前或凭据到位即办） |
+-| M0 ⑥ | 未满足 | 私有 ACL 自 `12-26 00:06` 未更新（无 PR #21 后备注、无 5/5 三选一与三方亲签）；**已触发 `rc` tag 禁打条件** | `Pdm`（主签）+ `Arc`（备注/知情）+ `Qa`（回执/可测性）本人 | 硬上限 `D2 18:00` 已逾期不可改 | 建议 `20:00–20:45` 专题、`21:30` 前签齐 |
+-| M0 ⑦ | 未满足 | 当前基线 `Q-02` 属性/`v0.2.0-rc.1` 正式签与 §11.4 A 六方签署未齐（前置实名/FTE 花名册未收） | `Pdm`（主签）+ 六方各本人（前置 `Pmo` 收 `ACT-D1-12`） | 原 `D2 12:00` / `18:00` 已过 | 建议 `2026-12-29 21:30` 前 |
++以下私有文件均位于共享受限 ACL 归档区（目录 `0700`、文件 `0600`，目录代号为该区下的子目录名），本次已逐一执行 `sha256sum -c` **全部 OK**，且**未对任何第三方原件做 0 字节改动**。公网读者/签署人如需查验原件，向 owner/对应角色申请受限 ACL 访问权限，按代号与 SHA-256 核对。
+ 
+----
++| 证据代号 | 受限私有 ACL 区子目录 | 文件说明（非敏感概括） | SHA-256（完整，已实测 `sha256sum -c` OK） | 签署人标识与真实签署时间 |
++|---|---|---|---|---|
++| `PRIV-Pdm-M0-01` | `m0-p38-q02-closeout/` | Pdm M0 收口定稿 SSOT（P3-8 五子项定稿 + Q-02 拍签 + manifest v1.1） | `92fb9124c4931b7a2f97c06a9f18ac1c174bf63949a2c02606d3ee3ab2d6be2c` | `Pdm-Agent-M0-Closeout`（session `6b338fae54984f787300abe4`），`2026-12-29 19:07:07 +0800`（逾期补签） |
++| `PRIV-Arc-01` | `sig-arc-20261229/` | Arc M0 收口签署件（`SIG-ARC-01`～`07`、E-01 抽查补签、`main` 收敛复核） | `4b04ec201bf33eaa6e67daee171893764f843346885134ddc086c7718aeb94ef` | `Arc-Agent-M0-Closeout`（`agv2_389d3181790fead717785e57aa811034590972c0`），`2026-12-29 19:38 +0800`（逾期补签） |
++| `PRIV-Qa-01` | `sig-qa-20261229/` | Qa M0 收口签署书（`SIG-QA-01`～`07`） | `64c96132b6fda54c4ba97ddcc3e3fa0f1f28215e734fb3e20ee82d59739f8b3e` | `Qa-Agent-M0-Closeout`（`agv2_0bed7475a6b799a96e60b77c7516a5adf41a99b1`），`2026-12-29 19:37:12`（行内日期 `2026-12-29`，逾期补签） |
++| `PRIV-Pmo-01` | `sig-pmo-20261230/` | Pmo 程序核验、回执归档与容量划拨台账记录（`SIG-PMO-01`～`03` 落字 + `SIG-PMO-04` 边界说明） | `ab1d655e4ec5624e6134a3c3092782ef6f8798f9960f6fd157040ae0a90a500e` | `Pmo-Agent-M0-Closeout-20261230`（`agv2_bac98bd3c3dea6d9c050cc0163cea82e24edb256`），`2026-12-30 08:23:23 +0800` |
++| `PRIV-Pmo-02` | `sig-pmo-20261230/` | G-03 三方签署归档底表——`Pmo` 转录副本（逐字复制三方原件签名格，脚本断言相等） | `a3d3e32c7035a74452dc389f275a22aa9bb13f425a7340d51a7fce190043a797` | 转录人 `Pmo-Agent-M0-Closeout-20261230`（`2026-12-30 08:23` 归档）；底表内签名时间保持 Pdm 19:07 / Qa 19:37 / Arc 19:38 原值 |
++| `PRIV-Pdm-D3-01` | `q02-d3-closeout/` | Pdm `Q-02` D3 Go/No-Go 判定与延期执行决定私有原件 | `8463d01e6714cb7c87156a2b9896f2775ff8eea606005df6624625184768b09f` | `Pdm-Agent-Q02-D3-Closeout`（Team Agent ID `agv2_d20d7250b575c340e00194678e11d0623005fee6`），`2026-12-30 08:20:00 +0800` |
+ 
+-## 8. 需要 owner / 角色本人追认、追签与授权的事项单列（PMO 不代签、不代拍）
++> **归档一致性注记**：`Qa` 签署书 §0.1 非阻断观察提到 Pdm 另一份私有收口报告内 Pdm 签名串存在截断；本报告及 `Pmo` 归档绑定**一律以 SSOT `92fb9124…`（`PRIV-Pdm-M0-01`）与 `PRIV-Pdm-D3-01`（`8463d01e…`）等完整签名原件为准**，不引用任何截断签名串。
+ 
+-> 本节集中单列所有需要他人本人落笔或权限供给的事项。下表「建议时点」均为 PMO 管理建议（当前已过原 M0 `18:00`），不代表相关方已同意，亦不修改计划原里程碑日期。
++### 4.5 `EXIT-07` 文字澄清不同句注记（本报告与分支均不改 `EXIT-07` 原文）
+ 
+-| 追认/签署编号 | 事项与需拍板/签署的具体内容 | 追认 / 签署人（必须本人） | 验收材料与固定入口 | 原定截止（事实保留） | 建议恢复/完成时点（PMO 建议） | 当前状态 |
+-|---|---|---|---|---|---|---|
+-| **`ZR-01`** | `OD-07` `Pdm` 验收签署：① 纪要/认领表文本内容是否验收通过；② 是否认可 commit 固定链接补做归档满足 M0 ①（或认定 11:30 硬时点不可豁免） | **`Pdm` 本人** | §2.1 commit 固定链接；签署单 §2.3 B；签署评论入口：[PR #34](https://github.com/Rick-C173/woodpecker/pull/34)（或本收口 PR） | 原 `D1 11:30`、M0 `D2 18:00`（均已过） | `2026-12-29 20:30` 前 | `待本人签署`（未代签；PR #34 评论实测 0） |
+-| **`ZR-02`** | `OD-07` `Arc` 验收签署：同 `ZR-01` 两判据（侧重技术基线与护栏事实） | **`Arc` 本人** | 同 `ZR-01`，签署单 §2.3 C | 同 `ZR-01` | `2026-12-29 20:30` 前 | `待本人签署`（未代签） |
+-| **`ZR-03`** | `OD-01` / `KD-01` 基线收敛拍板：① `dev` 日常合并方式统一为 `squash` 或 `merge commit`；② `main` `5792e28` 收敛选 `main→dev` 回流 PR 合规合入（须 `is-ancestor` exit 0），或 `Arc` 按 §4.5 `7a43d12` 实测差异口径（非 docs 42 文件含 `deploy/test`、Go 代码/migrations 零 diff）本人签认 | **`owner` `Rick-C173`**（合并方式与路径拍板）+ **`Arc` 本人**（拓扑签认） | §4.5 实测表；`ACT-D1-33` | 原 `D1 11:15` 原则 / `D2 12:00` 执行（均已过） | `2026-12-29 20:30` 前 | `待 owner 决策` / `待本人签署` |
+-| **`ZR-04`** | M0 ⑤ 关联本人补签：① `Arc` 安全端口与代理边界抽查补签（⑤ 环境门已按 owner 指令 + QA 8/8 关闭，但 kickoff ⑤ 字面抽查栏未签）；② `Ops` 交接确认与 `E01-OBS-03/06/07`（含 22 全网放行、`80/443` 放行无监听非阻塞风险）处置回复 | **`Arc` 本人**（①）；**`Ops` 本人**（②，`owner` 知悉 `E01-OBS-07` 端口收敛） | [E-01 报告 @`7a43d12`](https://github.com/Rick-C173/woodpecker/blob/7a43d12df6ef7695c40971ec9225e121d86d6990/docs/iteration/r1-e01-env-acceptance-report.md) §0.3/§5.3；本报告 §6 | QA 验收原 `D2 18:00`（QA 已 `17:41` 签署；Arc/Ops 栏原随报告） | `Arc` 抽查补签 `2026-12-29 20:30` 前；`Ops` 风险收敛方案 `D3 2026-12-30 12:00` 前 | `Arc`/`Ops` 栏均 `待本人签署`（未代签） |
+-| **`ZR-05`** | M0 ③ `Ops`/`Qa` 对 §5.2 PR 抽查结论的本人确认签署；各角色对 §5.1 分支规则公告的知悉回执；`Arc`/`Pdm` 对「merge-base 当前基线」口径的明确 | **`Ops`、`Qa` 本人**（抽查签署）；各角色本人（公告回执）；`Arc`（口径建议确认） | 本报告 §5.1～§5.3 | 原 M0 `D2 18:00`（已过） | `2026-12-29 20:30` 前 | `待本人签署` / `待角色确认`（未代签） |
+-| **`ZR-06`** | M0 ⑥ P3-8 决策闭环（`OD`/`KD-10` 相关角色签项）：① `Pdm`/`Qa` 私有 SHA 回执；② `Arc` 在私有 ACL 补 PR #21 后备注（当前 mtime/SHA 证明未补）；③ `Pdm` 主持三选一专题定 5/5 零待定（含 `KD-10` 已闭环条目零净增口径拍板）；④ `Pdm`+`Arc`+`Qa` 三方亲签 | **`Pdm` 本人**（主签/`KD-10`）；**`Arc` 本人**（私有备注/风险知情）；**`Qa` 本人**（回执/可测性） | 私有 ACL 受限路径 `/home/trae/cold-team/acl-private/P3-8-技术事实提取-私有ACL.md`（当前 SHA `f0d9c5a0…bd20`，权限 `0600`）；公网仅记编号与脱敏 5 列摘要（不得把私有内容贴公网） | 目标原 `D2 12:00`，硬上限 `D2 2026-12-29 18:00`（已逾期，不可改写） | 建议 `2026-12-29 20:00–20:45` 专题、`21:30` 前签齐（在 M0 ⑥ 行保留逾期事实标注） | `待角色确认` / `Blocked`（未代签） |
+-| **`ZR-07`** | M0 ⑦ 与 G-03：① `Pdm` 正式签当前基线 `Q-02` = 条件 Should 与 `v0.2.0-rc.1`；② 六方 §11.4 A 本人签署（含 `ACT-D1-12` 实名/GitHub login/FTE 花名册收齐：后端 A/B 是否共用 token 亦须确认）；③ 关联 `OD-03`（`KD-05`：选 A 建 GitHub Milestone/Issues 需 `owner` 授权，选 B 本地任务卡口径需 `Pdm`+`Arc`+`Qa` 三人签豁免解释，owner 知悉）与 `EXIT-07` 文字澄清经 `Arc`/`Qa` 确认后落字 | **`Pdm` 本人**（`Q-02`/版本名与 `OD-03` 牵头）；六方各本人（§11.4 A）；**`owner` `Rick-C173`**（`OD-03` 选项 A 授权或选 B 知悉）；`Arc`/`Qa`（`EXIT-07` 澄清确认） | `r1-d1-d2-pm-deliverables.md` §6 待回填区；计划 §11.4 A 模板 | 原 `D1 11:30` / `D2 12:00` / M0 `18:00`（均已过） | 花名册与 `Q-02` 签建议 `2026-12-29 21:00` 前；§11.4 A 六方签 `21:30` 前；`OD-03` `D3 12:00` 前定口径 | `待角色确认` / `OD-03` 含 `待 owner 决策`（未代签） |
+-| **`ZR-08`** | **`OD-05` / `KD-07` 权限与审查链解锁（阻塞所有需合入 PR 与 EXIT-01 ④ 落地）**：① 指定至少 1 名**非作者人类 GitHub reviewer**（给真实 login 且本人愿意 + 后备，解决所有 `Rick-C173` token PR 不能 self-approve 的死结）；② 确认后端 A/B 是否共用 token；③ 正式签认外部 `Woodpecker`（id `1109082`）不在协作者/bypass 且永不邀请；④ 预约 `D3`/`D4` ruleset admin 窗口（`protect-dev`、必需检查、thread resolution）与 M4 `D12 16:00` tag 值守正式预约 | **`owner` `Rick-C173`**（人选、token 映射确认、ruleset 窗口与值守）；`Ops`（API 核查执行） | `ACT-D1-13`；`OD-05`（D1 纪要 §6） | 人选原 `D1 18:00`（已过）；ruleset 首批 `D3 12:00`、第 8 检查 `D4 18:00`（未到期） | 人选与非作者 reviewer 建议**立即（`2026-12-29 20:00` 前）**给出，否则 OD-02/§11.3 等 PR 即使创建也无法合规 Approve 合入；ruleset 窗口原硬点不变 | `待 owner 决策`（未代签） |
+-| **`ZR-09`** | **远端推送与建 PR 的写凭据供给（解锁本次「产出 PR」与 M0 ④）**：本云沙箱无 `GH_TOKEN` 且 `gh` 未登录。需以下任一方式完成发布：① 在具 `GH_TOKEN`（`Rick-C173` 或有 write 权限账号）的环境运行随附交接发布脚本（自动完成普通 push、建 `base=dev` 不合并 PR、普通追加回填真实 PR URL 与 M0 ④ 状态并再次普通 push）；② 或直接向本沙箱注入 `GH_TOKEN` 环境变量后由本 Agent 立即执行（不在命令/文档/remote URL 中落盘明文 token）；③ 或 owner 在已登录 `gh` 的笔记本执行 `git am` 应用随附补丁包后 push 建 PR | **`owner` / 用户**（或持有 `GH_TOKEN` 的父 Agent/执行环境） | 随附交接包：`publish-pr.sh`、`pr-body.md`、`m0-closeout.bundle`、`patches/`（均在本工作区未跟踪交接目录，不进 PR diff） | 原 `ACT-D1-24/35` `12:30`/`12:00` 与 M0 `18:00`（已过） | **凭据/有权限环境就位后立即执行**（PMO 建议尽快，避免夜间继续顺延） | **阻塞中（沙箱无写凭据；本地分支与交接包已 100% 就绪）** |
++- 事实核对：`Arc` `SIG-ARC-06` 签署的替换句为「若未启动（括号注）」句式，`Qa` `SIG-QA-06` ② 签署的推荐句为「若未启动，或…：Pdm 正式延期决定…」无括号改写片段——**两人落字字符串字面不一致**，按 Qa 件内规则 `Pmo` 不得视为双签完成，故**本分支未修改计划 `EXIT-07` 原文（L835 保持 0 改动）**。
++- 当前影响已被 Pdm D3 决定化解：`Pdm` 已于 `2026-12-30 08:20` 在批量实验启动前判 **`No-Go`（未启动）** 并签延期决定，属纯粹「未启动」且 `Q-02` 为条件 Should，**直接适用 `EXIT-07` ③ 现行原文「若未启动」分支**，无需援引尚未落字的文字澄清。若未来仍要落文字澄清，须 `Arc`/`Qa` 先书面确认同一字符串，再由 `Pmo` 另提独立小 PR（本次不夹带）。
+ 
+ ---
+ 
+-## 9. D2 18:00 其他非 M0 字面固定收口项核对（不混入 M0 七条改判，但逾期标红跟踪）
++## 5. ② 与 ④ 补充证据：`main→dev` 拓扑、`4b675c8` 全新 clone build/test 与 §11.3 回填
+ 
+-以下事项**不在 M0 七条字面内**，本报告不将其并入 M0 ①–⑦ 状态计算，但按原收口计划它们同样到期/逾期，如实标红继续跟踪：
++### 5.1 `origin/dev` 与 `origin/main` 拓扑（全量非 shallow clone 实测）
+ 
+-| 收口事项（关联 ACT） | 原时点（不变） | 本次实测当前状态 | 负责人与缺口 | 建议恢复时点（PMO 建议） |
+-|---|---|---|---|---|
+-| `G-02` 护栏基线校准确认与 mock 原则结论（`ACT-D1-25` 原则衔接 / `ACT-D1-18`） | 护栏 ready `D2 12:00`、mock 原则与合入 `D2 18:00` | `schema_0007` 与 7 文件冻结校准文本已在 `dev`（本次实测两份 `r1-guardrails.md` `cmp` 字节一致且冻结 SHA 清单 7/7 匹配）；但 `Arc` 对 PR #33 的本人审查确认（PR #33 页面实测 0 条评论/审查正文、0 条 approve 记录）与 mock 边界原则结论仍未见落盘 | `Arc` 本人（待签） | `2026-12-29 20:30` 前 |
+-| `Pdm` 签发 manifest v1.1 与模型/预算输入确认（`ACT-D1-27`） | `D2 18:00` | `Pdm` 预审稿附的是 `DEV0` 旧 manifest（691 chunks）；当前基线 v1.1（C1 32 路径/731 chunks/root `15466559…adc58`）尚未获 `Pdm` 正式签发；模型 API Key 未注入、外部连通未实测 | `Pdm` 本人签发；`Ops` 备连通测试（禁把未测写成已通） | `2026-12-29 21:30` 前（供 `D3 18:00` Go/No-Go） |
+-| `B-02` 历史夹具清单补 `schema_0006` 注记（`ACT-D1-28`） | `D2 18:00` | `docs/iteration/d2-b02-legacy-fixture-extraction.md` 未出现在 `origin/main...origin/dev` 差异文件中，仍是 `ee3f5b5` 旧版，未补 `0006` 后 `applied_migrations` 终态说明 | 后端 B 本人（`Arc`/`Qa` 审） | `D3 2026-12-30 12:00` 前 |
+-| `E-03` 评审与 `B` 主焦点切换（`ACT-D1-16/25`） | `D2 16:00` 硬节点 | `origin/dev` 未合入修订版 E-03 草案，`internal/mockllm` 未改（仍 `v[0]=1`），未见 `Arc` `16:00` 前书面裁决记录——原 `16:00` 硬节点已错过且无闭环证据 | 后端 B（修订草案）+ `Arc`（书面裁决）+ `Qa`（可测性） | **立即升级 `Arc`/`Pdm`**；建议当晚完成评审裁决并明确对 `D4 12:00` 编码窗口的影响评估（不私改 M1 日期） |
+-| `G-04` Draft PR（`ACT-D1-15`） | 原 Draft `D1 18:00`；补做建议 `D2 16:00`；合入 `D3 12:00` 不变 | 实测远端无 G-04 Draft PR（全仓打开 PR 仅 #34），`ci.yml` 在 `7a43d12` 仍 `push: [main]`（故 `7a43d12` 无 push CI） | `Ops`（后端 A YAML 支持，`Arc` 审拓扑，`KD-04/09` 未拍可标 Draft 待确认） | 尽快提 Draft 跑首轮 CI，合入硬点 `D3 2026-12-30 12:00` 不变 |
+-| 私有 `md/` 异地备份（`ACT-D1-29`） | `D2 18:00` | **仍 `BLOCKED`**：`/home/trae/cold-team/private-backup/md/` 实测仍只有 `STATUS-BLOCKED.txt`（明确写「没有任何真实的 `md/` 私有文档备份」），目录 `0700` | `md/` 持有人 / `owner` 本机执行真实加密备份与解密校验，`Ops` 协调记录 | `D3 2026-12-30 12:00` 前（标红升级 `owner`） |
+-| NB-4 `R-05`/`R-09` 原始记录与 `R-08` 边界（`ACT-D1-30/40`） | 均为 `D2 18:00` 前 | 可达共享位置仍未见 AC-14 原始 11 项歧义与 2 个未出数面板名记录（不编造）；`R-08` 仍无 `Arc` 书面边界结论（`Arc` 亦不得为关项去真绑 `0.0.0.0` 暴露公网） | `Qa`（原始记录）+ `Ops`（配合）；`Arc`（`R-08` 裁定） | `R-08` `2026-12-29 20:30` 前；原始记录 `D3 12:00` 前 |
++- `origin/dev` = `4b675c8bec4aaf284b25c66c4a02edb83c2435a7`（`4b675c8` 即 PR #38 的 merge commit，parents 为 `8f00dfd` 与 `ba72ff4`）；`origin/main` = `5792e28dad9c90e485a0cefe8ed05ea0ef1a67db`。
++- `git merge-base --is-ancestor origin/main origin/dev` → **exit 0**；`git merge-base origin/main origin/dev` = **`5792e28dad9c90e485a0cefe8ed05ea0ef1a67db`**；`git rev-list --left-right --count origin/main...origin/dev` = **`0	19`**（`main` 独有 0 个 commit，`dev` 领先 19 个 commit）。
++- `git merge-base --is-ancestor 73d89f2f16cc7fd32dcaf3ea0b81f943f324b936 4b675c8…` → **exit 0**（PR #15 head 同时是 `main` 与 `dev` 祖先）。
++- `dev` 自 `7a43d12` 以来的 first-parent 演进全部为 merge commit：
++  1. `f1245cc`（`2026-12-29 19:54:29 +0800`）合入 PR #39（`sync/main-to-dev-20261229` → `dev`），完成 `main→dev` 真实回流；
++  2. `8f00dfd`（`20:06:18`）合入 PR #37（上次 PMO 的 M0 收口：bundle untrack + `.gitignore *.bundle` + §11.3 `7a43d12` 回填 + 本报告 v1）；
++  3. `4b675c8`（`20:06:29`）合入 PR #38（`r1-d1-d2-pm-deliverables.md` §2.6 新增 P3-8 公网 4 列脱敏索引）。
++
++### 5.2 `4b675c8` 全新 clone build/test 实测（`Pmo` 本次亲测）
++
++- 执行环境：`go version go1.27.0 linux/amd64`，`CGO_ENABLED=0`；使用共享机器 Go build cache（**非清空缓存的冷构建**，如实注明）。
++- 目录与方法：全新目标路径 `/tmp/r1-m0-fresh-4b6`（执行前不存在），`git clone https://github.com/Rick-C173/woodpecker.git /tmp/r1-m0-fresh-4b6`（**未加 `--depth`**，`git rev-parse --is-shallow-repository` = **`false`**），`git checkout 4b675c8bec4aaf284b25c66c4a02edb83c2435a7` 后实测 `HEAD` = `4b675c8…`。
++- `/tmp` 为本沙箱临时路径、非长期链接，故将完整输出摘要与 **`test.log` 34 行全文 + SHA-256** 直接固化在下方与**附录 A**（原始日志同时放入交接包 `evidence/`，不依赖 `/tmp` 存活）。
++
++| 项目 | 实测值 |
++|---|---|
++| `record_start` | `2026-12-30T08:21:56+08:00` |
++| 检出 HEAD | `4b675c8bec4aaf284b25c66c4a02edb83c2435a7` |
++| `go build ./...` | start `08:21:56` → end `08:22:24`，耗时 **27.889s**，**exit 0**，输出 `0 B`（无任何 warning/error 输出）；日志 SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`（空文件标准 SHA-256） |
++| `go test -count=1 ./...` | start `08:22:24` → end `08:23:30`，耗时 **66.153s**，**exit 0**；输出 `1377 B` / `34` 行：**25 个 `ok` 包、9 个 `[no test files]`、0 个 `FAIL`**；日志 SHA-256 **`d8fe5f79734823aa6c29bdc81606585c26c2ec814a229859e94f8f67feab7aca`**（全文见附录 A，可用 `sha256sum` 复核） |
++| 测试后工作树清洁度 | `git status --porcelain` **0 行**（测试未在仓库留下未跟踪/修改文件） |
++| 测试后远端指针复核 | 测试完成后 `git ls-remote origin refs/heads/dev` 仍为 `4b675c8bec4aaf284b25c66c4a02edb83c2435a7`；本报告提交前 `08:26:33` 再查仍不变 |
++
++### 5.3 计划 §11.3 回填范围声明（只动 `Pmo` 行，不代填他人字段）
++
++本分支相对基线 `4b675c8` 对 `docs/iteration/round-1-iteration-plan.md` 的**净变更仅为 §11.3 中 `Pmo` 为回填人的三行**（v2.0 已改 2 行，v2.1 再按 owner Agent 花名册口径更新「实际到岗人力」行）：
++1. 「对齐后的迭代起始基线 SHA」行（`Pmo` 回填人）：保留 `e22a835` 与 `7a43d12` 历史回填记录不删，追加本次 `4b675c8` 补记（完整 SHA、commit 链接、全新全量 clone build/test exit 0 摘要、报告链接与 `main` 已回流祖先的事实及剩余缺口说明）；
++2. 「D1 纪要与认领表归档发布链接（M0 ① / OD-07 通道 B）」行（`Pmo` 发布登记人）：**发布链接一字不动**（仍是 `56d2bdb` 固定链接），仅将验收状态说明指向本报告 §2.3–§2.4 可直接照抄签署条目，验收状态仍如实写 `待本人签署`；
++3. 「实际到岗人力」行（`Pmo` 回填人）：按 owner 本次拍定的 Agent 口径更新已确认部分（Agent 标识、GitHub login 按「无（Agent 身份，无 GitHub 账号）」、FTE 按已拍板基准值并注明「基准值，未经实名确认」、后端代表固定为后端 A），去除「待补实名/FTE」旧阻塞表述，并注明 `KD-07` 非作者人类 reviewer 要求独立存在。
++
++其余所有行（含 `Arc`、`Pdm`、`Ops` 为回填人的「真实模型服务与 Q-02 属性」行等）**一律不动、不代填**。`Q-02` 条件 Should 与 `v0.2.0-rc.1` 口径虽已定，但 §11.3 该行回填人列为「产品经理 / 运维」且含模型服务与预算上限字段，不属 `Pmo` 单独代填范围，留待对应角色按流程回填（`Pmo` 只在 §4 给出可照抄素材）。
+ 
+ ---
+ 
+-## 10. 纪律自查清单（提交前逐项实测）
++## 6. ④、⑤、⑥ 达成依据详录与公开留痕
++
++### 6.1 ④ bundle 治理（已合入 `dev`）
++
++- 拍板与执行：`OD-02` 方向由用户明确指令（普通 untrack + `.gitignore` 加 `*.bundle`，不改写历史）拍定；原子提交 `69a21d684a37a118a2d41c5f78b7f95715e15a46`（`git rm --cached bundle/woodpecker-dev.bundle` + `.gitignore:82` `*.bundle`）经 PR #37 已合入 `origin/dev`（merge commit `8f00dfd`）。
++- 在 `4b675c8` 复核：`git ls-files bundle/` 空输出；`git ls-tree -r 4b675c8 --name-only -- bundle/` 为 `0` 行；`.gitignore` 第 82 行为 `*.bundle`；历史 ref `13a2d08` 仍为祖先，未 rewrite 任何历史提交。M0 ④ 原文允许「已提交或合入」，现已**合入** `dev`，判**达成**（补做合入，原 `D2 12:00` 逾期不回溯）。
++
++### 6.2 ⑤ 环境门（`Qa` 按时 8/8 PASS + `Arc` 逾期补签 PASS）与 `Arc` 公开文本原样转录
++
++- `Qa` 侧：公网 `docs/iteration/r1-e01-env-acceptance-report.md` v2.1（随 PR #36 于 `18:46:00` 前合入，`Qa` 签署时间 `2026-12-29T17:41:29+08:00`）§0.3 与 §5.3 已签 `8/8 PASS` 与环境全量放行。
++- `Arc` 侧：`PRIV-Arc-01` §2 已完成三个指定抽查点复核并签署 **PASS**，明确同意维持 `Qa` 8/8 PASS 放行与 `E01-OBS-07` 非阻塞定性。kickoff ⑤ 的签署人列即「`Qa`（独立签署）+ `Arc`（安全抽查）」，故⑤判据已齐。
++- **原 E-01 报告文件保持 0 改动**：为不改动 `Qa` 已封存文件，本分支不编辑 `r1-e01-env-acceptance-report.md`；按 `PRIV-Arc-01` §2.4 授权，将其提供的两段公网文本在下方**逐字原样转录**（保留真实时间与「逾期补签」注记；生效原件为 `PRIV-Arc-01`，SHA `4b04ec20…`，受限归档区 `sig-arc-20261229/`）：
+ 
+-- [x] 分支从用户指定 `origin/dev` 完整 SHA `7a43d12df6ef7695c40971ec9225e121d86d6990` 切出（`git switch -c docs/r1-m0-closeout-20261229 origin/dev`）。
+-- [x] 普通提交、无 `--force`、无 amend、未改写任何公开历史；PR #34 未被关闭、未被合并、未被强推（其 head 仍为 `56d2bdb…`）。
+-- [x] `web/` 零 diff、`migrations/` 零 diff、`docs/docs.go` 零 diff、所有 `*.go` 零 diff（提交前以 `git diff --name-only origin/dev...HEAD` 核验，仅 `.gitignore`、bundle untrack 删除与 `docs/iteration/*.md`）。
+-- [x] 未创建 GitHub Milestone/Issue，未改 ruleset，未打任何 `rc` 或正式 tag。
+-- [x] 未替 `Pdm`/`Arc`/`Qa`/`Ops`/后端/`owner` 勾选任何验收或拍板项；`Pmo` 栏仅由 `Pmo` 角色自身填写管理登记事实。
+-- [x] P3-8 公网仅写 `SEC-R1-P38-01`～`05` 编号与哈希/权限/签署状态，0 子项标题、原文或攻击步骤泄露；未写任何密钥明文。
+-- [x] 本地 `/tmp` 证据已以「输出摘要 + SHA-256 + `test.log` 全文」形式固化于本报告，不依赖临时目录存活。
++**转录 1（对应 E-01 报告 §0.3 `Arc` 栏回填文本，`PRIV-Arc-01` §2.4 原文）**：
++
++- **架构师安全端口与代理边界抽查（Arc）**：已签署 —— 抽查通过（PASS）（电子签署标识 Arc-Agent-M0-Closeout / Team Agent agv2_389d3181790fead717785e57aa811034590972c0；签署时间 2026-12-29 19:38 +0800，逾期补签）。复核确认 TRUSTED_PROXIES="" 下伪造 XFF 不绕过限流且审计记真实 IP、docker-proxy 网关对端 172.18.0.1 访问 metrics 403 符合 RemoteIP 白名单语义、轻量应用服务器防火墙 4 条规则不含 DB/Redis/mock/metrics/高位端口且 E01-OBS-07 维持非阻塞定性；不影响 QA 8/8 PASS 放行结论。　**补签日期**：`2026-12-29`
++
++**转录 2（对应 E-01 报告 §5.3 `Arc` 栏回填文本，`PRIV-Arc-01` §2.4 原文）**：
++
++- **架构师安全端口与代理抽查（Arc）签字**：已签署 —— 抽查通过（PASS），同意维持 8/8 PASS 与环境全量放行；签名标识 Arc-Agent-M0-Closeout（Team Agent agv2_389d3181790fead717785e57aa811034590972c0），附非阻塞跟踪 E01-OBS-07 及 runbook 提醒（METRICS_ALLOW_CIDRS 空串/"*" 为关闭白名单，须保持显式 CIDR）　日期：2026-12-29（签署时刻 2026-12-29T19:38:00+08:00，晚于 M0 18:00 属逾期补签；QA 17:41:29 签署时间不变）
++
++> 说明：以上两段已按 `PRIV-Arc-01` §2.4 提供的纯文本**逐字原样转录**（已剥离引用展示用的外层反引号，保留正文内 `` `2026-12-29` `` 代码格式及全角空格分隔、真实时间与「逾期补签」注记），并用脚本断言与私有原件字符级一致。生效原件为私有 ACL 内签署件（SHA `4b04ec20…`）；后续如需同步进 E-01 报告 §0.3/§5.3，应由独立合规 PR 按此原文替换对应栏位，且不改动 `Qa` 已签署行。
++> `Ops` 交接确认栏（E-01 L50/L1722）与 `Pmo` 在 E-01 内的登记栏仍留待对应角色在后续同步 PR 或本人评论中办理；`Pmo` 在本报告正式登记：M0 ⑤ 判据（`Qa` 8/8 + `Arc` 安全抽查）已签署达成（`Arc` 逾期补签），不代表 M0 整体完成。
++
++### 6.3 ⑥ P3-8 三方签署闭环与 `Pmo` 本人职权内落字说明
++
++- 三方亲签实质判据已满足（Pdm 19:07:07 + Qa 19:37:12 + Arc 19:38，全部晚于 D2 18:00，属逾期补签），5/5 子项均为三选一固定结论、0「待定」。`Pmo` 按 `SIG-PMO-03` 授权出具 §1 ⑥ 栏的精确确认句式。
++- `Pmo` 本人职权内已完成事项（原件存于受限私有 ACL 区 `sig-pmo-20261230/`，哈希见 §4.4，未复制进公网）：
++  1. **`G-03` 归档副本**：按 Pdm 7 列、Arc 5 格、Qa 搬运规则生成三方签署底表 `Pmo` 逐字转录归档副本（脚本断言与原件单元格文本逐一相等），6 列结构完整，0 改他人文字；
++  2. **`SIG-PMO-01`**：核验 Pdm（SSOT 内已记回执）与 Qa（`SIG-QA-01`）两方私有 SHA 回执均已出具，Pmo 侧归档程序落字完成；
++  3. **`SIG-PMO-02`**：完成容量划拨台账落字与机械锁定（`SEC-R1-P38-02` 划拨 `Be 0.8 + Qa 0.3` 后 `Q-02` 可动用 `Be=0`；补偿与延期项按各自吸收口径登记，无重复计人日；静态 7.7/7.6 任务卡矩阵保持不改）。**后端 A 个人认领确认与 `Pdm` 日历文字统一仍是他人待办，不代签**；
++  4. **`SIG-PMO-03`**：完成 M0 ⑥/⑦ 与 §11.4 A 程序核验落字（结论：⑥ 签署闭环达成但逾期；⑦ 未达成；不得宣布 M0 完成、不得打 `rc` tag）。
++- **`SIG-PMO-04` 故意不放进本分支**：Pdm 定稿明确该小 PR「不在本次 PR 内」「不夹带本次任务」，故以下 3 项纯公网文字对齐保留为 `Pmo` **后续独立 docs 小 PR**（本 PR 建出后即可另提，0 私有细节）：① `r1-p3-8-extraction-status.md` 旧「五列含私有位置编号」表述统一为公网 **4 列**（编号/结论/负责人/到期日）；② `round-1-remaining-todos-closeout.md` 的 `TODO-R-07` 按真实签署进度更新；③ `r1-d1-d2-pm-deliverables.md` 附录 A 旧 v1.0 manifest 表加注指向已签发 `C1 v1.1`（公开哈希）。同样，计划/kickoff 中⑥旧写「5 列」与现行公网「4 列」的口径统一也归入后续独立小 PR，本分支不改 kickoff 原文。
+ 
+ ---
+ 
+-## 附录 A：`7a43d12` 全新 clone 与拓扑核验原始记录摘录
++## 7. 仍未达成项、追认事项与负责人/时点清单（单列）
+ 
+-以下为本次在沙箱直接执行并落盘的 `clone-and-topology.txt` 核心输出（`tee` 原样保存）：
++### 7.1 四块未达成项（①、②、③、⑦）还缺谁签、缺什么
+ 
+-```text
+-record_start=2026-12-29T18:58:44+08:00
+-ls_remote_before:
+-7a43d12df6ef7695c40971ec9225e121d86d6990	refs/heads/dev
+-5792e28dad9c90e485a0cefe8ed05ea0ef1a67db	refs/heads/main
+-cmd: git clone https://github.com/Rick-C173/woodpecker.git /tmp/r1-m0-fresh-clone (full clone, no --depth)
+-clone_exit=0
+-checkout_exit=0
+-HEAD=7a43d12df6ef7695c40971ec9225e121d86d6990
+-tree=ec7ac150e1a70ae74e40fa121037fe760f9ca798
+-is_shallow=false
+-status_porcelain_count=0
+-origin/dev ref at clone=7a43d12df6ef7695c40971ec9225e121d86d6990
+-origin/main ref at clone=5792e28dad9c90e485a0cefe8ed05ea0ef1a67db
+-merge-base(origin/main, origin/dev)=e22a835128a013e619f1941e8f209d134e312d7b
+-73d89f2_anc_origin_main_exit=0
+-73d89f2_anc_origin_dev_exit=0
+-origin_main_anc_origin_dev_exit=1
+-left_right_count(main...dev)=1	9
+-dev_tip_is_7a43d12=yes
+-non_docs_diff_files_count=42
+-non_docs_non_deploy_diff_files:
+-.gitattributes
+-docs_diff_files_count=9
+-go_code_diff_files_count=0
+-migrations_diff_files_count=0
+-schema_0006_in_HEAD_exit=0
+-schema_0006_sha256=adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d  -
+-7_frozen_sql_sha256:
+-b1f03b71c33085a770f29158bfba6e2200e5fde785ab9365e3df379025b89620  migrations/schema.up.sql
+-cff2f3591c4efd442a567ee16e41a731495617f0c50434bffbc56a11dc107006  migrations/schema_0001_upgrade_20261210.up.sql
+-8af6e8f3f361c188d27fa742350a2fb17e67e56b6d7fc0a714a67c6e260a3855  migrations/schema_0002_continuation_heartbeat.up.sql
+-6d39cbfbb3539bd0a373f18f63ddef56f4873e7b6ca74ddcabb131f77d91eb13  migrations/schema_0003_add_column_comments.up.sql
+-886b8b7b241b43103b10c9d1d5d298a8ba0332a15fd4b0ecd1cf3b4136912f52  migrations/schema_0004_message_gen_version.up.sql
+-386993e249f54362cea49286b6bf11f2851708f82b8a39d6f4283551f00a219a  migrations/schema_0005_review_cleanup_and_comments.up.sql
+-adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d  migrations/schema_0006_source_url_and_auth_source.up.sql
+-```
++| 编号 | 还缺谁签 / 拍板 | 具体缺什么（可直接对照 §2/§3/§4/§5 模板操作） | 追收建议时点（`Pmo` 建议，须本人确认，不回溯原时点） |
++|---|---|---|---|
++| **①** | **`Pdm` 本人、`Arc` 本人** | 按 §2.3 各发一条验收评论（首选 PR #34），明确给出判据①（文本内容）、判据②（是否认可「补做（原 11:30 逾期）」满足 M0 ①）与综合结论，并填本人签署标识/账号与时间。发布链接本身不缺（`08:36:51` 复测仍 HTTP 200）；owner/用户已派人收签，Pmo 仅跟踪回填、不代签 | 建议 `D3 2026-12-30 12:00` 前催签完成；原 `D1 11:30` 与 M0 `D2 18:00` 已逾期 |
++| **②** | 流程合入（owner/有权限会话）+ **`Arc` 本人** + **owner（`KD-01` 拍板）** | ① 本分支 PR 经审查合入 `dev`（若 `dev` 前进则 `Pmo` 先复核最新 tip）；② `Arc` 对 `4b675c8`（或合入后最新 dev tip）基线与 `main→dev` 拓扑确认（可写在 §4.3 Arc 行签名确认中，或单独 PR 评论）；③ owner 对 `KD-01` 日常合并方式正式拍板（统一 Squash vs 追认近期 merge commit） | 建议 `D3 2026-12-30 18:00` 前拉齐；原 `D2 12:30` 与 `18:00` 已逾期 |
++| **③** | **`Ops` 本人、`Qa` 本人** | 按 §3.4 两栏模板完成「口径 A / 口径 B」勾选、总体结论勾选与签名信息并发出；若双方均勾 A 且无新增未抽查打开日常 PR，`Pmo` 即可改判③达成（补做口径）。事实数据本身已 100% 备齐；owner/用户已派人收签，截至 `08:36:51` 尚未收到两栏本人签署 | 建议 `D3 2026-12-30 12:00` 前完成；原 M0 `D2 18:00` 已逾期 |
++| **⑦** | **仅缺 §11.4 A 六方本人签名行**：`Pdm`、`Arc`、`Qa`、后端 A（后端代表，owner 已固定）、`Ops`，及 `Pmo` 本人行 | **实名/FTE/GitHub login/后端代表人选缺口：已按 owner Agent 口径填列（从阻塞项移除）**——姓名栏按各角色 Agent 标识填列、GitHub login 统一为「无（Agent 身份，无 GitHub 账号）」、FTE 填已拍板基准值并标「基准值，未经实名确认」。现在**唯一缺**的是六方各自对同一份锁定 commit 的 §11.4 A 文本（报告 **§4.3.1** 代码块①/②可直接照抄）给出本人「确认签署」（含「产品经理：」「系统架构师：」「测试负责人：」「后端代表：」「运维代表：」「项目经理：」六行）。六行齐签后 `Pmo` 即可将⑦改判为达成（补做口径） | 可由 owner 像①③一样派人同步收签（建议 `D3 2026-12-30 18:00` 前）；原 `D2 12:00` 与 `18:00` 已逾期不回溯 |
++
++### 7.2 需 owner / 他人本人拍板或追认的单列事项（`Pmo` 均不代签）
++
++| 编号 | 事项 | 责任方 | 当前事实与影响 | 建议处理节点 |
++|---|---|---|---|---|
++| `ZR-01` | ① OD-07 双验收催签与补做认定 | `Pdm` + `Arc`（催签协调：owner/用户） | 两人未签前①保持未达成；若任何一方判「原 11:30 硬时点不可补做豁免」而勾不认可，①按规则判不通过，须走正式 CR 或保持 M0 红项，PMO 不自行豁免 | 建议 `D3 12:00` 前 |
++| `ZR-02` | `KD-01` 日常合并方式拍板（Squash vs merge commit） | `owner`（`Rick-C173` / 项目发起人），`Arc` 技术意见 | 护栏写日常分支 Squash，近 5 个 dev PR 用 merge commit；#39 回流用 merge commit 保祖先是合理的，但日常 `docs/r1-*` 等是否统一 Squash 需 owner 拍板留痕（可在仓设置关闭 merge commit 或修订护栏，须经 PR） | 建议 `D3` 内拍板，避免 M1 分支门禁继续漂移 |
++| `ZR-03` | 非作者人类 reviewer / `dev` `main` branch protection（ruleset）必需检查（`KD-07`） | `owner` + `Ops`（M1 ③ 任务） | **独立于花名册 GitHub login 口径**：虽然六方 Agent 在花名册中 login 记为「无（Agent 身份，无 GitHub 账号）」，但 GitHub 平台禁止 self-approve；凡 PR 以 `Rick-C173` 凭据推送/创建，仍需按 `KD-07` 指定**非作者人类 reviewer** Approve。M1 ③ 要求禁直推/强推、必需 PR 与必需检查，§11.3 ruleset 行仍待 `Ops` 回填 | M1 `D4 18:00`（规则部署）；本收口 PR 的合入审查方式由 owner 按现状合规决定 |
++| `ZR-04` | `SEC-R1-P38-02` 到期日文字统一（`2027-01-07` vs `D7=2027-01-06`） | `Pdm` 本人拍板（`Pmo` 后续小 PR 改文字） | Pdm 定稿与公网 §2.6 到期日写 `2027-01-07` 但注「对应 D7」，而计划 `D7=2027-01-06`（`01-07` 是 `D8`）。不阻塞⑥三选一签署判据（已明确到期日且三方已签），但执行排程须统一文字 | 建议 `D3` 内 Pdm 一句话拍定，`Pmo` 另走小 PR 对齐 |
++| `ZR-05` | 后端 A 个人认领确认（`SEC-R1-P38-02` 与 `Be 0.8`） | 后端 A 本人（认领） | 后端代表人选已由 owner 固定为后端 A（不再待选）；但 `Pmo` 台账中后端 A 对 `SEC-R1-P38-02`（`Be 0.8`）的个人认领与工时确认仍待后端 A 本人回执（不属⑦花名册阻塞，属台账执行跟进）。§11.4 A「后端代表：」签名行已并入 §7.1 ⑦ 行跟踪 | 建议 `D3` 内完成认领回执 |
++| `ZR-06` | Pdm D3 `Q-02` No-Go 公网 PR 发布与后续 `EXIT-07` ③ 披露落库 | 有写凭据会话（发布 Pdm 备妥 handoff）→ `Arc`/`Qa`/`Ops` 本人确认 + `Pmo` 链接回填与 `CHANGELOG`/Release Notes 草稿协调 | Pdm 私有签与公网 handoff 已就绪（分支 `docs/q-02-d3-nogo-decision-20261230`，与本分支文件零重叠），但**远端尚未建 PR**。`EXIT-07` ③ 需披露文案进 `CHANGELOG.md`/Release Notes 草稿及 `Arc`/`Qa` 核验（本次 PMO 分支不修改 `CHANGELOG.md`） | Pdm handoff 可随时发布（建议先于或独立并行于本 PR）；延期签署时限 `D4 2026-12-31 12:00` 前（Pdm 本人已于 08:20 提前签署，剩余为公网归档与他人核验） |
++| `ZR-07` | E-01 `Ops` 交接确认与后续 E-01 文件公开文本同步 PR | `Ops` 本人（交接确认）；`Pmo` 或对应角色后续独立同步 PR（`Arc` 文本已在 §6.2 备好） | `Ops` 确认非 M0 ⑤ 判据签署人，不阻塞⑤达成；但 E-01 报告内 `Ops` 栏与 `Arc` 栏原文目前仍为 `待签署` 占位 | 建议 `D3–D4` 随 M1 交接复核一起办理 |
++| `ZR-08` | `Pmo` 后续独立小 PR（`SIG-PMO-04` 三项公网口径统一 + 如需 kickoff「5 列」旧表述对齐） | `Pmo` 本人执行 | Pdm 规定 `SIG-PMO-04` 不得夹带进本 PR；故本次只登记待办 | 本收口 PR 发布后另行独立提交（不阻塞①③⑦签署推进） |
++| `ZR-09` | `rc` tag 阻断纪律持续有效 | 全体（尤其 maintainer / `Ops` / `Pdm` / `Qa`） | M0 未 7/7 达成；`EXIT-07` ①② Must 门禁、`EXIT-08` 等 `EXIT-01`–`12`、M1–M4 门禁与 `B-07`/补偿到期验证均未全过 | **直至 `D12 2027-01-13 16:00` 满足 Pdm 拍签的全部 tag 条件前，任何人不得打 `v0.2.0-rc.1` 或任何 `rc` tag** |
+ 
+-## 附录 B：`7a43d12` 全新 clone `go test -count=1 ./...` 原始完整输出与 SHA-256
++---
++
++## 附录 A：`4b675c8` `go test -count=1 ./...` 原始输出全文（34 行）
+ 
+-- 命令：`go test -count=1 ./...`（在 `/tmp/r1-m0-fresh-clone` 中，HEAD = `7a43d12df6ef7695c40971ec9225e121d86d6990`，`CGO_ENABLED=0`）
+-- 执行时间：`2026-12-29T18:59:31+08:00` → `2026-12-29T19:00:35+08:00`（`63.659s`）
+-- **退出码：`0`**；`ok` 包 `25` 个、`[no test files]` 包 `9` 个、`FAIL` 行 `0`、`panic:` 行 `0`。
+-- 下方代码块逐字节对应 `test.log`（UTF-8/LF，含末尾换行，共 1377 字节 / 34 行）：
+-  - **`SHA-256 = e4da4c7c27162f04acf27e562f4d3fb25f73c1380475ff1fcc0649bf61b62b13`**
+-  - 复核方法：提取下方 ```text 与闭合 ``` 之间的原始行（每行结尾补 `\n`）计算 `sha256sum`，应精确等于上述哈希。
++- 文件大小：`1377` 字节；行数：`34` 行；命令退出码：`0`。
++- SHA-256：`d8fe5f79734823aa6c29bdc81606585c26c2ec814a229859e94f8f67feab7aca`
++- 校验方式：将下方代码块内 34 行原样保存为 `test.log`（UTF-8、LF 换行，末尾含换行），执行 `sha256sum test.log` 应精确等于上述哈希。
+ 
+ ```text
+ ?   	woodpecker/cmd/adminctl	[no test files]
+ ?   	woodpecker/cmd/mcp-server	[no test files]
+ ?   	woodpecker/cmd/mock-llm	[no test files]
+-ok  	woodpecker/cmd/server	0.220s
++ok  	woodpecker/cmd/server	0.233s
+ ?   	woodpecker/docs	[no test files]
+-ok  	woodpecker/internal/blobstore	0.025s
+-ok  	woodpecker/internal/cache	5.124s
+-ok  	woodpecker/internal/config	0.019s
+-ok  	woodpecker/internal/crypto	0.697s
++ok  	woodpecker/internal/blobstore	0.059s
++ok  	woodpecker/internal/cache	5.187s
++ok  	woodpecker/internal/config	0.020s
++ok  	woodpecker/internal/crypto	0.909s
+ ?   	woodpecker/internal/database	[no test files]
+ ?   	woodpecker/internal/domain	[no test files]
+ ok  	woodpecker/internal/eval	0.007s
+-ok  	woodpecker/internal/handler	16.448s
+-ok  	woodpecker/internal/httpx	0.014s
+-ok  	woodpecker/internal/jwt	0.008s
+-ok  	woodpecker/internal/llm	0.929s
+-ok  	woodpecker/internal/mail	1.524s
+-ok  	woodpecker/internal/mcpserver	1.005s
+-ok  	woodpecker/internal/metrics	0.028s
+-ok  	woodpecker/internal/middleware	0.341s
+-ok  	woodpecker/internal/mockllm	0.043s
+-ok  	woodpecker/internal/model	0.018s
+-ok  	woodpecker/internal/netguard	0.019s
++ok  	woodpecker/internal/handler	21.814s
++ok  	woodpecker/internal/httpx	0.022s
++ok  	woodpecker/internal/jwt	0.009s
++ok  	woodpecker/internal/llm	0.931s
++ok  	woodpecker/internal/mail	1.513s
++ok  	woodpecker/internal/mcpserver	1.008s
++ok  	woodpecker/internal/metrics	0.037s
++ok  	woodpecker/internal/middleware	0.356s
++ok  	woodpecker/internal/mockllm	0.055s
++ok  	woodpecker/internal/model	0.006s
++ok  	woodpecker/internal/netguard	0.011s
+ ok  	woodpecker/internal/oidc	0.007s
+-ok  	woodpecker/internal/probe	0.064s
+-ok  	woodpecker/internal/rag	0.261s
+-ok  	woodpecker/internal/repo	0.010s
+-ok  	woodpecker/internal/service	16.071s
+-ok  	woodpecker/internal/testdb	0.268s
++ok  	woodpecker/internal/probe	0.082s
++ok  	woodpecker/internal/rag	0.284s
++ok  	woodpecker/internal/repo	0.009s
++ok  	woodpecker/internal/service	21.173s
++ok  	woodpecker/internal/testdb	0.290s
+ ?   	woodpecker/internal/testutil	[no test files]
+ ?   	woodpecker/internal/web	[no test files]
+ ?   	woodpecker/internal/wiring	[no test files]
+-ok  	woodpecker/internal/worker	7.519s
+-ok  	woodpecker/migrations	0.008s
++ok  	woodpecker/internal/worker	6.899s
++ok  	woodpecker/migrations	0.013s
+ ```
+ 
+-## 附录 C：交付 PR 正文自包含核验摘要
+-
+-本报告对应的远端 PR（`base=dev`、不合并）创建时使用交接目录中的 `pr-body.md`，其中完整包含：基线 `7a43d12` 全新 clone build/test 摘要（命令、退出码、耗时、`ok` 包数、日志 SHA-256 与 CI tree 关系说明）、PR #34 分支规则抽查摘要、OD-07 固定链接与 `Pdm`/`Arc` 验收单说明、OD-02 untrack 核验输出、M0 七条最新状态表与需 owner/本人追认事项表。PR 正文与本文件同源同事实，后续如 PR 合入状态变化以远端 PR 实际状态为准（未经本人签署的事项不会自动转为已签）。
++## 附录 B：关键只读核验命令清单（供他人独立复跑）
++
++```bash
++# 1. 远端基线与 PR #34 固定 head
++git ls-remote https://github.com/Rick-C173/woodpecker.git refs/heads/dev refs/heads/main refs/pull/34/head
++
++# 2. 全量非 shallow clone（勿加 --depth）
++git clone https://github.com/Rick-C173/woodpecker.git /tmp/wp-verify-4b6
++cd /tmp/wp-verify-4b6
++git checkout 4b675c8bec4aaf284b25c66c4a02edb83c2435a7
++git rev-parse --is-shallow-repository
++
++# 3. main 回流祖先、bundle 清理与 schema_0006 冻结哈希
++git merge-base --is-ancestor 5792e28dad9c90e485a0cefe8ed05ea0ef1a67db 4b675c8bec4aaf284b25c66c4a02edb83c2435a7; echo $?
++git ls-files bundle/
++git ls-tree -r 4b675c8bec4aaf284b25c66c4a02edb83c2435a7 --name-only -- bundle/
++git show 4b675c8:migrations/schema_0006_source_url_and_auth_source.up.sql | sha256sum
++
++# 4. ③ PR #34 merge-base、schema_0006 与 merge-tree
++MB=$(git merge-base 4b675c8bec4aaf284b25c66c4a02edb83c2435a7 56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08)
++echo "$MB"
++git cat-file -e "$MB:migrations/schema_0006_source_url_and_auth_source.up.sql" && echo "schema_0006 in merge-base: OK"
++git show "$MB:migrations/schema_0006_source_url_and_auth_source.up.sql" | sha256sum
++git merge-tree --write-tree 4b675c8bec4aaf284b25c66c4a02edb83c2435a7 56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08
++
++# 5. 全新构建与测试
++go version
++go build ./...
++go test -count=1 ./...
++```
+diff --git a/docs/iteration/round-1-iteration-plan.md b/docs/iteration/round-1-iteration-plan.md
+index c852ac7..00b8827 100644
+--- a/docs/iteration/round-1-iteration-plan.md
++++ b/docs/iteration/round-1-iteration-plan.md
+@@ -1287,10 +1287,10 @@ grep -RInE '(BEGIN (RSA|OPENSSH|EC|PGP) PRIVATE KEY|sk-[A-Za-z0-9]{20,}|password
+ |---|---|---|---|
+ | 原始远端集成分支 SHA | `origin/dev = 748218cbf93268b49878db714be52533218a5ef7` | 无需变更（历史记录保留） | 已核实 |
+ | 原始本地工作区 HEAD | `main` 合并提交 `29e50da03b868edebc887ad1996933b1adb0f855`（工作区分支 `trae/agent-ba0a57b6c7941f17`） | 无需变更（仅作对照说明） | 已核实 |
+-| 对齐后的迭代起始基线 SHA | 待 G-01 完成后确定（原表编制时为 `DEV0=748218c`） | D1 启动锚点（历史保留）：`origin/dev` = [`e22a835128a013e619f1941e8f209d134e312d7b`](https://github.com/Rick-C173/woodpecker/commit/e22a835128a013e619f1941e8f209d134e312d7b)（注：「与 `origin/main` [`5792e28`](https://github.com/Rick-C173/woodpecker/commit/5792e28dad9c90e485a0cefe8ed05ea0ef1a67db) 文件树一致」仅在 `e22a835` 锚点时点成立，`d5f02f8` 起 `dev` 已前进、不再同 tree）。<br>**D2 最新 `origin/dev` 复验回填（补做，原 D2 12:30 节点已逾期）**：`7a43d12df6ef7695c40971ec9225e121d86d6990`（[`commit 链接`](https://github.com/Rick-C173/woodpecker/commit/7a43d12df6ef7695c40971ec9225e121d86d6990)，tree `ec7ac150e1a70ae74e40fa121037fe760f9ca798`）；全量全新 `git clone`（`is_shallow=false`）检出该 SHA 实测 `go build ./...` exit `0`（29.579s）与 `go test -count=1 ./...` exit `0`（63.659s，25 个 `ok` 包、9 个 `no test files`、0 `FAIL`）；`Pmo` 完整证据与 `main`/`dev` 拓扑差异记录见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §4。注意：`KD-01` `main` 收敛路径（回流合入或 `Arc` 签认）截至该复验时点尚未闭环 | 项目经理（`Pmo`）/ 2026-12-27 预填，`2026-12-29` 补做回填（原 D2 12:30 逾期，详见收口报告） |
+-| D1 纪要与认领表归档发布链接（M0 ① / `OD-07` 通道 B） | 未提供归档链接（原定 `D1 11:30` 未发布） | **补做（原 11:30 逾期）**；按 `OD-07` 通道 B 以 commit 固定链接作为发布载体（PR #34 保持不合并）：纪要与认领表 commit 固定链接 [round-1-d1-minutes-2026-12-28.md@56d2bdb](https://github.com/Rick-C173/woodpecker/blob/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08/docs/iteration/round-1-d1-minutes-2026-12-28.md)（发布 commit `56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08`，[`commit 链接`](https://github.com/Rick-C173/woodpecker/commit/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08)）；归档 PR：[PR #34](https://github.com/Rick-C173/woodpecker/pull/34)（`base=dev`，Open，**不合并**）。验收状态：`Pdm`、`Arc` 本人验收签署 **`待本人签署`（PMO 不代签）**，验收签署单与 M0 ① 认定判据见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §2 | 项目经理（`Pmo`）发布登记 / 原 D1 `11:30` 已逾期；`Pdm`+`Arc` 验收（待本人签） |
++| 对齐后的迭代起始基线 SHA | 待 G-01 完成后确定（原表编制时为 `DEV0=748218c`） | D1 启动锚点（历史保留）：`origin/dev` = [`e22a835128a013e619f1941e8f209d134e312d7b`](https://github.com/Rick-C173/woodpecker/commit/e22a835128a013e619f1941e8f209d134e312d7b)（注：「与 `origin/main` [`5792e28`](https://github.com/Rick-C173/woodpecker/commit/5792e28dad9c90e485a0cefe8ed05ea0ef1a67db) 文件树一致」仅在 `e22a835` 锚点时点成立，`d5f02f8` 起 `dev` 已前进、不再同 tree）。<br>**D2 最新 `origin/dev` 复验回填（补做，原 D2 12:30 节点已逾期）**：`7a43d12df6ef7695c40971ec9225e121d86d6990`（[`commit 链接`](https://github.com/Rick-C173/woodpecker/commit/7a43d12df6ef7695c40971ec9225e121d86d6990)，tree `ec7ac150e1a70ae74e40fa121037fe760f9ca798`）；全量全新 `git clone`（`is_shallow=false`）检出该 SHA 实测 `go build ./...` exit `0`（29.579s）与 `go test -count=1 ./...` exit `0`（63.659s，25 个 `ok` 包、9 个 `no test files`、0 `FAIL`）；`Pmo` 完整证据与 `main`/`dev` 拓扑差异记录见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §4。注意：`KD-01` `main` 收敛路径（回流合入或 `Arc` 签认）截至该复验时点尚未闭环。<br>**`2026-12-30` 最新 `origin/dev` 复验补记（补做，原 D2 12:30 与 M0 18:00 时点已逾期不回溯）**：最新 `origin/dev` = [`4b675c8bec4aaf284b25c66c4a02edb83c2435a7`](https://github.com/Rick-C173/woodpecker/commit/4b675c8bec4aaf284b25c66c4a02edb83c2435a7)（tree `be86822ce27ffbac82f64e5d4eb03ee4d1e76bcc`）；回流 PR [#39](https://github.com/Rick-C173/woodpecker/pull/39)（merge commit `f1245cc`）已合入，实测 `origin/main`（`5792e28dad9c90e485a0cefe8ed05ea0ef1a67db`）已是 `origin/dev` 祖先（`merge-base --is-ancestor` exit `0`，`merge-base` = `5792e28…`），PR #15 head `73d89f2` 亦为 `dev` 祖先；在全新全量 `git clone`（`is_shallow=false`）检出 `4b675c8` 实测 `go build ./...` exit `0`（27.889s）与 `go test -count=1 ./...` exit `0`（66.153s，25 `ok` / 9 `no test files` / 0 `FAIL`，日志 SHA-256 `d8fe5f79734823aa6c29bdc81606585c26c2ec814a229859e94f8f67feab7aca`）。完整证据见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §5 与附录 A。M0 ② 仍未达成：本条 `4b675c8` 补记随收口分支 PR 待合入 `dev`（合入前若 `dev` 再前进须复核最新 tip），`Arc` 对 `4b675c8` 新基线的本人复核确认与 `KD-01` 日常合并方式 owner 拍板（护栏 §2.1 Squash 与近期 merge commit 不一致）尚待办理 | 项目经理（`Pmo`）/ 2026-12-27 预填，`2026-12-29` 补做回填（原 D2 12:30 逾期），`2026-12-30` 补记 `4b675c8` 复验（原时点逾期不回溯） |
++| D1 纪要与认领表归档发布链接（M0 ① / `OD-07` 通道 B） | 未提供归档链接（原定 `D1 11:30` 未发布） | **补做（原 11:30 逾期）**；按 `OD-07` 通道 B 以 commit 固定链接作为发布载体（PR #34 保持不合并）：纪要与认领表 commit 固定链接 [round-1-d1-minutes-2026-12-28.md@56d2bdb](https://github.com/Rick-C173/woodpecker/blob/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08/docs/iteration/round-1-d1-minutes-2026-12-28.md)（发布 commit `56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08`，[`commit 链接`](https://github.com/Rick-C173/woodpecker/commit/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08)）；归档 PR：[PR #34](https://github.com/Rick-C173/woodpecker/pull/34)（`base=dev`，Open，**不合并**）。验收状态（`2026-12-30T08:26:33+08:00` 复核 PR #34 head 仍为 `56d2bdb…` 未变、链接 HTTP 200、评论 0 / reviews 0）：`Pdm`、`Arc` 本人验收签署 **`待本人签署`（Pmo 不代签）**，M0 ① 当前判 **未达成**；可直接照抄的双判据（① 文本内容、② 补做归档认定）评论模板与签后回填格式见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §2.3–§2.4 | 项目经理（`Pmo`）发布登记 / 原 D1 `11:30` 已逾期；`Pdm`+`Arc` 验收（待本人签） |
+ | PR #15 处置方式与 PR 链接 | open，head `73d89f2` | 方案 A 已执行：PR #15 已于 2026-12-26 合入 `main`（merge commit 方式保留 `73d89f2` 祖先），随后经 PR #17/#20/#32 完成 `dev`↔`main` 收敛；[PR #15 链接](https://github.com/Rick-C173/woodpecker/pull/15)（merged） | 项目经理 / 2026-12-27 已核实回填 |
+-| 实际到岗人力 | 基准假设见 §2.1 | 已确认：`Be = 2` 人（后端 A 与后端 B 各一名独立执行者，已拍板增派）；`Alg = 0`（默认，`Q-02` 启动时再确认）。待 D1 11:30 本人回填：`<后端 A/B GitHub 账号映射、Pdm/Arc/Qa/Ops/Pmo 实名与 FTE>` | 项目经理 / 2026-12-27 预填已知项，D1 11:30 补齐 |
++| 实际到岗人力 | 基准假设见 §2.1 | **已按 owner Agent 花名册口径填列（`2026-12-30`）**：六角色均为 Agent 身份、无自然人实名与独立 GitHub 账号。姓名栏按 Agent 标识填列（`Pdm-Agent-M0-Closeout`、`Arc-Agent-M0-Closeout`、`Qa-Agent-M0-Closeout`、`后端 A`（后端开发工程师 A）、`运维工程师（Ops）`、`Pmo-Agent-M0-Closeout-20261230`）；GitHub login 统一为「无（Agent 身份，无 GitHub 账号）」。人力 FTE 填已拍板基准值并标注「基准值，未经实名确认」：`Be=2 人`（后端 A `1.0`、后端 B `1.0`），`Qa=1.0`，`Ops=≥0.6`，`Arc=≥0.4`，`Pdm=≥0.4`，`Alg=0（不参与）`，`Pmo=≥0.4`；§11.4 A **后端代表固定为后端 A**。实名/FTE/代表人选不再作为 ⑦ 花名册阻塞项（仍待 §11.4 A 六方本人签名行亲签，见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §4.3–§4.3.1）。注：花名册「无 GitHub 账号」不豁免 `KD-07` 非作者人类 reviewer 与 ruleset 审查要求 | 项目经理（`Pmo`）按 owner `2026-12-30` Agent 口径填列（原 D1 11:30 实名回填节点已过，口径以 owner 本次拍板为准） |
+ | 任务看板 / Issue Milestone URL | 未提供团队既有看板 | `<GitHub Project/Milestone 或团队 PM 工具 URL>` | 项目经理 / D1 09:30 |
+ | 私有文档与 P3-8 决策表位置 | `md/` 未在主仓，路径不在当前工作区 | `<私有知识库/文档 URL 或受限仓库地址（仅内部可访问）>` | 架构师 / 产品经理 / D2 12:00 |
+ | `dev` / `main` ruleset 配置位置 | 据审核记录 `protect-main` 存在但无必需检查 | `<ruleset 链接或配置导出文件 PR 链接 + 8 个必需 context 核验日期>` | 运维工程师 / D4 18:00 |
+-- 
+2.47.3
+
