@@ -1,6 +1,0 @@
-check_time=2026-12-30T08:38:13+08:00
-ls_remote_pr34=56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08	refs/heads/docs/r1-g-01-d1-minutes-makeup 56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08	refs/pull/34/head 
-ls_remote_dev=4b675c8bec4aaf284b25c66c4a02edb83c2435a7	refs/heads/dev
-blob_http=200
-pr34_issue_comments=0
-open_pr_numbers=[34]
