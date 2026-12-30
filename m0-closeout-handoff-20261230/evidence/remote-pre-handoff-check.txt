@@ -1,7 +1,0 @@
-check_time=2026-12-30T09:07:39+08:00
-origin_dev=4b675c8bec4aaf284b25c66c4a02edb83c2435a7
-origin_branch_tip=5e376989c8b34c25c2c2e37badd7ee63b5e257e6
-pr34_head=56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08
-max_pr_ref_number=39
-branch_new_commit=03f312699898b932b3ecf01fd62971772228583c (parent 5e37698, pure fast-forward)
-ops_private_dir_present_in_acl=false
