@@ -1,0 +1,7 @@
+8c227f438e16fa763096eebc91e21e4944d35ab1ac0d7496369fb29152acc9ae  ./changes.patch
+56c0c8cd36a86f504839555f70847b728d00e0c9f6453711b0acd78c0a1b0568  ./evidence/full-diff.txt
+a210e9de0bcea36fd1e913b7c9d078bde516482883539ad4572dfd9ee020d6cc  ./evidence/publish-self-test.log
+d2aead42428433eb6945d4706f76d1fa04f01aa6833fa8f06bae75c8a45f9a7d  ./m0-kd01.bundle
+35a701a8f885b9df55dfd1227a90b842b0566f7bbd1e324518fa681bf19d6ebf  ./patches/0001-docs-iteration-KD-01-M0-M0-7-7-rc-tag.patch
+bf68fe775a634cd20e8ba51be1d8b62920ed44025f87dfe8b4de24ad2ef6736c  ./pr-body.md
+3fa5ae7e569c62d58e712de649ec741e636f18b9f9de462b40c81d6446fa9f7c  ./publish-pr.sh
