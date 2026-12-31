@@ -1,0 +1,163 @@
+[
+  {
+    "name": "/wp-r1-e01-20261229-api-1",
+    "status": "running",
+    "health": "healthy",
+    "started_at": "2026-12-29T07:13:29.617789451Z",
+    "image": "sha256:f2322650b69659d0a5c7da469b9a2c6de70cffe7524c541f67da0bce5c297511",
+    "mem_limit_bytes": 201326592,
+    "mem_reservation_bytes": 67108864,
+    "memswap_limit_bytes": 234881024,
+    "nano_cpus": 750000000,
+    "pids_limit": 128,
+    "restart_policy": "no",
+    "log_config": {
+      "Type": "json-file",
+      "Config": {
+        "max-file": "3",
+        "max-size": "10m"
+      }
+    },
+    "ports": {
+      "8080/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "18080"
+        }
+      ]
+    },
+    "networks": {
+      "wp-r1-e01-20261229_e01_net": "172.18.0.5"
+    },
+    "cgroup_memory_current_bytes": 133287936,
+    "cgroup_memory_peak_bytes": 138354688
+  },
+  {
+    "name": "/wp-r1-e01-20261229-mock-llm-1",
+    "status": "running",
+    "health": "healthy",
+    "started_at": "2026-12-29T07:13:23.651890956Z",
+    "image": "sha256:f2322650b69659d0a5c7da469b9a2c6de70cffe7524c541f67da0bce5c297511",
+    "mem_limit_bytes": 83886080,
+    "mem_reservation_bytes": 25165824,
+    "memswap_limit_bytes": 83886080,
+    "nano_cpus": 250000000,
+    "pids_limit": 64,
+    "restart_policy": "no",
+    "log_config": {
+      "Type": "json-file",
+      "Config": {
+        "max-file": "3",
+        "max-size": "10m"
+      }
+    },
+    "ports": {
+      "8080/tcp": null,
+      "9999/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "19999"
+        }
+      ]
+    },
+    "networks": {
+      "wp-r1-e01-20261229_e01_net": "172.18.0.4"
+    },
+    "cgroup_memory_current_bytes": 1290240,
+    "cgroup_memory_peak_bytes": 6266880
+  },
+  {
+    "name": "/wp-r1-e01-20261229-postgres-1",
+    "status": "running",
+    "health": "healthy",
+    "started_at": "2026-12-29T07:13:17.279791887Z",
+    "image": "sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061",
+    "mem_limit_bytes": 335544320,
+    "mem_reservation_bytes": 134217728,
+    "memswap_limit_bytes": 402653184,
+    "nano_cpus": 750000000,
+    "pids_limit": 128,
+    "restart_policy": "no",
+    "log_config": {
+      "Type": "json-file",
+      "Config": {
+        "max-file": "3",
+        "max-size": "10m"
+      }
+    },
+    "ports": {
+      "5432/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "15432"
+        }
+      ]
+    },
+    "networks": {
+      "wp-r1-e01-20261229_e01_net": "172.18.0.2"
+    },
+    "cgroup_memory_current_bytes": 131039232,
+    "cgroup_memory_peak_bytes": 136032256
+  },
+  {
+    "name": "/wp-r1-e01-20261229-redis-1",
+    "status": "running",
+    "health": "healthy",
+    "started_at": "2026-12-29T07:13:23.398888909Z",
+    "image": "sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335",
+    "mem_limit_bytes": 117440512,
+    "mem_reservation_bytes": 33554432,
+    "memswap_limit_bytes": 167772160,
+    "nano_cpus": 500000000,
+    "pids_limit": 64,
+    "restart_policy": "no",
+    "log_config": {
+      "Type": "json-file",
+      "Config": {
+        "max-file": "3",
+        "max-size": "10m"
+      }
+    },
+    "ports": {
+      "6379/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "16379"
+        }
+      ]
+    },
+    "networks": {
+      "wp-r1-e01-20261229_e01_net": "172.18.0.3"
+    },
+    "cgroup_memory_current_bytes": 12099584,
+    "cgroup_memory_peak_bytes": 17088512
+  },
+  {
+    "name": "/wp-r1-e01-20261229-worker-1",
+    "status": "running",
+    "health": "none",
+    "started_at": "2026-12-29T07:13:35.712547493Z",
+    "image": "sha256:f2322650b69659d0a5c7da469b9a2c6de70cffe7524c541f67da0bce5c297511",
+    "mem_limit_bytes": 268435456,
+    "mem_reservation_bytes": 67108864,
+    "memswap_limit_bytes": 335544320,
+    "nano_cpus": 750000000,
+    "pids_limit": 128,
+    "restart_policy": "no",
+    "log_config": {
+      "Type": "json-file",
+      "Config": {
+        "max-file": "3",
+        "max-size": "10m"
+      }
+    },
+    "ports": {
+      "8080/tcp": null
+    },
+    "networks": {
+      "wp-r1-e01-20261229_e01_net": "172.18.0.6"
+    },
+    "cgroup_memory_current_bytes": 31117312,
+    "cgroup_memory_peak_bytes": 31641600
+  }
+]

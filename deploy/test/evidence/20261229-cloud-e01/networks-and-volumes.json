@@ -1,0 +1,29 @@
+{
+  "networks": [
+    {
+      "name": "wp-r1-e01-20261229_e01_net",
+      "driver": "bridge",
+      "internal": false,
+      "subnets": [
+        "172.18.0.0/16"
+      ]
+    }
+  ],
+  "volumes": [
+    {
+      "name": "wp-r1-e01-20261229_pg_data",
+      "project_label": "wp-r1-e01-20261229",
+      "mountpoint": "/var/lib/docker/volumes/wp-r1-e01-20261229_pg_data/_data"
+    },
+    {
+      "name": "wp-r1-e01-20261229_redis_data",
+      "project_label": "wp-r1-e01-20261229",
+      "mountpoint": "/var/lib/docker/volumes/wp-r1-e01-20261229_redis_data/_data"
+    },
+    {
+      "name": "wp-r1-e01-20261229_uploads_data",
+      "project_label": "wp-r1-e01-20261229",
+      "mountpoint": "/var/lib/docker/volumes/wp-r1-e01-20261229_uploads_data/_data"
+    }
+  ]
+}

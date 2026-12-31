@@ -1,0 +1,56 @@
+[
+  {
+    "Port": 22,
+    "Reachable": true,
+    "ElapsedMs": 43,
+    "Error": ""
+  },
+  {
+    "Port": 80,
+    "Reachable": false,
+    "ElapsedMs": 3528,
+    "Error": ""
+  },
+  {
+    "Port": 443,
+    "Reachable": false,
+    "ElapsedMs": 3503,
+    "Error": ""
+  },
+  {
+    "Port": 5432,
+    "Reachable": false,
+    "ElapsedMs": 3500,
+    "Error": ""
+  },
+  {
+    "Port": 6379,
+    "Reachable": false,
+    "ElapsedMs": 3502,
+    "Error": ""
+  },
+  {
+    "Port": 7000,
+    "Reachable": false,
+    "ElapsedMs": 3500,
+    "Error": ""
+  },
+  {
+    "Port": 7500,
+    "Reachable": false,
+    "ElapsedMs": 3500,
+    "Error": ""
+  },
+  {
+    "Port": 8080,
+    "Reachable": false,
+    "ElapsedMs": 3500,
+    "Error": ""
+  },
+  {
+    "Port": 16443,
+    "Reachable": false,
+    "ElapsedMs": 3500,
+    "Error": ""
+  }
+]

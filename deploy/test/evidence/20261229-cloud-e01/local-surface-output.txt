@@ -1,0 +1,31 @@
+{
+  "/api/v1/healthz": {
+    "status": 200,
+    "expected": 200,
+    "pass": true,
+    "snippet": "{\"status\":\"ok\"}"
+  },
+  "/api/v1/readyz": {
+    "status": 200,
+    "expected": 200,
+    "pass": true,
+    "snippet": "{\"db\":\"up\",\"redis\":\"up\",\"status\":\"ok\"}"
+  },
+  "/api/v1/docs": {
+    "status": 404,
+    "expected": 404,
+    "pass": true,
+    "snippet": "{\"code\":\"NOT_FOUND\",\"message\":\"接口不存在\",\"request_id\":\"660561d6-ce04-441e-b359-e049"
+  },
+  "/api/v1/docs/index.html": {
+    "status": 404,
+    "expected": 404,
+    "pass": true,
+    "snippet": "{\"code\":\"NOT_FOUND\",\"message\":\"接口不存在\",\"request_id\":\"a96a30c2-cf7c-49d3-aa36-f344"
+  },
+  "/api/v1/metrics_from_host_loopback": {
+    "status": 403,
+    "note": "403 为预期（IPAllowlist 用 TCP RemoteIP 而非 XFF）；若 200 需确认对端确为本机回环"
+  }
+}
+LOCAL_SURFACE_PASS

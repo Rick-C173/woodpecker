@@ -1,0 +1,34 @@
+ShellCheck - shell script analysis tool
+version: 0.9.0
+license: GNU General Public License, version 3
+website: https://www.shellcheck.net
+SHELLCHECK_WARNING_EXIT=0
+[PASS] deploy/test 全部 shell 脚本通过 bash -n、Python 脚本通过 AST 语法检查
+[PASS] compose 无顶层 name/container_name，restart 非 unless-stopped（防故障演练干扰）
+[PASS] 拓扑 B 所有宿主机发布端口均仅绑 127.0.0.1，worker 无宿主机端口映射
+[PASS] 拓扑 B 每服务均设 mem_limit/memswap_limit/cpus/pids_limit，RAM 上限总和 ≤1024MiB，独立网络与命名卷
+[PASS] compose.prebuilt.yml 仅覆盖 build.context/dockerfile/args，不放宽任何端口或资源边界
+[PASS] 拓扑 B APP_ENV=production、worker 无引导密码且 BOOTSTRAP_MODE=disabled、api/worker 共享 uploads 卷
+[PASS] 拓扑 A PG/Redis 仅发布宿主机 127.0.0.1 端口
+[PASS] Dockerfile.backend 指令不含前端构建且编译 server/adminctl/mock-llm、非 root 运行
+[PASS] envctl 未设 project 拒绝 init 且不调用 docker
+[PASS] 5 种非法 project（woodpecker/大写/空后缀/超长/default）全部拒绝 init
+[PASS] init 生成 0600 文件/0700 目录、APP_DB 与 IT_DB 分离且均含 _test、终端不泄漏任何密钥
+[PASS] init 拒绝覆盖已有 runtime.env（防 ENCRYPTION_KEY 轮换破坏密文）
+[PASS] 合法生成配置 preflight 通过
+[PASS] up 前拦截弱 JWT（password8）且不调用 docker compose up
+[PASS] up 前拦截弱 ENCRYPTION_KEY
+[PASS] up 前拦截 CHANGE_ME 引导密码
+[PASS] up 前拦截 FETCH_ALLOW_CIDRS=0.0.0.0/0
+[PASS] up 前拦截云元数据链路本地地址 169.254.169.254/32
+[PASS] up 前拦截 TRUSTED_PROXIES 0.0.0.0/0
+[PASS] up 前拦截不含 _test 的 APP_DB=woodpecker
+[PASS] up 前拦截 IT_DB 与运行中服务库 APP_DB 相同
+[PASS] runtime.env 权限 0644 被 preflight 拒绝
+[PASS] 拓扑 B up 成功且所有 compose 调用显式 -p wp-r1-*（覆盖环境 COMPOSE_PROJECT_NAME=woodpecker）
+[PASS] down 默认保卷；--volumes 无确认拒绝；带确认才 down -v 且可 --purge-secrets 删密钥文件
+[PASS] 公网 IP 主机（47.108.65.68）start-host 默认拒绝（0.0.0.0 绑定风险护栏）
+[PASS] start-host 启动 mock/api/2 workers 共 4 进程，stop-host 全停且不误杀非本目录进程（PID 复用保护）
+[PASS] egress_check.sh 向模型端点发送鉴权头但 stdout/stderr 绝不打印 API Key 明文
+SUMMARY total=27 passed=27 failed=0 all_pass=True
+FINAL_VERIFY_AND_CLEANUP_OK

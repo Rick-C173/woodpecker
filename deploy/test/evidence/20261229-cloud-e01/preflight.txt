@@ -1,0 +1,1 @@
+preflight 通过：project=wp-r1-e01-20261229 APP_ENV=production APP_DB=wp_r1_e01_20261229_app_test IT_DB=wp_r1_e01_20261229_it_test（密钥强度、CIDR、端口与 0600 权限均合规）

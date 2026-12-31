@@ -357,6 +357,8 @@ func optionalModelEntryID(c *gin.Context) (*int64, bool) {
 
 // writeSSE 按 SSE 协议写出事件流（API设计.md §4）：
 // delta* → citations? → done；异常 error；每 15s 心跳 ping；客户端断开即停止。
+// 收到终态帧（done/error）后不提前返回，而是读到 events 关闭为止：askCore/continueCore 在 close(events)
+// 前的 defer 里才释放会话 Ask 互斥锁与生成占位，提前结束 HTTP 响应会让客户端在锁释放前发起下一轮请求。
 func writeSSE(c *gin.Context, events <-chan service.ChatEvent) {
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {
@@ -402,9 +404,6 @@ func writeSSE(c *gin.Context, events <-chan service.ChatEvent) {
 			}
 			writeEvent(c.Writer, e)
 			flusher.Flush()
-			if e.Type == "done" || e.Type == "error" {
-				return
-			}
 		}
 	}
 }

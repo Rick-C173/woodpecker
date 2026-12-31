@@ -1,0 +1,43 @@
+backup_dir=/root/prewipe-backup-20261229
+actual_regular_file_count=39
+
+=== ACTUAL CONFIG TEXT FILES (sha256 size relative_path) ===
+a334bf594e323af9321abcdf0356f0d0ecc9035c59677a756ed94d2e50b33d61       120  apt-sources/pgdg.list
+2fa6b230c2a8733329c08b1b42fd426159a81ec671e68d65b95d87b6b24db86e       802  cron/certbot
+fa1cb2ff7d021457647d0f0b34dadd4e4dc070b159b6a8cf72c9738ed95c02be       188  filebrowser/etc-filebrowser/filebrowser.json
+3febc55fa47e1e85ea9320301500b1e32b440f7863360b31c6972c721b50b5ab       394  frp/etc-frp/frps.toml
+c0d5962eea9582f552fd2a235e0c0c3869c6c84c20359c8926eee8809d4d6872       207  letsencrypt/cli.ini
+7faa9aa112cfbc519be449ab5f9c46a0d7cfa12f45a0abfe2bf1dbb43df3e2dc       646  letsencrypt/renewal/rick-c173.me.conf
+dc4a3e6f16eb08000fb4a4ba6aaf9faeb50d55a3eaf152907938632f5b85b3aa      1125  nginx/etc-nginx/fastcgi.conf
+4e0945432e68d9d7cac62356766fbea8652790c15a7332a42af1a78877225c32      1055  nginx/etc-nginx/fastcgi_params
+b5f8a6d411db5e5d11d151d50cd1e962444732593adec0e1ef0a8c6eebec63ee      2837  nginx/etc-nginx/koi-utf
+de518a9eafe86c8bc705e296d0ef26135835b46bdc0de01d1d50a630fa5d341e      2223  nginx/etc-nginx/koi-win
+36c77daa2d85803e87c91ba723dd2bc6aaa6543ae4bd4a569034a7bf8bce464d      5465  nginx/etc-nginx/mime.types
+fa6f221ac097b3c522c984b1d06bc38d39d307d0ff06fe7dbeba7a67eaaedc33      1466  nginx/etc-nginx/nginx.conf
+7cff43a9768c1112bb074e9f26aaa1173da6ef85a7a20838242e846835c8eeb2       180  nginx/etc-nginx/proxy_params
+f27b2027c571ccafcfb0fbb3f54d7aeee11a984e3a0f5a1fdf14629030fc9011       636  nginx/etc-nginx/scgi_params
+ce0901350a021608139b5639cf4ccd7717bef8c3a9e4f79031eb46386b67b03f      2412  nginx/etc-nginx/sites-available/default
+7fdb4fffef0b8db8d86094e0a4518dfe96580c4f57d7cf51b255657d2c1af1fa      1583  nginx/etc-nginx/sites-available/rick-c173.me
+d8a1de772eb06886a181bac656741de7d67fba8a64d42c07409c9bb382a97507      1158  nginx/etc-nginx/sites-available/rick-c173.me.bak-20261202-221015
+af9b423a6c7b787a3cbe056799bc8b3c5b133ae117ec3377e7e4f81bd64a1718       727  nginx/etc-nginx/sites-available/woodpecker
+a9dd98bf9631d727f0a846a9c7f4fe6193468a714c782df26d5cc9a7756411f2       423  nginx/etc-nginx/snippets/fastcgi-php.conf
+69de463039725a6636b5a3ca87a0968dde646279bc8bb4419d200f547448a55a       217  nginx/etc-nginx/snippets/snakeoil.conf
+015cb581c2eb84b1a1ac9b575521d5881f791f632bfa62f34b26ba97d70c0d4f       664  nginx/etc-nginx/uwsgi_params
+400bc5c78ad9e194069f8ce65db4284378fc95a89a70b17f4b0150a9af54b05b      3071  nginx/etc-nginx/win-utf
+025ec0b1f3af02b163285188f47e272f00ea6d57426633f48c3790bedbad4cc0      1364  postgresql/etc-postgresql-common/createcluster.conf
+175494b156abbfb9b10bb33f65ad51182c4350e44331c0576511e555814f7e5f       821  postgresql/etc-postgresql-common/pg_upgradecluster.d/analyze
+891bedf1e78d37162ff2f28317520fdf50d6a39c794e28bbb0b9d4c7bfb29e7e      1113  postgresql/etc-postgresql-common/user_clusters
+1074010e46c5629825bdac2484052ddaec9b128e202c3861bc4d4f9c88cce9ec       315  postgresql/etc-postgresql/17/main/environment
+050965e811a153533f069693e4d45ce12eaca645fb52809a0696028d63110573       143  postgresql/etc-postgresql/17/main/pg_ctl.conf
+ad0df9635890926d79a12d5627b68af6b85b6254fa23cace2bbe077838969c9e      5924  postgresql/etc-postgresql/17/main/pg_hba.conf
+b4dfef08731a7d20a3bb724ad4cf3e1cd91ec01fbe51349c6a3acc5704072965      2640  postgresql/etc-postgresql/17/main/pg_ident.conf
+204edd1063534f23566c720ee8ecf8c58d0f4f4658f036bc451b03acc13e8bae     31263  postgresql/etc-postgresql/17/main/postgresql.conf
+e83be42666e695b4e43c65fee5967e8f30e814ca49e473fad9ccf86a42b4f30a       317  postgresql/etc-postgresql/17/main/start.conf
+f558f95397acc98423d3521b4c59af5ab8c36264e43c58c7e97419e0d4fcbbdf    106604  redis/etc-redis/redis.conf
+b94508d022e712b59035bdd307a51325011a4e9911b5a2a91a19be7ff525e00c       438  systemd/filebrowser.service
+f03627994318927f04e04b955d5614e8e44c563a60288f0eb21b9705edf69cd0       337  systemd/frps.service
+6d219a348fc01514b4ac43f4e345079785811b172c9fbad973f42f8e2c3d66d0       385  systemd/sni-gate.service
+390f14ff4b7ed45779f1c2241c97f60fb962c679c8f34393659ba5ff78312ba9       543  systemd/woodpecker.service
+73e0eccb27c98e42a103dbc19e0444e0525859dfe1533e47432afd36ee9de475      1708  ufw/user.rules
+16fe8ad07040153480d19fcc4a17bcca9129b6136eced3f9635f728a0491a0a1      1696  ufw/user6.rules
+c256bb2671d43d7ce56585b5c465eb9026f327bdea4cf8da048aa706275d08df      1005  woodpecker/.env

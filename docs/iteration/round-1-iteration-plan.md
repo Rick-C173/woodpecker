@@ -54,6 +54,13 @@ Woodpecker 当前不缺“从零开发的功能模块”，缺的是**把已合�
 
 ### 0.2 分支与提交基线（已实测核实，非推测）
 
+> **2026-12-27 D1 前基线校准（当前生效，替代下方历史快照作为开工基线；下方原表保留作历史留痕）**：
+> - **当前代码基线**：`origin/dev = e22a835128a013e619f1941e8f209d134e312d7b`，`origin/main = 5792e28dad9c90e485a0cefe8ed05ea0ef1a67db`。两者**文件树完全一致**（tree `d071a8ed4c2ae821a95c2a74afe6cce4fcbc0f56`，`git diff origin/dev origin/main` 为空）；`origin/main` 仅比 `origin/dev` 多 PR #32 合并提交 `5792e28`（故 `git merge-base --is-ancestor origin/main origin/dev` 当前尚不成立，但 `73d89f2` 同时是 `origin/main` 与 `origin/dev` 的祖先）。`main → dev` 合并提交回流或树等价确认由 `G-01` 按 M0 ② 收口。
+> - **已完成的前置事件**：PR #15 已于 2026-12-26 合入 `main`（方案 A 前半闭环）；本计划与 PMO D1–D2 文档已随 PR #16 合入 `dev`（原“计划文档入 `dev`”动作完成）；PR #18（`E-02` 护栏主体与 `DEF-E02-01/02` 修复）、PR #21（32 项后端缺陷扫描修复，新增 `schema_0006`）、NB-4（PR #22～#28、#29、#31：12 个新增指标族、11 条告警、19 面板看板、runbook、`tests/obs/` 验收工具与队列 `NOT_FOUND` 修复，14 条 NB-4 AC 于 2026-12-27 签核通过）均已合入；根目录 `woodpecker-dev.bundle` 已移除，`bundle/woodpecker-dev.bundle` 仍在库待 `G-01` 余量治理。
+> - **当前可复现验证**：在 `origin/dev`（`e22a835`）干净导出副本实测 `go build ./...` 与 `go test -count=1 ./...` 均退出 0；当前 `origin/main`（`5792e28`）push CI run [52080673046](https://github.com/Rick-C173/woodpecker/actions/runs/52080673046) 与 `origin/dev`（`e22a835`）PR CI run [52080186539](https://github.com/Rick-C173/woodpecker/actions/runs/52080186539) 均为 6/6 success。但 `ci.yml` 仍只监听 `main` push、未含 `workflow_dispatch` / `postgres-rewrite` / `api-e2e`，`e2e.yml` 后端路径仍触发已知 9 个前端基线失败，`G-04`/`E-04` 门禁建设不因此豁免。
+> - **迁移门禁校准**：`schema.up.sql` 与 `schema_0001`–`0005` 的 SHA-256 与 `G-02` 原清单实测一致、零变化；`schema_0006_source_url_and_auth_source.up.sql`（SHA-256 `adf7642a53f43c203de399b01194853f4444d5b30075606fe110c88b774cff5d`）已合入，按护栏“合入 `dev` 即刻冻结、只增不删追加清单”规则**纳入不可变冻结集**（共 7 个文件）；**后续新增迁移一律从 `schema_0007_` 起未占用序号**，下文原写“从 `schema_0006_` 起”处均以此校准为准。
+> - **D1–D2 执行重排**：各角色 D1–D2 具体认领按已提前交付事实在 [更新版 D1 kickoff pack](./round-1-d1-kickoff-pack-and-minutes-template.md) 与 [任务卡清单](./round-1-task-cards.md) 中重排；§10.1 原表作为原始计划留痕不逐行改写，**M0/M1 里程碑退出条件与 `EXIT-01`–`EXIT-12` 硬门禁均未放宽**（`EXIT-07` 中条件 `Q-02` 启动后中止延期的措辞缝隙按 Pdm 预审稿 §1.3.4 提请 Arc/Qa 复核确认后另行落字，本表暂不预改）。
+
 | 事实项 | 核实结果（截至 2026-12-25 计划编制时） | 对第一轮的影响 |
 |---|---|---|
 | 本地工作区检出 | 分支 `trae/agent-ba0a57b6c7941f17`，指向 `29e50da03b868edebc887ad1996933b1adb0f855`（`origin/main` 的 PR #14 合并提交） | **不能直接拿当前工作区 HEAD 开发**；它落后于 `origin/dev` 的后端评审修复 |
@@ -141,7 +148,7 @@ Woodpecker 当前不缺“从零开发的功能模块”，缺的是**把已合�
 - **不上生产**：不做生产部署、灰度、割接、DNS/正式域名切换或真实用户数据迁移。`47.108.65.68` 仅作为隔离测试资源；只打预发布 `rc` tag（GitHub 标记 `prerelease=true`），绝不推正式版 `v0.2.0` tag。
 - **不扩新产品功能**：不做 PDF/Office 新解析格式、多租户计费/配额、新向量数据库、深度分页突破现有 50 候选上限、邮件 outbox 自动重试、新 CLI/桌面形态、OIDC 新流程等。`README.md:178–183` 已声明的设计限制作为已知边界写入手册，验证其与声明一致即可。
 - **不大改架构或依赖**：不更换 PG/Redis/asynq/Gin 技术栈，不升级大版本框架或 Go 版本，不引入重型测试平台或新外部 SaaS 依赖。测试脚本优先使用 Go 标准库/现有依赖与 **Python 3 标准库**（仓库已有 `mutation_test.py`、`gen_test_report.py` 等 Python 工具惯例）。
-- **不改写公开 Git 历史与已应用迁移**：不强推 `main`/`dev`，不为移除 bundle 重写公开历史；D1 冻结基线中的 `schema.up.sql` 与 `schema_0001`–`0005` 一律不改字节，后续结构修复只新增 `schema_0006_*.up.sql` 起的增量文件。
+- **不改写公开 Git 历史与已应用迁移**：不强推 `main`/`dev`，不为移除 bundle 重写公开历史；`schema.up.sql` 与 `schema_0001`–`0005`（D1 原冻结基线）以及已合入的 `schema_0006` 一律不改字节，后续结构修复只新增 `schema_0007_*.up.sql` 起未占用序号的增量文件（按 §0.2 的 2026-12-27 基线校准）。
 - **不做 `ENCRYPTION_KEY` 在线轮换功能**：本轮只验证密钥保管、`.env` 解析一致性、备份恢复用原密钥可解密，并在文档明确禁止无重加密方案直接换 key。
 - **不做全仓注释大扫除**：代码注释中残留的历史 `md/...` 引用（非用户可读链接主体）登记 R2 技术债，只修 `README`、Makefile 帮助与对外文档中的关键失效指引，避免制造大面积无意义 diff 干扰审查。
 - **不做大规模性能压测调优**：只做约定数据规模下的基线延迟记录与 30 分钟稳定性 Soak，验证异步 HNSW 不阻塞热查询、无连接/内存失控；不承诺未经容量模型论证的生产 QPS 指标。
@@ -325,7 +332,7 @@ Woodpecker 当前不缺“从零开发的功能模块”，缺的是**把已合�
   - 私有渠道（仅产品经理、架构师、安全相关人员可见，**不贴公网 Issue/PR**）的 P3-8 子项清单：从私有 `md/后端评审报告-2026-12-25.md` 或报告持有人处提取原文，逐条标注代码路径/行号、攻击/故障场景、影响等级与修复成本粗估。若当日无法取得原文，D1 15:00 前升级给仓库 owner，P3-8 决策截止顺延不得超过 D2 18:00，且同步压缩非核心范围。
   - `docs/design/r1-guardrails.md`（精简、非敏感、可公开跟踪的技术护栏）。
 - **任务级验收**：`docs/design/r1-guardrails.md` 至少包含以下 6 节并经架构师+后端负责人评审通过：
-  1. **迁移冻结清单**：列出 `DEV0` 中 `migrations/` 全部 `.sql` 文件（`schema.up.sql` 与 `schema_0001`–`0005`）的文件名和 SHA-256，规定此后只增不改、修复从 `schema_0006_` 起编号。
+  1. **迁移冻结清单**：列出当前基线 `migrations/` 中已冻结迁移文件（原 `DEV0` 的 `schema.up.sql` 与 `schema_0001`–`0005` 共 6 个，加上已随 PR #21 合入并即刻冻结的 `schema_0006_source_url_and_auth_source.up.sql`，共 7 个）的文件名和 SHA-256，规定此后只增不改、新迁移从 `schema_0007_` 起未占用序号编号（清单以 `docs/design/r1-guardrails.md` §1.1 机器可读块为准）。
   2. **分支与 PR 模板**：`feat|fix|test|docs/r1-* -> dev`、发布 PR `dev -> main`；PR 描述模板含任务 ID、变更摘要、测试证据、配置/迁移兼容性、备份与回滚方式、风险点。单次 PR 建议非生成代码有效 diff ≤400 行（`docs/docs.go`、lockfile 除外），超出需说明无法拆分的理由。
   3. **测试隔离与故障安全规则**：测试库名必须含 `_test`；每次运行独立 PG 库/容器、独立 Redis 实例或独立逻辑 DB、独立 uploads 目录/卷、唯一 `WORKER_ID`；compose project 必须匹配 `^wp-r1-`，故障脚本只准操作带对应 `com.docker.compose.project` label 的容器；严禁操作默认 `woodpecker` project 或 `docker-compose.dev.yml` 的固定 `woodpecker-pg`/`woodpecker-redis` 容器做停启/清表。
   4. **后台任务参数安全关系**：30s 默认心跳间隔与僵尸超时窗口的关系（测试缩短超时须保证心跳周期明显小于超时阈值，推荐演练值 `WORKER_ZOMBIE_TIMEOUT_MINUTES=3`、`WORKER_ZOMBIE_SWEEP_MINUTES=1`、`WORKER_QUEUED_TIMEOUT_MINUTES=3`，验收窗口预留清扫周期余量）。
@@ -446,7 +453,7 @@ Woodpecker 当前不缺“从零开发的功能模块”，缺的是**把已合�
 - **工作量（人日）**：Be 1.8，Qa 0.4
 - **前置依赖**：G-02（迁移冻结规则；测试自建/自毁独立临时 PG database，不依赖 `testdb` 共享清表，因此可在 E-02 完成前并行启动，PG 资源用 GitHub `postgres` job 或 E-01）
 - **截止时间**：D6（01-05）18:00
-- **交付物**：`internal/database`（及必要的 `internal/repo`）PG-only 集成测试与历史基线 SQL 夹具、迁移 SHA 冻结单测/脚本、发现的迁移缺陷修复（如需结构修复只新增 `schema_0006_*.up.sql`）。
+- **交付物**：`internal/database`（及必要的 `internal/repo`）PG-only 集成测试与历史基线 SQL 夹具、迁移 SHA 冻结单测/脚本、发现的迁移缺陷修复（如需结构修复只新增 `schema_0007_*.up.sql` 起未占用序号的增量文件）。
 - **任务级验收**：
   - **离线可复现的历史库夹具**：在计划执行环境用完整 git 历史（必要时本地临时 fetch 历史 commit，不把网络 fetch 放进测试运行时）提取 `internal/database/database.go:31–45` 白名单对应的三代 `schema.up.sql`：
     - `5b92a1e`（SHA-256 `51df58632a1a294f1d1bb8686db6e3d7617d8beef9d64aaa59f072991748d881`）；
@@ -454,7 +461,7 @@ Woodpecker 当前不缺“从零开发的功能模块”，缺的是**把已合�
     - `0fdfa65`（SHA-256 `0fdfa65aa29c3c6ddb4322e7b7ffe5eeaca194e825fdbefb25a3d09f2674c026`，对应 `35c8a6c`～`d62da30` 窗口基线）。
     将这三份历史 SQL 原文保存为 `internal/database/testdata/legacy_<tag>_schema.up.sql`（纯公开 DDL，无数据无密钥），并根据当版迁移行为构造对应的 `applied_migrations` 初始记录 SQL/夹具说明（架构师审阅其真实性）。测试首先校验文件内容 SHA-256 严格等于上述常量，防伪造夹具。
   - **升级路径验证**：每个场景在隔离的临时 PostgreSQL database（随机名带 `_test`，测试结束 drop）中执行历史基线 SQL → 写入当版 `applied_migrations` → 插入代表性的旧用户/文档/会话/审计数据 → 调用真实 `database.MigrateWithOptions`。验证：
-    - `schema.up.sql` 记录按白名单兼容回填为新 checksum（`database.go:202–211`），`schema_0001`–`0005` 按字典序补齐且幂等，全部已应用记录 checksum 与当前嵌入文件一致；
+    - `schema.up.sql` 记录按白名单兼容回填为新 checksum（`legacyBaselineChecksums` 分支），`schema_0001` 起全部后续增量（当前含 `schema_0001`–`0006`）按字典序补齐且幂等，全部已应用记录 checksum 与当前嵌入文件一致；
     - 升级后关键结构可用：`messages.gen_version` 存在且默认 0，索引/唯一约束（如全局默认模型部分唯一索引、`api_tokens.scope` 相关约束）符合模型，原有业务数据行数与内容未被意外破坏；
     - 再次调用 `Migrate` 不重复执行 DDL/DML、无错误；模拟 API 与 2 个 Worker 同时并发启动迁移时 advisory lock 生效、无死锁/重复执行。
   - **全新库对照**：空库从零执行全部嵌入迁移成功；对比“全新库终态”与“3 个历史基线升级后终态”的关键表列（`information_schema.columns` 列名/类型/可空/default）和关键索引集合，不应出现因历史路径不同而遗漏的列或约束（若发现差异，由架构师决定是否新增幂等修复迁移，测试必须覆盖）。
@@ -463,10 +470,10 @@ Woodpecker 当前不缺“从零开发的功能模块”，缺的是**把已合�
     - `ssh://user:pass@host/repo.git` → `ssh://user@host/repo.git`（保留 SSH 用户名，去掉密码）；
     - `https://host/path?e=x@b.com`、`https://host/path#frag@x`、带端口正常 URL 不被误改写；
     - 含 userinfo 的 201–500 字符名称（含中文等多字节字符）清洗后不被截断（`char_length` 正确、UTF-8 无半个字符损坏），不含 userinfo 的 201–500 字合法名称**完全不变**（防 PR #15 审查修过的误截断回归）；
-    - `audit_logs.detail` 清洗后每一行仍是合法 JSONB，凭据子串消失，其他 key/value 与嵌套类型保持；`NULL`/`{}`/数组或转义引号边界不导致迁移失败（若发现正则对某合法 JSON 结构造成 `::jsonb` 转换失败，属 P1，必须加 `0006` 修复或经架构师评估，绝不允许改已冻结 `0005` 文件本身）；
+    - `audit_logs.detail` 清洗后每一行仍是合法 JSONB，凭据子串消失，其他 key/value 与嵌套类型保持；`NULL`/`{}`/数组或转义引号边界不导致迁移失败（若发现正则对某合法 JSON 结构造成 `::jsonb` 转换失败，属 P1，必须新增更高序号（≥`0007`）迁移修复或经架构师评估，绝不允许改已冻结 `0005` 文件本身）；
     - `model_services.owner_user_id IS NOT NULL` 的私有模型 `is_default=TRUE` 被清为 `FALSE`；平台模型默认状态按规则处理；迁移后连续多次调用平台 `SetDefaultEntry` 不触发 `23505` 唯一冲突，且任意时刻同一 `purpose` 最多一个平台默认。
   - **拒绝与显式信任路径**：未知/篡改过的基线 checksum 拒绝并返回 `ErrMigrationMismatch`；存在无 checksum 旧记录时默认报 `ErrMigrationUncheckedsummed`；显式 `TrustUncheckedsummed=true`（环境变量 `MIGRATIONS_TRUST_UNCHECKSUMMED=true`）回填成功后，去掉该开关重启第二次成功且不再修改记录；非白名单古老 checksum（报告提到的 `a385bd8/720a93c/45e421e` 或测试随机 SHA）不被误放行。
-  - **迁移文件冻结守卫**：增加自动测试或 CI 脚本断言 `G-02` 冻结清单中的 `schema.up.sql` 与 `schema_0001`–`0005` SHA-256 未改变，且新增 `.up.sql` 文件名符合 `migrations` 命名单测规则。
+  - **迁移文件冻结守卫**：增加自动测试或 CI 脚本断言 `G-02` 当前冻结清单（`schema.up.sql` 与 `schema_0001`–`0006` 共 7 个文件，后续新增合入后只增追加）SHA-256 未改变，且新增 `.up.sql` 文件名符合 `migrations` 命名单测规则。
 
 #### B-03 确定性检索评测口径校准与 PG 改写门禁固化（Must）
 - **主负责人**：后端开发工程师（后端 A）。**协作**：测试工程师（指标复核与 CI 守门验证）、算法工程师（可选指标复核；无算法由 `Arc 0.2` 复核，工作量已计入）。**审查**：`woodpecker`。
@@ -785,7 +792,7 @@ Woodpecker 当前不缺“从零开发的功能模块”，缺的是**把已合�
 
 1. **任务可追踪**：关联唯一任务 ID（`G/E/B/Q/R/S-xx`）与 Issue/看板卡片；PR 描述写明任务 ID、变更范围、配置/迁移兼容性、测试证据与回滚方式。非代码类交付（手册、产品签署表）有明确可访问的文档/Issue 链接与验收人签字/评论确认。
 2. **分支正确且边界干净**：分支从最新目标 `origin/dev` 创建并通过 PR 合入 `dev`（不直接 push）；`git diff --name-only origin/dev...HEAD -- web/` 输出为**空**（本轮严格不改 `web/`，含 `web/e2e`）；未混入无关格式化/二进制产物/临时 `.env`。
-3. **迁移不可变**：`schema.up.sql` 及 `G-02` 冻结清单内 `0001`–`0005` 文件 SHA-256 零变化；任何新 SQL 为新的 `schema_000N_*.up.sql`，通过命名单测与真 PG 迁移测试，并在 PR 写明无 down 时的回滚策略。
+3. **迁移不可变**：`schema.up.sql` 及 `G-02` 冻结清单内 `0001`–`0006`（含后续已合入并追加进冻结清单的迁移）文件 SHA-256 零变化；任何新 SQL 为新的 `schema_000N_*.up.sql`，通过命名单测与真 PG 迁移测试，并在 PR 写明无 down 时的回滚策略。
 4. **测试先行与反回归**：新增业务分支/边界有单测；缺陷修复附新增回归测试，并在 PR 或验证评论给出“修复前失败、修复后通过”的证据（命令 + 结果摘要/链接）。涉及跨进程行为的同时有集成或 E2E 层验证，不靠纯 mock 单测代替。
 5. **CI 必需门禁全绿**：该 PR 对应的必需检查（随 G-04/E-04 阶段从 7 个到最终 8 个：`workflow-lint`、`lint`、`backend`、`postgres`、`race`、`web`、`postgres-rewrite`、`api-e2e`）全部 success；PG 集成满足 skip 白名单；无 `continue-on-error` 或临时 Skip 放行。
 6. **契约与配置同步**：修改接口/SSE 行为时同步更新 swag 注解、重生成并提交 `docs/docs.go`（`swag` CI diff 通过）与相关测试；新增/改变环境变量行为时同步 `.env.example`、`.env.development`（不含秘密）、`deploy/.env.production.example` 注释与 README/手册。默认行为或生产升级行为变化在 `CHANGELOG.md` 记录。
@@ -1280,9 +1287,10 @@ grep -RInE '(BEGIN (RSA|OPENSSH|EC|PGP) PRIVATE KEY|sk-[A-Za-z0-9]{20,}|password
 |---|---|---|---|
 | 原始远端集成分支 SHA | `origin/dev = 748218cbf93268b49878db714be52533218a5ef7` | 无需变更（历史记录保留） | 已核实 |
 | 原始本地工作区 HEAD | `main` 合并提交 `29e50da03b868edebc887ad1996933b1adb0f855`（工作区分支 `trae/agent-ba0a57b6c7941f17`） | 无需变更（仅作对照说明） | 已核实 |
-| 对齐后的迭代起始基线 SHA | 待 G-01 完成后确定 | `<填写 D2 12:00 后 origin/dev 完整 SHA 与 commit 链接>` | 项目经理 / D2 12:30 |
-| PR #15 处置方式与 PR 链接 | open，head `73d89f2` | `<方案 A（已合并）或方案 B（被何 PR 取代）+ 链接>` | 项目经理 / D2 12:00 |
-| 实际到岗人力 | 基准假设见 §2.1 | `<Be 实际人数、Ops FTE、Alg 是否参与及姓名/角色映射>` | 项目经理 / D1 11:30 |
+| 对齐后的迭代起始基线 SHA | 待 G-01 完成后确定（原表编制时为 `DEV0=748218c`） | D1 启动锚点（历史保留）：`origin/dev` = [`e22a835128a013e619f1941e8f209d134e312d7b`](https://github.com/Rick-C173/woodpecker/commit/e22a835128a013e619f1941e8f209d134e312d7b)（注：「与 `origin/main` [`5792e28`](https://github.com/Rick-C173/woodpecker/commit/5792e28dad9c90e485a0cefe8ed05ea0ef1a67db) 文件树一致」仅在 `e22a835` 锚点时点成立，`d5f02f8` 起 `dev` 已前进、不再同 tree）。<br>**D2 最新 `origin/dev` 复验回填（补做，原 D2 12:30 节点已逾期）**：`7a43d12df6ef7695c40971ec9225e121d86d6990`（[`commit 链接`](https://github.com/Rick-C173/woodpecker/commit/7a43d12df6ef7695c40971ec9225e121d86d6990)，tree `ec7ac150e1a70ae74e40fa121037fe760f9ca798`）；全量全新 `git clone`（`is_shallow=false`）检出该 SHA 实测 `go build ./...` exit `0`（29.579s）与 `go test -count=1 ./...` exit `0`（63.659s，25 个 `ok` 包、9 个 `no test files`、0 `FAIL`）；`Pmo` 完整证据与 `main`/`dev` 拓扑差异记录见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §4。注意：`KD-01` `main` 收敛路径（回流合入或 `Arc` 签认）截至该复验时点尚未闭环。<br>**`2026-12-30` 最新 `origin/dev` 复验补记（补做，原 D2 12:30 与 M0 18:00 时点已逾期不回溯）**：最新 `origin/dev` = [`4b675c8bec4aaf284b25c66c4a02edb83c2435a7`](https://github.com/Rick-C173/woodpecker/commit/4b675c8bec4aaf284b25c66c4a02edb83c2435a7)（tree `be86822ce27ffbac82f64e5d4eb03ee4d1e76bcc`）；回流 PR [#39](https://github.com/Rick-C173/woodpecker/pull/39)（merge commit `f1245cc`）已合入，实测 `origin/main`（`5792e28dad9c90e485a0cefe8ed05ea0ef1a67db`）已是 `origin/dev` 祖先（`merge-base --is-ancestor` exit `0`，`merge-base` = `5792e28…`），PR #15 head `73d89f2` 亦为 `dev` 祖先；在全新全量 `git clone`（`is_shallow=false`）检出 `4b675c8` 实测 `go build ./...` exit `0`（27.889s）与 `go test -count=1 ./...` exit `0`（66.153s，25 `ok` / 9 `no test files` / 0 `FAIL`，日志 SHA-256 `d8fe5f79734823aa6c29bdc81606585c26c2ec814a229859e94f8f67feab7aca`）。完整证据见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §5 与附录 A。M0 ② 仍未达成：本条 `4b675c8` 补记随收口分支 PR 待合入 `dev`（合入前若 `dev` 再前进须复核最新 tip），`Arc` 对 `4b675c8` 新基线的本人复核确认与 `KD-01` 日常合并方式 owner 拍板（护栏 §2.1 Squash 与近期 merge commit 不一致）尚待办理 | 项目经理（`Pmo`）/ 2026-12-27 预填，`2026-12-29` 补做回填（原 D2 12:30 逾期），`2026-12-30` 补记 `4b675c8` 复验（原时点逾期不回溯） |
+| D1 纪要与认领表归档发布链接（M0 ① / `OD-07` 通道 B） | 未提供归档链接（原定 `D1 11:30` 未发布） | **补做（原 11:30 逾期）**；按 `OD-07` 通道 B 以 commit 固定链接作为发布载体（PR #34 保持不合并）：纪要与认领表 commit 固定链接 [round-1-d1-minutes-2026-12-28.md@56d2bdb](https://github.com/Rick-C173/woodpecker/blob/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08/docs/iteration/round-1-d1-minutes-2026-12-28.md)（发布 commit `56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08`，[`commit 链接`](https://github.com/Rick-C173/woodpecker/commit/56d2bdbdfcf319b4cf14b22e95b1738b9e68fc08)）；归档 PR：[PR #34](https://github.com/Rick-C173/woodpecker/pull/34)（`base=dev`，Open，**不合并**）。<!-- PLAN_M0_1_STATUS_START -->验收状态：**已验收通过（补做达成，原 D1 11:30 逾期不回溯）**——`Pdm`（本人签署 `2026-12-30 08:37:31 +0800`）与 `Arc`（本人签署 `2026-12-30 08:43:03 +0800`）双判据均通过/认可补做满足 M0 ①，公网评论链接：[Pdm 验收评论](https://github.com/Rick-C173/woodpecker/pull/34#issuecomment-8205786996)、[Arc 验收评论](https://github.com/Rick-C173/woodpecker/pull/34#issuecomment-8205788376)；归档报告见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §2.3–§2.4<!-- PLAN_M0_1_STATUS_END --> | 项目经理（`Pmo`）发布登记 / 原 D1 `11:30` 已逾期；`Pdm`+`Arc` 验收（待本人签） |
+| PR #15 处置方式与 PR 链接 | open，head `73d89f2` | 方案 A 已执行：PR #15 已于 2026-12-26 合入 `main`（merge commit 方式保留 `73d89f2` 祖先），随后经 PR #17/#20/#32 完成 `dev`↔`main` 收敛；[PR #15 链接](https://github.com/Rick-C173/woodpecker/pull/15)（merged） | 项目经理 / 2026-12-27 已核实回填 |
+| 实际到岗人力 | 基准假设见 §2.1 | **已按 owner Agent 花名册口径填列（`2026-12-30`）**：六角色均为 Agent 身份、无自然人实名与独立 GitHub 账号。姓名栏按 Agent 标识填列（`Pdm-Agent-M0-Closeout`、`Arc-Agent-M0-Closeout`、`Qa-Agent-M0-Closeout`、`后端 A`（后端开发工程师 A）、`运维工程师（Ops）`、`Pmo-Agent-M0-Closeout-20261230`）；GitHub login 统一为「无（Agent 身份，无 GitHub 账号）」。人力 FTE 填已拍板基准值并标注「基准值，未经实名确认」：`Be=2 人`（后端 A `1.0`、后端 B `1.0`），`Qa=1.0`，`Ops=≥0.6`，`Arc=≥0.4`，`Pdm=≥0.4`，`Alg=0（不参与）`，`Pmo=≥0.4`；§11.4 A **后端代表固定为后端 A**。实名/FTE/代表人选不再作为 ⑦ 花名册阻塞项（仍待 §11.4 A 六方本人签名行亲签，见 [R1 M0 管理项收口报告](./r1-m0-closeout-2026-12-29.md) §4.3–§4.3.1）。注：花名册「无 GitHub 账号」不豁免 `KD-07` 非作者人类 reviewer 与 ruleset 审查要求 | 项目经理（`Pmo`）按 owner `2026-12-30` Agent 口径填列（原 D1 11:30 实名回填节点已过，口径以 owner 本次拍板为准） |
 | 任务看板 / Issue Milestone URL | 未提供团队既有看板 | `<GitHub Project/Milestone 或团队 PM 工具 URL>` | 项目经理 / D1 09:30 |
 | 私有文档与 P3-8 决策表位置 | `md/` 未在主仓，路径不在当前工作区 | `<私有知识库/文档 URL 或受限仓库地址（仅内部可访问）>` | 架构师 / 产品经理 / D2 12:00 |
 | `dev` / `main` ruleset 配置位置 | 据审核记录 `protect-main` 存在但无必需检查 | `<ruleset 链接或配置导出文件 PR 链接 + 8 个必需 context 核验日期>` | 运维工程师 / D4 18:00 |
