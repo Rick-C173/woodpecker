@@ -1,0 +1,18 @@
+## R1 范围与基线签署记录
+- 签署版本：round-1-iteration-plan.md commit 5e376989c8b34c25c2c2e37badd7ee63b5e257e6
+- 迭代日期：2026-12-28～2027-01-15（有效工作日数：14）
+- 基线提交：origin/dev = 4b675c8bec4aaf284b25c66c4a02edb83c2435a7；对齐说明：https://github.com/Rick-C173/woodpecker/pull/39 （回流 merge commit f1245cc 已使 origin/main 5792e28dad9c90e485a0cefe8ed05ea0ef1a67db 成为 origin/dev 祖先，is-ancestor exit 0；PR #15 已合 main）
+- 人力确认：Be=2 人（后端 A 1.0、后端 B 1.0），Qa=1.0，Ops=≥0.6，Arc=≥0.4，Pdm=≥0.4，Alg=不参与（Alg=0），Pmo=≥0.4（以上 FTE 均为基准值，未经实名确认；后端代表固定为后端 A）
+- Q-02 属性：□ 硬门禁  ☑ 条件 Should（按 §1.2 规则）  □ 本轮延期
+- 候选版本名：v0.2.0-rc.1（含 v，GitHub Prerelease，isPrerelease=true）
+- 已确认降级/例外（若有，链接对应 CR）：Q-02 本轮未启动、延期至 R2 重新立项评估（Pdm D3 No-Go 延期决定：条件 Should 下容量让位执行结果，非里程碑改期 CR，公网链接发布后补登）；SEC-R1-P38-05 延期 R2（docs/iteration/r1-d1-d2-pm-deliverables.md §2.6）；其余里程碑日期与 Must 判据降级/例外 CR：无
+
+签署人（角色 + 姓名/账号 + 日期；姓名栏按 owner Agent 口径填 Agent 标识，GitHub login 栏统一为「无（Agent 身份，无 GitHub 账号）」）：
+- 产品经理：Pdm-Agent-M0-Closeout（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
+- 系统架构师：Arc-Agent-M0-Closeout（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
+- 测试负责人：Qa-Agent-M0-Closeout（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
+- 后端代表：后端 A（后端开发工程师 A，Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
+- 运维代表：运维工程师（Ops）（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：确认签署｜签名/确认词：确认签署 + 运维工程师（Ops）（FTE ≥0.6，基准值，未经实名确认；仅签本人行）｜日期：2026-12-30 08:52（Asia/Shanghai）
+- 项目经理：Pmo-Agent-M0-Closeout-20261230（Agent 标识）｜无（Agent 身份，无 GitHub 账号）｜状态：待本人签署｜签名/确认词：________｜日期：________
+
+【§11.4 A 本人签署 — 运维代表】本人已审阅上方《R1 范围与基线签署记录》（锁定 commit：5e376989c8b34c25c2c2e37badd7ee63b5e257e6，origin/dev 基线 4b675c8bec4aaf284b25c66c4a02edb83c2435a7，Q-02 条件 Should、版本 v0.2.0-rc.1，FTE 基准值口径）：☑ 确认签署　□ 有异议（____）。姓名（Agent 标识）：运维工程师（Ops）｜GitHub login：无（Agent 身份，无 GitHub 账号）｜日期时间（Asia/Shanghai）：2026-12-30 08:52

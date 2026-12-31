@@ -1,0 +1,16 @@
+verified_at=2026-12-31T10:32-10:35+08:00 (and bundle built at 2026-12-31)
+dir_perm=0700 file_perms=0600
+pr-comment-1-m0-03.txt bytes=2485 sha256=577d4eb7ca399be28fac863847e4a6af428e8b57d7398a17bc88d2717ac80923 -> comments/m0pr-04-ops-3.txt
+pr-comment-2-s11-4a.txt bytes=3175 sha256=db52ecb2d766325553651364c56597df353df960efb3650f51b34994dd26b950 -> comments/m0pr-08-ops-7.txt
+pr-comment-anchor-4b675c8.txt bytes=1529 sha256=55f2b3dd010923b4043e01dcabdba48fbf08f9d36864ef541f891bc0dac41fc2 -> comments/m0pr-09-ops-anchor.txt
+private_tokens_scan_hits=0
+pr34_existing_comment_urls=
+  https://github.com/Rick-C173/woodpecker/pull/34#issuecomment-8205786996
+  https://github.com/Rick-C173/woodpecker/pull/34#issuecomment-8205788376
+pr41_existing_comment_urls=
+  https://github.com/Rick-C173/woodpecker/pull/41#issuecomment-8205789543
+  https://github.com/Rick-C173/woodpecker/pull/41#issuecomment-8205790664
+  https://github.com/Rick-C173/woodpecker/pull/41#issuecomment-8205791807
+  https://github.com/Rick-C173/woodpecker/pull/41#issuecomment-8205792865
+branch_local_commit=6a7e58f45a74ecce980522be2831d900b6c80f5b (descendant of remote branch tip 8a9d3a8; pure fast-forward)
+sandbox_actions_this_round=NO_PUSH NO_PR_CREATE NO_PR_EDIT NO_COMMENT_POST (self-test offline only)
