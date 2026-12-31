@@ -1,0 +1,7 @@
+486176276e60917f871cf281e2b99779436bd60c201cf5bb98e7b8e64d4b9335  ./changes.patch
+6682a013aecbc3390aedeada6bee4dbbbaf775f257da592a88fbe275291c3f02  ./evidence/full-diff.txt
+ce0aa904e71e2610cce0689441faaf83b7582ddecd81ddd5fd1029df8dfe3864  ./evidence/publish-self-test.log
+8583bc3ae1a800fbd48a1e5d6cc03e3ba499a8643a404e7e736097eb87784f41  ./patches/0001-docs-iteration-Q-02-PR-42-9170eba-EXIT-07.patch
+67021f15ee172616c3c73e478e058964b75f888a83b6bb7240527cbaeb951d28  ./pr-body.md
+b956a5641e94f5cc9d7eb5c9c13fa309c5155b20f512ad66aad0ea82173360e3  ./publish-pr.sh
+40ff8ffa43586968a984109a273b27cc704751c441773f98e983bd0d9242c545  ./q02-evidence-backfill.bundle
